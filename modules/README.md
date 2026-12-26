@@ -46,7 +46,7 @@ Hull modules also have:
 | `fixed` | `true` if it may not be turned or tipped |
 | `open` | `true` if crew cannot pass through |
 | `retired` | `true` to hide it from the parts list while old ships can still use it |
-| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door` |
+| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers` |
 | `pack` | Position of the wall battery as `[x, z]` |
 
 Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. It fits a hardpoint of that size or larger.
@@ -71,6 +71,7 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `torpedo` | `rounds`, `draw`, `heat` |
 | `pointdefense` | `rounds`, `draw`, `heat` |
 | `floodlight` | `draw` |
+| `lifesupport` | `draw`, `heat`, `fuel` |
 
 An engine pushes toward its own front, -z. An `rcs` cluster pushes both ways along the face it is mounted on.
 

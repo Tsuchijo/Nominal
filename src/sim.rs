@@ -21,11 +21,12 @@ pub enum Tool {
     Laser,
     Foam,
     Saw,
+    Weld,
 }
 pub struct Sim {
     pub tool: Tool,
-    /// Tools on the belt: laser, foam and saw.
-    pub kit: [bool; 3],
+    /// Tools on the belt: laser, foam, saw and welder.
+    pub kit: [bool; 4],
     /// What the ship is locked onto, and whether its nose follows that.
     pub lock: Option<crate::track::Target>,
     pub follow: bool,
@@ -71,6 +72,8 @@ pub struct Sim {
     pub(crate) damaged: bool,
     pub debris: crate::fracture::Debris,
     pub foam: crate::foam::Foam,
+    pub weld: crate::weld::Weld,
+    pub crew: crate::locker::Crew,
     pub beam: f32,
     pub(crate) breaker_up: bool,
     pub buffered: bool,
@@ -181,12 +184,14 @@ impl Sim {
             cabin: None,
             damaged: false,
             tool: Tool::Hands,
-            kit: [true; 3],
+            kit: [true; 4],
             lock: None,
             follow: false,
             glance: [0.; 2],
             debris: Default::default(),
             foam: Default::default(),
+            weld: Default::default(),
+            crew: Default::default(),
             beam: 0.,
             breaker_up: true,
             buffered: false,
@@ -363,6 +368,9 @@ impl Sim {
             self.notify("LOOK AT A PANEL WITHIN 2.2 M");
             return;
         };
+        if self.clumsy() {
+            return;
+        }
         let mount = self.ship.pods[i].mount;
         let nav = mount.nav.filter(|_| r == Role::Nav);
         let seat = nav.map_or(mount.seat, |n| n.seat);
@@ -421,7 +429,7 @@ impl Sim {
             return None;
         }
         let m = self.hull.get(hit.floor().as_ivec3());
-        if !matches!(m, 15..=18 | 26) {
+        if !crate::ship::screen(m) {
             return Some((m, hit));
         }
         let panel = self.panel_at(m, hit)?;
@@ -480,14 +488,27 @@ impl Sim {
         }
         match self.tool {
             Tool::Hands => {}
-            // Foam runs for as long as the trigger is held.
-            Tool::Foam => return,
+            // These run for as long as the trigger is held.
+            Tool::Foam | Tool::Weld => return,
             _ => return self.edit(),
         }
         if self.handle() {
             return;
         }
+        if let Some(at) = self.aimed_locker() {
+            self.crew.changing = match self.crew.changing {
+                Some(_) => None,
+                None => Some((0., at)),
+            };
+            return;
+        }
+        if let Some(pod) = self.aimed_switch() {
+            return self.touch_switch(pod);
+        }
         let Some((m, p)) = self.point() else { return };
+        if (crate::ship::screen(m) || (19..=21).contains(&m)) && self.clumsy() {
+            return;
+        }
         match m {
             15 | 18 | 19 | 21 => self.use_station(),
             // Contacts can be picked from the glass without sitting down.
@@ -504,6 +525,13 @@ impl Sim {
                 }
                 self.ship.solve(0.);
                 self.sync_breaker();
+            }
+            27 => {
+                let row = self.panel_at(m, p).and_then(|q| q.locate(p));
+                let whole = self.facing().is_some_and(|i| self.ship.pods[i].terminal);
+                if let Some((_, v)) = row.filter(|_| whole) {
+                    self.touch_valve(v.max(0.) as usize);
+                }
             }
             16 | 17 => {
                 let role = if m == 16 {
@@ -607,6 +635,8 @@ impl Sim {
         self.step_ordnance();
         self.look_about(i);
         let motion = self.step_vessel(i);
+        self.step_weld(i);
+        self.step_crew();
         self.sense();
         if self.mode == Mode::Suit {
             self.step_suit(i, &motion);

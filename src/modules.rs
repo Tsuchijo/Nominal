@@ -119,6 +119,7 @@ pub enum System {
     Solar,
     PointDefense,
     Floodlight,
+    LifeSupport,
 }
 impl System {
     /// Screens, guns and lamps have a fixed amount of room in the shader.
@@ -352,6 +353,9 @@ pub struct ItemSpec {
     /// Refills the foam sprayer.
     #[serde(default)]
     pub foam: bool,
+    /// Refills the welder.
+    #[serde(default)]
+    pub plate: bool,
     /// A suit tool, which goes on the belt when taken.
     pub tool: Option<crate::sim::Tool>,
 }
@@ -427,7 +431,7 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 11] = [
+pub const FIXTURES: [&str; 13] = [
     "helm",
     "command deck",
     "railgun",
@@ -439,6 +443,8 @@ pub const FIXTURES: [&str; 11] = [
     "cupola",
     "airlock",
     "cargo door",
+    "scrubber",
+    "lockers",
 ];
 fn side(name: &str) -> Result<IVec3, String> {
     Ok(match name {

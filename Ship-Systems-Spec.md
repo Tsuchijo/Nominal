@@ -1,6 +1,6 @@
 # Ship systems spec: power, data and life support
 
-Draft for review. Pressure, leaks and airflow work on yard-built ships, in `src/pressure.rs` and `src/breach.rs`. Nothing refills a pod yet. Power networks, diagnostics, data and pairing are not started. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
+Draft for review. Pressure, leaks and airflow work on yard-built ships, in `src/pressure.rs` and `src/breach.rs`. Life support refills pods, in `src/life.rs`. Power networks, diagnostics, data and pairing are not started. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
 
 ## Doors
 
@@ -9,7 +9,7 @@ Every mated door carries the same services, laid out so that either pod can face
 | Service | Position in the collar | Joined by |
 | --- | --- | --- |
 | Power | Bottom center | Docking, automatic |
-| Air | Top center | Docking, automatic |
+| Air | All four diagonals, so parts line up at any turn. One whole line is enough | Docking, automatic |
 | Diagnostics | Alongside power (**Proposed**) | Docking, automatic |
 | Data passthrough | Left and right, as a matched pair | Player |
 
@@ -81,13 +81,52 @@ Airflow:
 - The ship is pushed the opposite way, from where the hole is, so a leak away from the center of mass also starts a spin. An open airlock does the same.
 - That push is realistic for the amount of air lost. Emptying one room moves a Scout about 2 cm/s and turns it about 0.5 degrees per second. It grows with cabin pressure, so 1 atm would give five times as much. `thrust` in the settings block scales it.
 
+## Life support
+
+Built. It is a standard one-tile room with its own oxygen tank.
+
+- One plant fills an empty pod in 20 seconds. Several pods share that output, so they fill more slowly.
+- It draws ship fuel for the oxygen, about 3.4 kg per room. The cost is not meant to hurt. The urgent repair is the punishment.
+- It keeps feeding pods that leak. That beats a small leak, but not a medium or large one.
+- Each pod has a manual valve on the panel. Automatic shutoff could be a later upgrade.
+- The panel warns of an O2 fault in any pod below 0.15 atm.
+- If it is damaged, switched off, or out of power or fuel, it stops and an alarm trips. Air already aboard stays good.
+- Players never place air lines. They come with docking.
+- Later: a small backup for one room, once equipment can be mounted indoors.
+
+## Airlock pressure switch
+
+Built, in airlocks and loading bays.
+
+- Pumping out a full room takes 6 seconds, and so does filling it. Both are in `Settings`.
+- The air goes into a tank and comes back from it. The tank starts with one room of air and holds two.
+- The pump needs power. Letting air in does not. If the tank runs out, life support does the rest.
+- Life support leaves a room alone while it is pumped out.
+- The switch refuses to run with the inner hatch open, or to fill with the outer hatch open. The hatches themselves are never locked.
+
+## Suits
+
+Built. The crew start without a suit, and lockers are on the command deck, in airlocks and in the locker room. The locker room is a one-tile room with four suit lockers and slots for foam and hull plates, meant to go between a ship and its airlock.
+
+- Changing takes 5 seconds, next to the locker.
+- Ship controls do not work in a suit, so wearing one all the time is not an option. Hatches and tools work either way.
+- Below 0.1 atm without a suit, the player has 30 seconds. This is generous for testing.
+- Blacking out restarts the scene for now.
+- Outside repairs in a suit are allowed.
+
 ## Heavy repairs
 
-Not started. Foam is a quick patch that keeps the air in. It does not bring back what was there. Restoring the original structure should be harder: the player stays at the damage with a welder for about 30 seconds.
+Built, in `src/weld.rs`. Foam only keeps the air in. The welder rebuilds what was there.
 
-- Does it use up material, such as hull plates carried from storage?
-- Does it also reconnect cut power and data lines?
-- Can it be done in stages, or does leaving early lose the progress?
+- The player holds the welder on the damage from within 2.5 m. It works inward from sound metal at 40 cells per second, so a hole from the default cutter takes about 30 seconds.
+- It replaces foam as it goes, without letting air out, and clears the extra foam afterward.
+- It uses plate, one unit per cell. A full welder holds 2,500, about two such holes.
+- Progress stays when the player stops.
+- Consoles and machinery come back. Cut copper does not, since that belongs with the wiring work.
+
+Still open:
+
+- Is fetching hull plates from storage fun? For now the welder carries its own supply and one set of plates refills it. Other options are plate that slowly comes back at a workbench, or salvage from debris.
 
 ## External devices
 
@@ -110,11 +149,11 @@ Exterior equipment now exists. It sits on small, medium and large hardpoints, an
 2. Diagnostics chain and the bridge status screen
 3. Screens per console, with color
 4. Data cables, passthroughs and pairing
-5. Life support that refills pods
+5. Life support that refills pods (done)
 
 ## Open questions
 
 1. Is wiring done in the shipyard, in flight, or both? **Proposed:** both, starting in the shipyard.
 2. Does a new ship work without any wiring? **Proposed:** yes. The helm and engines start wired, and the player can change it.
-3. What does an airless pod do to the player? The suit could have limited oxygen, or be unlimited for now.
+3. Should suits have limited oxygen? For now they are unlimited. Without one the player lasts 30 seconds in low air, then the scene restarts.
 4. Do the two stock ships get these systems, or only yard-built ships? **Proposed:** yard-built only at first.

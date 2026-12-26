@@ -161,6 +161,8 @@ impl Sim {
     }
     /// Move over to the other ship for good, with whatever is in hand.
     pub(crate) fn board(&mut self) {
+        // Finish checking the ship being left.
+        self.inspect_weld();
         let Some(link) = self.link() else { return };
         let held = self.carry.take().map(|i| {
             let mut item = self.items.swap_remove(i);
