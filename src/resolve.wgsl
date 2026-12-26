@@ -13,7 +13,8 @@ struct View {
 @group(0) @binding(2) var<storage,read_write> output_pixels:array<u32>;
 @group(0) @binding(3) var<storage,read> hud:array<u32>;
 struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
-struct Leaks { info:vec4f, list:array<Leak,8> } // count, seconds
+struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds
+    marks:vec4f, mark:array<vec4f,8> } // count; place, kind, size or angle
 @group(0) @binding(4) var<uniform> leaks:Leaks;
 fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
 // Leak vision. A bright rim around each hole, with rings and streaks running into
@@ -57,6 +58,55 @@ fn leak_vision(p:vec2u,rgb:vec3f)->vec3f{
             ink+=fade*.16*pulse;
         }
         col=mix(col,tint,clamp(ink*select(.6,.95,open),0.,.95));
+    }
+    return col;
+}
+fn stroke(d:f32,w:f32)->f32{return 1.-smoothstep(w,w*2.,abs(d));}
+fn segment(p:vec2f,a:vec2f,b:vec2f)->f32{
+    let t=clamp(dot(p-a,b-a)/dot(b-a,b-a),0.,1.);
+    return length(p-a-t*(b-a));
+}
+// Where the nose is headed, where the ship drifts, and what it is locked onto.
+fn flight_marks(p:vec2u,rgb:vec3f)->vec3f{
+    var col=rgb;
+    let uv=(2.*(vec2f(p)+.5)-cam.frame.xy)/cam.frame.y;
+    let w=max(.0028,1.1/cam.frame.y);
+    for(var i=0u;i<u32(leaks.marks.x);i++){
+        let m=leaks.mark[i];
+        let q=uv-m.xy;
+        let r=length(q);
+        let kind=u32(m.z);
+        var ink=0.;
+        var tint=vec3f(.42,1.,.82);
+        if(kind==1u){
+            // A ring, tied to the crosshair by a faint line.
+            ink=stroke(r-.032,w);
+            let tie=segment(uv,vec2f(0.),m.xy);
+            if(r>.036&&length(uv)>.03){ink=max(ink,.35*stroke(tie,w*.6));}
+        }else if(kind==2u||kind==3u){
+            tint=vec3f(.72,.95,.25);
+            if(kind==3u){tint=vec3f(1.,.45,.75);}
+            ink=max(stroke(r-.026,w),stroke(r,w*1.4));
+            if(kind==2u){
+                ink=max(ink,stroke(segment(q,vec2f(0.,-.027),vec2f(0.,-.05)),w));
+                ink=max(ink,stroke(segment(vec2f(abs(q.x),q.y),vec2f(.027,0.),vec2f(.05,0.)),w));
+            }else{
+                let a=abs(q);
+                ink=max(ink,stroke(segment(a,vec2f(0.),vec2f(.04)),w));
+            }
+        }else if(kind==4u){
+            tint=vec3f(1.,.51,.22);
+            let a=abs(q);
+            let s=m.w;
+            let box=max(a.x,a.y)-s;
+            if(min(a.x,a.y)>s*.55){ink=stroke(box,w*1.2);}
+        }else{
+            tint=vec3f(1.,.51,.22);
+            let c=cos(m.w);let s=sin(m.w);
+            let t=vec2f(q.x*c+q.y*s,-q.x*s+q.y*c);
+            if(t.x<.03&&t.x>-.03){ink=step(abs(t.y),(.03-t.x)*.55);}
+        }
+        col=mix(col,tint,clamp(ink,0.,1.));
     }
     return col;
 }
@@ -114,5 +164,5 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let x=(sum/weight+halo*.00074)*cam.sun.w;
     let mapped=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),vec3f(0),vec3f(1));
     let srgb=select(mapped*12.92,1.055*pow(mapped,vec3f(1./2.4))-.055,mapped>vec3f(.0031308));
-    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,leak_vision(id.xy,srgb)),1.));
+    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,leak_vision(id.xy,srgb))),1.));
 }

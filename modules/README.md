@@ -45,7 +45,8 @@ Hull modules also have:
 | `hardpoints` | Such as `["large up", "medium port"]`. Leave out to get one set on every free face |
 | `fixed` | `true` if it may not be turned or tipped |
 | `open` | `true` if crew cannot pass through |
-| `fixtures` | Built-in interiors: `helm`, `railgun`, `tubes`, `reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door` |
+| `retired` | `true` to hide it from the parts list while old ships can still use it |
+| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door` |
 | `pack` | Position of the wall battery as `[x, z]` |
 
 Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. It fits a hardpoint of that size or larger.
@@ -110,4 +111,4 @@ holds = ["CRATE"]        # what is there at launch
 
 A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 29 cells wide. Leave one more cell of height for the tray. A tray has to touch a wall, a shelf or another tray. Inside a room, stay within 23 cells of the middle, and keep |x| + |y| under 41 because the edges are beveled. The power trunk runs along the floor below y = -20.
 
-Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon.
+Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. `tool` makes it a suit tool: `laser`, `foam` or `saw`.

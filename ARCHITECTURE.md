@@ -12,7 +12,7 @@ Flight holds world position in metres, orientation, velocity and world angular v
 
 The inline manifest owns the axial collars. A starboard port on the distribution bay feeds the T adapter and a side-mounted weapon pod. The gun has a pod ID, pack, terminal, physical conductor and switchable circuit. Its berth and cable geometry are authored in ship.rs. This applies to the stock ship only. Ships from the yard are described next.
 
-Material IDs 15 through 18 carry four 32-column character surfaces. The CPU builds a glyph atlas and screen state in hud.rs. The trace shader samples the exact ray hit inside each voxel face at eight glyph pixels per cell axis. The visor pass is independent. Sim::point intersects the same planes and Sim::click maps local coordinates to circuit rows. Material IDs 19 through 21 are physical grip voxels. The breaker and station latches rotate between two discrete positions. Station actions stay in first person.
+Material IDs 15 through 18 and 26 carry five 32-column character surfaces. The last is the radar, which also has two one-bit pictures drawn by radar.rs over the text. The CPU builds a glyph atlas and screen state in hud.rs. The trace shader samples the exact ray hit inside each voxel face at eight glyph pixels per cell axis. The visor pass is independent. Sim::point intersects the same planes and Sim::click maps local coordinates to circuit rows. Material IDs 19 through 21 are physical grip voxels. The breaker and station latches rotate between two discrete positions. Station actions stay in first person.
 
 The gun uses clamped yaw and elevation. The exterior rail pair uses oriented box intersections in the traversal shader, sharing the same pivot as the sight. A shot checks barrel clearance, applies recoil and requests a temporary bus load. The power solver distributes surplus and deficit among connected packs, then evaluates isolated loads. Sustained unmet demand trips the master. A weapon requires a main feed.
 
@@ -41,6 +41,10 @@ encounter.rs holds the second ship. A Vessel is every field of Sim that belongs 
 Sim::visit swaps, runs a closure and swaps back. It steps the other ship and applies damage to it. Add new ship state to the vessel! list, or it will stay behind with the crew. Link converts places between the two sets of axes, and Sim::strike finds the first thing a ray hits on either hull.
 
 Hulls collide by testing cells of one against the other where their bricks touch, and trade one impulse along the thinnest side of the overlap. Autopilot is just the brake held down.
+
+track.rs lists what a ship's sensors see. Ships, torpedoes, wreckage and loose items carry serial numbers, so a lock survives reordering. Sim::lock belongs to the ship and is swapped with it. Sim::keep_lock runs before flight each tick: it drops dead locks, sets Flight::reference to the target's velocity for X and damping, and moves Flight::goal when the nose follows the target.
+
+Flight::steer turns toward Flight::goal at the fastest rate that still leaves room to stop with the authority the ship has left. It returns an acceleration, which the thruster allocator then does its best to supply. Free spin and ships without guidance skip it and use the bare mouse torque. Flight marks on the window go through the leak uniform rather than View, since they change every frame.
 
 torpedo.rs keeps torpedoes, fragments and flashes in world space. Torpedoes are drawn from a small model at the start of the debris atlas. Sim::eye is the camera, which is in the nose while someone steers. Many hits land within a few ticks, so Sim::crack puts off the search for loose pieces until they are over. The volley costs one search per ship.
 

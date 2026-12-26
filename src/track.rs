@@ -1,0 +1,244 @@
+//! What the ship's sensors see, and which of it the ship is locked onto. The
+//! helm, the guns and the navigator's radar all share one lock.
+use crate::{ship::Device, sim::Sim};
+use glam::{Quat, Vec2, Vec3};
+use std::sync::atomic::{AtomicU32, Ordering};
+/// Sensor range, in metres.
+pub const RANGE: f32 = 2000.;
+/// How far off the line of sight something may be and still be locked, in radians.
+const CONE: f32 = 0.2;
+/// Radar scales, in metres from the middle to the rim.
+const SCALES: [f32; 7] = [50., 100., 200., 400., 800., 1500., RANGE];
+/// Pixels of the radar screen, and the middle and radii of its disc.
+pub const SCREEN: (usize, usize) = (256, 192);
+pub const DISC: (Vec2, Vec2) = (Vec2::new(128., 72.), Vec2::new(112., 50.));
+/// First text row of the contact list, and how many fit.
+pub const LIST: (usize, usize) = (17, 6);
+/// A number no other tracked thing has.
+pub fn serial() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Target {
+    /// Whichever ship this one is not.
+    Ship,
+    Torpedo(u32),
+    Wreck(u32),
+    Item(u32),
+}
+/// Something the sensors see.
+#[derive(Clone, Copy, Debug)]
+pub struct Blip {
+    pub target: Target,
+    pub name: &'static str,
+    /// Metres and metres per second, among the stars.
+    pub pos: Vec3,
+    pub velocity: Vec3,
+    /// Rough radius in metres.
+    pub size: f32,
+    /// From the middle of this ship.
+    pub range: f32,
+    /// Speed at which the gap shrinks.
+    pub closing: f32,
+}
+impl Sim {
+    /// Everything nearby, ships first and then by distance.
+    pub fn contacts(&self) -> Vec<Blip> {
+        let f = &self.flight;
+        let mut out = Vec::new();
+        let mut add = |target, name, pos: Vec3, velocity: Vec3, size| {
+            let to = pos - f.pos;
+            let range = to.length();
+            if range < RANGE {
+                out.push(Blip {
+                    target,
+                    name,
+                    pos,
+                    velocity,
+                    size,
+                    range,
+                    closing: (f.velocity - velocity).dot(to.normalize_or_zero()),
+                });
+            }
+        };
+        if let Some(o) = &self.other {
+            add(Target::Ship, o.name, o.flight.pos, o.flight.velocity, 11.);
+        }
+        for t in &self.ordnance.torpedoes {
+            add(Target::Torpedo(t.id), "TORPEDO", t.pos, t.velocity, 1.);
+        }
+        for b in &self.debris.bodies {
+            let size = b.size.as_vec3().length() * 0.025;
+            add(Target::Wreck(b.id), "WRECKAGE", b.pos, b.velocity, size);
+        }
+        // Loose freight that has left either ship.
+        let mut adrift =
+            |items: &[crate::items::Item], ship: &crate::ship::Ship, g: &crate::flight::Flight| {
+                for i in items {
+                    if i.slot.is_some() || ship.tile_pod(i.pos).is_some() {
+                        continue;
+                    }
+                    let arm = i.pos - g.pivot;
+                    let speed = g.attitude * ((i.velocity + g.spin().cross(arm)) * 0.05);
+                    add(
+                        Target::Item(i.id),
+                        i.spec().name.as_str(),
+                        g.pos + g.attitude * (arm * 0.05),
+                        g.velocity + speed,
+                        0.5,
+                    );
+                }
+            };
+        adrift(&self.items, &self.ship, f);
+        if let Some(o) = &self.other {
+            adrift(&o.items, &o.ship, &o.flight);
+        }
+        out.sort_by(|a, b| {
+            let first = |b: &Blip| b.target != Target::Ship;
+            (first(a), a.range)
+                .partial_cmp(&(first(b), b.range))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        out
+    }
+    /// What the ship is locked onto.
+    pub fn locked(&self) -> Option<Blip> {
+        let lock = self.lock?;
+        self.contacts().into_iter().find(|b| b.target == lock)
+    }
+    /// Sensors run off the helm's own circuit.
+    pub fn sensing(&self) -> bool {
+        self.ship.live(Device::Guidance)
+    }
+    pub fn set_lock(&mut self, target: Option<Target>) {
+        if self.lock != target {
+            self.follow = false;
+        }
+        self.lock = target;
+        let name = self.locked().map(|b| b.name);
+        self.notify(match name {
+            Some(n) => format!("LOCKED ON   /   {n}"),
+            None => "LOCK RELEASED".into(),
+        });
+    }
+    /// Contact nearest the middle of the view, if any is close to it.
+    pub fn sighted(&self) -> Option<Blip> {
+        let ahead = self.basis()[0];
+        let off = |b: &Blip| {
+            let to = self.local(b.pos) - self.pos;
+            // Anything large only has to be touched.
+            to.angle_between(ahead) - (b.size * 20. / to.length().max(1.)).min(1.).asin() * 0.7
+        };
+        self.contacts()
+            .into_iter()
+            .map(|b| (off(&b), b))
+            .filter(|b| b.0 < CONE)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|b| b.1)
+    }
+    /// Lock onto whatever is in the middle of the view. Again lets go.
+    pub fn lock_on(&mut self) {
+        if !self.sensing() {
+            self.notify("SENSORS OFFLINE");
+            return;
+        }
+        match self.sighted() {
+            Some(b) if self.lock == Some(b.target) => self.set_lock(None),
+            Some(b) => self.set_lock(Some(b.target)),
+            None if self.lock.is_some() => self.set_lock(None),
+            None => self.notify("NOTHING IN VIEW   /   LOOK AT A CONTACT TO LOCK ON"),
+        }
+    }
+    /// Move the lock along the list of contacts.
+    pub fn cycle(&mut self, by: i32) {
+        let all = self.contacts();
+        if !self.sensing() || all.is_empty() {
+            self.notify(if self.sensing() {
+                "NO CONTACTS"
+            } else {
+                "SENSORS OFFLINE"
+            });
+            return;
+        }
+        let at = all.iter().position(|b| Some(b.target) == self.lock);
+        let next = at.map_or(0, |i| (i as i32 + by).rem_euclid(all.len() as i32));
+        self.set_lock(Some(all[next as usize].target));
+    }
+    /// Turn the nose toward the lock and keep it there.
+    pub fn toggle_follow(&mut self) {
+        if self.locked().is_none() {
+            self.notify("LOCK ONTO SOMETHING FIRST");
+            return;
+        }
+        self.follow = !self.follow;
+        self.flight.free = false;
+        self.notify(if self.follow {
+            "NOSE FOLLOWS TARGET"
+        } else {
+            "NOSE RELEASED"
+        });
+    }
+    /// Drop a lock on something that is gone, and tell the helm what to match.
+    pub(crate) fn keep_lock(&mut self) {
+        let target = self.locked();
+        if self.lock.is_some() && target.is_none() {
+            self.lock = None;
+            self.follow = false;
+            self.notify("CONTACT LOST");
+        }
+        self.flight.reference = target.map_or(Vec3::ZERO, |b| b.velocity);
+        if let Some(b) = target.filter(|_| self.follow) {
+            let f = &mut self.flight;
+            let way = f.attitude.inverse() * (b.pos - f.pos).normalize_or(f.attitude * Vec3::NEG_Z);
+            f.goal = Some((f.attitude * Quat::from_rotation_arc(Vec3::NEG_Z, way)).normalize());
+        }
+    }
+    /// Speed over whatever X would match, in metres per second and ship axes.
+    pub fn slip(&self) -> Vec3 {
+        let f = &self.flight;
+        f.attitude.inverse() * (f.velocity - f.reference)
+    }
+    /// Metres from the middle of the radar to its rim. Fits the lock, or else
+    /// the farthest contact.
+    pub fn scale(&self, all: &[Blip]) -> f32 {
+        let lock = all.iter().find(|b| Some(b.target) == self.lock);
+        let far = lock.map_or_else(
+            || all.iter().map(|b| b.range).fold(0., f32::max),
+            |b| b.range,
+        );
+        *SCALES.iter().find(|s| **s >= far * 1.05).unwrap_or(&RANGE)
+    }
+    /// Pixels on the radar: the point on the ship's own plane, and the contact
+    /// above or below it. None when it is off the disc.
+    pub fn plot(&self, b: &Blip, scale: f32) -> Option<(Vec2, Vec2)> {
+        let p = self.flight.attitude.inverse() * (b.pos - self.flight.pos) / scale;
+        let flat = Vec2::new(p.x, p.z);
+        let foot = DISC.0 + flat * DISC.1;
+        let tip = foot - Vec2::Y * (p.y * DISC.1.y).clamp(-60., 60.);
+        (flat.length() <= 1.).then_some((foot, tip.clamp(Vec2::splat(9.), Vec2::new(247., 132.))))
+    }
+    /// Contact on the radar under a place on the glass, in columns and rows.
+    pub fn radar_pick(&self, u: f32, v: f32) -> Option<Target> {
+        let all = self.contacts();
+        let row = v as usize;
+        if (LIST.0..LIST.0 + LIST.1).contains(&row) {
+            return all.get(self.listed(&all) + row - LIST.0).map(|b| b.target);
+        }
+        let (at, scale) = (Vec2::new(u, v) * 8., self.scale(&all));
+        all.iter()
+            .filter_map(|b| Some((self.plot(b, scale)?.1.distance(at), b.target)))
+            .filter(|b| b.0 < 14.)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|b| b.1)
+    }
+    /// First contact shown in the list, which scrolls to keep the lock in it.
+    pub fn listed(&self, all: &[Blip]) -> usize {
+        let at = all.iter().position(|b| Some(b.target) == self.lock);
+        at.map_or(0, |i| (i + 1).saturating_sub(LIST.1))
+    }
+    /// Direction of a point in space on the helm's view, in ship axes.
+    pub fn bearing(&self, p: Vec3) -> Vec3 {
+        (self.local(p) - self.pos).normalize_or_zero()
+    }
+}

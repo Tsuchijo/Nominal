@@ -12,6 +12,8 @@ const REACH: f32 = 50.;
 /// Seconds for a case to get from a magazine to a gun.
 pub const HOIST: f32 = 4.;
 pub struct Item {
+    /// Tells the sensors which one this is.
+    pub id: u32,
     pub kind: usize,
     pub pos: Vec3,
     /// Cells per second relative to the ship.
@@ -90,14 +92,46 @@ impl Sim {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
     }
-    /// Where the item in hand would go.
-    pub fn offer(&self) -> Option<Offer> {
-        let item = &self.items[self.carry?];
-        let size = item.spec().size;
+    /// Whether a tool is on the belt. Hands always are.
+    pub fn has(&self, t: Tool) -> bool {
+        t == Tool::Hands || self.kit[t as usize - 1]
+    }
+    /// Take a tool from the belt.
+    pub fn draw_tool(&mut self, t: Tool) {
+        if self.has(t) {
+            self.tool = t
+        } else {
+            self.notify("THAT TOOL IS NOT ON YOUR BELT");
+        }
+    }
+    /// Put the tool in use into the storage slot ahead, or let it float.
+    pub fn stash_tool(&mut self) {
+        let kind = catalog()
+            .items
+            .iter()
+            .position(|i| i.tool == Some(self.tool));
+        let Some(kind) = kind.filter(|_| self.mode == Mode::Suit && self.has(self.tool)) else {
+            return;
+        };
+        self.kit[self.tool as usize - 1] = false;
+        self.tool = Tool::Hands;
+        self.items.push(Item {
+            id: crate::track::serial(),
+            kind,
+            pos: self.pos + self.basis()[0] * 14.,
+            velocity: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            spin: Vec3::ZERO,
+            slot: None,
+        });
+        self.carry = Some(self.items.len() - 1);
+        self.handle();
+    }
+    /// Empty storage slot in view that takes this size.
+    pub fn free_slot(&self, size: Size) -> Option<usize> {
         let d = self.basis()[0];
         let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
-        let slot = self
-            .slots
+        self.slots
             .iter()
             .enumerate()
             .filter(|(i, s)| {
@@ -110,8 +144,13 @@ impl Sim {
                 (along > 0. && to.length() < REACH + 14. && off < slot_half(s.size) as f32 + 3.)
                     .then_some((i, off + to.length() * 0.1))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((i, _)) = slot {
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+    /// Where the item in hand would go.
+    pub fn offer(&self) -> Option<Offer> {
+        let item = &self.items[self.carry?];
+        if let Some(i) = self.free_slot(item.spec().size) {
             return Some(Offer::Stow(i));
         }
         // Weapons in this room, or mounted outside it.
@@ -141,6 +180,14 @@ impl Sim {
             let Some(i) = self.aimed_item() else {
                 return false;
             };
+            // A tool goes on the belt, unless there is one there already.
+            if let Some(t) = self.items[i].spec().tool.filter(|t| !self.has(*t)) {
+                self.kit[t as usize - 1] = true;
+                self.tool = t;
+                self.notify(format!("{} ON YOUR BELT", self.items[i].spec().name));
+                self.items.swap_remove(i);
+                return true;
+            }
             self.items[i].slot = None;
             self.carry = Some(i);
             self.notify(self.items[i].spec().name.as_str());

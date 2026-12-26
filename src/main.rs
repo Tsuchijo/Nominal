@@ -13,6 +13,7 @@ use winit::window::Window;
 mod desktop;
 mod diagnostics;
 mod hud;
+mod radar;
 mod renderer;
 mod replay;
 use renderer::Gpu;
@@ -40,7 +41,10 @@ const ITEMS: usize = 48;
 const LAMPS: usize = 4;
 /// Leaks the visor can mark at once, and rows of the buffer that lists them.
 const LEAKS: usize = 8;
-const LEAK_ROWS: usize = 1 + 2 * LEAKS;
+const LEAK_ROWS: usize = MARKS_AT + 1 + MARKS;
+/// Flight marks on the window share that buffer, since they move every frame too.
+const MARKS_AT: usize = 1 + 2 * LEAKS;
+const MARKS: usize = 8;
 /// Radiator glow. In steps of a few percent, so slow warming does not restart
 /// the image.
 fn glow(coolant: f32) -> f32 {
@@ -154,6 +158,13 @@ impl Game {
     fn leak_params(&self, time: f32) -> [[f32; 4]; LEAK_ROWS] {
         let mut a = [[0.; 4]; LEAK_ROWS];
         let s = &self.sim;
+        if self.overlay && self.yard.is_none() && !s.help {
+            let marks = radar::marks(s);
+            a[MARKS_AT][0] = marks.len().min(MARKS) as f32;
+            for (i, (p, kind, size)) in marks.into_iter().take(MARKS).enumerate() {
+                a[MARKS_AT + 1 + i] = [p.x, p.y, kind as u8 as f32, size];
+            }
+        }
         let aiming = s.mode == Mode::Console(Role::Weapons);
         if !self.leak_vision || !self.overlay || self.yard.is_some() || s.help || aiming {
             return a;
@@ -205,7 +216,11 @@ impl Game {
             let theirs = rails(&o.guns, &o.ship).into_iter();
             guns.extend(theirs.map(|(p, q, i, r)| (link.point(p), link.turn * q, i, r)));
         }
-        let panels: Vec<_> = s.ship.pods.iter().filter_map(|p| p.mount.panel).collect();
+        let radar = s.ship.pods.iter().filter_map(|p| p.mount.nav);
+        let panels = radar.map(|n| n.panel);
+        let panels: Vec<_> = panels
+            .chain(s.ship.pods.iter().filter_map(|p| p.mount.panel))
+            .collect();
         a[2] = [
             panels.len().min(PANELS) as f32,
             guns.len().min(GUNS) as f32,
@@ -432,6 +447,59 @@ fn custom_view(
         "helm" => {
             s.pos = s.ship.pods[0].mount.seat;
             s.mode = Mode::Console(Role::Bridge);
+        }
+        "nav" => {
+            let nav = s.ship.pods[0].mount.nav.expect("a radar");
+            s.pos = nav.seat;
+            s.head = nav.facing;
+            s.mode = Mode::Console(Role::Nav);
+        }
+        // The deck from behind the chairs, the bunks, and the way in from aft.
+        "deck" | "bunks" | "quarters" => {
+            let o = s.ship.pods[0].center - Vec3::new(32., 0., 64.);
+            let (at, to) = match view {
+                "deck" => ((12., 8., 92.), (44., -6., 0.)),
+                "bunks" => ((14., 4., 92.), (-6., -2., 134.)),
+                _ => ((64., 8., 148.), (20., -4., 40.)),
+            };
+            s.pos = o + Vec3::from(at);
+            let d = (o + Vec3::from(to) - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+        }
+        // Drifting past the raider with a lock on it.
+        "lock" | "lock-nav" | "lock-edge" => {
+            let mut next = Sim::from_design(&design).with_raider();
+            std::mem::swap(s, &mut next);
+            s.hull.refresh();
+            s.other.as_mut().unwrap().hull.refresh();
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            s.set_lock(Some(nominal::track::Target::Ship));
+            s.flight.velocity = Vec3::new(6., 1., -9.);
+            for t in 0..40 {
+                let turn = match (t, view) {
+                    (20.., "lock-edge") => [-0.06, 0.],
+                    (20.., _) => [0.014, 0.],
+                    _ => [0.; 2],
+                };
+                s.step(nominal::flight::Input {
+                    turn,
+                    ..Default::default()
+                });
+            }
+            if view == "lock-nav" {
+                let seam = s.ship.seams.last().unwrap().cut;
+                s.hull.rect(seam.0.into(), seam.1.into(), 0);
+                s.fracture();
+                for _ in 0..200 {
+                    s.step(Default::default());
+                }
+                let nav = s.ship.pods[0].mount.nav.unwrap();
+                s.pos = nav.seat;
+                s.head = nav.facing;
+                s.mode = Mode::Console(Role::Nav);
+            }
         }
         "power" => near(s, Role::Distribution),
         "engine" => near(s, Role::Engine),

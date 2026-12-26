@@ -160,7 +160,7 @@ impl Editor {
         let mut out = Vec::new();
         for (g, name) in c.groups.iter().enumerate() {
             let found: Vec<_> = (0..c.specs.len())
-                .filter(|&i| c.specs[i].group == *name)
+                .filter(|&i| c.specs[i].group == *name && !c.specs[i].retired)
                 .filter(|&i| self.search.is_empty() && g == self.open || self.matches(i))
                 .map(Line::Module)
                 .collect();
@@ -187,7 +187,9 @@ impl Editor {
         let order: Vec<usize> = c
             .groups
             .iter()
-            .flat_map(|g| (0..c.specs.len()).filter(move |&i| c.specs[i].group == *g))
+            .flat_map(|g| {
+                (0..c.specs.len()).filter(move |&i| c.specs[i].group == *g && !c.specs[i].retired)
+            })
             .filter(|&i| self.search.is_empty() || self.matches(i))
             .collect();
         if order.is_empty() {
@@ -552,7 +554,7 @@ impl Editor {
         } else {
             let module = d.parts[h.part].module;
             if module.system == System::Helm {
-                self.message = "EVERY SHIP KEEPS ITS BRIDGE".into();
+                self.message = "EVERY SHIP KEEPS ITS COMMAND DECK".into();
                 return;
             }
             d.remove(h.part);
@@ -664,7 +666,7 @@ impl Editor {
             Act::Clear => {
                 self.change(Design::default());
                 self.step_back();
-                self.message = "BACK TO A BARE BRIDGE. Z TO UNDO".into();
+                self.message = "BACK TO A BARE COMMAND DECK. Z TO UNDO".into();
             }
             Act::Launch | Act::Leave => {}
         }

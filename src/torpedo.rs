@@ -61,6 +61,8 @@ pub fn model() -> Vec<u8> {
     out
 }
 pub struct Torpedo {
+    /// Tells the sensors which one this is.
+    pub id: u32,
     pub pos: Vec3,
     pub velocity: Vec3,
     pub rotation: Quat,
@@ -208,6 +210,7 @@ impl Sim {
         let own = self.drift(pos);
         let f = &self.flight;
         self.ordnance.torpedoes.push(Torpedo {
+            id: crate::track::serial(),
             pos,
             velocity: own + f.attitude * out * EJECT,
             rotation: (f.attitude * base).normalize(),

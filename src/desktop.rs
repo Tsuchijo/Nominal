@@ -380,6 +380,25 @@ impl ApplicationHandler for Client {
                             K::KeyF if s.mode != Mode::Suit => s.use_station(),
                             K::KeyF => s.click(),
                             K::KeyG => s.hatch(),
+                            K::KeyZ if s.mode == Mode::Console(Role::Bridge) => {
+                                s.flight.damp = !s.flight.damp;
+                                let on = if s.flight.damp { "ON" } else { "OFF" };
+                                s.notify(format!("DRIFT DAMPING   /   {on}"));
+                            }
+                            K::KeyR if s.mode == Mode::Console(Role::Bridge) => {
+                                let free = !s.flight.free;
+                                s.flight.set_free(free);
+                                s.follow = false;
+                                s.notify(if free {
+                                    "FREE SPIN   /   THE SHIP KEEPS TURNING"
+                                } else {
+                                    "POINT TO STEER"
+                                });
+                            }
+                            K::KeyR => s.stash_tool(),
+                            K::KeyT if s.mode == Mode::Console(Role::Nav) => s.cycle(1),
+                            K::KeyT if s.mode != Mode::Suit => s.lock_on(),
+                            K::KeyH if s.mode != Mode::Suit => s.toggle_follow(),
                             K::KeyZ => s.assist = !s.assist,
                             K::KeyL => s.flash = !s.flash,
                             K::F9 => s.refill(),
@@ -412,10 +431,10 @@ impl ApplicationHandler for Client {
                                 return;
                             }
                             K::Tab => game.overlay = !game.overlay,
-                            K::Digit1 => s.tool = nominal::sim::Tool::Hands,
-                            K::Digit2 => s.tool = nominal::sim::Tool::Laser,
-                            K::Digit4 => s.tool = nominal::sim::Tool::Saw,
-                            K::Digit3 => s.tool = nominal::sim::Tool::Foam,
+                            K::Digit1 => s.draw_tool(nominal::sim::Tool::Hands),
+                            K::Digit2 => s.draw_tool(nominal::sim::Tool::Laser),
+                            K::Digit4 => s.draw_tool(nominal::sim::Tool::Saw),
+                            K::Digit3 => s.draw_tool(nominal::sim::Tool::Foam),
                             _ => {}
                         }
                     }
@@ -426,7 +445,14 @@ impl ApplicationHandler for Client {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.,
                 };
-                if self.grab {
+                if self.grab && s.mode == Mode::Console(Role::Nav) {
+                    // Trackpads send many small steps.
+                    self.wheel += n;
+                    if self.wheel.abs() >= 1. {
+                        s.cycle(-self.wheel.signum() as i32);
+                        self.wheel = 0.;
+                    }
+                } else if self.grab {
                     s.radius = (s.radius + n).clamp(2., 17.)
                 }
             }
@@ -483,6 +509,7 @@ impl ApplicationHandler for Client {
                         roll: key(K::KeyQ) - key(K::KeyE),
                         brake: key(K::KeyX) > 0.,
                         fast: key(K::ShiftLeft) > 0.,
+                        look: key(K::AltLeft) + key(K::AltRight) > 0.,
                         // F also takes a gun, so it only works tools on foot.
                         trigger: self.grab
                             && (self.held || s.mode == Mode::Suit && key(K::KeyF) > 0.),

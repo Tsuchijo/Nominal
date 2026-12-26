@@ -6,7 +6,9 @@ use nominal::{
     ship::{Device, Role},
     sim::{Mode, Sim},
 };
-pub const WORDS: usize = 256 + 100 * 56 + 4 * 32 * 24;
+/// Font, visor text, five screens, then the radar picture.
+pub const WORDS: usize = RADAR + 2 * crate::radar::PLANE;
+const RADAR: usize = 256 + 100 * 56 + 5 * 32 * 24;
 pub struct Hud(Vec<u32>);
 impl Hud {
     fn new() -> Self {
@@ -31,7 +33,10 @@ impl Hud {
     fn center(&mut self, y: usize, c: u32, t: &str) {
         self.line(100usize.saturating_sub(t.len()) / 2, y, c, t)
     }
-    fn screen(&mut self, id: usize, row: usize, style: u32, text: &str) {
+    pub fn picture(&mut self) -> &mut [u32] {
+        &mut self.0[RADAR..]
+    }
+    pub fn screen(&mut self, id: usize, row: usize, style: u32, text: &str) {
         for (k, c) in text
             .bytes()
             .chain(std::iter::repeat(b' '))
@@ -62,7 +67,11 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         let (style, text) = match *line {
             Line::Group(g) => {
                 let name = catalog().groups[g];
-                let n = catalog().specs.iter().filter(|m| m.group == name).count();
+                let n = catalog()
+                    .specs
+                    .iter()
+                    .filter(|m| m.group == name && !m.retired)
+                    .count();
                 let open = e.search.is_empty() && g == e.open;
                 let mark = if open { '-' } else { '+' };
                 (1, format!(" {mark} {name:15}{n:>4} "))
@@ -347,7 +356,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         1,
         &format!(
             " VEL  {:5.1} M/S   {:4.1} DEG/S",
-            f.velocity.length(),
+            s.slip().length(),
             f.omega.length().to_degrees()
         ),
     );
@@ -364,7 +373,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             } else {
                 "ONLINE"
             },
-            s.contact()
+            s.locked()
                 .map_or(String::new(), |c| format!("{} {:.0} M", c.name, c.range))
         ),
     );
@@ -381,7 +390,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         8,
         3,
         if s.mode == Mode::Console(Role::Bridge) {
-            " X  BRAKE       F  RELEASE"
+            " X  MATCH       F  RELEASE"
         } else {
             " ENGAGE FLIGHT CONTROL      >>"
         },
@@ -485,6 +494,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         },
     );
     h.screen(3, 8, 3, " <<    ENGAGE FIRE CONTROL");
+    if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
+        crate::radar::draw(&mut h, s);
+    }
     if let Some(e) = editor {
         yard(&mut h, s, e);
         return h.0;
@@ -500,7 +512,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         h.center(
             32,
             4,
-            " WASD   SPACE / C   Q / E    |    1 HANDS   2 LASER   3 FOAM   4 SAW ",
+            " WASD   SPACE / C   Q / E    |    1 HANDS   2 LASER   3 FOAM   4 SAW   R STOW ",
         );
         h.center(
             35,
@@ -537,6 +549,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             }
             h.line(2, 53, 3, &format!(" {zone}  /  {tool} "));
             if s.tool != Tool::Hands {
+                if s.free_slot(nominal::modules::Size::Small).is_some() {
+                    h.center(50, 4, " R   STOW TOOL HERE ");
+                }
                 if s.tool == Tool::Foam {
                     let n = s.foam.percent();
                     let style = if n < 20 { 2 } else { 4 };
@@ -563,10 +578,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             } else if let Some(i) = s.aimed_item() {
                 let i = &s.items[i];
                 let kg = i.mass() * 1000.;
-                h.center(51, 3, &format!(" TAKE {}   {kg:.0} KG ", i.spec().name));
+                let belt = i.spec().tool.is_some_and(|t| !s.has(t));
+                let verb = if belt { "PUT ON BELT" } else { "TAKE" };
+                h.center(51, 3, &format!(" {verb} {}   {kg:.0} KG ", i.spec().name));
             } else if let Some((m, _)) = s.point() {
                 let label = match m {
                     15 | 19 => " TAKE HELM ",
+                    26 if s.radar_aim().is_some() => " LOCK ON ",
                     16 | 17 => " TOUCH CIRCUIT ",
                     18 | 21 => " TAKE GUN ",
                     20 => {
@@ -576,7 +594,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                             " OPEN MAIN "
                         }
                     }
-                    _ => "",
+                    _ => match s.focus() {
+                        Some(Role::Bridge) => " TAKE HELM ",
+                        Some(Role::Nav) => " TAKE NAVIGATION ",
+                        _ => "",
+                    },
                 };
                 h.center(51, 3, label);
             }
@@ -702,45 +724,78 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 },
             );
         }
-        _ => {
+        Mode::Console(Role::Nav) => {
             h.center(
                 53,
                 3,
+                " NAVIGATION    CLICK A CONTACT    T NEXT    F RELEASE ",
+            );
+            lock_line(&mut h, s);
+        }
+        _ => {
+            let locked = s.locked().filter(|_| s.sensing());
+            let over = locked.map_or("THE STARS", |b| b.name);
+            let speed = s.slip().length();
+            h.center(
+                46,
+                3,
                 &format!(
-                    " HELM    {:4.1} M/S    {:4.1} DEG/S    X BRAKE    F RELEASE ",
-                    f.velocity.length(),
+                    " {speed:.1} M/S OVER {over}    {:.1} DEG/S ",
                     f.omega.length().to_degrees()
                 ),
             );
-            if grid.live(Device::Guidance) {
-                if let Some(c) = s.contact() {
-                    let (x, y, z) = (c.way.x, c.way.y, c.way.z);
-                    h.center(
-                        2,
-                        1,
-                        &format!(
-                            " {}   {:.0} M   AZ {:+.0}   EL {:+.0}   CLOSING {:+.1} M/S ",
-                            c.name,
-                            c.range,
-                            x.atan2(-z).to_degrees(),
-                            y.atan2(x.hypot(z)).to_degrees(),
-                            c.closing
-                        ),
-                    );
-                }
+            let x = if locked.is_some() { "MATCH" } else { "STOP" };
+            let t = match (s.sighted(), s.lock) {
+                (Some(b), l) if l != Some(b.target) => "LOCK ON",
+                (_, Some(_)) => "UNLOCK",
+                _ => "LOCK ON",
+            };
+            h.center(
+                53,
+                4,
+                &format!(" X {x}   T {t}   H FACE TARGET   Z DAMPING   R FREE SPIN   ALT LOOK   F LEAVE "),
+            );
+            let modes = [
+                (f.free, "FREE SPIN"),
+                (f.damp, "DRIFT DAMPING"),
+                (s.follow, "FACING TARGET"),
+                (!s.sensing(), "GUIDANCE OFFLINE"),
+            ];
+            let on: Vec<_> = modes.iter().filter(|m| m.0).map(|m| m.1).collect();
+            if !on.is_empty() {
+                h.center(44, 2, &format!(" {} ", on.join("   /   ")));
             }
+            lock_line(&mut h, s);
         }
     }
     track(&mut h, s);
     if s.remaining > 0. {
-        h.center(46, 2, &format!(" {} ", s.message))
+        h.center(42, 2, &format!(" {} ", s.message))
     }
     h.0
+}
+/// Range and closing speed of the lock.
+fn lock_line(h: &mut Hud, s: &Sim) {
+    let Some(b) = s.locked().filter(|_| s.sensing()) else {
+        return;
+    };
+    let pace = if b.closing.abs() < 0.05 {
+        "HOLDING".into()
+    } else if b.closing > 0. {
+        format!("CLOSING {:.1} M/S", b.closing)
+    } else {
+        format!("OPENING {:.1} M/S", -b.closing)
+    };
+    h.center(
+        2,
+        2,
+        &format!(" LOCK  {}   {:.0} M   {pace} ", b.name, b.range),
+    );
 }
 /// Mark the other ship in view, and say what still works aboard.
 fn track(h: &mut Hud, s: &Sim) {
     let Some(o) = &s.other else { return };
-    if s.mode == Mode::Suit && s.bay().is_some() {
+    if s.mode == Mode::Suit && s.bay().is_some() || s.mode == Mode::Console(Role::Nav) {
         return;
     }
     let (eye, head) = s.eye();
@@ -751,7 +806,11 @@ fn track(h: &mut Hud, s: &Sim) {
         // Above the hull rather than on top of it.
         let lift = (11. / range.max(1.) / 0.72 * 28.).clamp(2., 22.);
         let (col, row) = (50. + x, 28. - y - lift);
-        let text = format!("{} {range:.0} M", o.name);
+        // The range of a lock is already up at the top.
+        let text = match s.lock {
+            Some(nominal::track::Target::Ship) => o.name.to_owned(),
+            _ => format!("{} {range:.0} M", o.name),
+        };
         let left = col - text.len() as f32 / 2.;
         if left >= 0. && left + text.len() as f32 <= 100. && (5. ..44.).contains(&row) {
             h.line(left as usize, row as usize, 2, &text);

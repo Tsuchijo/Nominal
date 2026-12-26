@@ -4,11 +4,77 @@ groups = [
   "SYSTEMS", "MANEUVER", "THERMAL", "POWER", "DEFENSE", "STORAGE", "CONNECTORS", "ROOMS", "UTILITY",
 ]
 
+# Two wide and three long: helm and navigator in front, bunks and lockers aft.
+[[module]]
+id = "COMMAND_DECK"
+name = "COMMAND DECK"
+group = "SYSTEMS"
+note = "HELM, NAVIGATOR AND CREW QUARTERS. FACES FORWARD"
+system = "helm"
+shape = "room"
+size = [2, 1, 3]
+fixed = true
+ports = ["port@0,0,1", "starboard@1,0,1", "aft@0,0,2", "aft@1,0,2"]
+hardpoints = [
+  "large up", "large up@1,0,0", "large up@0,0,1", "large up@1,0,1", "large up@0,0,2", "large up@1,0,2",
+  "large down", "large down@1,0,0", "large down@0,0,1", "large down@1,0,1", "large down@0,0,2", "large down@1,0,2",
+  "medium port", "medium port@0,0,1", "medium port@0,0,2",
+  "medium starboard@1,0,0", "medium starboard@1,0,1", "medium starboard@1,0,2",
+  "medium aft@0,0,2", "medium aft@1,0,2",
+]
+fixtures = ["command deck"]
+pack = [-19, -19]
+stats = { mass = 7, draw = 2, battery = 96, discharge = 5, gyro = 160, heat = 0.6 }
+draw = [
+  # Bunks, two high, along both outer walls.
+  { box = [-23, -20, 99, -9, 22, 100], m = "white" },
+  { box = [-23, -20, 150, -9, 22, 151], m = "white" },
+  { box = [-23, -17, 101, -10, -16, 149], m = "dark", repeat = [2, 0, 21, 0] },
+  { box = [-22, -15, 102, -11, -14, 148], m = "white", repeat = [2, 0, 21, 0] },
+  { box = [-22, -14, 114, -11, -13, 148], m = "orange", repeat = [2, 0, 21, 0] },
+  { box = [-21, -13, 103, -12, -12, 109], m = "grey", repeat = [2, 0, 21, 0] },
+  { box = [-10, -15, 124, -9, -10, 149], m = "black", repeat = [2, 0, 21, 0] },
+  { box = [-23, -5, 101, -22, -4, 106], m = "lamp", repeat = [2, 0, 21, 0] },
+  { box = [87, -20, 99, 73, 22, 100], m = "white" },
+  { box = [87, -20, 150, 73, 22, 151], m = "white" },
+  { box = [87, -17, 101, 74, -16, 149], m = "dark", repeat = [2, 0, 21, 0] },
+  { box = [86, -15, 102, 75, -14, 148], m = "white", repeat = [2, 0, 21, 0] },
+  { box = [86, -14, 114, 75, -13, 148], m = "mint", repeat = [2, 0, 21, 0] },
+  { box = [85, -13, 103, 76, -12, 109], m = "grey", repeat = [2, 0, 21, 0] },
+  { box = [74, -15, 124, 73, -10, 149], m = "black", repeat = [2, 0, 21, 0] },
+  { box = [87, -5, 101, 86, -4, 106], m = "lamp", repeat = [2, 0, 21, 0] },
+  # Lockers down the middle, open to both cabins.
+  { box = [20, -23, 104, 44, 23, 104], m = "white" },
+  { box = [20, -1, 117, 44, 23, 117], m = "white", repeat = [2, 0, 0, 13] },
+  { box = [20, -23, 143, 44, 23, 143], m = "white" },
+  { box = [32, -1, 105, 32, 23, 142], m = "grey" },
+  { box = [20, 23, 104, 44, 23, 143], m = "white" },
+  { box = [20, -23, 105, 44, -22, 142], m = "dark" },
+  { box = [20, -1, 104, 20, -1, 143], m = "orange", repeat = [2, 24, 0, 0] },
+  { box = [22, -10, 103, 42, 12, 103], m = "orange" },
+  { box = [24, -8, 102, 40, 10, 103], m = "grey" },
+]
+
+[[module.store]]
+size = "medium"
+at = [32, -11, 114]
+count = [1, 1, 2]
+step = [0, 0, 19]
+
+[[module.store]]
+size = "small"
+at = [26, 5, 111]
+count = [2, 2, 3]
+step = [12, 12, 13]
+holds = ["FOAM", "SUPPLIES", "SUPPLIES"]
+
+# The one-tile bridge that ships had before. Still loads, but is not offered.
 [[module]]
 id = "BRIDGE"
 name = "BRIDGE"
 group = "SYSTEMS"
 note = "HELM. ALWAYS FACES FORWARD"
+retired = true
 system = "helm"
 shape = "room"
 fixed = true

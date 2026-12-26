@@ -218,6 +218,7 @@ fn the_sprayer_runs_dry_and_a_canister_refills_it() {
     let kind = item("FOAM").unwrap();
     let ahead = s.basis()[0];
     s.items.push(nominal::items::Item {
+        id: 0,
         kind,
         pos: s.pos + ahead * 14.,
         velocity: Vec3::ZERO,
