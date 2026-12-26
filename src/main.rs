@@ -21,6 +21,8 @@ use renderer::Gpu;
 struct Game {
     sim: Sim,
     overlay: bool,
+    /// Whether the visor points out leaks.
+    leak_vision: bool,
     /// Present while the shipyard is open. `sim` then holds the preview.
     yard: Option<Editor>,
 }
@@ -34,6 +36,9 @@ const FIXED: usize = 12;
 const SYSTEMS: usize = BODIES + FIXED + 3 * PANELS + 3 * GUNS;
 const ITEMS: usize = 48;
 const LAMPS: usize = 4;
+/// Leaks the visor can mark at once, and rows of the buffer that lists them.
+const LEAKS: usize = 8;
+const LEAK_ROWS: usize = 1 + 2 * LEAKS;
 impl Game {
     /// Swap ships, queueing only the bricks that differ for upload.
     fn replace(&mut self, mut next: Sim) {
@@ -55,6 +60,23 @@ impl Game {
         s.remaining = 0.;
         // Park well away from the course markers.
         s.flight.pos = Vec3::new(0., 5000., 0.);
+    }
+    /// Leaks for resolve.wgsl. Kept out of the View uniform because a change there
+    /// restarts the image, and this one moves every frame.
+    fn leak_params(&self, time: f32) -> [[f32; 4]; LEAK_ROWS] {
+        let mut a = [[0.; 4]; LEAK_ROWS];
+        let s = &self.sim;
+        let aiming = s.mode == Mode::Console(Role::Weapons);
+        if !self.leak_vision || !self.overlay || self.yard.is_some() || s.help || aiming {
+            return a;
+        }
+        let marks = s.leaks();
+        a[0] = [marks.len().min(LEAKS) as f32, time, 0., 0.];
+        for (i, m) in marks.iter().take(LEAKS).enumerate() {
+            a[1 + 2 * i] = m.at.extend(m.radius).into();
+            a[2 + 2 * i] = [m.size as u8 as f32 / 3., m.clear as u8 as f32, 0., 0.];
+        }
+        a
     }
     fn yard_params(&self, a: &mut [[f32; 4]]) {
         let s = &self.sim;
@@ -107,28 +129,35 @@ impl Game {
             a[j + 1] = g.orientation().into();
             a[j + 2] = [g.pulse, 0., 0., 0.];
         }
-        if s.design.is_none() {
-            return;
-        }
         let a = &mut a[SYSTEMS - BODIES..];
         let mut near: Vec<_> = s.items.iter().collect();
         near.sort_by(|a, b| {
             let d = |i: &nominal::items::Item| i.pos.distance_squared(s.pos);
             d(a).total_cmp(&d(b))
         });
+        // Foam in flight borrows places from the farthest items.
+        let globs = s.foam.globs.len().min(ITEMS / 2);
+        let room = ITEMS - globs;
         let lit = s.ship.live(Device::Floodlight) as u8 as f32;
         // Steps of a few percent, so slow warming does not restart the image.
         let glow = ((s.coolant - 35.) / 85.).clamp(0., 1.2);
         a[0] = [
             (glow * glow * 40.).round() / 40.,
-            near.len().min(ITEMS) as f32,
+            (near.len().min(room) + globs) as f32,
             lit,
             0.,
         ];
-        for (i, item) in near.iter().take(ITEMS).enumerate() {
+        for (i, item) in near.iter().take(room).enumerate() {
             a[1 + 3 * i] = item.pos.extend(item.half()).into();
             a[2 + 3 * i] = item.rotation.into();
             a[3 + 3 * i] = Vec3::from(item.spec().color).extend(0.).into();
+        }
+        for (i, g) in s.foam.globs.iter().rev().take(globs).enumerate() {
+            let j = 1 + 3 * (near.len().min(room) + i);
+            a[j] = g.pos.extend(g.half()).into();
+            a[j + 1] = glam::Quat::IDENTITY.into();
+            // One in the last place means no crate markings.
+            a[j + 2] = [0.06, 0.62, 0.45, 1.];
         }
         let lamps = s.ship.pods.iter().filter(|p| {
             p.system == System::Floodlight && s.ship.live_at(Device::Floodlight, p.spec.id)
@@ -199,7 +228,7 @@ impl Game {
         ];
         a[24] = [
             s.beam,
-            (s.tool == nominal::sim::Tool::Foam) as u8 as f32,
+            0.,
             (s.mode == Mode::Console(Role::Weapons)) as u8 as f32,
             gun.is_some_and(|g| s.ship.pods[g.pod].terminal) as u8 as f32,
         ];
@@ -223,6 +252,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, sim: Sim) -> App {
     app.insert_resource(Game {
         sim,
         overlay: true,
+        leak_vision: true,
         yard: None,
     })
     .insert_resource(gpu)
@@ -296,6 +326,45 @@ fn custom_view(
             s.carry = Some(i);
             for _ in 0..60 {
                 s.step(Default::default());
+            }
+        }
+        // Three leaks beside the helm, and one of them again from the next room.
+        "leak" | "leak-behind" => {
+            let c = s.ship.pods[0].center + 0.5;
+            for (y, z, r) in [(2., 8., 7.), (8., -9., 3.), (-9., -12., 1.5)] {
+                let from = c + Vec3::new(10., y, z);
+                s.hull.cut(from, from + Vec3::X * 24., r);
+            }
+            s.fracture();
+            s.step(Default::default());
+            s.pos = c + Vec3::new(-14., 4., 6.);
+            if view == "leak-behind" {
+                s.pos = s.ship.pods[1].center + 0.5;
+            }
+            let to = (c + Vec3::new(26., 0., 0.) - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-to.x).atan2(-to.z))
+                * glam::Quat::from_rotation_x(to.y.asin());
+        }
+        // Halfway through sealing a hole beside the helm.
+        "foam" => {
+            let c = s.ship.pods[0].center + 0.5;
+            s.pos = c + Vec3::new(-12., 2., 8.);
+            s.tool = nominal::sim::Tool::Foam;
+            s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 8.);
+            s.fracture();
+            for t in 0..45 {
+                let a = t as f32 * 0.08;
+                let to = c + Vec3::new(26., a.cos() * 8., a.sin() * 8.) - s.pos;
+                s.head = glam::Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
+                    * glam::Quat::from_rotation_arc(
+                        Vec3::NEG_Z,
+                        glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * to.normalize(),
+                    );
+                s.step(nominal::flight::Input {
+                    trigger: true,
+                    brake: true,
+                    ..Default::default()
+                });
             }
         }
         "hull" | "split" | "hot" => {

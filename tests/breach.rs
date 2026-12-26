@@ -1,12 +1,12 @@
 //! Leaks measured from the damaged hull of real ships.
-use glam::{Quat, Vec3};
+use glam::{Vec3, Vec3Swizzles};
 use nominal::{
     flight::Input,
     modules::{all, System},
     parts::{Design, Part, PRESETS},
     pressure::Breach,
     ship::Role,
-    sim::{Mode, Sim, Tool},
+    sim::{Mode, Sim},
 };
 const PLAIN: &str = "BRIDGE 0 0 0 0\nHALLWAY 0 0 1 0\nREACTOR 0 0 2 0\nENGINE 0 0 3 0\n";
 fn ship(text: &str) -> Sim {
@@ -140,28 +140,6 @@ fn open_hatches_share_the_leak() {
     }
 }
 #[test]
-fn foam_seals_until_it_expires() {
-    let mut s = ship(PLAIN);
-    let c = s.ship.pods[2].center + 0.5;
-    s.pos = c - Vec3::X * 8.;
-    s.head = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::X);
-    s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 2.);
-    s.fracture();
-    step(&mut s, 1);
-    assert_eq!(size(&s, 2), Some(Breach::Small));
-    s.tool = Tool::Foam;
-    s.radius = 6.;
-    s.edit(true);
-    sit(&mut s);
-    step(&mut s, 1);
-    assert_eq!(area(&s, 2), 0);
-    let left = air(&s, 2);
-    step(&mut s, 600);
-    assert!((air(&s, 2) - left).abs() < 0.001);
-    step(&mut s, 60 * 45);
-    assert!(area(&s, 2) > 0 && air(&s, 2) < left - 0.001);
-}
-#[test]
 fn losing_a_section_empties_it_and_drains_the_next() {
     let mut s = ship(PLAIN);
     sit(&mut s);
@@ -267,5 +245,178 @@ fn timing() {
         let split = ms(&mut || s.fracture());
         let lost = ms(&mut || step(&mut s, 1));
         println!("{name}: first {first:.1}  idle {idle:.3}  cut {scan:.1}  split {split:.1}  lost {lost:.1} ms");
+    }
+}
+#[test]
+fn leaks_are_marked_where_they_are() {
+    let mut s = ship(PLAIN);
+    sit(&mut s);
+    assert!(s.leaks().is_empty());
+    cut(&mut s, 0, 4.);
+    step(&mut s, 1);
+    let c = s.ship.pods[0].center + 0.5;
+    let marks = s.leaks();
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    let m = marks[0];
+    assert!((m.radius - 4.).abs() < 1., "{m:?}");
+    assert!((m.at - c).yz().length() < 2., "{m:?}");
+    assert_eq!(m.size, size(&s, 0).unwrap());
+    // In plain view from the middle of the room, but not from two rooms away.
+    s.pos = c;
+    assert!(s.leaks()[0].clear);
+    s.pos = s.ship.pods[2].center + 0.5;
+    assert!(!s.leaks()[0].clear);
+    // The nearest comes first.
+    cut(&mut s, 1, 2.);
+    step(&mut s, 1);
+    s.pos = c;
+    let marks = s.leaks();
+    assert_eq!(marks.len(), 2);
+    assert!(marks[0].radius > marks[1].radius, "{marks:?}");
+}
+#[test]
+fn leaks_push_the_ship() {
+    // Cut the hole, empty the room, and see what the ship gained.
+    let run = |radius: f32, thrust: f32| {
+        let mut s = ship(PLAIN);
+        sit(&mut s);
+        shut(&mut s);
+        s.cabin.as_mut().unwrap().air.settings.thrust = thrust;
+        let start = (s.flight.velocity, s.flight.spin());
+        assert!(
+            start.0.length() < 1e-3 && start.1.length() < 1e-3,
+            "{start:?}"
+        );
+        cut(&mut s, 0, radius);
+        let (mut push, mut twist) = (Vec3::ZERO, Vec3::ZERO);
+        for _ in 0..70 * 60 {
+            let before = (s.flight.velocity, s.flight.omega);
+            step(&mut s, 1);
+            let back = s.flight.attitude.inverse();
+            push += back * (s.flight.velocity - before.0);
+            twist += back * (s.flight.omega - before.1);
+            if air(&s, 0) <= 0. {
+                break;
+            }
+        }
+        assert!(air(&s, 0) <= 0.);
+        println!(
+            "radius {radius} x{thrust}: {push:.4} m/s, {:.3} deg/s, {:.1} t",
+            twist * 57.3,
+            s.mass
+        );
+        (push, twist)
+    };
+    let (small, turn) = run(2., 1.);
+    // The hole is on the +X side, ahead of the center of mass.
+    assert!(small.x < -0.01 && small.x > -0.2, "{small}");
+    assert!(small.yz().length() < small.x.abs() * 0.3, "{small}");
+    assert!(turn.y > 0.002, "{turn}");
+    // The same air gives about the same push however fast it leaves.
+    let (large, _) = run(8., 1.);
+    assert!((large.x / small.x - 1.).abs() < 0.15, "{small} {large}");
+    let (double, _) = run(8., 2.);
+    assert!((double.x / large.x - 2.).abs() < 0.1, "{large} {double}");
+    assert_eq!(run(8., 0.).0, Vec3::ZERO);
+}
+#[test]
+fn a_patch_ends_the_push() {
+    let mut s = ship(PLAIN);
+    sit(&mut s);
+    shut(&mut s);
+    cut(&mut s, 0, 2.);
+    step(&mut s, 60);
+    let v = s.flight.velocity;
+    assert!(v.length() > 0.);
+    // Put back exactly what was cut.
+    let plan = Sim::from_design(s.design.as_ref().unwrap()).hull;
+    let c = s.ship.pods[0].center.as_ivec3();
+    for x in 0..40 {
+        for y in -4..=4 {
+            for z in -4..=4 {
+                let p = c + glam::IVec3::new(x, y, z);
+                s.hull.set(p, plan.get(p));
+            }
+        }
+    }
+    s.fracture();
+    step(&mut s, 1);
+    assert_eq!(area(&s, 0), 0);
+    let v = s.flight.velocity;
+    step(&mut s, 60);
+    assert!((s.flight.velocity - v).length() < 1e-5);
+}
+#[test]
+fn losing_a_room_kicks_the_rest_away() {
+    let mut s = ship(PLAIN);
+    sit(&mut s);
+    shut(&mut s);
+    let mut other = ship(PLAIN);
+    sit(&mut other);
+    shut(&mut other);
+    other.cabin.as_mut().unwrap().air.settings.thrust = 0.;
+    for s in [&mut s, &mut other] {
+        // Everything aft of the hallway.
+        let lo: glam::IVec3 = (s.ship.pods[2].center.as_ivec3() >> 6i32) * 64;
+        s.hull.rect(lo.into(), (lo + 64).into(), 0);
+        s.fracture();
+        step(s, 1);
+        assert_eq!(size(s, 2), Some(Breach::Wall));
+    }
+    let gained = s.flight.velocity - other.flight.velocity;
+    println!("kick {gained}");
+    // The room was aft, so its air pushes the bridge forward.
+    assert!(gained.z < -0.01 && gained.xy().length() < 0.01, "{gained}");
+}
+#[test]
+fn an_open_airlock_pushes_the_other_way() {
+    for turn in 0..4 {
+        let design = Design {
+            parts: vec![Part::new("AIRLOCK", [0; 3], turn)],
+            ..Default::default()
+        };
+        let mut s = Sim::from_design(&design);
+        sit(&mut s);
+        step(&mut s, 1);
+        let k = (0..s.hatches.len())
+            .find(|&k| {
+                let h = &s.hatches[k];
+                h.center[h.axis] % 64 != 0
+            })
+            .expect("an outer door");
+        let c = s.ship.pods[0].center;
+        let door = s.hatches[k].center.as_vec3() - c;
+        let axis = glam::IVec3::AXES[s.hatches[k].axis].as_vec3();
+        s.hatches[k].closing = false;
+        step(&mut s, 30);
+        let v = s.flight.attitude.inverse() * s.flight.velocity;
+        println!("airlock {turn}: door {door}, push {v:.4}");
+        assert!(air(&s, 0) < 0.2);
+        assert!(v.dot(axis) * door.dot(axis) < 0., "{turn}: {v} {door}");
+    }
+}
+#[test]
+#[ignore = "prints how far each example ship is pushed"]
+fn recoil_table() {
+    for (name, text) in PRESETS {
+        let mut s = ship(text);
+        sit(&mut s);
+        shut(&mut s);
+        let mut other = ship(text);
+        sit(&mut other);
+        shut(&mut other);
+        other.cabin.as_mut().unwrap().air.settings.thrust = 0.;
+        for s in [&mut s, &mut other] {
+            cut(s, 0, 8.);
+            step(s, 1);
+        }
+        let v = s.flight.velocity - other.flight.velocity;
+        let w = s.flight.omega - other.flight.omega;
+        let seconds = air(&s, 0) / (0.2 - air(&s, 0)) / 60. + 1. / 60.;
+        println!(
+            "{name}: {:.0} t, first tick {:.5} m/s {:.4} deg/s, whole room about {:.3} m/s {:.2} deg/s",
+            s.mass, v.length(), w.length().to_degrees(),
+            v.length() * seconds * 60., w.length().to_degrees() * seconds * 60.
+        );
     }
 }

@@ -24,6 +24,7 @@ pub fn launch(width: u32) {
         last: Instant::now(),
         accum: 0.,
         grab: false,
+        held: false,
         mouse: [0.; 2],
         drag: None,
         wheel: 0.,
@@ -41,6 +42,8 @@ struct Client {
     last: Instant,
     accum: f32,
     grab: bool,
+    /// Left button down since the mouse was captured.
+    held: bool,
     /// Pointer in window pixels, and how far a held button has dragged it.
     mouse: [f32; 2],
     drag: Option<f32>,
@@ -214,6 +217,7 @@ impl Client {
         self.accum = 0.;
         self.turn = [0.; 2];
         self.keys.clear();
+        self.held = false;
         self.grab = true;
         cursor(window, true);
     }
@@ -328,6 +332,7 @@ impl ApplicationHandler for Client {
                 self.keys.clear();
                 self.turn = [0.; 2];
                 self.grab = false;
+                self.held = false;
                 cursor(window, false);
                 s.paused = true;
             }
@@ -367,6 +372,12 @@ impl ApplicationHandler for Client {
                             K::KeyG => s.hatch(),
                             K::KeyZ => s.assist = !s.assist,
                             K::KeyL => s.flash = !s.flash,
+                            K::F9 => s.refill(),
+                            K::KeyV => {
+                                game.leak_vision = !game.leak_vision;
+                                let on = if game.leak_vision { "ON" } else { "OFF" };
+                                game.sim.notify(format!("LEAK VISION   /   {on}"));
+                            }
                             K::F5 | K::F6 => {
                                 let next = if k == K::F5 {
                                     s.rebuild()
@@ -421,6 +432,7 @@ impl ApplicationHandler for Client {
                     self.turn = [0.; 2]
                 } else if matches!(button, MouseButton::Left | MouseButton::Right) {
                     if button == MouseButton::Left {
+                        self.held = true;
                         s.click()
                     } else if s.mode != Mode::Suit {
                         s.use_station()
@@ -429,6 +441,11 @@ impl ApplicationHandler for Client {
                     }
                 }
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => self.held = false,
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
                 self.accum += (now - self.last).as_secs_f32().min(0.15);
@@ -450,6 +467,7 @@ impl ApplicationHandler for Client {
                         roll: key(K::KeyQ) - key(K::KeyE),
                         brake: key(K::KeyX) > 0.,
                         fast: key(K::ShiftLeft) > 0.,
+                        trigger: self.grab && (self.held || key(K::KeyF) > 0.),
                         turn,
                     });
                     self.accum -= DT;

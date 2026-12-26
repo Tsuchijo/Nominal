@@ -338,9 +338,19 @@ fn saw_severs_the_drive() {
     s.click();
     assert!(!s.ship.pods[engine].terminal, "{}", s.message);
     assert!(!s.ship.live(Device::Propulsion));
+    let place = s.pos;
     step(&mut s, 60, Vec3::ZERO);
+    // Escaping air has dragged the crew along by now. Climb back.
+    s.pos = place;
+    s.velocity = Vec3::ZERO;
     s.tool = Tool::Foam;
-    s.click();
+    for _ in 0..90 {
+        s.step(Input {
+            trigger: true,
+            brake: true,
+            ..Default::default()
+        });
+    }
     assert!(s.ship.pods[engine].terminal, "foam should tack it back");
     assert!(!s.ship.pods[engine].connected);
 }

@@ -524,7 +524,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 };
             h.line(2, 53, 3, &format!(" {zone}  /  {tool} "));
             if s.tool != Tool::Hands {
-                if s.tool != Tool::Saw {
+                if s.tool == Tool::Foam {
+                    let n = s.foam.percent();
+                    let style = if n < 20 { 2 } else { 4 };
+                    h.line(78, 53, style, &format!(" FOAM {n} % "));
+                    if n > 0 {
+                        h.center(51, 3, " HOLD TO SPRAY THE EDGE OF A HOLE ");
+                    }
+                } else if s.tool != Tool::Saw {
                     h.line(78, 53, 2, &format!(" DIA {:.2} M ", s.radius * 0.1));
                 } else {
                     h.center(51, 2, " AIM AT COLLAR ");
@@ -536,6 +543,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                     match offer {
                         Offer::Stow(_) => " SECURE HERE ",
                         Offer::Load(_) => " LOAD POINT DEFENSE ",
+                        Offer::Refill => " REFILL SPRAYER ",
                         Offer::LetGo => " LET GO ",
                     },
                 );

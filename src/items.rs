@@ -43,6 +43,7 @@ pub struct Slot {
 pub enum Offer {
     Stow(usize),
     Load(usize),
+    Refill,
     LetGo,
 }
 /// Whether the leading face of a box at `p` would touch the hull.
@@ -124,6 +125,9 @@ impl Sim {
                 }
             }
         }
+        if item.spec().foam && self.foam.left < crate::foam::FULL {
+            return Some(Offer::Refill);
+        }
         Some(Offer::LetGo)
     }
     /// Take, stow, load or let go. False when there is nothing to handle.
@@ -159,6 +163,11 @@ impl Sim {
                 let p = &mut self.ship.pods[g];
                 p.rounds = p.stats.get(Stat::Rounds).floor();
                 self.notify("POINT DEFENSE LOADED");
+            }
+            Offer::Refill => {
+                self.items.swap_remove(i);
+                self.foam.left = crate::foam::FULL;
+                self.notify("SPRAYER REFILLED");
             }
             Offer::LetGo => {
                 let push = self.basis()[0] * 8.;

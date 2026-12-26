@@ -49,7 +49,8 @@ Goals: a small leak is slow and survivable. A large one throws the player and lo
 - Pods hold pure oxygen at 0.2 atm. That is about as much oxygen as normal air, with a fifth of the force on a breach. Fires burn faster in it than in normal air.
 - Each pod stores one pressure value. Truss has none.
 - A closed, undamaged hatch is airtight, so shutting it isolates a leak.
-- Foam counts as airtight until it expires.
+- The visor rings every leak, amber for small ones and red for large ones. The ring is dashed when something is in the way. V turns this off.
+- Foam is airtight and permanent. It has to be sprayed around the edge of a hole, piles up into a rough patch, and runs out. Any hole can be closed, but wide ones take far more foam. Canisters refill it. Escaping air drags the spray along.
 
 Leaks use fixed times instead of real flow rates. Pressure falls in a straight line from full to empty over the time shown.
 
@@ -77,6 +78,16 @@ Airflow:
 - The suit is about 52 cm across, so small and medium holes pull and pin but cannot eject. A large one can.
 - **Proposed:** a player holding a station stays put. Letting go exposes them to the flow.
 - Loose objects get the same push. Secured ones stay put.
+- The ship is pushed the opposite way, from where the hole is, so a leak away from the center of mass also starts a spin. An open airlock does the same.
+- That push is realistic for the amount of air lost. Emptying one room moves a Scout about 2 cm/s and turns it about 0.5 degrees per second. It grows with cabin pressure, so 1 atm would give five times as much. `thrust` in the settings block scales it.
+
+## Heavy repairs
+
+Not started. Foam is a quick patch that keeps the air in. It does not bring back what was there. Restoring the original structure should be harder: the player stays at the damage with a welder for about 30 seconds.
+
+- Does it use up material, such as hull plates carried from storage?
+- Does it also reconnect cut power and data lines?
+- Can it be done in stages, or does leaving early lose the progress?
 
 ## External devices
 

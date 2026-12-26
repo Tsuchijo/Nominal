@@ -15,6 +15,8 @@ pub struct Input {
     pub turn: [f32; 2],
     pub brake: bool,
     pub fast: bool,
+    /// Held down to use a tool that keeps running.
+    pub trigger: bool,
 }
 pub struct Flight {
     pub pos: Vec3,

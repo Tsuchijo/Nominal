@@ -199,6 +199,7 @@ fn albedo(h:Hit)->vec3f{
     let c=vec3u(h.p-h.n*0.01);
     if(h.m>=32u){
         let i=3u*(h.m-32u);let c=cam.items[i];let q=cam.items[i+1u];
+        if(cam.items[i+2u].w>.5){return cam.items[i+2u].xyz;}
         let p=turn(vec4f(-q.xyz,q.w),h.p-c.xyz)/c.w;let a=abs(p);
         // Dark corner frame, and a pale label across the middle.
         let mid=a.x+a.y+a.z-max(a.x,max(a.y,a.z))-min(a.x,min(a.y,a.z));

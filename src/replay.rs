@@ -42,7 +42,7 @@ fn input(s: &mut Sim, t: i32) {
         302..=361 => i.turn[0] = 2. * FRAC_PI_2 / 60.,
         362..=380 => i.turn[1] = -0.55 / 19.,
         390 => {
-            s.edit(false);
+            s.edit();
             assert!(!s.hull.dirty.is_empty());
         }
         478..=496 => i.turn[1] = 0.55 / 19.,

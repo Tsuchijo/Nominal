@@ -47,8 +47,21 @@ impl Debris {
                 self.packed[b.offset + (a.x + b.size.x * (a.y + b.size.y * a.z)) as usize]
             };
             let touches = foam.iter().any(|p| {
-                let a = *p - b.origin;
-                a.cmpge(IVec3::ZERO).all() && a.cmplt(b.size).all() && material(a) != 0
+                // Beside the section's old place is close enough to grab it.
+                [
+                    IVec3::ZERO,
+                    IVec3::X,
+                    IVec3::Y,
+                    IVec3::Z,
+                    IVec3::NEG_X,
+                    IVec3::NEG_Y,
+                    IVec3::NEG_Z,
+                ]
+                .into_iter()
+                .any(|d| {
+                    let a = *p + d - b.origin;
+                    a.cmpge(IVec3::ZERO).all() && a.cmplt(b.size).all() && material(a) != 0
+                })
             });
             if !touches {
                 return true;

@@ -15,6 +15,8 @@ pub(crate) struct Gpu {
     pipe: w::ComputePipeline,
     group: w::BindGroup,
     params: w::Buffer,
+    leaks: w::Buffer,
+    start: std::time::Instant,
     cells: w::Buffer,
     counts: w::Buffer,
     pixels: w::Buffer,
@@ -83,6 +85,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
         let params = init(&[0; ROWS * 16], U::UNIFORM | U::COPY_DST);
+        let leaks = init(&[0; LEAK_ROWS * 16], U::UNIFORM | U::COPY_DST);
         let cells = init(&hull.cells, U::STORAGE | U::COPY_DST);
         let counts = init(bytemuck::cast_slice(&hull.counts), U::STORAGE | U::COPY_DST);
         let size = (width * height * 4) as u64;
@@ -133,7 +136,7 @@ impl Gpu {
         let resolve_group = bind(
             &device,
             &resolve.get_bind_group_layout(0),
-            &[&params, &hist, &pixels, &hud],
+            &[&params, &hist, &pixels, &hud, &leaks],
         );
         let screen = surface.map(|surface| {
             let s = win.unwrap().inner_size();
@@ -163,6 +166,8 @@ impl Gpu {
             pipe,
             group,
             params,
+            leaks,
+            start: std::time::Instant::now(),
             cells,
             counts,
             pixels,
@@ -273,6 +278,14 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.frame = 0;
         gpu.last = params;
     }
+    // Captures hold the animation still, so they come out the same each time.
+    let time = match gpu.screen {
+        Some(_) => gpu.start.elapsed().as_secs_f32(),
+        None => 0.4,
+    };
+    let leaks = game.leak_params(time);
+    gpu.queue
+        .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));
     let hud = hud::draw(&game.sim, game.overlay, game.yard.as_ref());
     if gpu.screens != hud[5856..] {
         gpu.frame = 0;

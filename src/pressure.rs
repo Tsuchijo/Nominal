@@ -35,7 +35,13 @@ pub struct Settings {
     pub reach: f32,
     /// Speed given to the suit when a full pod empties instantly, in cells/s.
     pub gust: f32,
+    /// How hard escaping air pushes the ship. One is realistic, zero is off.
+    pub thrust: f32,
 }
+/// Kilograms of oxygen in a cubic metre at one atmosphere and 20 C.
+const DENSITY: f32 = 1.33;
+/// Push per kilogram for oxygen at 20 C leaving through a hole into vacuum, m/s.
+const EXHAUST: f32 = 510.;
 impl Default for Settings {
     fn default() -> Self {
         let leak = |area, seconds, pull| Leak {
@@ -53,6 +59,7 @@ impl Default for Settings {
             mixing: 0.5,
             reach: 30.,
             gust: 150.,
+            thrust: 1.,
         }
     }
 }
@@ -85,6 +92,11 @@ impl Settings {
     pub fn gust(&self, pressure: f32, to: Vec3) -> Vec3 {
         self.toward(self.gust, pressure, to)
     }
+    /// Momentum the ship gains from air that got out, in tonne metres per second.
+    /// `air` is in cubic metres at one atmosphere, as in Air::vented.
+    pub fn recoil(&self, air: f32) -> f32 {
+        air * DENSITY * EXHAUST * self.thrust / 1000.
+    }
     fn toward(&self, strength: f32, pressure: f32, to: Vec3) -> Vec3 {
         let fade = 1. + (to.length() / self.reach.max(1.)).powi(2);
         to.normalize_or_zero() * strength * (pressure / self.full).clamp(0., 1.) / fade
@@ -100,6 +112,12 @@ pub struct Air {
     pub settings: Settings,
     /// None for parts that never hold air, like a truss.
     pods: Vec<Option<f32>>,
+    /// Cubic metres of air each pod holds. This only matters for the push on the
+    /// ship. Leak times are the same for every pod.
+    pub volumes: Vec<f32>,
+    /// Air that left the ship through each pod in the last step, in cubic metres
+    /// at one atmosphere. It may have come from pods sharing air with it.
+    pub vented: Vec<f32>,
 }
 impl Air {
     /// One entry per pod, true where it holds air. Pods start full.
@@ -107,6 +125,8 @@ impl Air {
         Self {
             pods: holds.iter().map(|&h| h.then_some(settings.full)).collect(),
             settings,
+            volumes: vec![1.; holds.len()],
+            vented: vec![0.; holds.len()],
         }
     }
     /// Zero in vacuum, in parts without air and for unknown pods.
@@ -118,6 +138,7 @@ impl Air {
     pub fn step(&mut self, dt: f32, holes: &[u32], open: &[(usize, usize, u32)]) -> Vec<Burst> {
         let s = self.settings;
         let n = self.pods.len();
+        self.vented.fill(0.);
         let mut leaks: Vec<Option<Breach>> = (0..n)
             .map(|i| s.classify(holes.get(i).copied().unwrap_or(0)))
             .collect();
@@ -130,6 +151,7 @@ impl Air {
             if let Some(p) = p.as_mut().filter(|_| gone[pod]) {
                 if *p > 0. {
                     bursts.push(Burst { pod, pressure: *p });
+                    self.vented[pod] = *p * self.volumes[pod];
                 }
                 *p = 0.;
             }
@@ -170,23 +192,31 @@ impl Air {
             if total <= 0. {
                 continue;
             }
-            let lost: f32 = members
+            let exits: Vec<(usize, f32)> = members
                 .iter()
-                .filter_map(|&i| leaks[i])
-                .map(|b| {
+                .filter_map(|&i| Some((i, leaks[i]?)))
+                .map(|(i, b)| {
                     let seconds = s.leak(b).seconds;
-                    if seconds > 0. {
+                    let lost = if seconds > 0. {
                         s.full * dt / seconds
                     } else {
                         total
-                    }
+                    };
+                    (i, lost)
                 })
-                .sum();
+                .collect();
+            let lost: f32 = exits.iter().map(|e| e.1).sum();
             let keep = (1. - lost / total).max(0.);
             let mean = total / members.len() as f32;
+            let mut out = 0.;
             for i in members {
                 let p = self.pressure(i);
-                self.pods[i] = Some((p + (mean - p) * mix) * keep);
+                let p = p + (mean - p) * mix;
+                self.pods[i] = Some(p * keep);
+                out += p * (1. - keep) * self.volumes[i];
+            }
+            for (i, share) in exits {
+                self.vented[i] += out * share / lost;
             }
         }
         bursts
