@@ -36,22 +36,20 @@ impl Sim {
     /// Pod with a fitting under the crosshair within reach, and its corner cells.
     pub(crate) fn aimed_box(
         &self,
-        part: impl Fn(&Mount) -> Option<(IVec3, IVec3)>,
+        parts: impl Fn(&Mount) -> [Option<(IVec3, IVec3)>; 4],
     ) -> Option<(usize, (IVec3, IVec3))> {
         let hit = self.hull.pick(self.pos, self.basis()[0])?;
         if self.pos.distance(hit) > 44. {
             return None;
         }
         let c = hit.floor().as_ivec3();
-        let mut boxes = self.ship.pods.iter().enumerate();
-        boxes.find_map(|(i, p)| {
-            let (lo, hi) = part(&p.mount)?;
-            (c.cmpge(lo).all() && c.cmple(hi).all()).then_some((i, (lo, hi)))
-        })
+        let pods = self.ship.pods.iter().enumerate();
+        pods.flat_map(|(i, p)| parts(&p.mount).into_iter().flatten().map(move |b| (i, b)))
+            .find(|(_, (lo, hi))| c.cmpge(*lo).all() && c.cmple(*hi).all())
     }
     /// Middle of the suit locker under the crosshair, within reach.
     pub fn aimed_locker(&self) -> Option<Vec3> {
-        let (_, (lo, hi)) = self.aimed_box(|m| m.locker)?;
+        let (_, (lo, hi)) = self.aimed_box(|m| m.lockers)?;
         Some((lo + hi + 1).as_vec3() * 0.5)
     }
     /// Whether somebody without a suit could breathe here.

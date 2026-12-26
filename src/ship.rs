@@ -16,6 +16,8 @@ pub enum Role {
     Engine,
     Storage,
     Weapons,
+    /// The radar beside the helm. A second station in the helm's pod.
+    Nav,
     /// Hallways and other parts without a station of their own.
     Link,
 }
@@ -114,7 +116,7 @@ pub struct Circuit {
 }
 /// Materials that show a screen.
 pub fn screen(m: u8) -> bool {
-    matches!(m, 15..=18 | 26)
+    matches!(m, 15..=18 | 26 | 27)
 }
 /// A 32 column display. `corner` is the top left as seen by the crew.
 #[derive(Clone, Copy, Debug)]
@@ -157,13 +159,26 @@ pub struct Mount {
     pub reach: Vec3,
     pub panel: Option<Panel>,
     pub lever: Option<Lever>,
-    /// Corner cells of the suit locker.
-    pub locker: Option<(IVec3, IVec3)>,
+    /// Corner cells of each suit locker.
+    pub lockers: [Option<(IVec3, IVec3)>; 4],
     /// Corner cells of the pressure switch.
     pub switch: Option<(IVec3, IVec3)>,
+    pub nav: Option<Nav>,
+    /// Where a new crew starts, if not in the middle of the room.
+    pub spawn: Option<Vec3>,
     pub seat: Vec3,
     /// Which way the seat faces.
     pub facing: Quat,
+}
+/// The navigator's station, which shares a room with the helm.
+#[derive(Clone, Copy, Debug)]
+pub struct Nav {
+    pub panel: Panel,
+    pub console: IVec3,
+    pub seat: Vec3,
+    pub facing: Quat,
+    /// Box that counts as the station, chair included.
+    pub area: (Vec3, Vec3),
 }
 /// What the collar saw can part. Aim within `aim` to remove `cut`.
 #[derive(Clone, Copy, Debug)]
@@ -233,7 +248,7 @@ impl PodSpec {
     pub fn console(self) -> IVec3 {
         match self.role {
             Role::Bridge => IVec3::new(96, 54, 33),
-            Role::Storage | Role::Link => self.battery(),
+            Role::Storage | Role::Nav | Role::Link => self.battery(),
             Role::Weapons => IVec3::new(232, 51, 150),
             Role::Distribution => IVec3::new(72, 64, self.socket),
             Role::Engine => IVec3::new(96, 64, 282),
@@ -270,7 +285,7 @@ impl PodSpec {
             Role::Bridge => {
                 m.panel = panel(15, Vec3::new(80., 56., 38.), Vec3::X);
                 m.lever = lever(IVec3::new(115, 51, 37), IVec3::Z, IVec3::X, 19);
-                m.locker = Some(LOCKER);
+                m.lockers[0] = Some(LOCKER);
                 m.seat = Vec3::new(96., 66., 54.);
             }
             Role::Distribution => {
@@ -290,7 +305,7 @@ impl PodSpec {
                 m.seat = crate::gunnery::SEAT;
                 m.facing = Quat::from_rotation_y(-FRAC_PI_2);
             }
-            Role::Storage | Role::Link => m.reach = Vec3::ZERO,
+            Role::Storage | Role::Nav | Role::Link => m.reach = Vec3::ZERO,
         }
         m
     }
@@ -406,7 +421,7 @@ impl Ship {
                     add(Device::Boost, spec.id, "OVERDRIVE", 3., false)
                 }
                 Role::Distribution | Role::Storage => {}
-                Role::Weapons | Role::Link => unreachable!("branch mounted"),
+                Role::Weapons | Role::Nav | Role::Link => unreachable!("branch mounted"),
             }
             outfit(&mut v, spec);
             if i != 0 {
@@ -735,7 +750,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
     }
     let z = s.socket;
     match s.role {
-        Role::Weapons | Role::Link => unreachable!(),
+        Role::Weapons | Role::Nav | Role::Link => unreachable!(),
         Role::Storage => {
             v.rect([117, 43, z - 17], [130, 80, z + 17], 3);
             for y in [48, 56, 64, 72] {

@@ -6,6 +6,8 @@ use std::collections::HashMap;
 pub const LIMIT: usize = 32;
 pub const BUDGET: usize = 64 * 1024 * 1024;
 pub struct Body {
+    /// Tells the sensors which piece this is.
+    pub id: u32,
     pub pos: Vec3,
     pub velocity: Vec3,
     pub rotation: Quat,
@@ -267,6 +269,7 @@ impl Debris {
                 let arm = f.attitude * ((lo.as_vec3() + size.as_vec3() * 0.5 - f.pivot) * 0.05);
                 let kick = arm.normalize_or_zero() * (0.24 + 3. / (g.len() as f32).sqrt());
                 self.bodies.push(Body {
+                    id: crate::track::serial(),
                     origin: lo,
                     pos: f.pos + arm,
                     rotation: f.attitude,

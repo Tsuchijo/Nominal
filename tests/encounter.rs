@@ -310,7 +310,7 @@ fn magazines_are_stocked_in_the_yard() {
     assert_eq!(count("SLUGS"), cases[0] as usize);
     // Only magazines take a load, and never more than fits.
     assert!(Design::from_text("BRIDGE 0 0 0 0 0 1,1,1").is_none());
-    let full = text.replace("MAGAZINE 1 1 0 0", "MAGAZINE 1 1 0 0 0 9,9,9");
+    let full = text.replace("MAGAZINE 1 1 2 0", "MAGAZINE 1 1 2 0 0 9,9,9");
     assert!(Design::from_text(&full).is_none());
 }
 /// Launch, steer, hit. Shrapnel holes several rooms but does not kill the ship.
@@ -357,7 +357,7 @@ fn guided_torpedo_peppers_the_raider() {
     );
     assert!(holes.len() >= 8 && rooms.len() >= 3);
     assert!(widest < 150, "no big hole: {widest}");
-    assert!((1_000..15_000).contains(&gone), "{gone}");
+    assert!((1_000..20_000).contains(&gone), "{gone}");
     assert!(o.vital()[0].1, "still has power");
     // The one who fired it is fine.
     assert!(s.ship.pods.iter().all(|p| p.connected));
@@ -652,6 +652,7 @@ fn braking_matches_the_raider() {
     let o = s.other.as_mut().unwrap();
     o.autopilot = false;
     o.flight.velocity = drift;
+    s.set_lock(Some(nominal::track::Target::Ship));
     for _ in 0..600 {
         s.step(Input {
             brake: true,

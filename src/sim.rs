@@ -14,7 +14,8 @@ pub enum Mode {
     Suit,
     Console(Role),
 }
-#[derive(PartialEq, Eq, Clone, Copy, Debug)]
+#[derive(PartialEq, Eq, Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Tool {
     Hands,
     Laser,
@@ -24,6 +25,13 @@ pub enum Tool {
 }
 pub struct Sim {
     pub tool: Tool,
+    /// Tools on the belt: laser, foam, saw and welder.
+    pub kit: [bool; 4],
+    /// What the ship is locked onto, and whether its nose follows that.
+    pub lock: Option<crate::track::Target>,
+    pub follow: bool,
+    /// How far a seated crew member has turned to look, left and up.
+    pub glance: [f32; 2],
     pub guns: Vec<crate::gunnery::Turret>,
     pub name: &'static str,
     /// The ship the crew came on.
@@ -176,6 +184,10 @@ impl Sim {
             cabin: None,
             damaged: false,
             tool: Tool::Hands,
+            kit: [true; 4],
+            lock: None,
+            follow: false,
+            glance: [0.; 2],
             debris: Default::default(),
             foam: Default::default(),
             weld: Default::default(),
@@ -269,6 +281,9 @@ impl Sim {
             return None;
         };
         let pods = &self.ship.pods;
+        if role == Role::Nav {
+            return pods.iter().position(|p| p.mount.nav.is_some());
+        }
         if pods.get(self.station).is_some_and(|p| p.spec.role == role) {
             return Some(self.station);
         }
@@ -298,14 +313,38 @@ impl Sim {
         }
     }
     pub fn focus(&self) -> Option<Role> {
-        self.facing().map(|i| self.ship.pods[i].spec.role)
+        self.station_ahead().map(|(_, r)| r)
     }
     fn facing(&self) -> Option<usize> {
+        self.station_ahead().map(|(i, _)| i)
+    }
+    /// Station in view and within reach, chair included.
+    fn station_ahead(&self) -> Option<(usize, Role)> {
         let hit = self.hull.pick(self.pos, self.basis()[0])?;
         if self.pos.distance(hit) > 44. {
             return None;
         }
-        self.ship.pods.iter().position(|p| p.faces(hit))
+        let pods = || self.ship.pods.iter().enumerate();
+        let at_nav = |p: &crate::ship::Pod| {
+            let nav = p.mount.nav;
+            nav.is_some_and(|n| hit.cmpge(n.area.0).all() && hit.cmple(n.area.1).all())
+        };
+        pods()
+            .find(|(_, p)| at_nav(p))
+            .map(|(i, _)| (i, Role::Nav))
+            .or_else(|| {
+                pods()
+                    .find(|(_, p)| p.faces(hit))
+                    .map(|(i, p)| (i, p.spec.role))
+            })
+    }
+    /// Whether the console of a station still works.
+    fn working(&self, pod: usize, role: Role) -> bool {
+        let p = &self.ship.pods[pod];
+        match p.mount.nav {
+            Some(n) if role == Role::Nav => !matches!(self.hull.get(n.console), 0 | 14),
+            _ => p.terminal,
+        }
     }
     pub fn use_station(&mut self) {
         if let Mode::Console(r) = self.mode {
@@ -315,23 +354,31 @@ impl Sim {
                 }
             }
             self.mode = Mode::Suit;
-            self.notify("RELEASED   /   SHIP COASTING");
+            self.glance = [0.; 2];
+            let f = &self.flight;
+            self.notify(match r {
+                Role::Bridge if f.free => "RELEASED   /   SHIP COASTING",
+                Role::Bridge if self.follow => "RELEASED   /   NOSE FOLLOWS TARGET",
+                Role::Bridge if f.goal.is_some() => "RELEASED   /   HOLDING HEADING",
+                _ => "RELEASED",
+            });
             return;
         }
-        let Some(i) = self.facing() else {
+        let Some((i, r)) = self.station_ahead() else {
             self.notify("LOOK AT A PANEL WITHIN 2.2 M");
             return;
         };
         if self.clumsy() {
             return;
         }
-        let pod = &self.ship.pods[i];
-        let (r, seat) = (pod.spec.role, pod.mount.seat);
-        if !pod.terminal {
+        let mount = self.ship.pods[i].mount;
+        let nav = mount.nav.filter(|_| r == Role::Nav);
+        let seat = nav.map_or(mount.seat, |n| n.seat);
+        if !self.working(i, r) {
             self.notify("CONSOLE DESTROYED");
             return;
         }
-        if matches!(r, Role::Bridge | Role::Weapons) {
+        if matches!(r, Role::Bridge | Role::Weapons | Role::Nav) {
             if self.hull.solid_at(seat, RADIUS) {
                 self.notify("SEAT BLOCKED");
                 return;
@@ -341,8 +388,14 @@ impl Sim {
                 .guns
                 .iter()
                 .find(|g| g.pod == i)
-                .map_or(Quat::IDENTITY, |g| g.orientation());
-            self.grab(i, true);
+                .filter(|_| nav.is_none())
+                .map_or(nav.map_or(Quat::IDENTITY, |n| n.facing), |g| {
+                    g.orientation()
+                });
+            self.glance = [0.; 2];
+            if nav.is_none() {
+                self.grab(i, true);
+            }
             if r == Role::Bridge && self.autopilot {
                 self.autopilot = false;
             }
@@ -392,7 +445,8 @@ impl Sim {
         self.ship
             .pods
             .iter()
-            .filter_map(|p| p.mount.panel)
+            .flat_map(|p| [p.mount.panel, p.mount.nav.map(|n| n.panel)])
+            .flatten()
             .find(|q| q.material == material && q.locate(p).is_some())
     }
     pub fn click(&mut self) {
@@ -401,6 +455,12 @@ impl Sim {
                 self.fire();
                 return;
             }
+            Mode::Console(Role::Nav) => {
+                self.touch_radar();
+                return;
+            }
+            // Getting up from the helm takes F, so a stray click is harmless.
+            Mode::Console(Role::Bridge) => return,
             Mode::Console(_) => {
                 self.use_station();
                 return;
@@ -451,6 +511,12 @@ impl Sim {
         }
         match m {
             15 | 18 | 19 | 21 => self.use_station(),
+            // Contacts can be picked from the glass without sitting down.
+            26 => {
+                if !self.touch_radar() {
+                    self.use_station()
+                }
+            }
             20 => {
                 if self.ship.tripped {
                     self.ship.reset()
@@ -460,7 +526,7 @@ impl Sim {
                 self.ship.solve(0.);
                 self.sync_breaker();
             }
-            26 => {
+            27 => {
                 let row = self.panel_at(m, p).and_then(|q| q.locate(p));
                 let whole = self.facing().is_some_and(|i| self.ship.pods[i].terminal);
                 if let Some((_, v)) = row.filter(|_| whole) {
@@ -489,8 +555,22 @@ impl Sim {
                     self.mode = Mode::Suit;
                 }
             }
+            _ if matches!(self.focus(), Some(Role::Bridge | Role::Nav)) => self.use_station(),
             _ => {}
         }
+    }
+    /// Contact on the radar screen under the crosshair.
+    pub fn radar_aim(&self) -> Option<crate::track::Target> {
+        let (m, p) = self.point().filter(|p| p.0 == 26)?;
+        let (u, v) = self.panel_at(m, p)?.locate(p)?;
+        self.radar_pick(u, v)
+    }
+    fn touch_radar(&mut self) -> bool {
+        let target = self.radar_aim().filter(|_| self.sensing());
+        if target.is_some() {
+            self.set_lock(target);
+        }
+        target.is_some()
     }
     fn sync_breaker(&mut self) {
         if self.breaker_up == self.ship.tripped {
@@ -553,6 +633,7 @@ impl Sim {
             self.choose_ship();
         }
         self.step_ordnance();
+        self.look_about(i);
         let motion = self.step_vessel(i);
         self.step_weld(i);
         self.step_crew();
@@ -564,6 +645,32 @@ impl Sim {
             self.notify(n);
         }
         self.step_other();
+    }
+    /// Turn the head of someone who is seated.
+    fn look_about(&mut self, i: Input) {
+        let (base, free) = match self.mode {
+            Mode::Console(Role::Bridge) => (Quat::IDENTITY, i.look),
+            Mode::Console(Role::Nav) => {
+                let nav = self.active().and_then(|p| self.ship.pods[p].mount.nav);
+                (nav.map_or(Quat::IDENTITY, |n| n.facing), true)
+            }
+            _ => return,
+        };
+        let [x, y] = &mut self.glance;
+        if free {
+            *x = (*x - i.turn[0]).clamp(-1.9, 1.9);
+            *y = (*y - i.turn[1]).clamp(-1.1, 1.1);
+        } else if *x != 0. || *y != 0. {
+            // Eyes front again.
+            *x *= 0.85;
+            *y *= 0.85;
+            if x.abs().max(y.abs()) < 1e-3 {
+                (*x, *y) = (0., 0.);
+            }
+        } else {
+            return;
+        }
+        self.head = (base * Quat::from_rotation_y(*x) * Quat::from_rotation_x(*y)).normalize();
     }
     /// One tick of the ship itself and of everything aboard but the crew.
     pub(crate) fn step_vessel(&mut self, i: Input) -> crate::flight::Motion {
@@ -596,7 +703,7 @@ impl Sim {
         }
         self.sync_breaker();
         if let Mode::Console(r) = self.mode {
-            let working = self.active().is_some_and(|i| self.ship.pods[i].terminal);
+            let working = self.active().is_some_and(|i| self.working(i, r));
             if !working {
                 self.mode = Mode::Suit;
             } else if r == Role::Weapons {
@@ -618,8 +725,17 @@ impl Sim {
             }
         }
         let pilot = self.mode == Mode::Console(Role::Bridge);
-        self.flight.reference = if pilot { self.traffic() } else { Vec3::ZERO };
+        self.flight.man(pilot);
+        self.keep_lock();
         let flight_input = if pilot {
+            let mut i = i;
+            if i.look {
+                i.turn = [0.; 2];
+            }
+            if i.turn != [0.; 2] {
+                // Taking the stick ends any automatic turn.
+                self.follow = false;
+            }
             i
         } else {
             let f = &self.flight;

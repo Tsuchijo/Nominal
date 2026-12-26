@@ -2,12 +2,20 @@ use glam::{IVec3, Quat, Vec3};
 use nominal::{
     editor::{Act, Editor},
     flight::Input,
-    modules::{all, module, Class},
+    modules::{all, module, Class, System},
     parts::{rotate, Basis, Design, Part, PRESETS, TURNS},
     ship::{Device, Role},
     sim::{Mode, Sim, Tool},
     yard, BRICKS,
 };
+/// A ship saved before there were command decks.
+fn scout() -> Design {
+    Design::from_text(include_str!("old_scout.txt")).unwrap()
+}
+/// Just its one-tile bridge.
+fn bare() -> Design {
+    Design::from_text("BRIDGE 0 0 0 0").unwrap()
+}
 fn preset(i: usize) -> Design {
     Design::from_text(PRESETS[i].1).unwrap()
 }
@@ -43,7 +51,7 @@ fn whole(s: &mut Sim, what: &str) {
 }
 /// Every hull module, docked every way up it can be, holds together and gets power.
 fn sound(tilt: u8) {
-    for m in all().filter(|m| m.mount.is_none() && m.id != "BRIDGE") {
+    for m in all().filter(|m| m.mount.is_none() && m.system != System::Helm) {
         let mut fitted = 0;
         for host in ["HUB", "LOADING_BAY", "HOLD"] {
             // Freight rooms are only needed as hosts for cargo ports.
@@ -51,7 +59,7 @@ fn sound(tilt: u8) {
             if host != "HUB" && !cargo {
                 continue;
             }
-            let mut d = Design::default();
+            let mut d = bare();
             d.parts.push(Part::new("HUB", [0, 0, 1], 0));
             d.parts.push(Part::new("REACTOR", [-1, 0, 1], 3));
             if host != "HUB" {
@@ -122,7 +130,7 @@ fn presets_are_powered_and_whole() {
         for p in &s.ship.pods {
             assert!(p.connected, "{name} {}", p.spec.name);
             assert!(
-                p.terminal || p.system == nominal::modules::System::None,
+                p.terminal || p.system == System::None,
                 "{name} {}",
                 p.spec.name
             );
@@ -156,7 +164,7 @@ fn presets_are_powered_and_whole() {
 }
 #[test]
 fn walk_to_engine_and_use_it() {
-    let mut s = Sim::from_design(&preset(0));
+    let mut s = Sim::from_design(&scout());
     open(&mut s);
     assert_eq!(s.bay(), Some(0));
     step(&mut s, 235, Vec3::Z);
@@ -175,7 +183,7 @@ fn walk_to_engine_and_use_it() {
 }
 #[test]
 fn take_helm_and_fly() {
-    let mut s = Sim::from_design(&preset(0));
+    let mut s = Sim::from_design(&scout());
     let bridge = s.ship.pods[0].mount;
     look(
         &mut s,
@@ -189,7 +197,7 @@ fn take_helm_and_fly() {
 }
 /// Dock `id` in the given orientation to a powered hub.
 fn docked(id: &str, rot: u8) -> Sim {
-    let mut d = Design::default();
+    let mut d = bare();
     d.parts.push(Part::new("HUB", [0, 0, 1], 0));
     d.parts.push(Part::new("REACTOR", [0, 0, 2], 0));
     d.parts.push(Part::new("HUB", [0, 0, 3], 0));
@@ -263,7 +271,7 @@ fn towers_are_walkable() {
     let up = (0..TURNS)
         .find(|r| rotate(IVec3::NEG_Z, *r) == IVec3::Y)
         .unwrap();
-    let mut d = Design::default();
+    let mut d = bare();
     for p in [
         Part::new("HUB", [0, 0, 1], 0),
         Part::new("REACTOR", [0, 0, 2], 0),
@@ -335,7 +343,7 @@ fn ring_survives_one_cut() {
 }
 #[test]
 fn saw_severs_the_drive() {
-    let mut s = Sim::from_design(&preset(0));
+    let mut s = Sim::from_design(&scout());
     // The seam is behind the hatch, out of reach while that is shut.
     open(&mut s);
     step(&mut s, 60, Vec3::ZERO);
@@ -369,7 +377,7 @@ fn saw_severs_the_drive() {
 }
 #[test]
 fn airlock_opens_to_space() {
-    let mut s = Sim::from_design(&preset(0));
+    let mut s = Sim::from_design(&scout());
     let lock = s
         .ship
         .pods
@@ -408,7 +416,7 @@ fn second_reactor_adds_power_and_takes_over() {
 }
 #[test]
 fn placement_rules() {
-    let mut d = preset(0);
+    let mut d = scout();
     let at = |id, x, y, z, rot| Part::new(id, [x, y, z], rot);
     assert!(d.fits(at("BRIDGE", 1, 0, 0, 0)).is_err());
     assert!(d.fits(at("HALLWAY", 0, 0, 1, 0)).is_err());
@@ -417,7 +425,7 @@ fn placement_rules() {
     assert!(d.fits(at("HALLWAY", 2, 0, 2, 1)).is_err());
     // A hallway end meets a wall without a port.
     assert!(d.fits(at("HALLWAY", 1, 0, 1, 1)).is_err());
-    d.parts.retain(|p| p.module.id != "LIFE_SUPPORT");
+    d.parts.retain(|p| p.module.id != "HALLWAY");
     assert_eq!(d.ready(), Err("RECONNECT THE LOOSE PARTS"));
     assert!(Design::from_text("BRIDGE 0 0 0 0\nHUB 0 0 0 0").is_none());
     assert!(Design::from_text("BRIDGE 0 0 0 9").is_none());
@@ -427,7 +435,7 @@ fn placement_rules() {
 /// Build a flyable ship with nothing but mouse positions and clicks.
 #[test]
 fn build_by_mouse() {
-    let mut e = Editor::new(Design::default());
+    let mut e = Editor::new(bare());
     for id in ["HALLWAY", "REACTOR", "ENGINE"] {
         e.show(id);
         while e.glide() {}
@@ -464,8 +472,8 @@ fn build_by_mouse() {
 }
 #[test]
 fn swapping_ships_uploads_only_changes() {
-    let mut a = yard::assemble(&preset(0)).hull;
-    let mut same = yard::assemble(&preset(0)).hull;
+    let mut a = yard::assemble(&scout()).hull;
+    let mut same = yard::assemble(&scout()).hull;
     a.dirty.clear();
     same.succeed(&a);
     assert!(same.dirty.is_empty());
@@ -499,7 +507,7 @@ fn ghost(e: &Editor) -> Part {
 /// Build upward by mouse, and roll parts through every way they fit.
 #[test]
 fn build_a_tower_by_mouse() {
-    let mut d = Design::default();
+    let mut d = bare();
     d.parts.push(Part::new("HUB", [0, 0, 1], 0));
     let mut e = Editor::new(d);
     // An ordinary hallway stands on end when it docks to the top of something.

@@ -9,7 +9,7 @@ use crate::{
     items::{Item, Slot},
     modules::{item, Class, Module, Shape, Size, Stat, System, CASES},
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
-    ship::{Circuit, Device, Lever, Mount, Panel, Pod, PodSpec, Role, Seam, Ship},
+    ship::{Circuit, Device, Lever, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
     Volume, BRICKS,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -424,12 +424,15 @@ pub fn assemble(design: &Design) -> Built {
         .position(|p| p.module.system == System::Helm)
         .unwrap_or(0);
     let anchor = pods[bridge].mount.console.unwrap_or(IVec3::ZERO);
-    let spawn = middle(design.parts[bridge].at + shift).as_vec3() + Vec3::new(0.5, 2., 12.);
+    let spawn = pods[bridge].mount.spawn.unwrap_or_else(|| {
+        middle(design.parts[bridge].at + shift).as_vec3() + Vec3::new(0.5, 2., 12.)
+    });
     let mut items = Vec::new();
     let mut slots = Vec::new();
     for (i, (slot, kind)) in places.into_iter().enumerate() {
         if let Some(kind) = kind {
             let mut item = Item {
+                id: crate::track::serial(),
                 kind,
                 pos: slot.pos,
                 velocity: Vec3::ZERO,
@@ -778,18 +781,30 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     for f in &module.fixtures {
         fixture(p, f, &mut m);
     }
-    for (f, x, z) in [("helm", 19, 19), ("airlock", -19, 19)] {
-        if module.fixtures.iter().any(|g| g == f) {
-            let (a, b) = (
-                p.cell(IVec3::new(x - 3, -13, z - 3)),
-                p.cell(IVec3::new(x + 3, 11, z + 3)),
-            );
-            p.rect([x - 3, -13, z - 3], [x + 3, 11, z + 3], 1);
-            p.rect([x - 3, -13, z - 3], [x + 3, -13, z + 3], 4);
-            p.rect([x - 3, -5, z - 3], [x + 3, -4, z + 3], 11);
-            p.rect([x - 3, 0, z - 3], [x + 3, 6, z + 3], 8);
-            m.locker = Some((a.min(b), a.max(b)));
-        }
+    let has = |f: &str| module.fixtures.iter().any(|g| g == f);
+    let spots: &[(i32, i32)] = if has("helm") {
+        &[(19, 19)]
+    } else if has("command deck") {
+        &[(-19, 91)]
+    } else if has("airlock") {
+        &[(-19, 19)]
+    } else if has("lockers") {
+        &[(-19, -15), (-19, -5), (-19, 5), (-19, 15)]
+    } else {
+        &[]
+    };
+    for (locker, &(x, z)) in m.lockers.iter_mut().zip(spots) {
+        // Away from the corners it has to reach the flat of the wall.
+        let back = if z.abs() == 19 { x - 3 } else { -23 };
+        let (a, b) = (
+            p.cell(IVec3::new(back, -13, z - 3)),
+            p.cell(IVec3::new(x + 3, 11, z + 3)),
+        );
+        p.rect([back, -13, z - 3], [x + 3, 11, z + 3], 1);
+        p.rect([back, -13, z - 3], [x + 3, -13, z + 3], 4);
+        p.rect([back, -5, z - 3], [x + 3, -4, z + 3], 11);
+        p.rect([back, 0, z - 3], [x + 3, 6, z + 3], 8);
+        *locker = Some((a.min(b), a.max(b)));
     }
     if module
         .fixtures
@@ -844,6 +859,66 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
                 }
             }
         }
+        "command deck" => {
+            // Glass across both tiles. The captain sits in the middle of it.
+            const C: i32 = 32;
+            for x in -48i32..=48 {
+                for y in -11i32..=19 {
+                    let frame = matches!(x.abs(), 17 | 18 | 34 | 35);
+                    p.rect([C + x, y, -30], [C + x, y, -24], 0);
+                    p.dot(C + x, y, -26, if frame { 4 } else { 10 });
+                }
+            }
+            p.rect([C - 44, -23, -23], [C + 40, -13, -15], 3);
+            p.rect([C - 44, -12, -23], [C + 40, -12, -16], 4);
+            p.rect([C - 20, -19, -14], [C + 22, -8, -14], 4);
+            p.rect([C - 16, -18, -13], [C + 15, -9, -13], 15);
+            m.panel = display(p, 15, [16., -8., -12.], Vec3::X);
+            m.console = Some(p.cell(IVec3::new(C, -13, -18)));
+            // Far enough back to take in the chair.
+            m.reach = turned(p, IVec3::new(18, 22, 36));
+            m.lever = Some(grip(p, [C + 19, -13, -13], IVec3::Z, IVec3::X, 19, false));
+            m.seat = p.point(Vec3::new(32.5, 2.5, 6.5));
+            m.spawn = Some(p.point(Vec3::new(32.5, 2.5, 48.5)));
+            // Captain's chair.
+            p.rect([C - 2, -23, 4], [C + 2, -15, 9], 4);
+            p.rect([C - 7, -14, 0], [C + 7, -13, 13], 3);
+            p.rect([C - 6, -12, 1], [C + 6, -12, 12], 5);
+            p.rect([C - 7, -12, 13], [C + 7, 3, 15], 3);
+            p.rect([C - 5, -10, 12], [C + 5, 2, 12], 5);
+            p.rect([C - 4, 4, 13], [C + 4, 7, 15], 4);
+            for s in [-1, 1] {
+                p.rect([C + s * 8, -14, 5], [C + s * 9, -8, 7], 4);
+                p.rect([C + s * 8, -8, 1], [C + s * 10, -7, 12], 3);
+            }
+            // Navigator to starboard, facing a radar on the wall.
+            p.rect([85, -13, -18], [89, 17, 21], 3);
+            p.rect([83, -12, -16], [84, 15, 19], 4);
+            p.rect([82, -10, -14], [82, 13, 17], 26);
+            p.rect([75, -23, -18], [89, -15, 21], 3);
+            p.rect([74, -14, -18], [84, -14, 21], 4);
+            for k in 0..6 {
+                p.rect(
+                    [76, -13, k * 6 - 15],
+                    [79, -13, k * 6 - 12],
+                    if k == 2 { 5 } else { 11 },
+                );
+            }
+            p.rect([59, -23, -1], [63, -15, 4], 4);
+            p.rect([54, -14, -5], [67, -13, 9], 3);
+            p.rect([55, -12, -4], [66, -12, 8], 11);
+            p.rect([51, -14, -5], [53, 3, 9], 3);
+            p.rect([54, -10, -3], [54, 2, 7], 11);
+            let ends = [Vec3::new(50., -24., -19.), Vec3::new(90., 18., 22.)].map(|q| p.point(q));
+            m.nav = display(p, 26, [82., 14., -14.], Vec3::Z).map(|panel| Nav {
+                panel,
+                console: p.cell(IVec3::new(86, 0, 2)),
+                seat: p.point(Vec3::new(61.5, 2.5, 2.5)),
+                facing: (p.basis.quat() * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2))
+                    .normalize(),
+                area: (ends[0].min(ends[1]), ends[0].max(ends[1])),
+            });
+        }
         "reactor" => {
             p.rect([-26, -15, -22], [-18, 15, 22], 3);
             p.rect([-17, -14, -22], [-17, 14, 22], 4);
@@ -875,8 +950,8 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
         "scrubber" => {
             p.rect([-26, -15, -22], [-18, 15, 22], 3);
             p.rect([-17, -14, -22], [-17, 14, 22], 4);
-            p.rect([-16, -12, -18], [-16, 11, 13], 26);
-            m.panel = display(p, 26, [-15., 12., 14.], Vec3::NEG_Z);
+            p.rect([-16, -12, -18], [-16, 11, 13], 27);
+            m.panel = display(p, 27, [-15., 12., 14.], Vec3::NEG_Z);
             m.console = Some(p.cell(IVec3::new(-20, 0, 0)));
             m.reach = turned(p, IVec3::new(16, 16, 24));
         }

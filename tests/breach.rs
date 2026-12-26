@@ -36,6 +36,8 @@ fn size(s: &Sim, pod: usize) -> Option<Breach> {
 }
 /// Sit down, so nothing moves the crew while the ship is being cut.
 fn sit(s: &mut Sim) {
+    // The computer would hold the heading against the push of a leak.
+    s.flight.set_free(true);
     s.pos = s.ship.pods[0].mount.seat;
     s.mode = Mode::Console(Role::Bridge);
 }

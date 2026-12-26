@@ -15,7 +15,14 @@ fn ship(text: &str) -> Sim {
     Sim::from_design(&Design::from_text(text).expect("valid ship"))
 }
 const PLAIN: &str = "BRIDGE 0 0 0 0\nREACTOR 0 0 1 0\nFUEL_TANK 0 0 2 0\nENGINE 0 0 3 0\n";
+/// Just the one-tile bridge that older ships have.
+fn bare() -> Design {
+    Design::from_text("BRIDGE 0 0 0 0").unwrap()
+}
 fn preset(name: &str) -> Design {
+    if name == "SCOUT" {
+        return Design::from_text(include_str!("old_scout.txt")).unwrap();
+    }
     let p = PRESETS.iter().find(|p| p.0 == name).unwrap();
     Design::from_text(p.1).unwrap()
 }
@@ -131,7 +138,7 @@ fn old_saves_load() {
 fn equipment_is_sound() {
     for m in all().filter(|m| m.mount.is_some()) {
         for host in ["HUB", "TRUSS", "HALLWAY"] {
-            let mut d = Design::default();
+            let mut d = bare();
             d.parts.push(Part::new("HUB", [0, 0, 1], 0));
             d.parts.push(Part::new(host, [0, 0, 2], 0));
             // Something has to energize the feeds.
@@ -249,14 +256,16 @@ fn mount_equipment_by_mouse() {
 }
 #[test]
 fn parts_list_scales() {
-    let mut e = Editor::new(Design::default());
+    let mut e = Editor::new(bare());
     let mut seen = std::collections::HashSet::new();
-    for _ in 0..catalog().specs.len() {
+    let offered = catalog().specs.iter().filter(|m| !m.retired).count();
+    for _ in 0..offered {
         assert!(e.lines().contains(&nominal::editor::Line::Module(e.pick)));
         seen.insert(e.pick);
         e.walk(1);
     }
-    assert_eq!(seen.len(), catalog().specs.len());
+    assert_eq!(seen.len(), offered);
+    assert!(!seen.iter().any(|i| catalog().specs[*i].retired));
     for c in "large thermal".chars() {
         e.typed(Some(c));
     }
@@ -450,7 +459,7 @@ fn stored_items_have_room() {
         check(name, &Sim::from_design(&Design::from_text(text).unwrap()));
     }
     for id in ["STORAGE_SMALL", "STORAGE_MEDIUM", "HOLD"] {
-        let mut d = Design::default();
+        let mut d = bare();
         d.parts.push(Part::new("HUB", [0, 0, 1], 0));
         let p = (0..4)
             .flat_map(|rot| {
@@ -590,6 +599,7 @@ fn point_defense_fires_and_is_reloaded_by_hand() {
     for owner in [s.slot, 1] {
         let pos = s.global(top) + s.ship.pods[g].normal.as_vec3() * 60.;
         s.ordnance.torpedoes.push(Torpedo {
+            id: 0,
             pos,
             velocity: Vec3::ZERO,
             rotation: Quat::IDENTITY,

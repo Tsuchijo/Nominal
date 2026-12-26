@@ -106,7 +106,7 @@ Built, in airlocks and loading bays.
 
 ## Suits
 
-Built. The crew start without a suit, and lockers are on the bridge and in the airlock.
+Built. The crew start without a suit, and lockers are on the command deck, in airlocks and in the locker room. The locker room is a one-tile room with four suit lockers and slots for foam and hull plates, meant to go between a ship and its airlock.
 
 - Changing takes 5 seconds, next to the locker.
 - Ship controls do not work in a suit, so wearing one all the time is not an option. Hatches and tools work either way.

@@ -13,8 +13,6 @@ use glam::{IVec3, Mat3, Quat, Vec3};
 /// Where the raider waits, in metres. In view from the bridge, a little to
 /// starboard.
 pub const POST: Vec3 = Vec3::new(38., 5., -100.);
-/// How far ship sensors track another ship when braking, in metres.
-const NEARBY: f32 = 300.;
 macro_rules! vessel {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
         /// Everything that belongs to a ship rather than to the crew.
@@ -55,6 +53,8 @@ vessel! {
     blueprint: Vec<u8>,
     ship: crate::ship::Ship,
     flight: Flight,
+    lock: Option<crate::track::Target>,
+    follow: bool,
 }
 /// Turns places in one ship's cells into places in another's.
 #[derive(Clone, Copy)]
@@ -75,16 +75,6 @@ impl Link {
     pub fn point(&self, p: Vec3) -> Vec3 {
         self.to + self.turn * (p - self.from)
     }
-}
-/// What the other ship looks like from here.
-#[derive(Clone, Copy, Debug)]
-pub struct Contact {
-    pub name: &'static str,
-    /// Direction in ship axes.
-    pub way: Vec3,
-    pub range: f32,
-    /// Metres per second, positive when the gap shrinks.
-    pub closing: f32,
 }
 /// Something solid in the way of a ray.
 #[derive(Clone, Copy, Debug)]
@@ -126,17 +116,6 @@ impl Sim {
     pub fn link(&self) -> Option<Link> {
         let o = self.other.as_ref()?;
         Some(Link::new(&self.flight, &o.flight))
-    }
-    pub fn contact(&self) -> Option<Contact> {
-        let o = self.other.as_ref()?;
-        let to = o.flight.pos - self.flight.pos;
-        let d = to.normalize_or_zero();
-        Some(Contact {
-            name: o.name,
-            way: self.flight.attitude.inverse() * d,
-            range: to.length(),
-            closing: (self.flight.velocity - o.flight.velocity).dot(d),
-        })
     }
     /// Put the other ship in the foreground. The crew stays where it is in space.
     fn exchange(&mut self) {
@@ -285,13 +264,6 @@ impl Sim {
             self.notify(n);
         }
         self.collide();
-    }
-    /// Speed that braking works toward.
-    pub(crate) fn traffic(&self) -> Vec3 {
-        self.other
-            .as_ref()
-            .filter(|o| o.flight.pos.distance(self.flight.pos) < NEARBY)
-            .map_or(Vec3::ZERO, |o| o.flight.velocity)
     }
     /// Keep the two hulls from passing through each other.
     fn collide(&mut self) {

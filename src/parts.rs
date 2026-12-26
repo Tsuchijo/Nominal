@@ -181,7 +181,7 @@ pub struct Design {
 impl Default for Design {
     fn default() -> Self {
         Self {
-            parts: vec![Part::new("BRIDGE", [0; 3], 0)],
+            parts: vec![Part::new("COMMAND_DECK", [0; 3], 0)],
             gear: Vec::new(),
         }
     }
@@ -402,7 +402,7 @@ impl Design {
     }
     pub fn ready(&self) -> Result<(), &'static str> {
         for (system, why) in [
-            (System::Helm, "ADD A BRIDGE"),
+            (System::Helm, "ADD A COMMAND DECK"),
             (System::Reactor, "ADD A REACTOR"),
             (System::Engine, "ADD AN ENGINE"),
         ] {

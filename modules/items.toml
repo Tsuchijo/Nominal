@@ -78,3 +78,40 @@ size = "large"
 width = 27
 mass = 3.5
 color = [0.58, 0.38, 0.07]
+
+# Suit tools. Taking one puts it on the belt.
+[[item]]
+id = "CUTTER"
+name = "LASER CUTTER"
+size = "small"
+width = 7
+mass = 0.01
+color = [0.55, 0.05, 0.03]
+tool = "laser"
+
+[[item]]
+id = "SPRAYER"
+name = "FOAM SPRAYER"
+size = "small"
+width = 7
+mass = 0.01
+color = [0.05, 0.4, 0.3]
+tool = "foam"
+
+[[item]]
+id = "SAW"
+name = "COLLAR SAW"
+size = "small"
+width = 7
+mass = 0.01
+color = [0.6, 0.3, 0.02]
+tool = "saw"
+
+[[item]]
+id = "WELDER"
+name = "WELDER"
+size = "small"
+width = 7
+mass = 0.01
+color = [0.25, 0.28, 0.32]
+tool = "weld"

@@ -8,6 +8,8 @@ pub struct Input {
     pub turn: [f32; 2],
     pub brake: bool,
     pub fast: bool,
+    /// The mouse looks around without steering.
+    pub look: bool,
     /// Held down to use a tool or a gun that keeps running.
     pub trigger: bool,
 }
@@ -29,7 +31,21 @@ pub struct Flight {
     quiet: f32,
     /// Axis the current spin is being held on, or zero.
     hold: Vec3,
+    /// Someone is at the helm.
+    manned: bool,
+    /// The mouse adds spin directly instead of pointing the nose.
+    pub free: bool,
+    /// Sideways drift dies out by itself.
+    pub damp: bool,
+    /// Heading the computer turns to and holds, among the stars.
+    pub goal: Option<Quat>,
 }
+/// Farthest the pilot can point ahead of the nose, in radians.
+const LEAD: f32 = 0.5;
+/// Fastest turn the computer makes, in radians per second.
+const TURN: f32 = 1.1;
+/// Share of the turning power that plans count on when stopping.
+const MARGIN: f32 = 0.7;
 /// How the ship moved in one tick, for carrying over anything not attached.
 #[derive(Clone, Copy)]
 pub struct Motion {
@@ -66,29 +82,113 @@ impl Default for Flight {
             pending: Vec3::ZERO,
             quiet: 0.,
             hold: Vec3::ZERO,
+            manned: false,
+            free: false,
+            damp: false,
+            goal: None,
         }
     }
 }
 impl Flight {
+    /// The stock ship, which turns and pushes equally well every way.
     pub fn advance(&mut self, i: Input, engine: bool, boost: bool, dt: f32) {
         if engine {
-            // Body-axis torque. The long hull rolls faster than it pitches or yaws.
-            let torque = Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt).clamp_length_max(2. * dt)
-                * Vec3::new(1.05, 0.95, 1.65);
-            if i.brake {
-                self.omega -= self.omega.clamp_length_max(1.45 * dt);
-            } else {
-                self.omega += self.attitude * torque;
-            }
+            // The long hull rolls faster than it pitches or yaws.
+            let most = 2. * Vec3::new(1.05, 0.95, 1.65);
             let accel = if boost { 9. } else { 3.6 };
-            if i.brake {
-                let v = self.velocity - self.reference;
-                self.velocity -= v.clamp_length_max(accel * dt * 1.6);
+            let turn = if self.assisted() {
+                self.steer(&i, most, most, dt).clamp(-most, most) * dt
+            } else if i.brake {
+                -self.spin().clamp_length_max(1.45 * dt)
             } else {
-                self.velocity += self.attitude * i.axes.clamp_length_max(1.) * accel * dt;
-            }
+                Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt).clamp_length_max(2. * dt)
+                    * Vec3::new(1.05, 0.95, 1.65)
+            };
+            self.omega += self.attitude * turn;
+            let push = self.translate(&i, |d| if d == Vec3::ZERO { 0. } else { accel }, dt);
+            self.velocity += self.attitude * push.clamp_length_max(accel * 1.6) * dt;
         }
         self.coast(dt)
+    }
+    /// The flight computer turns the ship, rather than the pilot's bare hands.
+    fn assisted(&self) -> bool {
+        !self.free && (self.manned || self.goal.is_some())
+    }
+    /// Someone sits down at the helm or gets up. The computer keeps the last
+    /// heading while nobody is there, but a free spin is left alone.
+    pub(crate) fn man(&mut self, manned: bool) {
+        if manned != self.manned {
+            self.manned = manned;
+            self.pending = Vec3::ZERO;
+        }
+    }
+    /// Bare controls, where the mouse adds spin and nothing takes it away.
+    pub fn set_free(&mut self, free: bool) {
+        self.free = free;
+        self.goal = None;
+        self.pending = Vec3::ZERO;
+    }
+    /// Acceleration that turns the nose to where the pilot points and stops it
+    /// there. `up` and `down` are what the ship can do each way.
+    fn steer(&mut self, i: &Input, up: Vec3, down: Vec3, dt: f32) -> Vec3 {
+        let spin = self.spin();
+        // Angle it takes to stop from the present spin.
+        let slowing =
+            Vec3::select(spin.cmpgt(Vec3::ZERO), down, up).max(Vec3::splat(1e-3)) * MARGIN;
+        let stop = spin * spin.abs() / (2. * slowing);
+        let away = |goal: Quat| {
+            let e = (self.attitude.inverse() * goal).normalize();
+            (if e.w < 0. { -e } else { e }).to_scaled_axis()
+        };
+        let moved = i.turn != [0.; 2];
+        if moved || i.roll != 0. {
+            let goal = self.goal.unwrap_or(self.attitude);
+            let goal = goal * Quat::from_rotation_y(-i.turn[0]) * Quat::from_rotation_x(-i.turn[1]);
+            let mut e = away(goal);
+            if moved {
+                // Never so far ahead that the mark leaves the window.
+                let far = e.truncate().length();
+                if far > LEAD {
+                    e *= Vec3::new(LEAD / far, LEAD / far, 1.);
+                }
+            }
+            if i.roll != 0. {
+                // Rolling lasts as long as the key is down.
+                e.z = stop.z.clamp(-1.5, 1.5);
+            }
+            self.goal = Some((self.attitude * Quat::from_scaled_axis(e)).normalize());
+        } else if self.goal.is_none() && spin.length() < 0.02 {
+            self.goal = Some(self.attitude);
+        }
+        let Some(goal) = self.goal else {
+            // Take off whatever spin there was before choosing a heading.
+            return -spin / dt;
+        };
+        let e = away(goal);
+        if i.roll == 0. && e.length() < 0.0015 && spin.length() < 0.001 {
+            return Vec3::ZERO;
+        }
+        // As fast as still leaves room to stop.
+        let brake = Vec3::select(e.cmpgt(Vec3::ZERO), down, up) * MARGIN;
+        let fast = (2. * brake * e.abs()).map(f32::sqrt);
+        let mut want = e.signum() * fast.min(e.abs() * 3.).min(Vec3::splat(TURN));
+        if i.roll != 0. {
+            want.z = i.roll * TURN;
+        }
+        (want - spin) / dt
+    }
+    /// Push the pilot asks for. Any direction without a key down is brought to
+    /// rest against `reference` while matching, or with drift damping on.
+    fn translate(&self, i: &Input, reach: impl Fn(Vec3) -> f32, dt: f32) -> Vec3 {
+        let stick = i.axes.clamp_length_max(1.);
+        let mut push = stick * reach(stick.normalize_or_zero());
+        if i.brake || self.damp && (self.manned || self.goal.is_some()) {
+            let idle = Vec3::select(stick.cmpeq(Vec3::ZERO), Vec3::ONE, Vec3::ZERO);
+            let v = self.attitude.inverse() * (self.velocity - self.reference) * idle;
+            let d = -v.normalize_or_zero();
+            push += d * (v.length() / dt).min(reach(d) * if i.brake { 1.6 } else { 1. });
+        }
+        push
     }
     /// Spin in ship axes.
     pub fn spin(&self) -> Vec3 {
@@ -121,27 +221,24 @@ impl Flight {
         let up = Vec3::new(turns[0], turns[2], turns[4]);
         let down = Vec3::new(turns[1], turns[3], turns[5]);
         let inverse = self.attitude.inverse();
-        let (push, turn) = if i.brake {
+        let push = self.translate(&i, |d| rig.reach(d), dt);
+        // Pointing takes a working computer. Without one it is all by hand.
+        let assisted = self.assisted() && rig.computer();
+        let turn = if assisted {
             self.pending = Vec3::ZERO;
-            let v = inverse * (self.velocity - self.reference);
-            let d = -v.normalize_or_zero();
-            (
-                d * (v.length() / dt).min(rig.reach(d)),
-                -(inverse * self.omega) / dt,
-            )
+            self.steer(&i, up, down, dt)
+        } else if i.brake {
+            self.pending = Vec3::ZERO;
+            -(inverse * self.omega) / dt
         } else {
             // Slow ships take a moment to follow the mouse, but do not forget it.
             self.pending += Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt * 1.6);
-            let stick = i.axes.clamp_length_max(1.);
-            (
-                stick * rig.reach(stick.normalize_or_zero()),
-                self.pending / dt,
-            )
+            self.pending / dt
         };
         let turn = turn.clamp(-down, up);
         if push.length() < 1e-4 && turn.length() < 1e-4 {
             self.quiet += dt;
-            let turn = if self.quiet > 1. && rig.computer() {
+            let turn = if !assisted && self.quiet > 1. && rig.computer() {
                 // Every axis slows to the weakest one, so the spin swings over
                 // without losing speed on the way.
                 let want = self.wobble() / dt;
@@ -165,7 +262,7 @@ impl Flight {
         let (push, turn) = rig.fire(push, turn);
         self.velocity += self.attitude * push * dt;
         self.omega += self.attitude * turn * dt;
-        if !i.brake {
+        if !i.brake && !assisted {
             // Spin from an engine that is off center stays on the books until
             // something can cancel it.
             self.pending = (self.pending - turn * dt).clamp(down * -0.4, up * 0.4);

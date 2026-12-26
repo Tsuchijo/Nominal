@@ -22,12 +22,12 @@ fn look(s: &mut Sim, p: Vec3) {
 }
 /// In front of the first locker aboard.
 fn at_locker(s: &mut Sim) {
-    let pod = s.ship.pods.iter().find(|p| p.mount.locker.is_some());
+    let pod = s.ship.pods.iter().find(|p| p.mount.lockers[0].is_some());
     let pod = pod.expect("a locker");
-    let (lo, hi) = pod.mount.locker.unwrap();
+    let (lo, hi) = pod.mount.lockers[0].unwrap();
     let to = (lo + hi + 1).as_vec3() * 0.5;
     if s.design.is_some() {
-        s.pos = pod.center + 0.5;
+        s.pos = to + (pod.center + 0.5 - to).with_y(0.).normalize() * 26.;
     }
     look(s, to);
 }
@@ -143,4 +143,43 @@ fn the_suit_comes_along_to_the_other_ship() {
     change(&mut s);
     s.visit(|s| assert!(s.crew.suited));
     assert!(s.crew.suited);
+}
+/// Every locker works, and the room leads from the deck to the airlock.
+#[test]
+fn the_locker_room_holds_four_suits() {
+    let gunship = PRESETS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
+    let mut s = Sim::from_design(&Design::from_text(gunship).unwrap());
+    let room = |s: &Sim, name: &str| {
+        let mut pods = s.ship.pods.iter();
+        pods.position(|p| p.spec.name == name).expect("aboard")
+    };
+    let k = room(&s, "LOCKER ROOM");
+    let (c, lockers) = (s.ship.pods[k].center + 0.5, s.ship.pods[k].mount.lockers);
+    for (lo, hi) in lockers.map(|l| l.expect("four of them")) {
+        let to = (lo + hi + 1).as_vec3() * 0.5;
+        s.pos = c;
+        look(&mut s, to);
+        assert_eq!(s.aimed_locker(), Some(to));
+    }
+    // Straight through, from the deck to the airlock.
+    let out = s.ship.pods[room(&s, "AIRLOCK")].center + 0.5;
+    for h in s.hatches.iter_mut().filter(|h| !h.outer) {
+        h.closing = false;
+    }
+    s.pos = c - (out - c).normalize() * 40.;
+    assert_eq!(s.bay(), Some(0));
+    look(&mut s, out);
+    let place = s.pos;
+    step(&mut s, 60);
+    s.pos = place;
+    for _ in 0..240 {
+        s.step(Input {
+            axes: Vec3::NEG_Z,
+            ..Default::default()
+        });
+        if s.pos.distance(out) < 20. {
+            return;
+        }
+    }
+    panic!("stuck at {} on the way to {out}", s.pos);
 }

@@ -10,7 +10,15 @@ use nominal::{
 fn ship(text: &str) -> Sim {
     Sim::from_design(&Design::from_text(text).expect("valid ship"))
 }
+/// Just the one-tile bridge that older ships have.
+fn bare() -> Design {
+    Design::from_text("BRIDGE 0 0 0 0").unwrap()
+}
 fn preset(name: &str) -> Sim {
+    // Many of these want a long, slim ship.
+    if name == "SCOUT" {
+        return ship(include_str!("old_scout.txt"));
+    }
     ship(PRESETS.iter().find(|p| p.0 == name).unwrap().1)
 }
 fn fly(s: &mut Sim) {
@@ -42,7 +50,7 @@ fn spin(s: &mut Sim, omega: Vec3) {
 fn engines_push_the_way_they_face() {
     let mut seen = std::collections::HashSet::new();
     for rot in 0..TURNS {
-        let mut d = Design::default();
+        let mut d = bare();
         d.parts.push(Part::new("HUB", [0, 0, 1], 0));
         d.parts.push(Part::new("REACTOR", [0, 0, 2], 0));
         d.parts.push(Part::new("HUB", [0, 0, 3], 0));
@@ -403,6 +411,7 @@ fn gravity_needs_a_steady_pull() {
 fn gravity_is_waiting_when_you_leave_the_helm() {
     let mut s = preset("SCOUT");
     fly(&mut s);
+    s.flight.set_free(true);
     for _ in 0..60 * 20 {
         if s.flight.omega.length() > 1.2 {
             break;
@@ -425,10 +434,12 @@ fn the_bridge_holds_a_spin() {
         for axis in [Vec3::X, Vec3::Y] {
             let mut s = ship(text);
             fly(&mut s);
+            s.flight.set_free(true);
             s.flight.omega = axis * 1.2;
             let fuel = |s: &Sim| s.ship.pods.iter().map(|p| p.fuel).sum::<f32>();
             let mut idle = ship(text);
             fly(&mut idle);
+            idle.flight.set_free(true);
             step(&mut idle, 60 * 45, Input::default());
             step(&mut s, 60 * 15, Input::default());
             let settled = s.flight.spin();

@@ -260,6 +260,8 @@ struct Raw {
     #[serde(default)]
     open: bool,
     #[serde(default)]
+    retired: bool,
+    #[serde(default)]
     fixtures: Vec<String>,
     pack: Option<[i32; 2]>,
     #[serde(default)]
@@ -292,6 +294,8 @@ pub struct Spec {
     pub fixed: bool,
     /// Crew can pass through.
     pub walkable: bool,
+    /// Only for ships that already have it. Left out of the parts list.
+    pub retired: bool,
     pub fixtures: Vec<String>,
     pub pack: Option<[i32; 2]>,
     pub draw: Vec<(Draw, u8)>,
@@ -352,6 +356,8 @@ pub struct ItemSpec {
     /// Refills the welder.
     #[serde(default)]
     pub plate: bool,
+    /// A suit tool, which goes on the belt when taken.
+    pub tool: Option<crate::sim::Tool>,
 }
 /// What a magazine can be stocked with, by item id.
 pub const CASES: [&str; 3] = ["SLUGS", "SHELLS", "TORPEDO"];
@@ -425,8 +431,9 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 11] = [
+pub const FIXTURES: [&str; 13] = [
     "helm",
+    "command deck",
     "railgun",
     "tubes",
     "reactor",
@@ -437,6 +444,7 @@ pub const FIXTURES: [&str; 11] = [
     "airlock",
     "cargo door",
     "scrubber",
+    "lockers",
 ];
 fn side(name: &str) -> Result<IVec3, String> {
     Ok(match name {
@@ -690,6 +698,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         hardpoints,
         fixed: raw.fixed,
         walkable: !raw.open,
+        retired: raw.retired,
         fixtures: raw.fixtures,
         pack: raw.pack,
         draw,

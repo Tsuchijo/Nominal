@@ -108,7 +108,7 @@ impl Sim {
     }
     /// Pod whose pressure switch is under the crosshair, within reach.
     pub fn aimed_switch(&self) -> Option<usize> {
-        let pod = self.aimed_box(|m| m.switch)?.0;
+        let pod = self.aimed_box(|m| [m.switch, None, None, None])?.0;
         self.cabin.as_ref()?.locks[pod].map(|_| pod)
     }
     /// What the pressure switch in a pod is doing, and the seconds it has left.
