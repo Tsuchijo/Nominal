@@ -1,8 +1,10 @@
 //! Window events translate to pilot inputs. No game rules in the window loop.
 use super::*;
 use nominal::{
+    duel::{Action, Frame},
     editor::{Act, Hit, Line, PALETTE_WIDTH, PALETTE_X},
     flight::Input,
+    net::{Event, Net, PORT},
     sim::DT,
 };
 use std::{collections::HashSet, time::Instant};
@@ -13,7 +15,9 @@ use winit::{
     keyboard::{KeyCode as K, PhysicalKey},
     window::{CursorGrabMode, WindowId},
 };
-pub fn launch(width: u32) {
+/// `lobby` opens the shipyard as a host, or as a guest of some address. `ready`
+/// flies the last ship as soon as the other side is there.
+pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
     let mut client = Client {
         width,
         session: None,
@@ -28,6 +32,11 @@ pub fn launch(width: u32) {
         mouse: [0.; 2],
         drag: None,
         wheel: 0.,
+        net: None,
+        actions: Vec::new(),
+        leaving: None,
+        lobby,
+        eager: ready,
     };
     diagnostics::note("Starting window loop");
     EventLoop::new().unwrap().run_app(&mut client).unwrap();
@@ -55,6 +64,15 @@ struct Client {
     drag: Option<f32>,
     /// Part of a line scrolled so far.
     wheel: f32,
+    /// Another player, or the search for one.
+    net: Option<Net>,
+    /// Pressed since the last tick of a duel.
+    actions: Vec<Action>,
+    /// When F2 was pressed during a fight. A second press means it.
+    leaving: Option<Instant>,
+    /// What the command line asked for.
+    lobby: Option<Option<String>>,
+    eager: bool,
 }
 /// Position in the letterboxed 16:9 image, 0 to 1 each way.
 fn place(w: &Window, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
@@ -74,6 +92,8 @@ enum After {
     Stay,
     Fly,
     Stock,
+    Host,
+    Join,
 }
 fn act(e: &mut Editor, a: Act) -> After {
     match a {
@@ -82,9 +102,18 @@ fn act(e: &mut Editor, a: Act) -> After {
             Err(why) => e.message = why.into(),
         },
         Act::Leave => return After::Stock,
+        Act::Host => return After::Host,
+        Act::Join => return After::Join,
         _ => e.act(a),
     }
     After::Stay
+}
+/// Do something now, or in a duel leave it for the next tick.
+fn act_on(s: &mut Sim, a: Action, queue: Option<&mut Vec<Action>>) {
+    match queue {
+        Some(q) => q.push(a),
+        None => s.act(a),
+    }
 }
 impl Client {
     fn open_yard(&mut self) {
@@ -93,6 +122,7 @@ impl Client {
         };
         let mut game = app.world_mut().resource_mut::<Game>();
         let design = game.sim.home().0.cloned().unwrap_or_else(editor::load);
+        game.sim.duel = None;
         game.yard = Some(Editor::new(design));
         game.sim.help = false;
         game.sim.paused = false;
@@ -102,6 +132,108 @@ impl Client {
         self.keys.clear();
         cursor(window, false);
         window.request_redraw();
+    }
+    /// Put a line at the bottom of the shipyard.
+    fn say(&mut self, text: impl Into<String>) {
+        if let Some((_, app)) = &mut self.session {
+            if let Some(e) = &mut app.world_mut().resource_mut::<Game>().yard {
+                e.message = text.into();
+            }
+        }
+    }
+    fn open_lobby(&mut self, host: bool) {
+        // The same key again gives up.
+        if self.net.take().is_some() {
+            self.say("LEFT THE DUEL");
+            return;
+        }
+        self.net = if host {
+            match Net::host(PORT) {
+                Ok(n) => Some(n),
+                Err(e) => {
+                    let why = format!("CANNOT HOST   /   {:?}", e.kind()).to_uppercase();
+                    self.say(why);
+                    None
+                }
+            }
+        } else {
+            Some(Net::search())
+        };
+    }
+    /// Keep up with the other player. Runs before every picture.
+    fn network(&mut self) {
+        let Some((window, app)) = &mut self.session else {
+            return;
+        };
+        let mut game = app.world_mut().resource_mut::<Game>();
+        let Some(net) = &mut self.net else {
+            game.notes.clear();
+            return;
+        };
+        let old = net.note().to_owned();
+        let events = net.poll();
+        if net.note() != old {
+            diagnostics::note(&format!("Duel: {}", net.note()));
+        }
+        let mut back = None;
+        for e in events {
+            match e {
+                Event::Begin(designs) => {
+                    diagnostics::note("Duel begins");
+                    let own = &designs[net.me()];
+                    if let Err(why) = editor::save(own) {
+                        diagnostics::note(&format!("Could not save the ship: {why}"));
+                    }
+                    let mut sim = Sim::duel([&designs[0], &designs[1]]);
+                    if net.me() == 1 {
+                        sim.swap_crew();
+                    }
+                    game.yard = None;
+                    game.replace(sim);
+                    self.actions.clear();
+                    self.leaving = None;
+                    self.last = Instant::now();
+                    self.accum = 0.;
+                    self.turn = [0.; 2];
+                    self.keys.clear();
+                    self.held = false;
+                    self.grab = true;
+                    cursor(window, true);
+                }
+                Event::Ended(why) | Event::Lost(why) => {
+                    diagnostics::note(&format!("Duel: {why}"));
+                    back = Some(why);
+                }
+            }
+        }
+        // A design that changed after it was offered no longer counts.
+        if let Some(e) = game.yard.as_ref().filter(|_| net.linked()) {
+            if self.eager && !net.is_ready() && e.design.ready().is_ok() {
+                self.eager = false;
+                net.set_ready(Some(&e.design));
+            } else if net.is_ready() && !net.offers(&e.design) {
+                net.set_ready(None);
+            }
+        }
+        game.notes = if game.yard.is_some() {
+            net.status()
+        } else if net.stalled() > 0.5 {
+            vec![(2, "WAITING FOR YOUR FRIEND'S COMPUTER".into())]
+        } else {
+            Vec::new()
+        };
+        let over = net.over();
+        if over {
+            self.net = None;
+            game.notes.clear();
+        }
+        let fighting = game.sim.duel.is_some() && game.yard.is_none();
+        if let Some(why) = back {
+            if fighting {
+                self.open_yard();
+            }
+            self.say(why);
+        }
     }
     /// Shipyard input. The simulation is not stepped while it is open.
     fn yard_event(&mut self, event: &WindowEvent) {
@@ -178,6 +310,28 @@ impl Client {
                 let PhysicalKey::Code(k) = event.physical_key else {
                     return;
                 };
+                // An address is made of the same keys as some shortcuts.
+                if let Some(n) = self.net.as_mut().filter(|n| n.searching() && !e.typing) {
+                    match k {
+                        K::Backspace => {
+                            n.typed(None);
+                            return;
+                        }
+                        K::Enter | K::NumpadEnter => {
+                            n.dial();
+                            return;
+                        }
+                        _ => {}
+                    }
+                    let text = event.text.as_deref().unwrap_or_default();
+                    let part = |c: char| c.is_ascii_digit() || c == '.' || c == ':';
+                    if !text.is_empty() && text.chars().all(part) {
+                        for c in text.chars() {
+                            n.typed(Some(c));
+                        }
+                        return;
+                    }
+                }
                 match k {
                     K::ArrowDown => e.walk(1),
                     K::ArrowUp => e.walk(-1),
@@ -198,6 +352,8 @@ impl Client {
                     K::KeyZ => e.act(Act::Undo),
                     K::KeyV => e.act(Act::Cut),
                     _ if event.repeat => {}
+                    K::KeyH => after = act(e, Act::Host),
+                    K::KeyJ => after = act(e, Act::Join),
                     K::KeyN => e.act(Act::Preset),
                     K::KeyG => e.act(Act::Run),
                     K::KeyF => e.act(Act::Factory),
@@ -215,6 +371,24 @@ impl Client {
         }
         let next = match after {
             After::Stay => return,
+            After::Host | After::Join => {
+                let host = matches!(after, After::Host);
+                drop(game);
+                self.open_lobby(host);
+                return;
+            }
+            // With a friend connected, launching waits for both.
+            After::Fly if self.net.as_ref().is_some_and(Net::linked) => {
+                let net = self.net.as_mut().unwrap();
+                let offer = (!net.is_ready()).then_some(&e.design);
+                net.set_ready(offer);
+                return;
+            }
+            After::Fly | After::Stock if self.net.is_some() => {
+                self.net = None;
+                e.message = "LEFT THE DUEL   /   AGAIN TO FLY ALONE".into();
+                return;
+            }
             After::Fly => Sim::from_design(&e.design).with_raider(),
             After::Stock => Sim::default().with_raider(),
         };
@@ -289,6 +463,13 @@ impl ApplicationHandler for Client {
                     self.last = Instant::now();
                     w.set_title("NOMINAL   /   Flight test 04.1");
                     self.session = Some((w.clone(), app));
+                    if let Some(to) = self.lobby.take() {
+                        self.open_yard();
+                        match to {
+                            Some(a) if !a.is_empty() => self.net = Some(Net::join(&a)),
+                            to => self.open_lobby(to.is_none()),
+                        }
+                    }
                     w.request_redraw();
                 }
                 Err(_) => {
@@ -299,10 +480,14 @@ impl ApplicationHandler for Client {
             }
             return;
         }
+        if matches!(event, WindowEvent::RedrawRequested) {
+            self.network();
+        }
         let Some((window, app)) = &mut self.session else {
             return;
         };
         let mut game = app.world_mut().resource_mut::<Game>();
+        let fighting = self.net.as_ref().is_some_and(Net::fighting);
         if let WindowEvent::KeyboardInput { event: key, .. } = &event {
             let pressed = key.state.is_pressed() && !key.repeat;
             if pressed && key.physical_key == PhysicalKey::Code(K::F10) {
@@ -313,6 +498,21 @@ impl ApplicationHandler for Client {
                 && game.yard.is_none()
                 && matches!(key.physical_key, PhysicalKey::Code(K::F2 | K::KeyB))
             {
+                if fighting {
+                    // B is too close to the other keys to end a fight with.
+                    if key.physical_key != PhysicalKey::Code(K::F2) {
+                        return;
+                    }
+                    let decided = game.sim.duel.as_ref().is_some_and(|d| d.over.is_some());
+                    let sure = self.leaving.is_some_and(|t| t.elapsed().as_secs() < 3);
+                    if !decided && !sure {
+                        self.leaving = Some(Instant::now());
+                        game.sim.notify("PRESS F2 AGAIN TO END THE FIGHT");
+                        return;
+                    }
+                    self.net.as_mut().unwrap().leave();
+                    return;
+                }
                 drop(game);
                 self.open_yard();
                 return;
@@ -377,37 +577,12 @@ impl ApplicationHandler for Client {
                     } else if self.grab {
                         self.keys.insert(k);
                         match k {
-                            K::KeyF if s.mode != Mode::Suit => s.use_station(),
-                            K::KeyF => s.click(),
-                            K::KeyG => s.hatch(),
-                            K::KeyZ if s.mode == Mode::Console(Role::Bridge) => {
-                                s.flight.damp = !s.flight.damp;
-                                let on = if s.flight.damp { "ON" } else { "OFF" };
-                                s.notify(format!("DRIFT DAMPING   /   {on}"));
-                            }
-                            K::KeyR if s.mode == Mode::Console(Role::Bridge) => {
-                                let free = !s.flight.free;
-                                s.flight.set_free(free);
-                                s.follow = false;
-                                s.notify(if free {
-                                    "FREE SPIN   /   THE SHIP KEEPS TURNING"
-                                } else {
-                                    "POINT TO STEER"
-                                });
-                            }
-                            K::KeyR => s.stash_tool(),
-                            K::KeyT if s.mode == Mode::Console(Role::Nav) => s.cycle(1),
-                            K::KeyT if s.mode != Mode::Suit => s.lock_on(),
-                            K::KeyH if s.mode != Mode::Suit => s.toggle_follow(),
-                            K::KeyZ => s.assist = !s.assist,
-                            K::KeyL => s.flash = !s.flash,
-                            K::F9 => s.refill(),
                             K::KeyV => {
                                 game.leak_vision = !game.leak_vision;
                                 let on = if game.leak_vision { "ON" } else { "OFF" };
                                 game.sim.notify(format!("LEAK VISION   /   {on}"));
                             }
-                            K::F5 | K::F6 => {
+                            K::F5 | K::F6 if !fighting => {
                                 let next = if k == K::F5 {
                                     s.rebuild()
                                 } else {
@@ -431,11 +606,24 @@ impl ApplicationHandler for Client {
                                 return;
                             }
                             K::Tab => game.overlay = !game.overlay,
-                            K::Digit1 => s.draw_tool(nominal::sim::Tool::Hands),
-                            K::Digit2 => s.draw_tool(nominal::sim::Tool::Laser),
-                            K::Digit4 => s.draw_tool(nominal::sim::Tool::Saw),
-                            K::Digit3 => s.draw_tool(nominal::sim::Tool::Foam),
-                            _ => {}
+                            _ => {
+                                let action = match k {
+                                    K::KeyF => Action::Interact,
+                                    K::KeyG => Action::Hatch,
+                                    K::KeyZ => Action::Assist,
+                                    K::KeyR => Action::Spin,
+                                    K::KeyT => Action::Lock,
+                                    K::KeyH => Action::Follow,
+                                    K::KeyL => Action::Lamp,
+                                    K::F9 => Action::Refill,
+                                    K::Digit1 => Action::Draw(1),
+                                    K::Digit2 => Action::Draw(2),
+                                    K::Digit3 => Action::Draw(3),
+                                    K::Digit4 => Action::Draw(4),
+                                    _ => return,
+                                };
+                                act_on(s, action, fighting.then_some(&mut self.actions));
+                            }
                         }
                     }
                 }
@@ -449,11 +637,13 @@ impl ApplicationHandler for Client {
                     // Trackpads send many small steps.
                     self.wheel += n;
                     if self.wheel.abs() >= 1. {
-                        s.cycle(-self.wheel.signum() as i32);
+                        let by = Action::Cycle(-self.wheel.signum() as i8);
+                        act_on(s, by, fighting.then_some(&mut self.actions));
                         self.wheel = 0.;
                     }
                 } else if self.grab {
-                    s.radius = (s.radius + n).clamp(2., 17.)
+                    let by = Action::Wheel(n);
+                    act_on(s, by, fighting.then_some(&mut self.actions));
                 }
             }
             WindowEvent::MouseInput {
@@ -467,20 +657,16 @@ impl ApplicationHandler for Client {
                     s.paused = false;
                     cursor(window, true);
                     self.turn = [0.; 2]
+                } else if button == MouseButton::Middle {
+                    act_on(s, Action::Snap, fighting.then_some(&mut self.actions));
                 } else if matches!(button, MouseButton::Left | MouseButton::Right) {
-                    if button == MouseButton::Left {
-                        let on_foot = s.mode == Mode::Suit;
+                    let action = if button == MouseButton::Left {
                         self.held = true;
-                        s.click();
-                        // The click that takes a gun does not also fire it.
-                        self.held &= !on_foot || s.mode == Mode::Suit;
-                    } else if s.guiding().is_some() {
-                        s.cut_link()
-                    } else if s.mode != Mode::Suit {
-                        s.use_station()
+                        Action::Primary
                     } else {
-                        s.tool = nominal::sim::Tool::Hands
-                    }
+                        Action::Secondary
+                    };
+                    act_on(s, action, fighting.then_some(&mut self.actions));
                 }
             }
             WindowEvent::MouseInput {
@@ -490,17 +676,18 @@ impl ApplicationHandler for Client {
             } => self.held = false,
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
-                self.accum += (now - self.last).as_secs_f32().min(0.15);
+                let pace = self.net.as_ref().map_or(1., Net::pace);
+                self.accum += (now - self.last).as_secs_f32().min(0.15) * pace;
                 self.last = now;
                 let key = |k| self.keys.contains(&k) as i32 as f32;
                 while self.accum >= DT {
+                    self.accum -= DT;
                     let a = self.turn;
-                    self.turn = [0.; 2];
                     let turn = [
                         a[0] + (key(K::ArrowRight) - key(K::ArrowLeft)) * DT * 1.3,
                         a[1] + (key(K::ArrowDown) - key(K::ArrowUp)) * DT * 1.3,
                     ];
-                    s.step(Input {
+                    let input = Input {
                         axes: Vec3::new(
                             key(K::KeyD) - key(K::KeyA),
                             key(K::Space) - key(K::KeyC),
@@ -514,8 +701,30 @@ impl ApplicationHandler for Client {
                         trigger: self.grab
                             && (self.held || s.mode == Mode::Suit && key(K::KeyF) > 0.),
                         turn,
+                    };
+                    let Some(net) = self.net.as_mut().filter(|n| n.fighting()) else {
+                        self.turn = [0.; 2];
+                        s.step(input);
+                        continue;
+                    };
+                    // Asked for only once per tick, however long that takes.
+                    let (turn, actions) = (&mut self.turn, &mut self.actions);
+                    let moved = net.advance(s, || {
+                        *turn = [0.; 2];
+                        Frame {
+                            input,
+                            actions: std::mem::take(actions),
+                        }
                     });
-                    self.accum -= DT;
+                    let (tick, delay) = net.clock();
+                    if moved && tick % 600 == 0 {
+                        diagnostics::note(&format!("Duel tick {tick}, delay {delay}"));
+                    }
+                    if !moved {
+                        // Nothing to catch up on once their controls arrive.
+                        self.accum = 0.;
+                        break;
+                    }
                 }
                 drop(game);
                 app.update();

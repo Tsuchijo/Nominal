@@ -7,6 +7,7 @@
 use crate::{
     flight::{Input, Motion},
     index,
+    maths::{cos, sin},
     sim::{Mode, Sim, Tool, DT, RADIUS},
 };
 use glam::{IVec3, Vec3};
@@ -102,7 +103,7 @@ impl Sim {
             return false;
         }
         let p = c.as_vec3() + 0.5;
-        p.distance(self.pos) > RADIUS + 1.
+        self.crowd().all(|c| p.distance(c) > RADIUS + 1.)
             && !self
                 .items
                 .iter()
@@ -144,7 +145,6 @@ impl Sim {
         None
     }
     fn spray(&mut self, i: Input) {
-        self.foam.wait = (self.foam.wait - DT).max(0.);
         if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Foam || self.foam.wait > 0. {
             return;
         }
@@ -169,7 +169,7 @@ impl Sim {
         // An even spiral, so the same aim always gives the same spray.
         let angle = f.shots as f32 * 2.4;
         let off = SPREAD * ((f.shots * 7 % 16) as f32 / 16.).sqrt();
-        let aim = ahead + (right * angle.cos() + up * angle.sin()) * off;
+        let aim = ahead + (right * cos(angle) + up * sin(angle)) * off;
         f.globs.push(Glob {
             pos: muzzle,
             velocity: self.velocity + aim * SPEED,
@@ -177,8 +177,9 @@ impl Sim {
             missed: false,
         });
     }
-    pub(crate) fn step_foam(&mut self, i: Input, ship: &Motion) {
-        self.spray(i);
+    pub(crate) fn step_foam(&mut self, ship: &Motion) {
+        self.foam.wait = (self.foam.wait - DT).max(0.);
+        self.all_aboard(|s| s.spray(s.input));
         let mut globs = std::mem::take(&mut self.foam.globs);
         globs.retain_mut(|g| self.fly(g, ship));
         self.foam.globs = globs;
@@ -201,7 +202,7 @@ impl Sim {
             self.survey();
         }
         if caught {
-            self.notify("SECTION CAUGHT   /   FILL THE SEAM");
+            self.announce("SECTION CAUGHT   /   FILL THE SEAM");
         }
     }
     /// Move one glob. False once it is used up.

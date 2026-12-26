@@ -5,7 +5,7 @@ use crate::{
     flight::{Input, Motion},
     sim::{Mode, Sim, DT, RADIUS},
 };
-use glam::{Mat3, Quat, Vec3};
+use glam::{IVec3, Mat3, Quat, Vec3};
 /// Strongest push of the suit jets, in cells per second squared. 0.76 g.
 pub const JETS: f32 = 150.;
 /// Holding on to a nearby surface with X. 3 g.
@@ -39,6 +39,37 @@ const FALL: f32 = 100.;
 const CLIMB: f32 = 30.;
 /// Steepest look up or down while standing, in radians.
 const TILT: f32 = 1.48;
+/// The other crew member, drawn like a piece of debris. Width, height and depth
+/// in cells, and the eye measured from the middle.
+pub const SIZE: IVec3 = IVec3::new(11, 27, 9);
+pub const EYE: Vec3 = Vec3::new(0., 9.5, 0.);
+pub fn figure() -> Vec<u8> {
+    let mut out = vec![0; (SIZE.x * SIZE.y * SIZE.z) as usize];
+    let mut fill = |lo: [i32; 3], hi: [i32; 3], m: u8| {
+        for z in lo[2]..=hi[2] {
+            for y in lo[1]..=hi[1] {
+                for x in lo[0]..=hi[0] {
+                    out[(x + SIZE.x * (y + SIZE.y * z)) as usize] = m;
+                }
+            }
+        }
+    };
+    // Boots, legs, torso, pack, arms, helmet and visor. Forward is -Z.
+    fill([2, 0, 2], [4, 1, 6], 5);
+    fill([6, 0, 2], [8, 1, 6], 5);
+    fill([2, 2, 3], [4, 9, 5], 1);
+    fill([6, 2, 3], [8, 9, 5], 1);
+    fill([2, 10, 2], [8, 18, 5], 1);
+    fill([2, 13, 2], [8, 14, 5], 5);
+    fill([3, 11, 6], [7, 18, 8], 5);
+    fill([0, 10, 3], [1, 18, 5], 1);
+    fill([9, 10, 3], [10, 18, 5], 1);
+    fill([2, 20, 1], [8, 25, 6], 1);
+    fill([3, 19, 2], [7, 26, 5], 1);
+    fill([3, 21, 0], [7, 24, 0], 8);
+    out.resize(out.len().next_multiple_of(4), 0);
+    out
+}
 /// Sense of down in a spinning ship.
 #[derive(Default, Clone, Copy)]
 pub struct Footing {
@@ -77,7 +108,7 @@ fn upright(head: Quat, up: Vec3) -> Quat {
         .reject_from_normalized(up)
         .normalize_or(up.any_orthonormal_vector());
     let level = Quat::from_mat3(&Mat3::from_cols(flat.cross(up), up, -flat));
-    let pitch = rise.clamp(-1., 1.).asin().clamp(-TILT, TILT);
+    let pitch = crate::maths::asin(rise.clamp(-1., 1.)).clamp(-TILT, TILT);
     (level * Quat::from_rotation_x(pitch)).normalize()
 }
 impl Sim {

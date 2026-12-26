@@ -34,11 +34,12 @@ pub struct Debris {
     pub dirty: bool,
 }
 impl Default for Debris {
-    /// The atlas begins with the torpedo, which the renderer draws as a body.
+    /// The atlas begins with the torpedo and the suit, which the renderer draws
+    /// as bodies.
     fn default() -> Self {
         Self {
             bodies: Vec::new(),
-            packed: crate::torpedo::model(),
+            packed: [crate::torpedo::model(), crate::suit::figure()].concat(),
             dirty: true,
         }
     }

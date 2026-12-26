@@ -25,8 +25,11 @@ struct Game {
     leak_vision: bool,
     /// Present while the shipyard is open. `sim` then holds the preview.
     yard: Option<Editor>,
+    /// Lines about the game on the network: a color and the text.
+    notes: Vec<(u32, String)>,
 }
-const BODIES: usize = 25 + 5 * (nominal::fracture::LIMIT + nominal::torpedo::SALVO);
+/// Wreckage, torpedoes from both ships and the other crew member.
+const BODIES: usize = 25 + 5 * (nominal::fracture::LIMIT + 2 * nominal::torpedo::SALVO + 1);
 const PANELS: usize = 16;
 const GUNS: usize = 8;
 const SPARKS: usize = 64;
@@ -96,7 +99,7 @@ impl Game {
             };
             add(r.pos, r.pos - r.velocity * trail, wide, tint);
         }
-        for t in s.ordnance.torpedoes.iter().filter(|t| !t.guided) {
+        for t in s.ordnance.torpedoes.iter().filter(|t| !s.riding(t)) {
             if t.age < nominal::torpedo::MOTOR {
                 let tail = t.pos + t.rotation * Vec3::Z * 0.7;
                 add(tail, tail + t.rotation * Vec3::Z * 0.9, 0.09, 4.);
@@ -308,7 +311,7 @@ impl Game {
         let q = s.flight.attitude;
         let mut a = [[0.; 4]; ROWS];
         a[0] = eye.extend(0.).into();
-        a[1] = d.extend(0.72).into();
+        a[1] = d.extend(s.lens()).into();
         a[2] = r.extend(0.).into();
         a[3] = u.extend(0.).into();
         a[4] = (q.inverse() * Vec3::new(1., 0.95, 0.35).normalize())
@@ -360,13 +363,7 @@ impl Game {
         self.sparks(&mut a[EFFECTS + 7..]);
         a[17] = [width as f32, height as f32, 0., s.flash as u8 as f32];
         let gun = s.gunner().map(|k| &s.guns[k]);
-        a[23] = [
-            0.,
-            0.,
-            gun.map_or(0., |g| g.pulse),
-            (s.debris.bodies.len() + s.ordnance.torpedoes.iter().filter(|t| !t.guided).count())
-                as f32,
-        ];
+        a[23] = [0., 0., gun.map_or(0., |g| g.pulse), 0.];
         a[24] = [
             s.beam,
             0.,
@@ -378,11 +375,25 @@ impl Game {
             (center, rot, b.size, b.offset)
         });
         // The model sits at the start of the atlas. Nobody sees the one they ride.
-        let flying = s.ordnance.torpedoes.iter().filter(|t| !t.guided).map(|t| {
+        let unseen = |t: &&nominal::torpedo::Torpedo| !s.riding(t);
+        let flying = s.ordnance.torpedoes.iter().filter(unseen).map(|t| {
             let rot = s.flight.attitude.inverse() * t.rotation;
             (s.local(t.pos), rot, nominal::torpedo::SIZE, 0)
         });
-        for (i, (center, rot, size, offset)) in bodies.chain(flying).enumerate() {
+        let mate = s.mate.iter().map(|m| {
+            let (pos, rot) = match (&s.other, m.slot == s.slot) {
+                (Some(o), false) => {
+                    let link = nominal::encounter::Link::new(&o.flight, &s.flight);
+                    (link.point(m.pos), link.turn * m.head)
+                }
+                _ => (m.pos, m.head),
+            };
+            let offset = nominal::torpedo::model().len();
+            let center = pos - rot * nominal::suit::EYE;
+            (center, rot, nominal::suit::SIZE, offset)
+        });
+        for (i, (center, rot, size, offset)) in bodies.chain(flying).chain(mate).enumerate() {
+            a[23][3] = (i + 1) as f32;
             let j = 25 + 5 * i;
             a[j] = center.extend((offset / 4) as f32).into();
             a[j + 1] = size.as_vec3().extend(0.).into();
@@ -407,6 +418,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
         overlay: true,
         leak_vision: true,
         yard: None,
+        notes: Vec::new(),
     })
     .insert_resource(gpu)
     .add_systems(Update, renderer::draw);
@@ -467,6 +479,37 @@ fn custom_view(
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
+        // A duel: looking out at the enemy, their suit beside you, and the end.
+        "duel" | "mate" | "duel-over" => {
+            let mut next = Sim::duel([&design, &design]);
+            std::mem::swap(s, &mut next);
+            s.hull.refresh();
+            s.other.as_mut().unwrap().hull.refresh();
+            if view == "mate" {
+                let deck = s.ship.pods[0].center;
+                s.pos = deck + Vec3::new(-14., 6., 28.);
+                let m = s.mate.as_mut().unwrap();
+                m.slot = 0;
+                m.pos = deck + Vec3::new(4., 6., -4.);
+                m.head = glam::Quat::from_rotation_y(2.6);
+            } else {
+                s.pos = s.ship.pods[0].mount.seat;
+                s.mode = Mode::Console(Role::Bridge);
+                s.set_lock(Some(nominal::track::Target::Ship));
+            }
+            if view == "duel-over" {
+                s.duel.as_mut().unwrap().over = Some(Some(1));
+            }
+        }
+        // The shipyard while a friend is connected.
+        "lobby" => {
+            game.notes = vec![
+                (3, "YOU: BUILDING    FRIEND: READY    PING 4 MS".into()),
+                (4, "BUILD A SHIP, THEN PRESS ENTER WHEN READY".into()),
+            ];
+            game.yard = Some(Editor::new(design));
+            game.show_yard();
+        }
         // Drifting past the raider with a lock on it.
         "lock" | "lock-nav" | "lock-edge" => {
             let mut next = Sim::from_design(&design).with_raider();
@@ -499,6 +542,32 @@ fn custom_view(
                 s.pos = nav.seat;
                 s.head = nav.facing;
                 s.mode = Mode::Console(Role::Nav);
+            }
+        }
+        // The raider through the railgun sight, and from the helm.
+        "zoom" | "zoom-helm" => {
+            let mut next = Sim::from_design(&design).with_raider();
+            std::mem::swap(s, &mut next);
+            s.hull.refresh();
+            let o = s.other.as_mut().unwrap();
+            o.hull.refresh();
+            if view == "zoom" {
+                let g = &s.guns[0];
+                o.flight.pos = s.flight.attitude * (g.base * Vec3::NEG_Z) * 150.;
+                s.pos = g.pivot;
+                s.head = g.orientation();
+                s.station = g.pod;
+                s.mode = Mode::Console(Role::Weapons);
+            } else {
+                o.flight.pos = Vec3::new(6., 3., -150.);
+                s.pos = s.ship.pods[0].mount.seat;
+                s.mode = Mode::Console(Role::Bridge);
+            }
+            s.set_lock(Some(nominal::track::Target::Ship));
+            s.step(Default::default());
+            s.zoom = if view == "zoom" { 8. } else { 4. };
+            for _ in 0..60 {
+                s.step(Default::default());
             }
         }
         "power" => near(s, Role::Distribution),
@@ -849,5 +918,22 @@ fn main() {
         app.world().resource::<Gpu>().save(&a[2]);
         return;
     }
-    desktop::launch(arg(1, if cfg!(target_os = "macos") { 800 } else { 1120 }).clamp(480, 2560))
+    let lobby = a.iter().skip(1).find_map(|s| match s.as_str() {
+        "--host" => Some(None),
+        "--join" => Some(Some(
+            a.iter()
+                .skip_while(|s| *s != "--join")
+                .nth(1)
+                .filter(|s| !s.starts_with("--"))
+                .cloned()
+                .unwrap_or_default(),
+        )),
+        _ => None,
+    });
+    let ready = a.iter().any(|s| s == "--ready");
+    desktop::launch(
+        arg(1, if cfg!(target_os = "macos") { 800 } else { 1120 }).clamp(480, 2560),
+        lobby,
+        ready,
+    )
 }

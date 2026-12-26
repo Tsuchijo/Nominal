@@ -39,6 +39,8 @@ pub struct Flight {
     pub damp: bool,
     /// Heading the computer turns to and holds, among the stars.
     pub goal: Option<Quat>,
+    /// Zoom of the pilot's view. The mark stays inside it.
+    pub finesse: f32,
 }
 /// Farthest the pilot can point ahead of the nose, in radians.
 const LEAD: f32 = 0.5;
@@ -86,6 +88,7 @@ impl Default for Flight {
             free: false,
             damp: false,
             goal: None,
+            finesse: 1.,
         }
     }
 }
@@ -148,8 +151,9 @@ impl Flight {
             if moved {
                 // Never so far ahead that the mark leaves the window.
                 let far = e.truncate().length();
-                if far > LEAD {
-                    e *= Vec3::new(LEAD / far, LEAD / far, 1.);
+                let lead = LEAD / self.finesse;
+                if far > lead {
+                    e *= Vec3::new(lead / far, lead / far, 1.);
                 }
             }
             if i.roll != 0. {

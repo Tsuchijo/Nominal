@@ -117,19 +117,21 @@ impl Hatch {
         };
         opening(class, x, y)
     }
-    pub fn advance(&mut self, hull: &mut Volume, original: &mut [u8], eye: Vec3) -> bool {
+    pub fn advance(&mut self, hull: &mut Volume, original: &mut [u8], eyes: &[Vec3]) -> bool {
         let goal = if self.closing { self.stroke() } else { 0 };
         if self.travel == goal {
             return false;
         }
         if self.closing
-            && (0..3).all(|k| {
-                let d = eye[k] - self.center[k] as f32;
-                if k == self.axis {
-                    (d - 0.5).abs() < 6.
-                } else {
-                    d.abs() < 26.
-                }
+            && eyes.iter().any(|eye| {
+                (0..3).all(|k| {
+                    let d = eye[k] - self.center[k] as f32;
+                    if k == self.axis {
+                        (d - 0.5).abs() < 6.
+                    } else {
+                        d.abs() < 26.
+                    }
+                })
             })
         {
             self.closing = false;

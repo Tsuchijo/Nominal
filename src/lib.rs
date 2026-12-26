@@ -286,6 +286,7 @@ impl Volume {
     }
 }
 pub mod breach;
+pub mod duel;
 pub mod editor;
 pub mod encounter;
 pub mod foam;
@@ -293,7 +294,9 @@ pub mod fracture;
 pub mod gunnery;
 pub mod hatch;
 pub mod items;
+mod maths;
 pub mod modules;
+pub mod net;
 pub mod parts;
 pub mod pressure;
 pub mod suit;

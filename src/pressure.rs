@@ -180,7 +180,7 @@ impl Air {
             }
         }
         let mix = if s.mixing > 0. {
-            1. - (-dt / s.mixing).exp()
+            1. - crate::maths::exp(-dt / s.mixing)
         } else {
             1.
         };

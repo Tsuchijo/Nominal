@@ -291,7 +291,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     let leaks = game.leak_params(time);
     gpu.queue
         .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));
-    let hud = hud::draw(&game.sim, game.overlay, game.yard.as_ref());
+    let hud = hud::draw(&game.sim, game.overlay, game.yard.as_ref(), &game.notes);
     if gpu.screens != hud[5856..] {
         gpu.frame = 0;
         gpu.screens = hud[5856..].to_vec();

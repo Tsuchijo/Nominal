@@ -361,6 +361,8 @@ pub struct Catalog {
     pub specs: Vec<Spec>,
     pub items: Vec<ItemSpec>,
     ids: HashMap<&'static str, Module>,
+    /// Tells apart catalogs with different contents.
+    pub print: u64,
     /// Group names in listing order.
     pub groups: Vec<&'static str>,
     /// Files or modules that could not be used, and why.
@@ -389,7 +391,11 @@ pub fn catalog() -> &'static Catalog {
                 }
             }
         }
-        Catalog::read(&files)
+        let mut all = Catalog::read(&files);
+        all.print = files
+            .iter()
+            .fold(0, |h, f| crate::duel::mix(h, f.1.as_bytes()));
+        all
     })
 }
 pub fn find(id: &str) -> Option<Module> {
@@ -859,6 +865,7 @@ impl Catalog {
             specs,
             items,
             ids,
+            print: 0,
             groups,
             errors,
         }

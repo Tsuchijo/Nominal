@@ -125,11 +125,9 @@ pub enum Kind {
 /// A mark on the window: place with y down and 1 at the bottom, kind, and size
 /// or angle.
 pub type Mark = (Vec2, Kind, f32);
-/// Half the height of the view at unit distance.
-const LENS: f32 = 0.72;
-fn project(head: Quat, way: Vec3) -> Option<Vec2> {
+fn project(lens: f32, head: Quat, way: Vec3) -> Option<Vec2> {
     let v = head.inverse() * way;
-    (v.z < -0.05).then(|| Vec2::new(v.x, -v.y) / (-v.z * LENS))
+    (v.z < -0.05).then(|| Vec2::new(v.x, -v.y) / (-v.z * lens))
 }
 pub fn marks(s: &Sim) -> Vec<Mark> {
     let mut out = Vec::new();
@@ -143,14 +141,14 @@ pub fn marks(s: &Sim) -> Vec<Mark> {
         let f = &s.flight;
         if let Some(goal) = f.goal.filter(|_| !f.free && !s.follow) {
             let way = f.attitude.inverse() * goal * Vec3::NEG_Z;
-            if let Some(p) = project(s.head, way) {
+            if let Some(p) = project(s.lens(), s.head, way) {
                 out.push((p, Kind::Aim, 0.));
             }
         }
         let v = s.slip();
         if v.length() > 0.15 {
             for (way, kind) in [(v, Kind::Along), (-v, Kind::Against)] {
-                if let Some(p) = project(s.head, way.normalize()) {
+                if let Some(p) = project(s.lens(), s.head, way.normalize()) {
                     out.push((p, kind, 0.));
                 }
             }
@@ -158,11 +156,11 @@ pub fn marks(s: &Sim) -> Vec<Mark> {
     }
     if let Some(b) = s.locked().filter(|_| s.sensing()) {
         let way = s.bearing(b.pos);
-        let spot = project(s.head, way);
+        let spot = project(s.lens(), s.head, way);
         match spot.filter(|p| p.x.abs() < 1.6 && p.y.abs() < 0.82) {
             Some(p) => {
                 let far = s.local(b.pos).distance(s.pos) * 0.05;
-                let size = (b.size / far.max(0.1) / LENS).clamp(0.035, 0.5);
+                let size = (b.size / far.max(0.1) / s.lens()).clamp(0.035, 0.5);
                 out.push((p, Kind::Lock, size));
             }
             None => {

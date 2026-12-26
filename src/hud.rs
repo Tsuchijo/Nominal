@@ -330,7 +330,7 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         " CLICK PLACE    RIGHT CLICK REMOVE    DRAG ORBIT    WHEEL ZOOM    UP / DOWN PICK PART ",
     );
 }
-pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
+pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, String)]) -> Vec<u32> {
     use nominal::sim::Tool;
     let mut h = Hud::new();
     let grid = &s.ship;
@@ -499,11 +499,15 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
     }
     if let Some(e) = editor {
         yard(&mut h, s, e);
+        for (i, (style, text)) in notes.iter().enumerate() {
+            h.center(4 + 2 * i, *style, &format!(" {text} "));
+        }
         return h.0;
     }
     if !overlay {
         return h.0;
     }
+    duel(&mut h, s, notes);
     let gun = s.gunner().map(|k| &s.guns[k]);
     let fed = gun.is_some_and(|g| grid.live_at(g.device(), grid.pods[g.pod].spec.id));
     if s.help || s.paused {
@@ -517,9 +521,17 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         h.center(
             35,
             1,
-            " CLICK SCREENS OR GRIPS    F RELEASE    G HATCH    L LIGHT ",
+            " CLICK SCREENS OR GRIPS    F RELEASE    G HATCH    L LIGHT    WHEEL ZOOM ",
         );
-        h.center(39, 3, " F2 OR B    SHIPYARD  /  BUILD YOUR OWN SHIP ");
+        h.center(
+            39,
+            3,
+            if s.duel.is_some() {
+                " THE FIGHT GOES ON WHILE THIS IS OPEN    /    F2 TWICE ENDS IT "
+            } else {
+                " F2 OR B    SHIPYARD  /  BUILD A SHIP, OR DUEL A FRIEND "
+            },
+        );
         return h.0;
     }
 
@@ -665,7 +677,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 &format!(" TORPEDOES  {left:.0} + {more}    CLICK LAUNCHES    F RELEASE "),
             );
             h.center(
-                31,
+                50,
                 2,
                 if !fed {
                     " OFFLINE "
@@ -699,7 +711,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             };
             h.center(53, 3, &line);
             h.center(
-                31,
+                50,
                 2,
                 if !fed {
                     " OFFLINE "
@@ -768,11 +780,47 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             lock_line(&mut h, s);
         }
     }
+    if s.zoom > 1. || s.power > 1.02 {
+        h.line(88, 4, 3, &format!(" {:4.1}X ", s.power));
+    } else if matches!(s.mode, Mode::Console(Role::Bridge | Role::Weapons)) {
+        h.line(77, 4, 4, " WHEEL, SHIFT  ZOOM ");
+    }
     track(&mut h, s);
     if s.remaining > 0. {
         h.center(42, 2, &format!(" {} ", s.message))
     }
     h.0
+}
+/// How a duel stands, and anything about the connection.
+fn duel(h: &mut Hud, s: &Sim, notes: &[(u32, String)]) {
+    for (i, (style, text)) in notes.iter().enumerate() {
+        h.center(15 + 2 * i, *style, &format!(" {text} "));
+    }
+    let Some(d) = &s.duel else { return };
+    let (me, them) = (s.id, 1 - s.id);
+    if let Some(winner) = d.over {
+        let (style, text) = match winner {
+            Some(w) if w == me => (3, " YOU WIN   /   THEIR SHIP IS DEAD "),
+            Some(_) => (2, " YOU LOSE   /   YOUR SHIP IS DEAD "),
+            None => (2, " NOBODY WINS   /   BOTH SHIPS ARE DEAD "),
+        };
+        h.center(10, style, text);
+        h.center(12, 4, " F2   SHIPYARD AND REMATCH ");
+        return;
+    }
+    let left = |k: usize| (nominal::duel::GRACE - d.down[k]).ceil();
+    if d.down[me] > 0. {
+        let n = left(me);
+        h.center(
+            10,
+            2,
+            &format!(" YOUR SHIP CANNOT FLY OR SHOOT   /   {n:.0} S TO FIX IT "),
+        );
+    }
+    if d.down[them] > 0. {
+        let n = left(them);
+        h.center(12, 3, &format!(" ENEMY DISABLED   /   {n:.0} S "));
+    }
 }
 /// Range and closing speed of the lock.
 fn lock_line(h: &mut Hud, s: &Sim) {
@@ -802,9 +850,10 @@ fn track(h: &mut Hud, s: &Sim) {
     let to = head.inverse() * (s.local(o.flight.pos) - eye);
     let range = to.length() * 0.05;
     if to.z < 0. {
-        let (x, y) = (to.x / -to.z / 0.72 * 28., to.y / -to.z / 0.72 * 28.);
+        let wide = s.lens();
+        let (x, y) = (to.x / -to.z / wide * 28., to.y / -to.z / wide * 28.);
         // Above the hull rather than on top of it.
-        let lift = (11. / range.max(1.) / 0.72 * 28.).clamp(2., 22.);
+        let lift = (11. / range.max(1.) / wide * 28.).clamp(2., 22.);
         let (col, row) = (50. + x, 28. - y - lift);
         // The range of a lock is already up at the top.
         let text = match s.lock {

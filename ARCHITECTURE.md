@@ -54,6 +54,20 @@ fracture.rs looks for loose pieces with bit masks, one brick at a time. That tak
 
 On the GPU each ship keeps its own cell buffer, numbered by Sim::slot, so boarding uploads nothing. The shader traces the other hull in its own axes and shades it there, with `deck` choosing which cells, sun direction and lights apply. The two ships do not cast shadows on each other.
 
+## Duels
+
+duel.rs holds the rules for two players and net.rs the connection. Both computers run the whole simulation and send only controls, since two hulls are far too large to send. A Frame is one player's Input for a tick plus the Actions they pressed. Neither side runs a tick until it has both frames for it. Frames are sent two or more ticks ahead, from the ping measured in the shipyard, so controls act about 33 ms late. The side that runs ahead slows by 3 percent.
+
+This only works if both simulations are identical to the last bit:
+
+- Sines and the like come from the libm crate, through maths.rs and glam's libm feature. The system's own may differ between versions of macOS. Do not call f32::sin and friends in the simulation.
+- Never let the order of a HashMap, the clock or a track::serial number decide anything. Serial numbers differ between the two computers.
+- Every key that changes the simulation is an Action, handled by Sim::act. The window loop must not touch Sim directly.
+- build.rs numbers the build by its sources. Two games with different numbers, extra modules or processors refuse each other.
+- Once a second both sides compare Sim::digest, and a difference ends the fight.
+
+A Crew is every field of Sim that belongs to one person, listed in the crew! macro like the vessel! fields. Sim's own fields hold one, and Sim::mate the other. swap_crew trades them, and the ships too if they are on different ones, without any arithmetic, so doing it twice restores every bit. The first player is in front between ticks on both computers, and the guest's game swaps only to draw. all_aboard runs something for each person on the current ship, each_crew for each person anywhere, and tell sends a message to one of them.
+
 ## Fracture and sealing
 
 Subtractive actions run a six-neighbor connectivity pass. The group containing the bridge anchor stays in the parent frame, falling back to the largest group if that cell is lost. Other groups of at least 32 cells enter a bounded dense atlas. Linear velocity includes the parent angular contribution at the bounding-box center plus a small separation impulse. Spin inherits parent angular velocity plus a tumble. The GPU transforms rays into each moving grid and compares nearest hits for primary, shadow and indirect rays. Suit collision uses the same transforms. Large cuts can stall a frame. When the atlas is full, a larger piece replaces the smallest one.

@@ -9,6 +9,9 @@ use glam::{IVec3, Quat, Vec3};
 pub const DT: f32 = 1. / 60.;
 pub const MID: Vec3 = Vec3::new(96., 64., 160.);
 pub(crate) const RADIUS: f32 = 5.2;
+/// Strongest zoom, and the one a single key gives.
+const ZOOM: f32 = 10.;
+const QUICK: f32 = 4.;
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Mode {
     Suit,
@@ -23,6 +26,15 @@ pub enum Tool {
     Saw,
 }
 pub struct Sim {
+    /// Which crew member this is. The second one is in `mate`.
+    pub id: usize,
+    pub mate: Option<Box<crate::encounter::Crew>>,
+    /// Set while two people fight it out.
+    pub duel: Option<crate::duel::Duel>,
+    /// This tick's controls.
+    pub(crate) input: Input,
+    /// The trigger is still down from the click that took a gun.
+    pub(crate) latched: bool,
     pub tool: Tool,
     /// Tools on the belt: laser, foam and saw.
     pub kit: [bool; 3],
@@ -31,6 +43,11 @@ pub struct Sim {
     pub follow: bool,
     /// How far a seated crew member has turned to look, left and up.
     pub glance: [f32; 2],
+    /// Magnification asked for, and what the view has eased to.
+    pub zoom: f32,
+    pub power: f32,
+    /// Where the crew was looking from. Going elsewhere resets the zoom.
+    pub(crate) outlook: (Mode, bool),
     pub guns: Vec<crate::gunnery::Turret>,
     pub name: &'static str,
     /// The ship the crew came on.
@@ -47,7 +64,7 @@ pub struct Sim {
     pub other: Option<Box<crate::encounter::Vessel>>,
     pub ordnance: crate::torpedo::Ordnance,
     /// Damage report waiting to be shown.
-    pub(crate) news: Option<String>,
+    pub(crate) news: Option<(usize, String)>,
     /// Pod whose console is in use, while in Mode::Console.
     pub station: usize,
     /// Set for ships assembled in the yard.
@@ -158,6 +175,11 @@ impl Sim {
             })
             .collect();
         Self {
+            id: 0,
+            mate: None,
+            duel: None,
+            input: Input::default(),
+            latched: false,
             guns,
             name: "YOUR SHIP",
             mine: true,
@@ -185,6 +207,9 @@ impl Sim {
             lock: None,
             follow: false,
             glance: [0.; 2],
+            zoom: 1.,
+            power: 1.,
+            outlook: (Mode::Suit, false),
             debris: Default::default(),
             foam: Default::default(),
             beam: 0.,
@@ -368,6 +393,11 @@ impl Sim {
         let seat = nav.map_or(mount.seat, |n| n.seat);
         if !self.working(i, r) {
             self.notify("CONSOLE DESTROYED");
+            return;
+        }
+        let taken = |m: &mut crate::encounter::Crew| m.mode == Mode::Console(r) && m.station == i;
+        if self.mate_aboard().is_some_and(taken) {
+            self.notify("SOMEONE IS SITTING THERE");
             return;
         }
         if matches!(r, Role::Bridge | Role::Weapons | Role::Nav) {
@@ -597,24 +627,100 @@ impl Sim {
         if self.paused || self.help {
             return;
         }
+        self.input = i;
+        self.tick();
+    }
+    /// One tick of both ships and of everyone aboard, with controls already set.
+    pub(crate) fn tick(&mut self) {
         self.timer += DT;
-        self.remaining -= DT;
-        self.beam = (self.beam - DT).max(0.);
         self.debris.step(DT);
-        if self.mode == Mode::Suit {
-            self.choose_ship();
-        }
+        self.each_crew(|s| {
+            s.focus_view();
+            s.remaining -= DT;
+            s.beam = (s.beam - DT).max(0.);
+            // The press that takes a gun does not also fire it.
+            s.latched &= s.input.trigger;
+            s.input.trigger &= !s.latched;
+            if s.mode == Mode::Suit {
+                s.choose_ship();
+            }
+            if s.mode != Mode::Console(Role::Weapons) {
+                s.cut_link();
+            }
+        });
         self.step_ordnance();
-        self.look_about(i);
-        let motion = self.step_vessel(i);
-        self.sense();
-        if self.mode == Mode::Suit {
-            self.step_suit(i, &motion);
+        self.step_crewed();
+        if self.mate.is_some() && self.mate_aboard().is_none() {
+            self.swap_crew();
+            self.step_crewed();
+            self.swap_crew();
+        } else {
+            self.visit(|s| {
+                s.step_vessel();
+            });
+            self.report();
         }
-        if let Some(n) = self.news.take() {
-            self.notify(n);
+        self.collide();
+    }
+    /// One tick of a ship with people on it.
+    fn step_crewed(&mut self) {
+        self.all_aboard(|s| s.look_about(s.input));
+        let motion = self.step_vessel();
+        self.all_aboard(|s| {
+            s.sense();
+            if s.mode == Mode::Suit {
+                s.step_suit(s.input, &motion);
+            }
+        });
+        self.report();
+    }
+    /// Half the height of the view at unit distance.
+    pub fn lens(&self) -> f32 {
+        crate::editor::LENS / self.power
+    }
+    /// The radar is read up close. Everywhere else has something to look at.
+    pub fn can_zoom(&self) -> bool {
+        self.mode != Mode::Console(Role::Nav)
+    }
+    /// Zoom in by a share of the present power, or out when negative.
+    pub fn magnify(&mut self, by: f32) {
+        if self.can_zoom() {
+            self.zoom = (self.zoom * crate::maths::exp(by)).clamp(1., ZOOM);
+            if self.zoom < 1.03 {
+                self.zoom = 1.
+            }
         }
-        self.step_other();
+    }
+    /// Straight to a useful power, or back.
+    pub fn snap_zoom(&mut self) {
+        self.zoom = if self.zoom > 1. || !self.can_zoom() {
+            1.
+        } else {
+            QUICK
+        };
+    }
+    /// Ease the view toward the zoom. Turning slows by the same amount, so a
+    /// hand movement covers as much of the picture as before.
+    fn focus_view(&mut self) {
+        let mut i = self.input;
+        let now = (self.mode, self.guiding().is_some());
+        if now != self.outlook {
+            self.outlook = now;
+            self.zoom = 1.;
+        }
+        // Shift hurries on foot, but at a console it is free.
+        let held = i.fast && self.mode != Mode::Suit && self.can_zoom();
+        let goal = if held {
+            self.zoom.max(QUICK)
+        } else {
+            self.zoom
+        };
+        self.power *= crate::maths::powf(goal / self.power, 0.25);
+        if (self.power / goal - 1.).abs() < 0.002 {
+            self.power = goal;
+        }
+        i.turn = i.turn.map(|t| t / self.power);
+        self.input = i;
     }
     /// Turn the head of someone who is seated.
     fn look_about(&mut self, i: Input) {
@@ -643,14 +749,15 @@ impl Sim {
         self.head = (base * Quat::from_rotation_y(*x) * Quat::from_rotation_x(*y)).normalize();
     }
     /// One tick of the ship itself and of everything aboard but the crew.
-    pub(crate) fn step_vessel(&mut self, i: Input) -> crate::flight::Motion {
+    pub(crate) fn step_vessel(&mut self) -> crate::flight::Motion {
         self.settle();
         let mut jam = false;
+        let crowd: Vec<Vec3> = self.crowd().collect();
         for h in &mut self.hatches {
-            jam |= h.advance(&mut self.hull, &mut self.blueprint, self.pos);
+            jam |= h.advance(&mut self.hull, &mut self.blueprint, &crowd);
         }
         if jam {
-            self.notify("HATCH OBSTRUCTED / REVERSING")
+            self.announce("HATCH OBSTRUCTED / REVERSING")
         }
         for g in &mut self.guns {
             g.cooldown = (g.cooldown - DT).max(0.);
@@ -669,36 +776,20 @@ impl Sim {
         let trip = self.ship.tripped;
         self.ship.solve(DT);
         if !trip && self.ship.tripped {
-            self.notify("TRIPPED  /  RESET AT POWER")
+            self.announce("TRIPPED  /  RESET AT POWER")
         }
         self.sync_breaker();
-        if let Mode::Console(r) = self.mode {
-            let working = self.active().is_some_and(|i| self.working(i, r));
-            if !working {
-                self.mode = Mode::Suit;
-            } else if r == Role::Weapons {
-                if let Some(k) = self.gunner() {
-                    if self.guiding().is_some() {
-                        self.steer(i.turn);
-                    }
-                    let still = self.guiding().is_some();
-                    let g = &mut self.guns[k];
-                    if !still && self.ship.live_at(g.device(), self.ship.pods[g.pod].spec.id) {
-                        g.yaw = (g.yaw - i.turn[0]).clamp(-0.70, 0.70);
-                        g.pitch = (g.pitch - i.turn[1]).clamp(-0.51, 0.60);
-                        self.head = g.orientation();
-                    }
-                    if i.trigger {
-                        self.hold();
-                    }
-                }
+        self.all_aboard(|s| s.work_station(s.input));
+        let mut stick = None;
+        self.all_aboard(|s| {
+            if s.mode == Mode::Console(Role::Bridge) {
+                stick = Some((s.input, s.power));
             }
-        }
-        let pilot = self.mode == Mode::Console(Role::Bridge);
-        self.flight.man(pilot);
+        });
+        self.flight.man(stick.is_some());
+        self.flight.finesse = stick.map_or(1., |s| s.1);
         self.keep_lock();
-        let flight_input = if pilot {
-            let mut i = i;
+        let flight_input = if let Some((mut i, _)) = stick {
             if i.look {
                 i.turn = [0.; 2];
             }
@@ -738,7 +829,32 @@ impl Sim {
         self.breathe();
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);
-        self.step_foam(i, &motion);
+        self.step_foam(&motion);
         motion
+    }
+    /// Someone at a console: whether it still works, and aiming a gun.
+    fn work_station(&mut self, i: Input) {
+        if let Mode::Console(r) = self.mode {
+            let working = self.active().is_some_and(|i| self.working(i, r));
+            if !working {
+                self.mode = Mode::Suit;
+            } else if r == Role::Weapons {
+                if let Some(k) = self.gunner() {
+                    if self.guiding().is_some() {
+                        self.steer(i.turn);
+                    }
+                    let still = self.guiding().is_some();
+                    let g = &mut self.guns[k];
+                    if !still && self.ship.live_at(g.device(), self.ship.pods[g.pod].spec.id) {
+                        g.yaw = (g.yaw - i.turn[0]).clamp(-0.70, 0.70);
+                        g.pitch = (g.pitch - i.turn[1]).clamp(-0.51, 0.60);
+                        self.head = g.orientation();
+                    }
+                    if i.trigger {
+                        self.hold();
+                    }
+                }
+            }
+        }
     }
 }

@@ -23,9 +23,12 @@ pub enum Act {
     Preset,
     Clear,
     Leave,
+    /// Fight a friend on the same network.
+    Host,
+    Join,
 }
 /// Text buttons as (column, row, label), on the 100 x 56 glyph screen.
-pub const BUTTONS: [(usize, usize, &str, Act); 10] = [
+pub const BUTTONS: [(usize, usize, &str, Act); 12] = [
     (73, 39, " ENTER   LAUNCH          ", Act::Launch),
     (73, 40, " R       TURN PART       ", Act::Turn),
     (73, 41, " T       ROLL PART       ", Act::Tip),
@@ -36,6 +39,8 @@ pub const BUTTONS: [(usize, usize, &str, Act); 10] = [
     (73, 46, " N       NEXT EXAMPLE    ", Act::Preset),
     (73, 47, " BKSP    START OVER      ", Act::Clear),
     (73, 48, " ESC     FLY STOCK SHIP  ", Act::Leave),
+    (34, 2, " H  HOST A DUEL ", Act::Host),
+    (52, 2, " J  JOIN A DUEL ", Act::Join),
 ];
 pub const PALETTE_X: usize = 2;
 pub const PALETTE_WIDTH: usize = 24;
@@ -668,7 +673,7 @@ impl Editor {
                 self.step_back();
                 self.message = "BACK TO A BARE COMMAND DECK. Z TO UNDO".into();
             }
-            Act::Launch | Act::Leave => {}
+            Act::Launch | Act::Leave | Act::Host | Act::Join => {}
         }
     }
 }

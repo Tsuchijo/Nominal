@@ -128,7 +128,8 @@ impl Sim {
         let off = |b: &Blip| {
             let to = self.local(b.pos) - self.pos;
             // Anything large only has to be touched.
-            to.angle_between(ahead) - (b.size * 20. / to.length().max(1.)).min(1.).asin() * 0.7
+            to.angle_between(ahead)
+                - crate::maths::asin((b.size * 20. / to.length().max(1.)).min(1.)) * 0.7
         };
         self.contacts()
             .into_iter()
@@ -185,7 +186,7 @@ impl Sim {
         if self.lock.is_some() && target.is_none() {
             self.lock = None;
             self.follow = false;
-            self.notify("CONTACT LOST");
+            self.announce("CONTACT LOST");
         }
         self.flight.reference = target.map_or(Vec3::ZERO, |b| b.velocity);
         if let Some(b) = target.filter(|_| self.follow) {

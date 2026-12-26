@@ -1015,7 +1015,7 @@ fn nozzle(p: &mut Pen) {
                         3
                     }
                 } else {
-                    let throat = 9. + 18. * ((z - 44) as f32 / 48.).powf(0.7);
+                    let throat = 9. + 18. * crate::maths::powf((z - 44) as f32 / 48., 0.7);
                     if r < throat || r > throat + 2.5 {
                         continue;
                     }

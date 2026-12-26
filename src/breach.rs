@@ -669,6 +669,12 @@ impl Sim {
         if suit {
             push(self.pos, &mut self.velocity);
         }
+        let slot = self.slot;
+        if let Some(m) = self.mate.as_mut().filter(|m| m.slot == slot) {
+            if m.mode == Mode::Suit {
+                push(m.pos, &mut m.velocity);
+            }
+        }
         for (i, item) in self.items.iter_mut().enumerate() {
             if item.slot.is_none() && self.carry != Some(i) {
                 push(item.pos, &mut item.velocity);
@@ -679,7 +685,7 @@ impl Sim {
         }
         if damaged {
             if let Some(text) = cabin.news(&self.ship) {
-                self.notify(text);
+                self.announce(text);
             }
         }
         self.cabin = Some(cabin);

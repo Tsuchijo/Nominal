@@ -22,6 +22,8 @@
 	<string>12.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Nominal uses your local network to find and play against a friend.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

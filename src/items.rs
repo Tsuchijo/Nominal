@@ -185,8 +185,12 @@ impl Sim {
                 self.kit[t as usize - 1] = true;
                 self.tool = t;
                 self.notify(format!("{} ON YOUR BELT", self.items[i].spec().name));
-                self.items.swap_remove(i);
+                self.remove_item(i);
                 return true;
+            }
+            if let Some(m) = self.mate_aboard().filter(|m| m.carry == Some(i)) {
+                // Snatched.
+                m.carry = None;
             }
             self.items[i].slot = None;
             self.carry = Some(i);
@@ -208,11 +212,11 @@ impl Sim {
                 self.notify("SECURED");
             }
             Offer::Load(g) => {
-                let case = self.items.swap_remove(i);
+                let case = self.remove_item(i);
                 self.load(g, case.spec());
             }
             Offer::Refill => {
-                self.items.swap_remove(i);
+                self.remove_item(i);
                 self.foam.left = crate::foam::FULL;
                 self.notify("SPRAYER REFILLED");
             }
@@ -268,21 +272,42 @@ impl Sim {
             if self.ship.pods[g].loading < HOIST {
                 continue;
             }
-            let last = self.items.len() - 1;
-            let case = self.items.swap_remove(i);
-            if self.carry == Some(last) {
-                self.carry = Some(i);
-            }
+            let case = self.remove_item(i);
             self.load(g, case.spec());
         }
     }
-    pub fn step_items(&mut self, ship: &Motion) {
-        if self.tool != Tool::Hands {
-            self.carry = None;
+    /// Take an item off the ship. The last one gets its number, so whoever was
+    /// holding either must hear of it.
+    pub(crate) fn remove_item(&mut self, i: usize) -> Item {
+        let item = self.items.swap_remove(i);
+        let last = self.items.len();
+        let fix = |c: &mut Option<usize>| {
+            if *c == Some(i) {
+                *c = None
+            } else if *c == Some(last) {
+                *c = Some(i)
+            }
+        };
+        fix(&mut self.carry);
+        if let Some(m) = self.mate_aboard() {
+            fix(&mut m.carry);
         }
-        let ahead = self.basis()[0];
+        item
+    }
+    pub fn step_items(&mut self, ship: &Motion) {
+        // Item, eye and direction of view of everyone with something in hand.
+        let mut hands: [Option<(usize, Vec3, Vec3)>; 2] = [None; 2];
+        let mut n = 0;
+        self.all_aboard(|s| {
+            if s.tool != Tool::Hands {
+                s.carry = None;
+            }
+            hands[n] = s.carry.map(|i| (i, s.pos, s.basis()[0]));
+            n += 1;
+        });
+        let crowd: Vec<Vec3> = self.crowd().collect();
         for i in 0..self.items.len() {
-            let held = self.carry == Some(i);
+            let held = hands.iter().flatten().find(|h| h.0 == i);
             let item = &mut self.items[i];
             if let Some(s) = item.slot {
                 if matches!(self.hull.get(self.slots[s].root), 0 | 14) {
@@ -293,8 +318,8 @@ impl Sim {
             }
             let half = item.half();
             let mut travel;
-            if held {
-                let goal = self.pos + ahead * (half * 1.5 + 13.);
+            if let Some((_, eye, ahead)) = held {
+                let goal = *eye + *ahead * (half * 1.5 + 13.);
                 item.velocity = ((goal - item.pos) * 9.).clamp_length_max(150.);
                 travel = item.velocity * DT;
                 item.rotation = item.rotation.slerp(Quat::IDENTITY, 0.1);
@@ -303,9 +328,11 @@ impl Sim {
                     // Cabin air turns with the ship and slows things down.
                     item.velocity *= 1. - 0.08 * DT;
                 }
-                let away = item.pos - self.pos;
-                if away.length() < half + 6. {
-                    item.velocity += away.normalize_or_zero() * 90. * DT;
+                for p in &crowd {
+                    let away = item.pos - *p;
+                    if away.length() < half + 6. {
+                        item.velocity += away.normalize_or_zero() * 90. * DT;
+                    }
                 }
                 item.spin = ship.turn() * item.spin;
                 item.rotation =
@@ -340,15 +367,19 @@ impl Sim {
             }
         }
         // Snagged behind something.
-        if let Some(i) = self.carry {
-            if self.items[i].pos.distance(self.pos) > 90. {
-                self.carry = None;
-                self.notify("LOST YOUR GRIP");
+        let mut idle = true;
+        self.all_aboard(|s| {
+            let Some(i) = s.carry else { return };
+            if s.items[i].pos.distance(s.pos) > 90. {
+                s.carry = None;
+                s.notify("LOST YOUR GRIP");
+            } else {
+                idle = false;
             }
-        }
+        });
         // Lost in space. Nobody is going back for it.
         let pivot = self.flight.pivot;
-        if self.carry.is_none() {
+        if idle {
             self.items.retain(|i| i.pos.distance(pivot) < 6000.);
         }
     }

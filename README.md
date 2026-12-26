@@ -1,6 +1,6 @@
 # Nominal 0.4.1  /  Flight and gunnery
 
-Unzip and open Nominal.app on a Metal-capable Mac running macOS 12 or newer. Both Apple silicon and Intel code are included. The app uses an ad hoc signature without Apple notarization. If macOS blocks the download, you can build the source locally with Rust and Xcode Command Line Tools. From the folder containing Cargo.toml run `cargo run --locked --release`. With rustup installed, `bash packaging/macos.sh` builds a universal app.
+Unzip and open Nominal.app on a Metal-capable Mac running macOS 12 or newer. Both Apple silicon and Intel code are included. The app uses an ad hoc signature without Apple notarization. If macOS blocks the download, you can build the source locally with Rust and Xcode Command Line Tools. From the folder containing Cargo.toml run `cargo run --locked --release`. With rustup installed, `bash packaging/macos.sh` builds a universal app, and `bash packaging/macos.sh aarch64` a quicker one for Apple silicon only.
 
 Click once to capture the mouse. The small mint cross marks your aim. Get within 2.2 m to operate a surface. Select **1** before touching equipment. Tools can cut right through a console.
 
@@ -44,6 +44,22 @@ Ships can be up to 7 tiles wide, 7 high and 8 long, including equipment. A tile 
 
 Modules are plain data files. See [modules/README.md](modules/README.md) to add your own.
 
+### Dueling a friend
+
+Two people on the same Wi-Fi or Ethernet network can each build a ship and fight, one against one. Both need the same build of the game and the same kind of Mac, so the easiest way is to build the app once and give your friend a copy.
+
+1. Both open the shipyard with F2. One presses **H** to host, the other **J** to join. The guest finds the host by itself. If that fails, type the address shown on the host's screen and press Enter. The same key again gives up.
+2. Build. You stay connected while you both work. Press Enter when you are ready, and the fight starts once you both are. Changing your ship cancels ready.
+3. You start on foot on your command decks, 240 m apart and facing each other. Everything works as it does alone, including boarding.
+4. A ship that can neither fly nor shoot for 10 seconds has lost. That leaves time to run to a tripped breaker. A gun with nothing left to fire does not count.
+5. Press F2 to go back to the shipyard for a rematch. During the fight it takes two presses, and it brings your friend back too.
+
+The fight does not pause. Escape frees the mouse while your ship coasts on.
+
+The first time, macOS may ask whether Nominal may find devices on your local network and accept incoming connections. Allow both, or change it later in System Settings under Privacy & Security, Local Network, and under Network, Firewall. Guest networks often keep computers apart. Nothing goes beyond your own network: only the two ship designs and the controls are sent, on TCP port 47610, and the host announces itself on UDP port 47611.
+
+`--host` or `--join [ADDRESS]` opens the shipyard already doing that, and `--ready` flies the last ship as soon as the other side is there.
+
 ### Keeping it flying
 
 These rules apply to ships from the yard. The stock ship flies as before.
@@ -71,6 +87,7 @@ The flight computer does the countersteering. It turns the ship to where you poi
 - **Z** does the same all the time, but gently.
 - **H** keeps the nose on the lock, even after you leave the helm. Moving the mouse takes over again.
 - **R** switches to free spin, where the mouse adds spin that nothing removes.
+- **Shift** or the wheel zooms in. The mouse slows down to match, so a zoomed view steers in small, precise steps. The guns, the torpedo camera and your visor zoom the same way. Taking or leaving a station resets it.
 - Leaving the helm holds the heading, except in free spin. If guidance loses power you are left with free spin too.
 
 ### The command deck
@@ -123,7 +140,9 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | Alt | Hold to look around from the helm |
 | 1 / 2 / 3 / 4 | Hands / laser cutter / sealing foam / collar saw |
 | Left click | Touch, cut, saw, shoot, launch or detonate. Hold to spray foam, fire the chain gun or cut with the beam |
-| Wheel | Tool diameter, 20 cm to 1.7 m |
+| Wheel | Zoom in, up to 10x. With the laser cutter out, tool diameter from 20 cm to 1.7 m |
+| Middle click | Jump to 4x zoom and back |
+| Shift at the helm or a gun | Hold for 4x zoom |
 | Right click | Put tool away, leave a station or let go of a torpedo |
 | F | Use equipped action or release station |
 | G / L | Toggle nearby inline hatch / suit lamp |
@@ -143,7 +162,7 @@ The inventory is a fixed set of tools. Suits carry one object at a time. The rai
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, deck, bunks, quarters, nav, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, leak, leak-behind, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, deck, bunks, quarters, nav, zoom, zoom-helm, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, leak, leak-behind, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

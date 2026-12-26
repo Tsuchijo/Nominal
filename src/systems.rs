@@ -328,7 +328,7 @@ impl Sim {
             }
         }
         if let Some(n) = news {
-            self.notify(n);
+            self.announce(n);
         }
     }
     /// Point defense fires at torpedoes from other ships while its circuit is
@@ -372,7 +372,7 @@ impl Sim {
             // Shells burst just past the target, so strays do not travel on.
             shot.life = lead.length() / SHELL * 1.1 + 2. * DT;
             self.ordnance.shots.push(shot);
-            self.notify(if dry {
+            self.announce(if dry {
                 "POINT DEFENSE EMPTY"
             } else {
                 "POINT DEFENSE FIRING"

@@ -31,7 +31,7 @@ const FRAGS: usize = 260;
 /// Hole left by one fragment. Enough for a plain wall, but not for armor.
 const FRAG_DEPTH: f32 = 9.;
 const FRAG_RADIUS: f32 = 2.;
-/// Most torpedoes in flight, matching the shader.
+/// Most torpedoes one ship can have in flight. The shader has room for two ships.
 pub const SALVO: usize = 4;
 /// Drawn like a piece of debris. Width, height and length in cells.
 pub const SIZE: IVec3 = IVec3::new(5, 5, 26);
@@ -71,6 +71,8 @@ pub struct Torpedo {
     pub age: f32,
     /// Someone is watching through the camera.
     pub guided: bool,
+    /// Crew member who fired it.
+    pub operator: usize,
     /// Slot of the ship that fired it.
     pub owner: usize,
     /// Velocity of the launcher, which speed is measured from.
@@ -127,11 +129,17 @@ impl Sim {
     }
     /// The torpedo on the operator's screen.
     pub fn guiding(&self) -> Option<&Torpedo> {
-        self.ordnance.torpedoes.iter().find(|t| t.guided)
+        self.ordnance.torpedoes.iter().find(|t| self.riding(t))
+    }
+    /// Whether the crew is looking through the camera of this one.
+    pub fn riding(&self, t: &Torpedo) -> bool {
+        t.guided && t.operator == self.id
     }
     /// Stop steering. The torpedo flies on by itself.
     pub fn cut_link(&mut self) {
-        for t in &mut self.ordnance.torpedoes {
+        let id = self.id;
+        let mine = |t: &&mut Torpedo| t.operator == id;
+        for t in self.ordnance.torpedoes.iter_mut().filter(mine) {
             t.guided = false;
         }
     }
@@ -146,7 +154,9 @@ impl Sim {
         }
     }
     pub(crate) fn steer(&mut self, turn: [f32; 2]) {
-        if let Some(t) = self.ordnance.torpedoes.iter_mut().find(|t| t.guided) {
+        let id = self.id;
+        let mut all = self.ordnance.torpedoes.iter_mut();
+        if let Some(t) = all.find(|t| t.guided && t.operator == id) {
             let aim = t.aim * Quat::from_rotation_y(-turn[0]) * Quat::from_rotation_x(-turn[1]);
             // The aim may lead the nose by this much, so it never runs away.
             let lead = t.rotation.angle_between(aim);
@@ -159,7 +169,7 @@ impl Sim {
         }
     }
     pub(crate) fn launch(&mut self, k: usize) {
-        if let Some(i) = self.ordnance.torpedoes.iter().position(|t| t.guided) {
+        if let Some(i) = self.ordnance.torpedoes.iter().position(|t| self.riding(t)) {
             if self.ordnance.torpedoes[i].age < ARM {
                 self.notify("NOT ARMED YET");
             } else {
@@ -184,7 +194,8 @@ impl Sim {
             });
             return;
         }
-        if self.ordnance.torpedoes.len() >= SALVO {
+        let own = |t: &&Torpedo| t.owner == self.slot;
+        if self.ordnance.torpedoes.iter().filter(own).count() >= SALVO {
             self.notify("TOO MANY TORPEDOES IN FLIGHT");
             return;
         }
@@ -217,6 +228,7 @@ impl Sim {
             aim: (f.attitude * aim).normalize(),
             age: 0.,
             guided: true,
+            operator: self.id,
             owner: self.slot,
             base: own,
         });
@@ -225,9 +237,6 @@ impl Sim {
         self.notify("TORPEDO AWAY   /   MOUSE STEERS   /   CLICK DETONATES");
     }
     pub(crate) fn step_ordnance(&mut self) {
-        if !matches!(self.mode, Mode::Console(crate::ship::Role::Weapons)) {
-            self.cut_link();
-        }
         for f in &mut self.ordnance.flashes {
             f.age += DT;
         }
@@ -264,8 +273,8 @@ impl Sim {
                 self.ordnance.torpedoes[i].pos = self.global(at);
             }
             if age < ARM {
-                self.ordnance.torpedoes.swap_remove(i);
-                self.notify("DUD   /   HIT SOMETHING BEFORE ARMING");
+                let t = self.ordnance.torpedoes.swap_remove(i);
+                self.tell(t.operator, "DUD   /   HIT SOMETHING BEFORE ARMING");
             } else {
                 self.detonate(i);
             }
@@ -292,7 +301,7 @@ impl Sim {
             let z = 1. - 2. * (n as f32 + r(0)) / FRAGS as f32;
             let a = n as f32 * 2.399963 + r(1);
             let ring = (1. - z * z).max(0.).sqrt();
-            let mut d = Vec3::new(ring * a.cos(), ring * a.sin(), z);
+            let mut d = Vec3::new(ring * crate::maths::cos(a), ring * crate::maths::sin(a), z);
             // Most of the case is thrown forward in a wide cone.
             if n % 4 != 0 {
                 d = (d + ahead * 0.9).normalize_or(ahead);
@@ -312,20 +321,26 @@ impl Sim {
             let to = b.pos - t.pos;
             b.velocity += to.normalize_or_zero() * 6. / (1. + to.length_squared() * 0.1);
         }
-        if self.mode == Mode::Suit {
-            let to = self.pos - self.local(t.pos);
-            let sheltered = self
-                .strike(self.pos, -to.normalize_or_zero(), to.length())
+        self.each_crew(|s| {
+            if s.mode != Mode::Suit {
+                return;
+            }
+            let to = s.pos - s.local(t.pos);
+            let sheltered = s
+                .strike(s.pos, -to.normalize_or_zero(), to.length())
                 .is_some();
             if !sheltered {
-                self.velocity += to.normalize_or_zero() * 400. / (1. + to.length() * 0.01);
+                s.velocity += to.normalize_or_zero() * 400. / (1. + to.length() * 0.01);
             }
-        }
-        self.notify(if struck {
-            "TORPEDO HIT"
-        } else {
-            "TORPEDO DETONATED"
         });
+        self.tell(
+            t.operator,
+            if struck {
+                "TORPEDO HIT"
+            } else {
+                "TORPEDO DETONATED"
+            },
+        );
     }
     /// What a warhead does to this ship directly.
     fn blast(&mut self, at: Vec3, ahead: Vec3) {
@@ -357,7 +372,7 @@ impl Sim {
             size: 1.6,
             hot: true,
         });
-        self.notify("TORPEDO SHOT DOWN");
+        self.each_crew(|s| s.notify("TORPEDO SHOT DOWN"));
     }
     fn step_frags(&mut self) {
         let mut frags = std::mem::take(&mut self.ordnance.frags);

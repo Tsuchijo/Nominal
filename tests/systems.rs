@@ -606,6 +606,7 @@ fn point_defense_fires_and_is_reloaded_by_hand() {
             aim: Quat::IDENTITY,
             age: 1.,
             guided: false,
+            operator: 0,
             owner,
             base: Vec3::ZERO,
         });

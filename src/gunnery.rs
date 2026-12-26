@@ -81,6 +81,8 @@ pub struct Shot {
     pub radius: f32,
     /// Slot of the ship that fired it.
     pub owner: usize,
+    /// Crew member who hears where it went.
+    pub gunner: usize,
     pub slug: bool,
     /// From point defense. Bursts against a hull without harming it.
     pub quiet: bool,
@@ -96,6 +98,7 @@ impl Shot {
             punch: SLUG_PUNCH,
             radius: 2.6,
             owner,
+            gunner: owner,
             slug: true,
             quiet: false,
             seen: Vec::new(),
@@ -213,9 +216,10 @@ impl Sim {
             size: 0.2,
             hot: false,
         });
-        self.ordnance
-            .shots
-            .push(Shot::slug(from, velocity, self.slot));
+        self.ordnance.shots.push(Shot {
+            gunner: self.id,
+            ..Shot::slug(from, velocity, self.slot)
+        });
         self.notify("SLUG AWAY");
     }
     fn rattle(&mut self, k: usize) {
@@ -234,9 +238,10 @@ impl Sim {
         let aim = self.scatter(d, 0.005);
         let velocity = self.drift(from) + aim * SHELL;
         self.shove(from, d * -0.3);
-        self.ordnance
-            .shots
-            .push(Shot::shell(from, velocity, self.slot));
+        self.ordnance.shots.push(Shot {
+            gunner: self.id,
+            ..Shot::shell(from, velocity, self.slot)
+        });
     }
     fn burn(&mut self, k: usize) {
         if !self.ready(k) {
@@ -300,7 +305,7 @@ impl Sim {
         let (x, y) = d.any_orthonormal_pair();
         let a = noise(n) * std::f32::consts::TAU;
         let r = noise(n ^ 0x5bd1e995).sqrt() * most;
-        (d + (x * a.cos() + y * a.sin()) * r).normalize()
+        (d + (x * crate::maths::cos(a) + y * crate::maths::sin(a)) * r).normalize()
     }
     pub(crate) fn step_shots(&mut self) {
         let mut shots = std::mem::take(&mut self.ordnance.shots);
@@ -341,7 +346,7 @@ impl Sim {
             return;
         }
         let start = shot.punch;
-        let own = self.aboard(hit.other, |s| {
+        let struck = self.aboard(hit.other, |s| {
             let mut run: Option<Vec3> = None;
             let mut last = hit.at;
             let bore = |s: &mut Sim, a: Vec3, b: Vec3| {
@@ -389,13 +394,24 @@ impl Sim {
                 let at = s.global(hit.at);
                 s.shove(at, shot.velocity.normalize_or_zero() * kick);
             }
-            s.slot == shot.owner
+            s.slot
         });
         let rooms = shot.seen.join(", ");
-        self.notify(if own {
-            "YOU HIT YOUR OWN SHIP".to_owned()
-        } else {
-            format!("HIT   /   {rooms}")
-        });
+        let own = struck == shot.owner;
+        self.tell(
+            shot.gunner,
+            if own {
+                "YOU HIT YOUR OWN SHIP".to_owned()
+            } else {
+                format!("HIT   /   {rooms}")
+            },
+        );
+        if self.mate.is_some() && !own {
+            self.each_crew(|s| {
+                if s.id != shot.gunner && s.slot == struck {
+                    s.notify(format!("HULL HIT   /   {rooms}"));
+                }
+            });
+        }
     }
 }

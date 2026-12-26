@@ -350,3 +350,51 @@ fn tools_go_in_the_lockers() {
     s.carry = Some(i);
     assert_eq!(s.offer(), Some(Offer::Stow(k)));
 }
+/// The same hand movement turns less when zoomed in, at the helm and at a gun.
+#[test]
+fn zoom_steadies_the_aim() {
+    let mut s = preset("GUNSHIP");
+    let k = s.guns.iter().position(|g| !g.tube()).unwrap();
+    s.station = s.guns[k].pod;
+    s.pos = s.guns[k].pivot;
+    s.mode = Mode::Console(Role::Weapons);
+    step(&mut s, 2, Input::default());
+    s.step(turn(0.1, 0.));
+    let plain = s.guns[k].yaw;
+    s.magnify(20.);
+    step(&mut s, 60, Input::default());
+    assert_eq!(s.power, 10.);
+    assert!((s.lens() - 0.072).abs() < 1e-4);
+    s.step(turn(0.1, 0.));
+    assert!(((s.guns[k].yaw - plain) / plain - 0.1).abs() < 1e-3);
+    // Getting up puts the view back.
+    s.use_station();
+    step(&mut s, 60, Input::default());
+    assert_eq!((s.zoom, s.power), (1., 1.));
+    // At the helm Shift is enough, and the mark stays in the narrower view.
+    fly(&mut s);
+    let hold = Input {
+        fast: true,
+        ..turn(0.2, 0.)
+    };
+    step(&mut s, 60, hold);
+    assert_eq!(s.power, 4.);
+    let lead = s.flight.attitude.angle_between(s.flight.goal.unwrap());
+    assert!(lead > 0.05 && lead.tan() < s.lens(), "{lead}");
+    step(&mut s, 60, Input::default());
+    assert_eq!(s.power, 1.);
+    // On foot Shift still means hurry.
+    s.use_station();
+    step(
+        &mut s,
+        30,
+        Input {
+            fast: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(s.power, 1.);
+    s.snap_zoom();
+    step(&mut s, 60, Input::default());
+    assert_eq!(s.power, 4.);
+}

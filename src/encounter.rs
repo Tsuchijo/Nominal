@@ -56,6 +56,52 @@ vessel! {
     lock: Option<crate::track::Target>,
     follow: bool,
 }
+macro_rules! crew {
+    ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
+        /// Everything that belongs to one crew member. Sim holds the one it is
+        /// being run or drawn for, and in a duel the other waits in `mate`.
+        pub struct Crew {
+            /// Ship they are on, and what is left in their sprayer.
+            pub slot: usize,
+            spray: u32,
+            $($(#[$doc])* pub $field: $kind,)*
+        }
+        impl From<&Sim> for Crew {
+            fn from(s: &Sim) -> Self {
+                Self { slot: s.slot, spray: s.foam.left, $($field: s.$field.clone(),)* }
+            }
+        }
+        impl Sim {
+            fn relieve(&mut self, m: &mut Crew) {
+                $(std::mem::swap(&mut self.$field, &mut m.$field);)*
+            }
+        }
+    };
+}
+crew! {
+    id: usize,
+    input: Input,
+    latched: bool,
+    pos: Vec3,
+    velocity: Vec3,
+    head: Quat,
+    mode: Mode,
+    station: usize,
+    tool: crate::sim::Tool,
+    kit: [bool; 3],
+    carry: Option<usize>,
+    assist: bool,
+    footing: crate::suit::Footing,
+    radius: f32,
+    beam: f32,
+    glance: [f32; 2],
+    zoom: f32,
+    power: f32,
+    outlook: (Mode, bool),
+    flash: bool,
+    message: String,
+    remaining: f32,
+}
 /// Turns places in one ship's cells into places in another's.
 #[derive(Clone, Copy)]
 pub struct Link {
@@ -74,6 +120,10 @@ impl Link {
     }
     pub fn point(&self, p: Vec3) -> Vec3 {
         self.to + self.turn * (p - self.from)
+    }
+    /// The other way.
+    pub fn back(&self, p: Vec3) -> Vec3 {
+        self.from + self.turn.inverse() * (p - self.to)
     }
 }
 /// Something solid in the way of a ray.
@@ -135,11 +185,101 @@ impl Sim {
         std::mem::swap(&mut self.foam.left, &mut o.foam.left);
         self.other = Some(o);
     }
+    /// Swap crew members who are on the same ship, along with which of the ships
+    /// is called whose.
+    fn change_places(&mut self) {
+        let Some(mut m) = self.mate.take() else {
+            return;
+        };
+        self.relieve(&mut m);
+        std::mem::swap(&mut self.foam.left, &mut m.spray);
+        self.mate = Some(m);
+        if let Some(o) = &mut self.other {
+            std::mem::swap(&mut self.name, &mut o.name);
+            std::mem::swap(&mut self.mine, &mut o.mine);
+        }
+    }
+    /// See everything as the other crew member, from their ship. Twice brings
+    /// back exactly what there was.
+    pub fn swap_crew(&mut self) {
+        let Some(m) = &mut self.mate else { return };
+        let goal = std::mem::replace(&mut m.slot, self.slot);
+        self.change_places();
+        if goal != self.slot {
+            let mut o = self.other.take().expect("a ship for each");
+            self.trade(&mut o);
+            std::mem::swap(&mut self.foam.left, &mut o.foam.left);
+            self.other = Some(o);
+        }
+    }
+    /// The other crew member, if they are on this ship.
+    pub(crate) fn mate_aboard(&mut self) -> Option<&mut Crew> {
+        let slot = self.slot;
+        self.mate.as_deref_mut().filter(|m| m.slot == slot)
+    }
+    /// Do something for each crew member, wherever they are.
+    pub(crate) fn each_crew(&mut self, mut f: impl FnMut(&mut Self)) {
+        f(self);
+        if self.mate.is_some() {
+            self.swap_crew();
+            f(self);
+            self.swap_crew();
+        }
+    }
+    /// Do something for each crew member on this ship.
+    pub(crate) fn all_aboard(&mut self, mut f: impl FnMut(&mut Self)) {
+        f(self);
+        if self.mate_aboard().is_some() {
+            self.change_places();
+            f(self);
+            self.change_places();
+        }
+    }
+    /// Tell everyone on this ship.
+    pub(crate) fn announce(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        self.all_aboard(|s| s.notify(text.as_str()));
+    }
+    /// Tell one crew member.
+    pub(crate) fn tell(&mut self, id: usize, text: impl Into<String>) {
+        match &mut self.mate {
+            Some(m) if m.id == id => {
+                m.message = text.into();
+                m.remaining = 3.;
+            }
+            _ => self.notify(text),
+        }
+    }
+    /// Where people are, in cells of this ship.
+    pub(crate) fn crowd(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let mate = self.mate.as_ref().and_then(|m| {
+            if m.slot == self.slot {
+                Some(m.pos)
+            } else {
+                // Seldom near enough to matter, but they may be in a doorway.
+                Some(self.link()?.back(m.pos))
+            }
+        });
+        std::iter::once(self.pos).chain(mate)
+    }
+    /// Report damage to everyone, each in their own words.
+    pub(crate) fn report(&mut self) {
+        let Some((slot, lost)) = self.news.take() else {
+            return;
+        };
+        self.each_crew(|s| {
+            let name = match &s.other {
+                Some(o) if slot != s.slot => o.name,
+                _ => s.name,
+            };
+            s.notify(format!("{name} LOST {lost}"));
+        });
+    }
     /// Do something to the other ship, then come back.
     pub fn visit<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
         self.other.as_ref()?;
         let kept = (self.pos, self.velocity, self.head, self.footing, self.mode);
-        let carry = self.carry.take();
+        let (carry, input) = (self.carry.take(), std::mem::take(&mut self.input));
         let (message, remaining) = (std::mem::take(&mut self.message), self.remaining);
         self.exchange();
         self.mode = Mode::Suit;
@@ -147,6 +287,7 @@ impl Sim {
         self.exchange();
         (self.pos, self.velocity, self.head, self.footing, self.mode) = kept;
         self.carry = carry;
+        self.input = input;
         self.message = message;
         self.remaining = remaining;
         Some(out)
@@ -163,7 +304,7 @@ impl Sim {
     pub(crate) fn board(&mut self) {
         let Some(link) = self.link() else { return };
         let held = self.carry.take().map(|i| {
-            let mut item = self.items.swap_remove(i);
+            let mut item = self.remove_item(i);
             item.pos = link.point(item.pos);
             item.velocity = Vec3::ZERO;
             item.rotation = (link.turn * item.rotation).normalize();
@@ -252,19 +393,15 @@ impl Sim {
         if self.mode == Mode::Suit {
             self.velocity = jolt.carry(self.pos - f.pivot, self.velocity, 0.).1;
         }
-    }
-    /// Run the ship the crew is not on.
-    pub(crate) fn step_other(&mut self) {
-        self.visit(|s| {
-            s.step_vessel(Input::default());
-        });
-        if let Some(n) = self.news.take() {
-            self.notify(n);
+        let slot = self.slot;
+        if let Some(m) = self.mate.as_mut().filter(|m| m.slot == slot) {
+            if m.mode == Mode::Suit {
+                m.velocity = jolt.carry(m.pos - f.pivot, m.velocity, 0.).1;
+            }
         }
-        self.collide();
     }
     /// Keep the two hulls from passing through each other.
-    fn collide(&mut self) {
+    pub(crate) fn collide(&mut self) {
         let Some(link) = self.link() else { return };
         let o = self.other.as_ref().unwrap();
         // Corner to corner a build volume is about 41 m.
@@ -354,7 +491,7 @@ impl Sim {
         self.shove(at, kick);
         self.visit(|s| s.shove(at, -kick));
         if hit > 0.5 {
-            self.notify(format!("COLLISION   {hit:.1} M/S"));
+            self.each_crew(|s| s.notify(format!("COLLISION   {hit:.1} M/S")));
         }
     }
     /// Wait a moment before looking for loose pieces, so that a burst of hits
@@ -396,7 +533,7 @@ impl Sim {
             } else {
                 String::new()
             };
-            self.news = Some(format!("{} LOST {}{tail}", self.name, lost.join(", ")));
+            self.news = Some((self.slot, format!("{}{tail}", lost.join(", "))));
         }
     }
 }

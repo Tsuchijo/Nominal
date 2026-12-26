@@ -9,7 +9,7 @@ struct View {
     // The other ship: its pivot seen from here and whether it exists, turn from
     // here to there, sun in its axes, own pivot there and slot of this ship.
     link:array<vec4f,4>,
-    frame: vec4f, far:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,36>, // dimensions, history length, lamps; cfg and sys of the other ship
+    frame: vec4f, far:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,41>, // dimensions, history length, lamps; cfg and sys of the other ship
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
