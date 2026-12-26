@@ -13,3 +13,5 @@ pollster = "0.4"
 bytemuck = "1"
 png = "0.17"
 font8x8 = "0.3"
+serde = { version = "1.0.230", features = ["derive"] }
+toml = { version = "0.8", default-features = false, features = ["parse"] }

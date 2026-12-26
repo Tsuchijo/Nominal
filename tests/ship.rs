@@ -54,7 +54,8 @@ fn hatch_blocks_and_retains_damage() {
     assert!(s.pos.z < 97.);
     s.head = Quat::from_rotation_y(std::f32::consts::PI);
     s.edit(false);
-    step(&mut s, 10, Vec3::Z);
+    // Jets take a moment to reverse, and the hatch will not close on anyone.
+    step(&mut s, 24, Vec3::Z);
     step(&mut s, 30, Vec3::ZERO);
     s.hatch();
     step(&mut s, 45, Vec3::ZERO);

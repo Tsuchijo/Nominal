@@ -2,9 +2,10 @@ use glam::{IVec3, Quat, Vec3};
 use nominal::{
     editor::{Act, Editor},
     flight::Input,
-    parts::{Design, Kind, Part, CATALOG, PRESETS},
+    modules::{all, module, Class},
+    parts::{rotate, Basis, Design, Part, PRESETS, TURNS},
     ship::{Device, Role},
-    sim::{Mode, Sim, Tool, DT},
+    sim::{Mode, Sim, Tool},
     yard, BRICKS,
 };
 fn preset(i: usize) -> Design {
@@ -26,47 +27,89 @@ fn pods(s: &Sim, r: Role) -> Vec<usize> {
         .filter(|&i| s.ship.pods[i].spec.role == r)
         .collect()
 }
-/// Every part, mated to a hub on each side it can be, holds together.
-#[test]
-fn parts_are_sound() {
-    for kind in CATALOG {
-        if kind == Kind::Bridge {
-            continue;
-        }
-        let mut d = Design::default();
-        d.parts.push(Part {
-            kind: Kind::Hub,
-            at: IVec3::Z,
-            rot: 0,
-        });
-        for rot in 0..4 {
-            for &(t, p) in kind.ports() {
-                for dir in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
-                    if nominal::parts::rotate(p, rot) == -dir {
-                        let at = IVec3::Z + dir - nominal::parts::rotate(t, rot);
-                        let part = Part { kind, at, rot };
-                        if d.fits(part).is_ok() {
+fn whole(s: &mut Sim, what: &str) {
+    let before = s.hull.counts.iter().sum::<u32>();
+    s.fracture();
+    assert_eq!(
+        before,
+        s.hull.counts.iter().sum::<u32>(),
+        "{what} has loose pieces: {:?}",
+        s.debris
+            .bodies
+            .iter()
+            .map(|b| (b.origin % 64, b.size))
+            .collect::<Vec<_>>()
+    );
+}
+/// Every hull module, docked every way up it can be, holds together and gets power.
+fn sound(tilt: u8) {
+    for m in all().filter(|m| m.mount.is_none() && m.id != "BRIDGE") {
+        let mut fitted = 0;
+        for host in ["HUB", "LOADING_BAY", "HOLD"] {
+            // Freight rooms are only needed as hosts for cargo ports.
+            let cargo = m.ports.iter().any(|p| p.class == Class::Cargo);
+            if host != "HUB" && !cargo {
+                continue;
+            }
+            let mut d = Design::default();
+            d.parts.push(Part::new("HUB", [0, 0, 1], 0));
+            d.parts.push(Part::new("REACTOR", [-1, 0, 1], 3));
+            if host != "HUB" {
+                let tiles = &module(host).tiles.clone();
+                let p = (0..4)
+                    .flat_map(|rot| {
+                        tiles
+                            .iter()
+                            .map(move |t| Part::new(host, [0, 0, 2], rot).shifted(-rotate(*t, rot)))
+                    })
+                    .find(|p| d.fits(*p).is_ok())
+                    .unwrap();
+                d.parts.push(p);
+            }
+            let base = d.parts.len();
+            let ports: Vec<_> = d.parts.iter().flat_map(|p| p.ports()).collect();
+            for to in ports {
+                for rot in tilt * 4..tilt * 4 + 4 {
+                    for from in m.ports.iter() {
+                        let part = Part {
+                            module: m,
+                            at: to.tile + to.dir - rotate(from.tile, rot),
+                            rot,
+                            run: 0,
+                        };
+                        if rotate(from.dir, rot) == -to.dir && d.fits(part).is_ok() {
                             d.parts.push(part);
                         }
                     }
                 }
             }
+            if d.parts.len() > base {
+                fitted += d.parts.len() - base;
+                let mut s = Sim::from_design(&d);
+                for p in &s.ship.pods {
+                    assert!(p.connected, "{m:?} tilt {tilt} has no power");
+                }
+                whole(&mut s, m.id);
+            }
         }
-        assert!(d.parts.len() > 2, "{kind:?} never fits");
-        let mut s = Sim::from_design(&d);
-        let before = s.hull.counts.iter().sum::<u32>();
-        s.fracture();
-        assert_eq!(
-            before,
-            s.hull.counts.iter().sum::<u32>(),
-            "{kind:?} has loose pieces: {:?}",
-            s.debris
-                .bodies
-                .iter()
-                .map(|b| (b.origin % 64, b.size))
-                .collect::<Vec<_>>()
-        );
+        // Some straight parts only face ports at certain tilts.
+        assert!(fitted > 0 || tilt > 0, "{m:?} never fits");
     }
+}
+#[test]
+fn parts_are_sound_upright() {
+    sound(0);
+    sound(3);
+}
+#[test]
+fn parts_are_sound_pitched() {
+    sound(1);
+    sound(2);
+}
+#[test]
+fn parts_are_sound_rolled() {
+    sound(4);
+    sound(5);
 }
 #[test]
 fn presets_are_powered_and_whole() {
@@ -77,20 +120,35 @@ fn presets_are_powered_and_whole() {
         let mut s = Sim::from_design(&d);
         for p in &s.ship.pods {
             assert!(p.connected, "{name} {}", p.spec.name);
-            assert_eq!(
-                p.terminal,
-                p.mount.console.is_some(),
+            assert!(
+                p.terminal || p.system == nominal::modules::System::None,
                 "{name} {}",
                 p.spec.name
             );
+            assert!(p.fault.is_none());
         }
         let n = s.hull.counts.iter().sum::<u32>();
         s.fracture();
         assert_eq!(n, s.hull.counts.iter().sum::<u32>(), "{name}");
         eprintln!(
-            "{name}: mass {} agility {:.2} thrust {:.2} load {:.1}/{}",
-            s.mass, s.flight.agility, s.flight.thrust, s.ship.load, s.ship.capacity
+            "{name}: mass {:.0} {:?} load {:.1}/{} heat {:?} fuel {:.1}",
+            s.mass,
+            s.rig.authority,
+            s.ship.load,
+            s.ship.capacity,
+            s.ship.heat_budget(),
+            s.ship.fuel()
         );
+        assert!(s.ship.load <= s.ship.capacity, "{name} lacks power");
+        let (made, shed) = s.ship.heat_budget();
+        assert!(made < shed, "{name} overheats: {made} against {shed}");
+        let a = s.rig.authority;
+        assert!(
+            a.drift.iter().all(|d| *d < 0.03),
+            "{name} pulls to one side"
+        );
+        assert!(a.weakest_push() > 0.1, "{name} cannot strafe");
+        assert!(a.weakest_turn() > 0.05, "{name} cannot turn");
         step(&mut s, 120, Vec3::ZERO);
         assert!(!s.ship.tripped, "{name}");
     }
@@ -127,47 +185,101 @@ fn take_helm_and_fly() {
     step(&mut s, 120, Vec3::NEG_Z);
     assert!(s.flight.velocity.z < -2.);
 }
+/// Dock `id` in the given orientation to a powered hub.
+fn docked(id: &str, rot: u8) -> Sim {
+    let mut d = Design::default();
+    d.parts.push(Part::new("HUB", [0, 0, 1], 0));
+    d.parts.push(Part::new("REACTOR", [0, 0, 2], 0));
+    d.parts.push(Part::new("HUB", [0, 0, 3], 0));
+    let hosts: Vec<_> = d.parts.iter().flat_map(|p| p.ports()).collect();
+    let part = hosts
+        .iter()
+        .flat_map(|to| {
+            module(id).ports.clone().into_iter().map(move |from| Part {
+                module: module(id),
+                at: to.tile + to.dir - rotate(from.tile, rot),
+                rot,
+                run: 0,
+            })
+        })
+        .find(|p| d.fits(*p).is_ok())
+        .unwrap_or_else(|| panic!("{id} {rot}"));
+    d.parts.push(part);
+    Sim::from_design(&d)
+}
 #[test]
 fn guns_work_facing_any_way() {
-    for rot in 0..4u8 {
-        let mut d = Design::default();
-        for (kind, at, rot) in [
-            (Kind::Hub, IVec3::Z, 0),
-            (Kind::Lift, IVec3::new(0, 1, 1), 0),
-            (Kind::Reactor, IVec3::new(0, 0, 2), 0),
-            (Kind::Hub, IVec3::new(0, 1, 2), 0),
-        ] {
-            let p = Part { kind, at, rot };
-            assert_eq!(d.fits(p), Ok(()));
-            d.parts.push(p);
-        }
-        // Hang the gun off whichever hub side its rear port faces.
-        let rear = nominal::parts::rotate(IVec3::Z, rot);
-        let host = if rear == IVec3::Z {
-            IVec3::new(0, 1, 1)
-        } else {
-            IVec3::new(0, 1, 2)
-        };
-        let part = Part {
-            kind: Kind::Rail,
-            at: host - rear,
-            rot,
-        };
-        assert_eq!(d.fits(part), Ok(()));
-        d.parts.push(part);
-        let mut s = Sim::from_design(&d);
+    for rot in 0..TURNS {
+        let mut s = docked("RAILGUN", rot);
         let gun = pods(&s, Role::Weapons)[0];
         s.pos = s.ship.pods[gun].mount.seat;
         let g = s.ship.pods[gun].mount.panel.unwrap();
-        let glass = g.corner + g.across * 16. - Vec3::Y * 5.;
-        look(&mut s, glass);
+        look(&mut s, g.corner + g.across * 16. + g.down * 5.);
         s.click();
         assert_eq!(s.mode, Mode::Console(Role::Weapons), "turn {rot}");
         s.click();
         assert!(s.guns[0].cooldown > 0., "turn {rot}: {}", s.message);
         let push = s.flight.velocity;
-        assert!(push.normalize().dot(rear.as_vec3()) > 0.99, "{rot} {push}");
+        let rear = rotate(IVec3::Z, rot).as_vec3();
+        assert!(push.normalize().dot(rear) > 0.99, "{rot} {push}");
     }
+}
+#[test]
+fn engine_panels_work_any_way_up() {
+    for rot in 0..TURNS {
+        let mut s = docked("ENGINE", rot);
+        let e = pods(&s, Role::Engine)[0];
+        let g = s.ship.pods[e].mount.panel.unwrap();
+        let glass = g.corner + g.across * 10. + g.down * 4.5;
+        s.pos = glass + g.normal() * 14.;
+        look(&mut s, glass);
+        assert!(s.ship.live(Device::Propulsion), "{rot}");
+        s.click();
+        assert!(!s.ship.live(Device::Propulsion), "{rot}: {:?}", s.point());
+    }
+}
+#[test]
+fn orientations_are_distinct_and_never_mirrored() {
+    let mut seen = std::collections::HashSet::new();
+    for rot in 0..TURNS {
+        let b = Basis::of(rot).0;
+        assert_eq!(b[0].cross(b[1]), b[2], "{rot}");
+        assert!(seen.insert(b.map(|v| v.to_array())));
+        assert!((Basis::of(rot).quat() * Vec3::Y).distance(b[1].as_vec3()) < 1e-5);
+    }
+}
+/// Float up a tower of tipped hallways, through every hatch.
+#[test]
+fn towers_are_walkable() {
+    let up = (0..TURNS)
+        .find(|r| rotate(IVec3::NEG_Z, *r) == IVec3::Y)
+        .unwrap();
+    let mut d = Design::default();
+    for p in [
+        Part::new("HUB", [0, 0, 1], 0),
+        Part::new("REACTOR", [0, 0, 2], 0),
+        Part::new("HALLWAY", [0, 1, 1], up),
+        Part::new("STORAGE_SMALL", [0, 2, 1], up),
+        Part::new(
+            "LOADING_BAY",
+            [0, 3, 1],
+            (0..TURNS)
+                .find(|r| rotate(IVec3::Z, *r) == IVec3::NEG_Y)
+                .unwrap(),
+        ),
+    ] {
+        if d.fits(p).is_ok() {
+            d.parts.push(p);
+        }
+    }
+    let storage = d.parts.iter().any(|p| p.module.id == "STORAGE_SMALL");
+    assert!(storage, "crew port should face down");
+    let mut s = Sim::from_design(&d);
+    let hub = s.ship.pods[1].center + 0.5;
+    s.pos = hub;
+    let top = s.ship.pods.last().unwrap().center.y;
+    step(&mut s, 400, Vec3::Y);
+    assert!(s.pos.y > top - 5., "stopped at {} of {top}", s.pos.y);
 }
 /// A loop keeps power through one cut. Two free the piece between them.
 #[test]
@@ -256,34 +368,33 @@ fn airlock_opens_to_space() {
 }
 #[test]
 fn second_reactor_adds_power_and_takes_over() {
-    let mut s = Sim::from_design(&preset(2));
+    let mut s = Sim::from_design(
+        &Design::from_text("BRIDGE 0 0 0 0\nREACTOR 0 0 1 0\nREACTOR 0 0 2 0\nENGINE 0 0 3 0")
+            .unwrap(),
+    );
     assert_eq!(s.ship.capacity, 20.);
     let r = pods(&s, Role::Distribution);
     for (i, left) in [(0, true), (1, false)] {
         let core = s.ship.pods[r[i]].mount.core.unwrap();
         s.hull.set(core, 0);
-        s.ship.inspect(&s.hull);
-        s.ship.solve(DT);
+        s.survey();
+        s.step(Input::default());
         assert_eq!(s.ship.supply, left);
-        assert_eq!(s.ship.capacity, 10.);
+        assert_eq!(s.ship.capacity.round(), 10.);
     }
 }
 #[test]
 fn placement_rules() {
     let mut d = preset(0);
-    let at = |kind, x, y, z, rot| Part {
-        kind,
-        at: IVec3::new(x, y, z),
-        rot,
-    };
-    assert!(d.fits(at(Kind::Bridge, 1, 0, 0, 0)).is_err());
-    assert!(d.fits(at(Kind::Hall, 0, 0, 1, 0)).is_err());
+    let at = |id, x, y, z, rot| Part::new(id, [x, y, z], rot);
+    assert!(d.fits(at("BRIDGE", 1, 0, 0, 0)).is_err());
+    assert!(d.fits(at("HALLWAY", 0, 0, 1, 0)).is_err());
     // Behind the exhaust, and in front of the airlock.
-    assert!(d.fits(at(Kind::Hall, 0, 0, 5, 0)).is_err());
-    assert!(d.fits(at(Kind::Hall, 2, 0, 2, 1)).is_err());
+    assert!(d.fits(at("HALLWAY", 0, 0, 5, 0)).is_err());
+    assert!(d.fits(at("HALLWAY", 2, 0, 2, 1)).is_err());
     // A hallway end meets a wall without a port.
-    assert!(d.fits(at(Kind::Hall, 1, 0, 1, 1)).is_err());
-    d.parts.retain(|p| p.kind != Kind::Hall);
+    assert!(d.fits(at("HALLWAY", 1, 0, 1, 1)).is_err());
+    d.parts.retain(|p| p.module.id != "HALLWAY");
     assert_eq!(d.ready(), Err("RECONNECT THE LOOSE PARTS"));
     assert!(Design::from_text("BRIDGE 0 0 0 0\nHUB 0 0 0 0").is_none());
     assert!(Design::from_text("BRIDGE 0 0 0 9").is_none());
@@ -294,8 +405,8 @@ fn placement_rules() {
 #[test]
 fn build_by_mouse() {
     let mut e = Editor::new(Design::default());
-    for kind in [Kind::Hall, Kind::Reactor, Kind::Engine] {
-        e.select(CATALOG.iter().position(|k| *k == kind).unwrap());
+    for id in ["HALLWAY", "REACTOR", "ENGINE"] {
+        e.show(id);
         while e.glide() {}
         // Sweep the view for a spot that offers a mate on the aft side.
         let mut found = false;
@@ -309,7 +420,7 @@ fn build_by_mouse() {
                 }
             }
         }
-        assert!(found, "nowhere to put {kind:?}");
+        assert!(found, "nowhere to put {id}");
         e.place();
     }
     assert_eq!(e.design.ready(), Ok(()));
@@ -322,9 +433,11 @@ fn build_by_mouse() {
         part: 3,
         tile: IVec3::ZERO,
         dir: IVec3::Y,
+        slot: None,
+        gear: None,
     });
     e.remove();
-    assert_eq!(e.design.count(Kind::Engine), 0);
+    assert_eq!(e.design.count(module("ENGINE")), 0);
 }
 #[test]
 fn swapping_ships_uploads_only_changes() {
@@ -340,4 +453,72 @@ fn swapping_ships_uploads_only_changes() {
         let r = k * 512..(k + 1) * 512;
         assert_eq!(marked.contains(&k), a.cells[r.clone()] != b.cells[r]);
     }
+}
+/// Aim at a side of the ship facing `dir` where the picked part fits.
+fn aim_at(e: &mut Editor, dir: IVec3) {
+    while e.glide() {}
+    for y in -40..40 {
+        for x in -60..60 {
+            e.aim(Some([x as f32 / 40., y as f32 / 40.]));
+            if e.hover.is_some_and(|h| h.dir == dir) && matches!(e.ghost, Some(Ok(_))) {
+                return;
+            }
+        }
+    }
+    panic!("nowhere to put {}", e.module().id);
+}
+fn ghost(e: &Editor) -> Part {
+    match e.ghost {
+        Some(Ok(nominal::editor::Ghost::Part(p))) => p,
+        g => panic!("{g:?}"),
+    }
+}
+/// Build upward by mouse, and roll parts through every way they fit.
+#[test]
+fn build_a_tower_by_mouse() {
+    let mut d = Design::default();
+    d.parts.push(Part::new("HUB", [0, 0, 1], 0));
+    let mut e = Editor::new(d);
+    // An ordinary hallway stands on end when it docks to the top of something.
+    e.show("HALLWAY");
+    aim_at(&mut e, IVec3::Y);
+    e.place();
+    e.show("CORNER");
+    aim_at(&mut e, IVec3::Y);
+    let arms = |e: &mut Editor| {
+        (0..8)
+            .map(|_| {
+                e.act(Act::Tip);
+                let p = ghost(e);
+                let arm = p.ports().find(|p| p.dir != IVec3::NEG_Y).unwrap();
+                arm.dir.to_array()
+            })
+            .collect::<std::collections::HashSet<_>>()
+    };
+    assert_eq!(arms(&mut e).len(), 4, "a corner can lead off any way");
+    e.place();
+    assert_eq!(e.design.core().1.y, 2);
+    // A corner on a wall can also lead up or down.
+    e.show("CORNER");
+    aim_at(&mut e, IVec3::X);
+    let mut up = false;
+    for _ in 0..4 {
+        e.act(Act::Tip);
+        up |= ghost(&e).ports().any(|p| p.dir == IVec3::Y);
+    }
+    assert!(up);
+    // Engines take on every heading that the port allows.
+    e.show("ENGINE");
+    aim_at(&mut e, IVec3::X);
+    let mut ways = std::collections::HashSet::new();
+    for _ in 0..3 {
+        e.act(Act::Turn);
+        for _ in 0..4 {
+            e.act(Act::Tip);
+            ways.insert(rotate(IVec3::NEG_Z, ghost(&e).rot).to_array());
+        }
+    }
+    assert!(ways.len() >= 4, "{ways:?}");
+    let text = e.design.to_text();
+    assert_eq!(Design::from_text(&text), Some(e.design.clone()));
 }

@@ -1,0 +1,109 @@
+# Adding modules
+
+Every module is an entry in a `.toml` file in this folder. Add one, build, and it shows up in the shipyard with its stats, power circuit, breaker row and saved-ship support. Files are picked up automatically, so split them however you like. Rust changes are needed only for a new kind of behavior.
+
+The smallest useful module copies another and changes a few stats:
+
+```toml
+[[module]]
+id = "REACTOR_SALVAGED"
+like = "REACTOR"
+name = "SALVAGED REACTOR"
+note = "CHEAP AND HOT"
+stats = { power = 13, heat = 11 }
+```
+
+`like` takes everything from the other module. Anything you list replaces it, except `stats` and `spread`, which are merged key by key.
+
+To try modules without rebuilding, put them in any folder and run with `NOMINAL_MODULES=/path/to/folder`. A module with an existing `id` replaces the built-in one. Mistakes are skipped and shown in orange at the bottom of the shipyard, with the file and module name.
+
+After adding one, run `cargo test --release`. The tests dock every hull module and mount every piece of equipment, then check that nothing floats free.
+
+## Fields
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Used in saved ships. Do not change it later. No spaces |
+| `name` | Up to 16 characters |
+| `group` | Heading in the parts list. New names make new headings |
+| `note` | One line shown in the shipyard |
+| `system` | What it does. See below. Leave out for plain rooms |
+| `stats` | See below |
+| `spread` | How far each stat may vary, such as `{ power = 0.3 }` for 30 % either way |
+| `store` | Places for loose items |
+| `draw` | Voxel shapes |
+
+Hull modules also have:
+
+| Field | Meaning |
+| --- | --- |
+| `shape` | `room`, `tube`, `shaft` or `truss` |
+| `size` | Tiles as `[wide, 1, long]`. A tile is 3.2 m |
+| `reserve` | Extra tiles without a hull, such as a nozzle |
+| `ports` | Where other parts dock, such as `"aft"` or `"port@0,0,1"` for another tile. `"cargo:aft"` makes a cargo port |
+| `clear` | Tiles that must stay empty, such as the space in front of a gun |
+| `hardpoints` | Such as `["large up", "medium port"]`. Leave out to get one set on every free face |
+| `fixed` | `true` if it may not be turned or tipped |
+| `open` | `true` if crew cannot pass through |
+| `fixtures` | Built-in interiors: `helm`, `railgun`, `reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door` |
+| `pack` | Position of the wall battery as `[x, z]` |
+
+Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. It fits a hardpoint of that size or larger.
+
+## Systems and stats
+
+| System | Uses |
+| --- | --- |
+| `helm` | `draw`, `gyro` |
+| `reactor` | `power`, `fuel` (its own supply), `burn`, `heat` |
+| `solar` | `power`, in full sunlight |
+| `battery` | `battery`, `discharge`, `heat` |
+| `engine` | `thrust`, `burn`, `draw`, `heat` |
+| `rcs` | `rcs`, `burn`, `draw`, `heat` |
+| `tank` | `fuel` |
+| `radiator` | `cooling`, `draw` |
+| `evaporator` | `cooling`, `burn`, `draw` |
+| `railgun` | `shot`, `heat` |
+| `pointdefense` | `rounds`, `draw`, `heat` |
+| `floodlight` | `draw` |
+
+An engine pushes toward its own front, -z. An `rcs` cluster pushes both ways along the face it is mounted on.
+
+Any module can have `mass`, `toughness`, `fuel`, `battery` and `discharge`. Units: tonnes, MW, MJ, kN, kN m, and kg/s. `heat` and `burn` are at full power. `cooling` is with coolant at 80 °C.
+
+Each stat has a usual spread in the `stats!` table in `src/modules.rs`. Adding a stat is one line there. A run number picks the actual values, the same way every time. Run 0 gives the numbers in the file.
+
+## Drawing
+
+Coordinates are 5 cm cells. In hull modules `[0, 0, 0]` is the middle of the first tile, forward is -z and the outer skin of a room is 28 cells out. In equipment, y = 0 is the first cell above the skin and y points away from the ship.
+
+```toml
+draw = [
+  { box = [-4, 0, -4, 4, 1, 4], m = "dark" },
+  { drum = [0, 5, 4, 5], axis = "z", r = [1.5, 2.6], m = "black", mirror = "z" },
+]
+```
+
+- `box` lists two opposite corners, both included.
+- `drum` gives the center of one end and the length along `axis`. `r` is the radius at each end. `wall` makes it hollow.
+- `mirror` reflects across the listed axes. `repeat = [count, x, y, z]` makes copies.
+- Later shapes overwrite earlier ones. Material `none` cuts holes.
+- Everything has to touch something, or the tests report it as loose.
+- Keep small equipment within 10 cells of the middle and medium within 13.
+
+Materials: `white`, `grey`, `dark`, `black`, `orange`, `mint`, `copper`, `glass`, `gloss`, `lamp`, `strip`, `exhaust`, `flood`, `radiator`, `solar`, `none`.
+
+## Storage
+
+```toml
+[[module.store]]
+size = "medium"
+at = [12, -10, -10]      # middle of the first slot
+count = [1, 2, 5]        # along x, y, z
+step = [0, 20, 21]
+holds = ["CRATE"]        # what is there at launch
+```
+
+A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 29 cells wide. Leave one more cell of height for the tray. A tray has to touch a wall, a shelf or another tray. Inside a room, stay within 23 cells of the middle, and keep |x| + |y| under 41 because the edges are beveled. The power trunk runs along the floor below y = -20.
+
+Loose items are `[[item]]` entries in `items.toml`.

@@ -1,7 +1,13 @@
 //! A radial power network assembled from pod definitions. No rendering dependencies.
-use crate::{scene, Volume};
+use crate::{
+    modules::{Stat, Stats, System},
+    parts::Bounds,
+    scene,
+    systems::Fault,
+    Volume,
+};
 
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use std::{collections::HashSet, f32::consts::FRAC_PI_2};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {
@@ -79,13 +85,18 @@ pub const BUFFERED: [PodSpec; 4] = [
         ..MANIFEST[2]
     },
 ];
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Device {
     Light(u16),
     Guidance,
     Propulsion,
     Boost,
     Rail,
+    Rcs,
+    Radiator,
+    Evaporator,
+    PointDefense,
+    Floodlight,
 }
 pub struct Circuit {
     pub device: Device,
@@ -103,17 +114,18 @@ pub struct Panel {
     pub material: u8,
     pub corner: Vec3,
     pub across: Vec3,
+    pub down: Vec3,
 }
 impl Panel {
     /// Columns right and rows down from the corner, when `p` is on the glass.
     pub fn locate(&self, p: Vec3) -> Option<(f32, f32)> {
         let q = p - self.corner;
-        let (u, v) = (q.dot(self.across), -q.y);
+        let (u, v) = (q.dot(self.across), q.dot(self.down));
         (q.dot(self.normal()).abs() < 1.6 && (-1. ..33.).contains(&u) && (-1. ..25.).contains(&v))
             .then_some((u, v))
     }
     pub fn normal(&self) -> Vec3 {
-        self.across.cross(Vec3::Y)
+        self.down.cross(self.across)
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -121,6 +133,7 @@ pub struct Lever {
     pub base: IVec3,
     pub out: IVec3,
     pub right: IVec3,
+    pub up: IVec3,
     pub material: u8,
 }
 /// Where a pod's working pieces ended up in hull cells.
@@ -137,8 +150,8 @@ pub struct Mount {
     pub panel: Option<Panel>,
     pub lever: Option<Lever>,
     pub seat: Vec3,
-    /// Yaw of the seat. Zero looks along -Z.
-    pub yaw: f32,
+    /// Which way the seat faces.
+    pub facing: Quat,
 }
 /// What the collar saw can part. Aim within `aim` to remove `cut`.
 #[derive(Clone, Copy, Debug)]
@@ -151,14 +164,35 @@ pub struct Pod {
     pub mount: Mount,
     pub spec: PodSpec,
     pub charge: f32,
+    /// Generator core intact. True for everything without one.
+    pub online: bool,
     pub connected: bool,
     pub pack: bool,
     pub terminal: bool,
     pub net: f32,
+    // The rest describes modules of yard-built ships.
+    pub system: System,
+    pub stats: Stats,
+    /// Voxels and equipment, in tonnes, without fuel.
+    pub mass: f32,
+    pub fuel: f32,
+    pub temp: f32,
+    pub fault: Option<Fault>,
+    pub rounds: f32,
+    pub timer: f32,
+    /// Hull module this equipment is mounted on.
+    pub host: Option<usize>,
+    /// Away from the hull, for equipment.
+    pub normal: IVec3,
+    /// Which way the front of a module or of equipment points.
+    pub facing: IVec3,
+    pub center: Vec3,
+    /// Cells covered by equipment.
+    pub bounds: Option<Bounds>,
 }
 pub struct Ship {
     /// Pod index for each 64 cell tile of a yard-built ship. Empty for stock.
-    pub tiles: Vec<u8>,
+    pub tiles: Vec<u16>,
     pub seams: Vec<Seam>,
     /// Cell that decides which fragment keeps the crew's reference frame.
     pub anchor: IVec3,
@@ -204,6 +238,7 @@ impl PodSpec {
                 material,
                 corner,
                 across,
+                down: Vec3::NEG_Y,
             })
         };
         let lever = |base, out, right, material| {
@@ -211,6 +246,7 @@ impl PodSpec {
                 base,
                 out,
                 right,
+                up: IVec3::Y,
                 material,
             })
         };
@@ -235,7 +271,7 @@ impl PodSpec {
                 m.panel = panel(18, Vec3::new(227., 56., 134.), Vec3::Z);
                 m.lever = lever(IVec3::new(227, 51, 130), IVec3::NEG_X, IVec3::Z, 21);
                 m.seat = crate::gunnery::SEAT;
-                m.yaw = -FRAC_PI_2;
+                m.facing = Quat::from_rotation_y(-FRAC_PI_2);
             }
             Role::Storage | Role::Link => m.reach = Vec3::ZERO,
         }
@@ -248,11 +284,29 @@ impl Pod {
             mount,
             spec,
             charge: spec.capacity,
+            online: true,
             connected: true,
             pack: true,
             terminal: true,
             net: 0.,
+            system: System::None,
+            stats: Stats::default(),
+            mass: 0.,
+            fuel: 0.,
+            temp: 20.,
+            fault: None,
+            rounds: 0.,
+            timer: 0.,
+            host: None,
+            normal: IVec3::ZERO,
+            facing: IVec3::ZERO,
+            center: Vec3::ZERO,
+            bounds: None,
         }
+    }
+    /// Intact and not shut down.
+    pub fn running(&self) -> bool {
+        self.terminal && self.online && self.fault.is_none()
     }
     pub fn faces(&self, p: Vec3) -> bool {
         self.mount.panel.is_some()
@@ -435,6 +489,16 @@ impl Ship {
             }
         }
     }
+    /// Toughness of whatever covers `p`.
+    pub fn toughness(&self, p: Vec3) -> f32 {
+        let cell = p.floor().as_ivec3();
+        let gear = self.pods.iter().position(|q| {
+            q.bounds
+                .is_some_and(|(a, b)| cell.cmpge(a).all() && cell.cmple(b).all())
+        });
+        gear.or_else(|| self.tile_pod(p))
+            .map_or(1., |i| self.pods[i].stats.get(Stat::Toughness))
+    }
     /// Pod whose tile contains `p`, on a yard-built ship.
     pub fn tile_pod(&self, p: Vec3) -> Option<usize> {
         let t = (p / crate::parts::TILE as f32).floor().as_ivec3();
@@ -443,7 +507,7 @@ impl Ship {
             return None;
         }
         let i = self.tiles[(t.x + g.x * (t.y + g.y * t.z)) as usize];
-        (i != u8::MAX).then_some(i as usize)
+        (i != u16::MAX).then_some(i as usize)
     }
     pub fn pod(&self, role: Role) -> &Pod {
         self.pods
@@ -492,11 +556,14 @@ impl Ship {
         }
         for pod in &mut self.pods {
             pod.connected = touches(&bus, pod.mount.feed);
+            pod.online = pod.mount.core.is_none() || intact(pod.mount.core);
             pod.pack = intact(pod.mount.battery);
             if !pod.pack {
                 pod.charge = 0.;
             }
-            pod.terminal = intact(pod.mount.console);
+            // Plain rooms have no console to lose.
+            pod.terminal = intact(pod.mount.console)
+                || (pod.mount.console.is_none() && pod.system != System::None && pod.connected);
         }
     }
     pub fn reset(&mut self) {
@@ -504,8 +571,14 @@ impl Ship {
         self.overload = 0.;
     }
     pub fn solve(&mut self, dt: f32) {
+        let faulted = |id: u16| {
+            self.pods
+                .iter()
+                .any(|p| p.spec.id == id && p.fault.is_some())
+        };
         let wants = |c: &Circuit| {
             c.requested
+                && (matches!(c.device, Device::Light(_)) || !faulted(c.pod))
                 && (!matches!(c.device, Device::Propulsion | Device::Boost)
                     || self.pods.iter().any(|p| p.spec.id == c.pod && p.terminal))
                 && (c.device != Device::Boost
@@ -583,8 +656,9 @@ impl Ship {
                     Device::Propulsion => p.terminal,
                     Device::Rail => p.terminal && !local,
                     Device::Boost => p.terminal && drive_live,
-                    _ => true,
-                };
+                    Device::Light(_) | Device::Guidance => true,
+                    _ => p.terminal,
+                } && (p.fault.is_none() || matches!(c.device, Device::Light(_)));
                 // A tripped main breaker isolates high-draw drive loads until a manual reset.
                 c.live = c.requested
                     && allowed
@@ -702,6 +776,7 @@ pub fn lever(v: &mut Volume, l: Lever, up: bool) {
         base,
         out,
         right,
+        up: rise,
         material: m,
     } = l;
     if v.get(base - out) != 3 && v.get(base - out) != 4 {
@@ -711,12 +786,12 @@ pub fn lever(v: &mut Volume, l: Lever, up: bool) {
         let width = if t >= 5 { 3 } else { 1 };
         for x in -width..=width {
             for y in -1..=1 {
-                let p = base + out * t + right * x + IVec3::Y * y;
-                let prev = p + IVec3::Y * (if up { -t } else { t });
+                let p = base + out * t + right * x + rise * y;
+                let prev = p + rise * (if up { -t } else { t });
                 if v.get(prev) == m {
                     v.set(prev, 0)
                 }
-                let q = p + IVec3::Y * (if up { t } else { -t });
+                let q = p + rise * (if up { t } else { -t });
                 if v.get(q) == 0 {
                     v.set(q, m)
                 }

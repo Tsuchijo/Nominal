@@ -4,6 +4,8 @@ use glam::Vec3;
 use nominal::{
     editor::{self, Editor},
     flight::{APERTURE, GATES},
+    items::Offer,
+    modules::{slot_half, System},
     ship::{Device, Role},
     sim::{Mode, Sim},
 };
@@ -23,10 +25,15 @@ struct Game {
     yard: Option<Editor>,
 }
 const BODIES: usize = 25 + 5 * nominal::fracture::LIMIT;
-const PANELS: usize = 12;
+const PANELS: usize = 16;
 const GUNS: usize = 4;
 /// Rows of the View uniform in trace.wgsl.
-const ROWS: usize = BODIES + 8 + 2 * PANELS + 2 * GUNS;
+const ROWS: usize = SYSTEMS + 1 + 3 * ITEMS + 2 * LAMPS;
+/// Rows after the ones above: cfg, mid, num, seven of lights and two of frame.
+const FIXED: usize = 12;
+const SYSTEMS: usize = BODIES + FIXED + 3 * PANELS + 3 * GUNS;
+const ITEMS: usize = 48;
+const LAMPS: usize = 4;
 impl Game {
     /// Swap ships, queueing only the bricks that differ for upload.
     fn replace(&mut self, mut next: Sim) {
@@ -60,7 +67,17 @@ impl Game {
             edit.and_then(Editor::clip).unwrap_or(0.),
         ];
         a[1] = s.flight.pivot.extend(0.).into();
-        let frame = edit.and_then(Editor::frame);
+        let frame = match edit {
+            Some(e) => e.frame(),
+            // Outline the place an item in hand would go.
+            None => match s.offer() {
+                Some(Offer::Stow(i)) => {
+                    let half = slot_half(s.slots[i].size) as f32 + 0.5;
+                    Some((s.slots[i].pos - half, s.slots[i].pos + half, true))
+                }
+                _ => None,
+            },
+        };
         let panels: Vec<_> = s.ship.pods.iter().filter_map(|p| p.mount.panel).collect();
         a[2] = [
             panels.len().min(PANELS) as f32,
@@ -70,25 +87,60 @@ impl Game {
         ];
         // Sixteen tiles to a float, which holds that many bits exactly.
         for (i, &pod) in s.ship.tiles.iter().enumerate() {
-            if pod != u8::MAX && s.ship.live(Device::Light(pod as u16)) {
+            if pod != u16::MAX && s.ship.live(Device::Light(pod)) {
                 a[3 + i / 64][i / 16 % 4] += (1 << (i % 16)) as f32;
             }
         }
         if let Some((lo, hi, _)) = frame {
-            a[6] = lo.extend(0.).into();
-            a[7] = hi.extend(0.).into();
+            a[10] = lo.extend(0.).into();
+            a[11] = hi.extend(0.).into();
         }
         for (i, p) in panels.iter().take(PANELS).enumerate() {
-            a[8 + 2 * i] = p.corner.extend(p.material as f32).into();
-            a[9 + 2 * i] = p.across.extend(0.).into();
+            a[FIXED + 3 * i] = p.corner.extend(p.material as f32).into();
+            a[FIXED + 1 + 3 * i] = p.across.extend(0.).into();
+            a[FIXED + 2 + 3 * i] = p.down.extend(0.).into();
         }
         for (i, g) in s.guns.iter().take(GUNS).enumerate() {
-            let j = 8 + 2 * PANELS + 2 * i;
+            let j = FIXED + 3 * PANELS + 3 * i;
             let intact = s.ship.pods[g.pod].terminal as u8 as f32;
             a[j] = g.pivot.extend(intact).into();
-            // The shader measures yaw from +X, where the stock gun points.
-            let yaw = g.base + g.yaw + std::f32::consts::FRAC_PI_2;
-            a[j + 1] = [yaw, g.pitch, g.pulse, 0.];
+            a[j + 1] = g.orientation().into();
+            a[j + 2] = [g.pulse, 0., 0., 0.];
+        }
+        if s.design.is_none() {
+            return;
+        }
+        let a = &mut a[SYSTEMS - BODIES..];
+        let mut near: Vec<_> = s.items.iter().collect();
+        near.sort_by(|a, b| {
+            let d = |i: &nominal::items::Item| i.pos.distance_squared(s.pos);
+            d(a).total_cmp(&d(b))
+        });
+        let lit = s.ship.live(Device::Floodlight) as u8 as f32;
+        // Steps of a few percent, so slow warming does not restart the image.
+        let glow = ((s.coolant - 35.) / 85.).clamp(0., 1.2);
+        a[0] = [
+            (glow * glow * 40.).round() / 40.,
+            near.len().min(ITEMS) as f32,
+            lit,
+            0.,
+        ];
+        for (i, item) in near.iter().take(ITEMS).enumerate() {
+            a[1 + 3 * i] = item.pos.extend(item.half()).into();
+            a[2 + 3 * i] = item.rotation.into();
+            a[3 + 3 * i] = Vec3::from(item.spec().color).extend(0.).into();
+        }
+        let lamps = s.ship.pods.iter().filter(|p| {
+            p.system == System::Floodlight && s.ship.live_at(Device::Floodlight, p.spec.id)
+        });
+        for (i, p) in lamps.take(LAMPS).enumerate() {
+            let (lo, hi) = p.bounds.unwrap_or_default();
+            let (f, n) = (p.facing.as_vec3(), p.normal.as_vec3());
+            let reach = (hi - lo + 1).as_vec3().dot(f.abs()) * 0.5 + 1.;
+            let at = p.center + f * reach + n * 3.;
+            let j = 1 + 3 * ITEMS + 2 * i;
+            a[j] = at.extend(1.).into();
+            a[j + 1] = (f - n * 0.35).normalize().extend(0.).into();
         }
     }
     fn params(&self, width: u32, height: u32) -> [[f32; 4]; ROWS] {
@@ -182,6 +234,7 @@ fn custom_view(
     game: &mut Game,
     design: nominal::parts::Design,
     view: &str,
+    part: Option<&str>,
     near: &dyn Fn(&mut Sim, Role),
 ) {
     let s = &mut game.sim;
@@ -192,8 +245,11 @@ fn custom_view(
                 e.act(editor::Act::Cut);
             }
             // Offer the first part that fits near the middle of the view.
-            'find: for pick in [5, 7, 12] {
-                e.select(pick);
+            'find: for pick in part
+                .into_iter()
+                .chain(["RADIATOR", "HALLWAY", "HUB", "HOLD"])
+            {
+                e.show(pick);
                 for n in 0..1600 {
                     let (x, y) = (n % 40 - 20, n / 40 - 20);
                     e.aim(Some([x as f32 / 20., y as f32 / 20.]));
@@ -217,7 +273,37 @@ fn custom_view(
             s.station = s.guns[0].pod;
             s.mode = Mode::Console(Role::Weapons);
         }
-        "hull" | "split" => {
+        // Standing in the first room of a ship spinning end over end.
+        "spin" => {
+            s.pos = s.ship.pods[0].center + 0.5;
+            let arm = s.pos.distance(s.flight.pivot) * 0.05;
+            s.flight.omega = Vec3::X * (9.81 * 0.8 / arm).sqrt();
+            for n in 0..150 {
+                let turn = [0., if n >= 90 { -1.3 / 60. } else { 0. }];
+                s.step(nominal::flight::Input {
+                    turn,
+                    ..Default::default()
+                });
+            }
+        }
+        // Reaching into the first store with something in hand.
+        "carry" => {
+            let i = s.items.iter().position(|i| i.slot.is_some()).unwrap();
+            let slot = s.slots[s.items[i].slot.take().unwrap()];
+            let room = s.ship.tile_pod(slot.pos).expect("indoor storage");
+            s.pos = s.ship.pods[room].center + Vec3::new(0.5, 4., 0.5);
+            s.head = glam::Quat::from_rotation_arc(Vec3::NEG_Z, (slot.pos - s.pos).normalize());
+            s.carry = Some(i);
+            for _ in 0..60 {
+                s.step(Default::default());
+            }
+        }
+        "hull" | "split" | "hot" => {
+            if view == "hot" {
+                s.coolant = 115.;
+                // Turned away from the sun, so the lamps show.
+                s.flight.attitude = glam::Quat::from_rotation_z(2.6);
+            }
             if view == "split" {
                 let cut = s.ship.seams[s.ship.seams.len() / 2].cut;
                 s.hull.rect(cut.0.into(), cut.1.into(), 0);
@@ -274,14 +360,17 @@ fn main() {
             let near = |s: &mut Sim, role| {
                 let pod = s.ship.pods.iter().find(|p| p.spec.role == role);
                 let p = pod.and_then(|p| p.mount.panel).expect("no such station");
-                let to = p.corner + p.across * 16. - Vec3::Y * 10.;
-                s.pos = to + p.normal() * 27. + Vec3::Y * 4.;
+                let to = p.corner + p.across * 16. + p.down * 10.;
+                s.pos = to + p.normal() * 27. - p.down * 4.;
                 let d = (to - s.pos).normalize();
                 s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
                     * glam::Quat::from_rotation_x(d.y.asin());
             };
             if let (Some(d), Some(view)) = (design, view) {
-                custom_view(&mut game, d, view, &near);
+                // --part picks what the yard view is about to place.
+                let part = a.iter().position(|s| s == "--part");
+                let part = part.and_then(|i| a.get(i + 1)).map(String::as_str);
+                custom_view(&mut game, d, view, part, &near);
             }
             let s = &mut game.sim;
             match view.filter(|_| s.design.is_none()) {

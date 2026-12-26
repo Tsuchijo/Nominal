@@ -1,191 +1,139 @@
-//! The component catalog and the ship design built from it. Everything here is
-//! in tile coordinates (3.2 m) and knows nothing about voxels or rendering.
-use glam::IVec3;
+//! A ship design: hull modules on a tile grid, and equipment on their
+//! hardpoints. Knows where things may go, but nothing about voxels.
+pub use crate::modules::{across, TILE};
+use crate::modules::{find, slot_half, Class, Hardpoint, Module, Port, System};
+use glam::{IVec3, Mat3, Quat, Vec3};
 use std::collections::HashMap;
-pub const TILE: i32 = 64;
 /// The largest ship, in tiles. The hull volume is exactly this big.
-pub const GRID: IVec3 = IVec3::new(7, 3, 8);
-const FORE: IVec3 = IVec3::NEG_Z;
-const AFT: IVec3 = IVec3::Z;
-const PORT: IVec3 = IVec3::NEG_X;
-const STARBOARD: IVec3 = IVec3::X;
-const UP: IVec3 = IVec3::Y;
-const DOWN: IVec3 = IVec3::NEG_Y;
-const DIAGONAL: IVec3 = IVec3::new(1, 0, 1);
+pub const GRID: IVec3 = IVec3::new(7, 7, 8);
+/// Inclusive box of cells.
+pub type Bounds = (IVec3, IVec3);
+/// Every right-angled orientation of a hull module.
+pub const TURNS: u8 = 24;
+/// Orientations 0 to 3 are quarter turns about +Y, and one turn takes -Z to -X.
+/// Each further group of four tips the module over after that turn.
+pub fn rotate(p: IVec3, rot: u8) -> IVec3 {
+    let p = (0..rot % 4).fold(p, |p, _| IVec3::new(p.z, p.y, -p.x));
+    match rot / 4 {
+        1 => IVec3::new(p.x, -p.z, p.y),
+        2 => IVec3::new(p.x, p.z, -p.y),
+        3 => IVec3::new(p.x, -p.y, -p.z),
+        4 => IVec3::new(-p.y, p.x, p.z),
+        5 => IVec3::new(p.y, -p.x, p.z),
+        _ => p,
+    }
+}
+/// Right-angled rotation, as the images of X, Y and Z.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
-    Bridge,
-    Reactor,
-    Engine,
-    Battery,
-    Rail,
-    Hall,
-    LongHall,
-    Corner,
-    Tee,
-    Cross,
-    Shaft,
-    Lift,
-    Hub,
-    Hold,
-    Cupola,
-    Airlock,
-    Truss,
-}
-pub const CATALOG: [Kind; 17] = [
-    Kind::Bridge,
-    Kind::Reactor,
-    Kind::Engine,
-    Kind::Battery,
-    Kind::Rail,
-    Kind::Hall,
-    Kind::LongHall,
-    Kind::Corner,
-    Kind::Tee,
-    Kind::Cross,
-    Kind::Shaft,
-    Kind::Lift,
-    Kind::Hub,
-    Kind::Hold,
-    Kind::Cupola,
-    Kind::Airlock,
-    Kind::Truss,
-];
-impl Kind {
-    pub fn name(self) -> &'static str {
-        match self {
-            Kind::Bridge => "BRIDGE",
-            Kind::Reactor => "REACTOR",
-            Kind::Engine => "ENGINE",
-            Kind::Battery => "BATTERY",
-            Kind::Rail => "RAILGUN",
-            Kind::Hall => "HALLWAY",
-            Kind::LongHall => "GALLERY",
-            Kind::Corner => "CORNER",
-            Kind::Tee => "TEE",
-            Kind::Cross => "CROSS",
-            Kind::Shaft => "SHAFT",
-            Kind::Lift => "LIFT",
-            Kind::Hub => "HUB",
-            Kind::Hold => "HOLD",
-            Kind::Cupola => "CUPOLA",
-            Kind::Airlock => "AIRLOCK",
-            Kind::Truss => "TRUSS",
+pub struct Basis(pub [IVec3; 3]);
+impl Basis {
+    pub fn of(rot: u8) -> Self {
+        Self(IVec3::AXES.map(|a| rotate(a, rot)))
+    }
+    pub fn quat(&self) -> Quat {
+        let [x, y, z] = self.0.map(|a| a.as_vec3());
+        Quat::from_mat3(&Mat3::from_cols(x, y, z)).normalize()
+    }
+    /// Stands equipment on a face, then spins it about the face normal.
+    pub fn mount(dir: IVec3, turns: u8) -> Self {
+        let mut x = across(dir, 0, 1, 0);
+        for _ in 0..turns % 4 {
+            x = x.cross(dir);
         }
+        Self([x, dir, x.cross(dir)])
     }
-    pub fn note(self) -> &'static str {
-        match self {
-            Kind::Bridge => "HELM. ALWAYS FACES FORWARD",
-            Kind::Reactor => "10 MW AND THE MAIN BREAKER",
-            Kind::Engine => "THRUST. DRAWS 5 MW",
-            Kind::Battery => "180 MJ FOR GUNS AND BOOST",
-            Kind::Rail => "16 MW A SHOT. NEEDS OPEN SKY",
-            Kind::Hall => "STRAIGHT CONNECTOR",
-            Kind::LongHall => "TWO TILE HALL WITH WINDOWS",
-            Kind::Corner => "90 DEGREE CONNECTOR",
-            Kind::Tee => "THREE WAY CONNECTOR",
-            Kind::Cross => "FOUR WAY CONNECTOR",
-            Kind::Shaft => "PASSES THROUGH A DECK",
-            Kind::Lift => "FORE, AFT, UP AND DOWN",
-            Kind::Hub => "PORTS ON ALL SIX SIDES",
-            Kind::Hold => "2 X 2 CARGO BAY, EIGHT PORTS",
-            Kind::Cupola => "GLASS OBSERVATION ROOM",
-            Kind::Airlock => "OUTER HATCH FOR SPACEWALKS",
-            Kind::Truss => "OPEN FRAME. POWER, NO CREW",
-        }
+    pub fn apply(&self, p: IVec3) -> IVec3 {
+        self.0[0] * p.x + self.0[1] * p.y + self.0[2] * p.z
     }
-    /// The shader and the breaker panel have room for this many.
-    pub fn limit(self) -> usize {
-        match self {
-            Kind::Bridge => 1,
-            Kind::Reactor => 3,
-            Kind::Engine | Kind::Rail => 4,
-            _ => usize::MAX,
-        }
-    }
-    pub fn tiles(self) -> &'static [IVec3] {
-        const FOUR: [IVec3; 4] = [IVec3::ZERO, IVec3::X, IVec3::Z, DIAGONAL];
-        match self {
-            Kind::Engine | Kind::LongHall => &[IVec3::ZERO, IVec3::Z],
-            Kind::Hold => &FOUR,
-            _ => &[IVec3::ZERO],
-        }
-    }
-    pub fn ports(self) -> &'static [(IVec3, IVec3)] {
-        const O: IVec3 = IVec3::ZERO;
-        match self {
-            Kind::Bridge | Kind::Rail => &[(O, AFT), (O, PORT), (O, STARBOARD)],
-            Kind::Reactor => &[(O, FORE), (O, AFT), (O, STARBOARD)],
-            Kind::Engine => &[(O, FORE), (O, PORT), (O, STARBOARD)],
-            Kind::Battery | Kind::Hall | Kind::Truss => &[(O, AFT), (O, FORE)],
-            Kind::LongHall => &[(O, FORE), (IVec3::Z, AFT)],
-            Kind::Corner => &[(O, FORE), (O, STARBOARD)],
-            Kind::Tee => &[(O, FORE), (O, AFT), (O, STARBOARD)],
-            Kind::Cross => &[(O, FORE), (O, AFT), (O, STARBOARD), (O, PORT)],
-            Kind::Shaft => &[(O, UP), (O, DOWN)],
-            Kind::Lift => &[(O, FORE), (O, AFT), (O, UP), (O, DOWN)],
-            Kind::Hub => &[
-                (O, FORE),
-                (O, AFT),
-                (O, STARBOARD),
-                (O, PORT),
-                (O, UP),
-                (O, DOWN),
-            ],
-            Kind::Hold => &[
-                (O, FORE),
-                (O, PORT),
-                (IVec3::X, FORE),
-                (IVec3::X, STARBOARD),
-                (IVec3::Z, AFT),
-                (IVec3::Z, PORT),
-                (DIAGONAL, AFT),
-                (DIAGONAL, STARBOARD),
-            ],
-            Kind::Cupola | Kind::Airlock => &[(O, AFT)],
-        }
-    }
-    /// A tile that must stay empty: muzzle, exhaust or outer hatch.
-    pub fn clear(self) -> Option<IVec3> {
-        match self {
-            Kind::Rail | Kind::Airlock => Some(FORE),
-            Kind::Engine => Some(IVec3::Z * 2),
-            _ => None,
-        }
-    }
-    /// Helm and thrust share the ship's forward axis, so these never turn.
-    pub fn fixed(self) -> bool {
-        matches!(self, Kind::Bridge | Kind::Engine)
-    }
-    pub fn walkable(self) -> bool {
-        self != Kind::Truss
+    pub fn vector(&self, p: Vec3) -> Vec3 {
+        self.0[0].as_vec3() * p.x + self.0[1].as_vec3() * p.y + self.0[2].as_vec3() * p.z
     }
 }
-/// Quarter turns about +Y. One turn takes -Z to -X.
-pub fn rotate(p: IVec3, turns: u8) -> IVec3 {
-    (0..turns % 4).fold(p, |p, _| IVec3::new(p.z, p.y, -p.x))
+fn overlap(a: Bounds, b: Bounds) -> bool {
+    a.0.cmple(b.1).all() && b.0.cmple(a.1).all()
+}
+/// Center cell of a tile.
+pub fn middle(tile: IVec3) -> IVec3 {
+    tile * TILE + TILE / 2
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Part {
-    pub kind: Kind,
+    pub module: Module,
     pub at: IVec3,
+    /// Orientation, 0 to 23. See `rotate`.
     pub rot: u8,
+    /// Which run it was built in, deciding its stats. 0 is factory spec.
+    pub run: u32,
 }
 impl Part {
+    pub fn new(id: &str, at: [i32; 3], rot: u8) -> Self {
+        Self {
+            module: crate::modules::module(id),
+            at: at.into(),
+            rot,
+            run: 0,
+        }
+    }
+    pub fn shifted(self, by: IVec3) -> Self {
+        Self {
+            at: self.at + by,
+            ..self
+        }
+    }
+    fn turn(self, t: IVec3) -> IVec3 {
+        self.at + rotate(t, self.rot)
+    }
     pub fn tiles(self) -> impl Iterator<Item = IVec3> {
-        self.kind
-            .tiles()
-            .iter()
-            .map(move |&t| self.at + rotate(t, self.rot))
+        let m = self.module;
+        (0..m.tiles.len()).map(move |i| self.turn(m.tiles[i]))
     }
-    pub fn ports(self) -> impl Iterator<Item = (IVec3, IVec3)> {
-        self.kind
-            .ports()
-            .iter()
-            .map(move |&(t, d)| (self.at + rotate(t, self.rot), rotate(d, self.rot)))
+    pub fn ports(self) -> impl Iterator<Item = Port> {
+        let m = self.module;
+        (0..m.ports.len()).map(move |i| Port {
+            tile: self.turn(m.ports[i].tile),
+            dir: rotate(m.ports[i].dir, self.rot),
+            ..m.ports[i]
+        })
     }
-    pub fn clear(self) -> Option<IVec3> {
-        self.kind.clear().map(|t| self.at + rotate(t, self.rot))
+    pub fn clear(self) -> impl Iterator<Item = IVec3> {
+        let m = self.module;
+        (0..m.clear.len()).map(move |i| self.turn(m.clear[i]))
+    }
+    pub fn hardpoints(self) -> impl Iterator<Item = Hardpoint> {
+        let m = self.module;
+        (0..m.hardpoints.len()).map(move |i| {
+            let h = m.hardpoints[i];
+            Hardpoint {
+                tile: self.turn(h.tile),
+                dir: rotate(h.dir, self.rot),
+                cell: rotate(h.cell, self.rot),
+                ..h
+            }
+        })
+    }
+}
+/// Equipment on one hardpoint.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Gear {
+    pub module: Module,
+    pub tile: IVec3,
+    pub dir: IVec3,
+    pub slot: u8,
+    pub turn: u8,
+    pub run: u32,
+}
+impl Gear {
+    pub fn basis(&self) -> Basis {
+        Basis::mount(self.dir, self.turn)
+    }
+    pub fn bounds(&self, h: &Hardpoint) -> Bounds {
+        let at = middle(self.tile) + h.cell;
+        let b = self.basis();
+        let (p, q) = (
+            b.apply(self.module.bounds.0) + at,
+            b.apply(self.module.bounds.1) + at,
+        );
+        (p.min(q), p.max(q))
     }
 }
 /// Two mated ports. `tile` is on the negative side and `dir` is +X, +Y or +Z.
@@ -194,24 +142,25 @@ pub struct Joint {
     pub tile: IVec3,
     pub dir: IVec3,
     pub parts: (usize, usize),
+    pub class: Class,
     /// Crew can pass. False when either side is a bare truss.
     pub open: bool,
 }
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Design {
     pub parts: Vec<Part>,
+    pub gear: Vec<Gear>,
 }
 impl Default for Design {
     fn default() -> Self {
         Self {
-            parts: vec![Part {
-                kind: Kind::Bridge,
-                at: IVec3::ZERO,
-                rot: 0,
-            }],
+            parts: vec![Part::new("BRIDGE", [0; 3], 0)],
+            gear: Vec::new(),
         }
     }
 }
+const LARGE: &str = "SHIP WOULD BE TOO LARGE";
+const LONELY: &str = "NO MATCHING PORT";
 impl Design {
     pub fn owners(&self) -> HashMap<IVec3, usize> {
         self.parts
@@ -224,27 +173,56 @@ impl Design {
         let owners = self.owners();
         let mut out = Vec::new();
         for (i, p) in self.parts.iter().enumerate() {
-            for (tile, dir) in p.ports() {
-                if dir.element_sum() < 0 {
-                    continue;
-                }
-                let Some(&j) = owners.get(&(tile + dir)) else {
+            for a in p.ports().filter(|a| a.dir.element_sum() > 0) {
+                let next = a.tile + a.dir;
+                let Some(&j) = owners.get(&next) else {
                     continue;
                 };
                 let q = self.parts[j];
-                if q.ports().any(|x| x == (tile + dir, -dir)) {
+                let mate = Port {
+                    tile: next,
+                    dir: -a.dir,
+                    class: a.class,
+                };
+                if q.ports().any(|b| b == mate) {
                     out.push(Joint {
-                        tile,
-                        dir,
+                        tile: a.tile,
+                        dir: a.dir,
                         parts: (i, j),
-                        open: p.kind.walkable() && q.kind.walkable(),
+                        class: a.class,
+                        open: p.module.walkable && q.module.walkable,
                     });
                 }
             }
         }
         out
     }
-    pub fn bounds(&self) -> (IVec3, IVec3) {
+    pub fn hardpoint(&self, g: &Gear) -> Option<Hardpoint> {
+        self.parts
+            .iter()
+            .flat_map(|p| p.hardpoints())
+            .find(|h| (h.tile, h.dir, h.slot) == (g.tile, g.dir, g.slot))
+    }
+    fn boxes(&self) -> Vec<Bounds> {
+        self.gear
+            .iter()
+            .filter_map(|g| Some(g.bounds(&self.hardpoint(g)?)))
+            .collect()
+    }
+    /// Lowest and highest tile touched by anything.
+    pub fn bounds(&self) -> Bounds {
+        let tiles = self.parts.iter().flat_map(|p| p.tiles());
+        let gear = self
+            .boxes()
+            .into_iter()
+            .flat_map(|(a, b)| [a, b])
+            .map(|c| c.div_euclid(IVec3::splat(TILE)));
+        tiles
+            .chain(gear)
+            .fold((IVec3::MAX, IVec3::MIN), |(a, b), t| (a.min(t), b.max(t)))
+    }
+    /// Bounds of the hull alone, for decks and framing the view.
+    pub fn core(&self) -> Bounds {
         self.parts
             .iter()
             .flat_map(|p| p.tiles())
@@ -255,34 +233,63 @@ impl Design {
         let (lo, hi) = self.bounds();
         (GRID - (hi - lo + 1)) / 2 - lo
     }
-    pub fn count(&self, kind: Kind) -> usize {
-        self.parts.iter().filter(|p| p.kind == kind).count()
+    pub fn modules(&self) -> impl Iterator<Item = Module> + '_ {
+        let gear = self.gear.iter().map(|g| g.module);
+        self.parts.iter().map(|p| p.module).chain(gear)
+    }
+    pub fn count(&self, module: Module) -> usize {
+        self.modules().filter(|m| *m == module).count()
+    }
+    pub fn with(&self, system: System) -> usize {
+        self.modules().filter(|m| m.system == system).count()
+    }
+    fn allows(&self, m: Module) -> Result<(), &'static str> {
+        if self.with(m.system) >= m.system.limit() {
+            return Err("NO MORE OF THIS KIND ALLOWED");
+        }
+        Ok(())
+    }
+    fn small_enough(&self) -> bool {
+        let (lo, hi) = self.bounds();
+        (hi - lo).cmplt(GRID).all()
     }
     pub fn fits(&self, part: Part) -> Result<(), &'static str> {
-        if self.count(part.kind) >= part.kind.limit() {
-            return Err("NO MORE OF THIS PART ALLOWED");
+        self.allows(part.module)?;
+        if part.module.mount.is_some() {
+            return Err("THIS GOES ON A HARDPOINT");
         }
-        if part.kind.fixed() && part.rot != 0 {
+        if part.module.fixed && part.rot != 0 {
             return Err("THIS PART ONLY FACES FORWARD");
         }
         let owners = self.owners();
         if part.tiles().any(|t| owners.contains_key(&t)) {
             return Err("NOT ENOUGH ROOM HERE");
         }
-        if part.clear().is_some_and(|t| owners.contains_key(&t))
+        let solid = |t: IVec3| (middle(t) - 28, middle(t) + 28);
+        let whole = |t: IVec3| (middle(t) - 32, middle(t) + 31);
+        let boxes = self.boxes();
+        if part.clear().any(|t| owners.contains_key(&t))
             || self
                 .parts
                 .iter()
-                .filter_map(|p| p.clear())
+                .flat_map(|p| p.clear())
                 .any(|t| part.tiles().any(|q| q == t))
+            || part
+                .clear()
+                .any(|t| boxes.iter().any(|b| overlap(*b, whole(t))))
         {
-            return Err("BLOCKS A MUZZLE, EXHAUST OR AIRLOCK");
+            return Err("BLOCKS A MUZZLE, EXHAUST OR OUTER DOOR");
+        }
+        if part.tiles().any(|t| {
+            self.gear.iter().any(|g| g.tile + g.dir == t)
+                || boxes.iter().any(|b| overlap(*b, solid(t)))
+        }) {
+            return Err("EQUIPMENT IS IN THE WAY");
         }
         let mut next = self.clone();
         next.parts.push(part);
-        let (lo, hi) = next.bounds();
-        if (hi - lo).cmpge(GRID).any() {
-            return Err("SHIP WOULD BE TOO LARGE");
+        if !next.small_enough() {
+            return Err(LARGE);
         }
         let me = self.parts.len();
         if !self.parts.is_empty()
@@ -291,13 +298,65 @@ impl Design {
                 .iter()
                 .any(|j| j.parts.0 == me || j.parts.1 == me)
         {
-            return Err("NO MATCHING PORT");
+            return Err(LONELY);
         }
         Ok(())
     }
+    pub fn fits_gear(&self, g: Gear) -> Result<(), &'static str> {
+        self.allows(g.module)?;
+        let Some(size) = g.module.mount else {
+            return Err("THIS DOCKS TO A PORT");
+        };
+        let h = self.hardpoint(&g).ok_or("NO HARDPOINT HERE")?;
+        if size > h.size {
+            return Err("NEEDS A LARGER HARDPOINT");
+        }
+        if self
+            .gear
+            .iter()
+            .any(|o| (o.tile, o.dir, o.slot) == (g.tile, g.dir, g.slot))
+        {
+            return Err("HARDPOINT IN USE");
+        }
+        let own = g.bounds(&h);
+        let owners = self.owners();
+        if owners.contains_key(&(g.tile + g.dir))
+            || owners
+                .keys()
+                .any(|&t| t != g.tile && overlap(own, (middle(t) - 28, middle(t) + 28)))
+        {
+            return Err("THE HULL IS IN THE WAY");
+        }
+        if self.boxes().iter().any(|b| overlap(own, *b)) {
+            return Err("OTHER EQUIPMENT IS IN THE WAY");
+        }
+        if self
+            .parts
+            .iter()
+            .flat_map(|p| p.clear())
+            .any(|t| overlap(own, (middle(t) - 32, middle(t) + 31)))
+        {
+            return Err("BLOCKS A MUZZLE, EXHAUST OR OUTER DOOR");
+        }
+        let mut next = self.clone();
+        next.gear.push(g);
+        if !next.small_enough() {
+            return Err(LARGE);
+        }
+        Ok(())
+    }
+    /// Take out a hull module and whatever was mounted on it.
+    pub fn remove(&mut self, i: usize) {
+        let p = self.parts.remove(i);
+        self.gear.retain(|g| !p.tiles().any(|t| t == g.tile));
+    }
     /// Parts joined to the bridge, directly or through others.
     pub fn attached(&self) -> Vec<bool> {
-        let mut seen: Vec<bool> = self.parts.iter().map(|p| p.kind == Kind::Bridge).collect();
+        let mut seen: Vec<bool> = self
+            .parts
+            .iter()
+            .map(|p| p.module.system == System::Helm)
+            .collect();
         let joints = self.joints();
         loop {
             let mut grew = false;
@@ -315,12 +374,12 @@ impl Design {
         }
     }
     pub fn ready(&self) -> Result<(), &'static str> {
-        for (kind, why) in [
-            (Kind::Bridge, "ADD A BRIDGE"),
-            (Kind::Reactor, "ADD A REACTOR"),
-            (Kind::Engine, "ADD AN ENGINE"),
+        for (system, why) in [
+            (System::Helm, "ADD A BRIDGE"),
+            (System::Reactor, "ADD A REACTOR"),
+            (System::Engine, "ADD AN ENGINE"),
         ] {
-            if self.count(kind) == 0 {
+            if self.with(system) == 0 {
                 return Err(why);
             }
         }
@@ -329,83 +388,117 @@ impl Design {
         }
         Ok(())
     }
-    /// One part per line: name, tile x y z, quarter turns.
+    /// One line per module: id, tile, orientation, run. Equipment follows as
+    /// @id, tile, side, slot, quarter turns, run.
     pub fn to_text(&self) -> String {
-        self.parts
-            .iter()
-            .map(|p| {
-                format!(
-                    "{} {} {} {} {}\n",
-                    p.kind.name(),
-                    p.at.x,
-                    p.at.y,
-                    p.at.z,
-                    p.rot
-                )
-            })
-            .collect()
+        let mut out = String::new();
+        for p in &self.parts {
+            let t = p.at;
+            out += &format!(
+                "{} {} {} {} {} {}\n",
+                p.module.id, t.x, t.y, t.z, p.rot, p.run
+            );
+        }
+        for g in &self.gear {
+            let t = g.tile;
+            let side = SIDES.iter().find(|s| s.1 == g.dir).unwrap().0;
+            out += &format!(
+                "@{} {} {} {} {side} {} {} {}\n",
+                g.module.id, t.x, t.y, t.z, g.slot, g.turn, g.run
+            );
+        }
+        out
     }
     /// Rejects anything the editor itself could not have produced, since the
     /// assembler relies on those rules. Loose parts are allowed.
     pub fn from_text(text: &str) -> Option<Self> {
-        let mut out = Self { parts: Vec::new() };
+        let mut out = Self {
+            parts: Vec::new(),
+            gear: Vec::new(),
+        };
         for line in text.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let mut w = line.split_whitespace();
-            let name = w.next()?;
-            let kind = *CATALOG.iter().find(|k| k.name() == name)?;
-            let mut n = || w.next()?.parse::<i32>().ok().filter(|n| n.abs() < 1000);
-            let at = IVec3::new(n()?, n()?, n()?);
-            let rot = n().filter(|r| (0..4).contains(r))? as u8;
-            let part = Part { kind, at, rot };
-            match out.fits(part) {
-                Ok(()) | Err("NO MATCHING PORT") => out.parts.push(part),
-                Err(_) => return None,
+            let w: Vec<&str> = line.split_whitespace().collect();
+            let tile = |i: usize| -> Option<IVec3> {
+                let n = |k: usize| {
+                    let n = w.get(i + k)?.parse::<i32>().ok()?;
+                    (n.abs() < 1000).then_some(n)
+                };
+                Some(IVec3::new(n(0)?, n(1)?, n(2)?))
+            };
+            let turns = |i: usize, n: u8| w.get(i)?.parse::<u8>().ok().filter(|t| *t < n);
+            // Older files have no run.
+            let run = |i: usize| w.get(i).map_or(Some(0), |n| n.parse::<u32>().ok());
+            if let Some(id) = w[0].strip_prefix('@') {
+                let g = Gear {
+                    module: find(id)?,
+                    tile: tile(1)?,
+                    dir: SIDES.iter().find(|s| Some(&s.0) == w.get(4))?.1,
+                    slot: w.get(5)?.parse().ok()?,
+                    turn: turns(6, 4)?,
+                    run: run(7)?,
+                };
+                out.fits_gear(g).ok()?;
+                out.gear.push(g);
+            } else {
+                let part = Part {
+                    module: find(w[0])?,
+                    at: tile(1)?,
+                    rot: turns(4, TURNS)?,
+                    run: run(5)?,
+                };
+                match out.fits(part) {
+                    Ok(()) | Err(LONELY) => out.parts.push(part),
+                    Err(_) => return None,
+                }
             }
         }
-        (out.count(Kind::Bridge) == 1).then_some(out)
+        (out.with(System::Helm) == 1).then_some(out)
     }
 }
+/// Side names in ship axes, for saved designs.
+pub const SIDES: [(&str, IVec3); 6] = [
+    ("fore", IVec3::NEG_Z),
+    ("aft", IVec3::Z),
+    ("port", IVec3::NEG_X),
+    ("starboard", IVec3::X),
+    ("up", IVec3::Y),
+    ("down", IVec3::NEG_Y),
+];
+/// Storage places of a module, in its own cells: center, size and first item.
+pub fn slots(m: Module) -> Vec<(IVec3, crate::modules::Size, Option<usize>)> {
+    let mut out = Vec::new();
+    for s in &m.store {
+        let mut holds = s.holds.iter();
+        for z in 0..s.count[2] {
+            for y in 0..s.count[1] {
+                for x in 0..s.count[0] {
+                    out.push((
+                        IVec3::from(s.at) + IVec3::new(x, y, z) * IVec3::from(s.step),
+                        s.size,
+                        holds.next().and_then(|h| crate::modules::item(h)),
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+/// Tray under a slot, as an inclusive box.
+pub fn tray(center: IVec3, size: crate::modules::Size) -> Bounds {
+    let h = slot_half(size);
+    (
+        center - IVec3::new(h, h + 1, h),
+        center + IVec3::new(h, -h - 1, h),
+    )
+}
 /// Example ships for the yard.
-pub const PRESETS: [(&str, &str); 3] = [
-    (
-        "SCOUT",
-        "BRIDGE 0 0 0 0
-HALLWAY 0 0 1 0
-REACTOR 0 0 2 0
-AIRLOCK 1 0 2 3
-ENGINE 0 0 3 0",
-    ),
-    (
-        "RING RUNNER",
-        "BRIDGE 0 0 0 0
-CROSS 0 0 1 0
-CORNER -1 0 1 3
-CORNER 1 0 1 2
-HALLWAY -1 0 2 0
-HALLWAY 1 0 2 0
-CORNER -1 0 3 0
-CORNER 1 0 3 1
-REACTOR 0 0 2 0
-CROSS 0 0 3 0
-BATTERY 0 0 4 0
-ENGINE 0 0 5 0",
-    ),
-    (
-        "GUNSHIP",
-        "BRIDGE 0 0 0 0
-HUB 0 0 1 0
-RAILGUN 1 0 1 3
-RAILGUN -1 0 1 1
-CUPOLA 0 1 2 2
-LIFT 0 1 1 0
-REACTOR 0 0 2 0
-GALLERY 0 0 3 0
-CROSS 0 0 5 0
-REACTOR -1 0 5 1
-BATTERY 1 0 5 1
-ENGINE 0 0 6 0",
-    ),
+pub const PRESETS: [(&str, &str); 5] = [
+    ("SCOUT", include_str!("../ships/scout.txt")),
+    ("RING RUNNER", include_str!("../ships/ring_runner.txt")),
+    ("GUNSHIP", include_str!("../ships/gunship.txt")),
+    ("FREIGHTER", include_str!("../ships/freighter.txt")),
+    ("COMPASS", include_str!("../ships/compass.txt")),
 ];

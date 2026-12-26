@@ -1,0 +1,306 @@
+//! The crew member floats free. Nothing carries a suit along with the ship
+//! except its own jets, a wall, or a grip on something. In a ship that keeps
+//! spinning the push outward counts as gravity, and the crew can walk in it.
+use crate::{
+    flight::{Input, Motion},
+    sim::{Mode, Sim, DT, RADIUS},
+};
+use glam::{Mat3, Quat, Vec3};
+/// Strongest push of the suit jets, in cells per second squared. 0.76 g.
+pub const JETS: f32 = 150.;
+/// Holding on to a nearby surface with X. 3 g.
+const GRIP: f32 = 600.;
+/// Fastest ship rotation the suit can follow, in radians per second.
+const FOLLOW: f32 = 1.5;
+/// Share of the push into a wall that resists sliding along it.
+const FRICTION: f32 = 0.25;
+/// Length of the safety line, in cells.
+const LINE: f32 = 650.;
+/// One g, in cells per second squared.
+const G: f32 = 196.2;
+/// Pull at which the crew find their feet, and at which they float again, in g.
+const SETTLE: (f32, f32) = (0.1, 0.05);
+/// Seconds over which the pull is averaged, so a brief turn does not count.
+const STEADY: f32 = 0.6;
+/// Eye height standing and crouched, in cells. Standing puts the eyes level
+/// with the middle of a doorway.
+const STAND: f32 = 26.;
+const CROUCH: f32 = 11.;
+/// Size of the feet, and how far down they reach for a step, in cells.
+const FEET: f32 = 4.;
+const REACH: f32 = 8.;
+/// Strongest push of the legs, in cells per second squared. 3 g.
+const LEGS: f32 = 600.;
+/// Height of a jump, in cells.
+const JUMP: f32 = 18.;
+/// The jets try to keep a fall below this, in cells per second.
+const FALL: f32 = 100.;
+/// Climbing speed while holding on with X, in cells per second.
+const CLIMB: f32 = 30.;
+/// Steepest look up or down while standing, in radians.
+const TILT: f32 = 1.48;
+/// Sense of down in a spinning ship.
+#[derive(Default, Clone, Copy)]
+pub struct Footing {
+    /// Averaged pull, in cells per second squared and ship axes.
+    pull: Vec3,
+    /// Which way is down, once the pull is strong and steady enough.
+    pub down: Option<Vec3>,
+    /// Feet on something.
+    pub grounded: bool,
+    /// Pushed off and still rising.
+    jumping: bool,
+    told: bool,
+    /// Where the crew member stands or holds on, while staying put.
+    plant: Option<Vec3>,
+}
+/// Facing along `ahead` as nearly as possible with the head upright.
+fn upright(head: Quat, up: Vec3) -> Quat {
+    let ahead = head * Vec3::NEG_Z;
+    let rise = ahead.dot(up);
+    // Looking straight up or down, the top of the view tells the heading.
+    let flat = if rise.abs() > 0.99 {
+        head * Vec3::Y * -rise.signum()
+    } else {
+        ahead
+    };
+    let flat = flat
+        .reject_from_normalized(up)
+        .normalize_or(up.any_orthonormal_vector());
+    let level = Quat::from_mat3(&Mat3::from_cols(flat.cross(up), up, -flat));
+    let pitch = rise.clamp(-1., 1.).asin().clamp(-TILT, TILT);
+    (level * Quat::from_rotation_x(pitch)).normalize()
+}
+impl Sim {
+    /// Pull toward the outside that a spinning ship causes here, in g.
+    pub fn spin_pull(&self) -> f32 {
+        let w = self.flight.spin();
+        w.cross(w.cross(self.pos - self.flight.pivot)).length() * 0.05 / 9.81
+    }
+    /// Down, while the crew can walk. Turning assist off floats free instead.
+    pub fn gravity(&self) -> Option<Vec3> {
+        self.footing
+            .down
+            .filter(|_| self.assist && self.bay().is_some())
+    }
+    /// Keep track of down. Runs at the consoles too, for when the crew get up.
+    pub(crate) fn sense(&mut self) {
+        let w = self.flight.spin();
+        let pull = -w.cross(w.cross(self.pos - self.flight.pivot));
+        let f = &mut self.footing;
+        f.pull += (pull - f.pull) * (DT / STEADY);
+        let least = if f.down.is_some() { SETTLE.1 } else { SETTLE.0 };
+        let old = f.down;
+        f.down = (f.pull.length() > least * G).then(|| f.pull.normalize());
+        if self.mode != Mode::Suit || self.gravity().is_none() {
+            self.footing.grounded = false;
+            self.footing.jumping = false;
+            return;
+        }
+        if let (Some(old), Some(new)) = (old, self.footing.down) {
+            // Down shifts with every step. The view goes along with it.
+            if old != new {
+                self.head = (Quat::from_rotation_arc(old, new) * self.head).normalize();
+            }
+        }
+        if !self.footing.told {
+            self.footing.told = true;
+            self.notify("SPIN GRAVITY   /   SPACE JUMPS   /   HOLD X TO CLIMB");
+        }
+    }
+    /// Speed that keeps a crew member who is standing still or holding on from
+    /// creeping out of place.
+    fn stay(&mut self, still: bool) -> Vec3 {
+        if !still || self.velocity.length() > 12. {
+            self.footing.plant = None;
+            return Vec3::ZERO;
+        }
+        let at = *self.footing.plant.get_or_insert(self.pos);
+        ((at - self.pos) * 6.).clamp_length_max(10.)
+    }
+    /// Distance from the eyes to the floor, if the feet can reach it.
+    fn floor(&self, down: Vec3) -> Option<f32> {
+        let hit = |t: f32| self.hull.solid_at(self.pos + down * t, FEET);
+        let mut t = (0..=(STAND + REACH - FEET) as i32).find(|t| hit(*t as f32))? as f32;
+        for step in [0.5, 0.25, 0.125] {
+            if hit(t - step) {
+                t -= step;
+            }
+        }
+        Some(t + FEET)
+    }
+    /// Look around and move with a floor underfoot. `lift` is the acceleration
+    /// it takes to stay in step with the hull.
+    fn walk(&mut self, i: Input, down: Vec3, speed: f32, lift: Vec3) {
+        let up = -down;
+        // Turn about the vertical once upright, and like a floating suit before.
+        let own = self.head * Vec3::Y;
+        let axis = if own.dot(up) > 0. { up } else { own };
+        self.head =
+            Quat::from_axis_angle(axis, -i.turn[0]) * self.head * Quat::from_rotation_x(-i.turn[1]);
+        let goal = upright(self.head, up);
+        let angle = self.head.angle_between(goal);
+        self.head = if angle < 0.01 {
+            goal
+        } else {
+            self.head
+                .slerp(goal, (0.12f32).min(3.5 * DT / angle))
+                .normalize()
+        };
+        if i.brake && self.hull.solid_at(self.pos, RADIUS + 6.) {
+            // Hand over hand, toward wherever the crew member looks.
+            let goal =
+                (self.head * i.axes).clamp_length_max(1.) * CLIMB + self.stay(i.axes == Vec3::ZERO);
+            self.velocity += ((goal - self.velocity) * 0.3 + lift * DT).clamp_length_max(GRIP * DT);
+            self.footing.grounded = false;
+            self.footing.jumping = false;
+            return;
+        }
+        let side = (self.head * Vec3::X)
+            .reject_from_normalized(up)
+            .normalize_or_zero();
+        let stroll = side * i.axes.x - up.cross(side) * i.axes.z;
+        let stroll = stroll.clamp_length_max(1.) * speed;
+        let rising = self.velocity.dot(up);
+        let along = self.velocity - up * rising;
+        if rising <= 0. {
+            self.footing.jumping = false;
+        }
+        let floor = self.floor(down).filter(|_| !self.footing.jumping);
+        self.footing.grounded = floor.is_some();
+        let Some(height) = floor else {
+            self.footing.plant = None;
+            let climb = if i.axes.y != 0. {
+                i.axes.y * speed - rising
+            } else {
+                (-FALL - rising).max(0.)
+            };
+            let push = (stroll - along) * 0.18 + up * climb;
+            self.velocity += push.clamp_length_max(JETS * DT);
+            return;
+        };
+        let stay = self.stay(i.axes == Vec3::ZERO).reject_from_normalized(up);
+        let hold = lift.reject_from_normalized(up) * DT;
+        self.velocity +=
+            ((stroll + stay - along) * 0.25 + hold).clamp_length_max((JETS + lift.length()) * DT);
+        if i.axes.y > 0. {
+            let leap = (2. * lift.length() * JUMP).sqrt();
+            self.velocity += up * (leap - rising).max(0.);
+            self.footing.jumping = true;
+            self.footing.grounded = false;
+            return;
+        }
+        let stand = if i.axes.y < 0. { CROUCH } else { STAND };
+        let mut pace = ((stand - height) * 8.).clamp(-60., 60.);
+        if pace > 0. && self.hull.solid_at(self.pos + up * 1.5, RADIUS) {
+            pace = 0.;
+        }
+        self.velocity += up * (pace - rising + lift.dot(up) * DT).clamp(-LEGS * DT, LEGS * DT);
+    }
+    pub(crate) fn step_suit(&mut self, i: Input, ship: &Motion) {
+        let speed = if i.fast { 98. } else { 48. }
+            * match self.carry.map(|i| self.items[i].spec().size) {
+                // Freight is slow to get moving and slow to stop.
+                Some(crate::modules::Size::Medium) => 0.7,
+                Some(crate::modules::Size::Large) => 0.45,
+                _ => 1.,
+            };
+        let r = self.pos - self.flight.pivot;
+        let lift = (self.velocity - ship.carry(r, self.velocity, DT).1) / DT;
+        match self.gravity() {
+            Some(down) => self.walk(i, down, speed, lift),
+            None => self.float(i, speed, lift),
+        }
+        self.travel(ship);
+    }
+    /// Look around and move without any up or down.
+    fn float(&mut self, i: Input, speed: f32, lift: Vec3) {
+        let w = self.flight.spin();
+        let r = self.pos - self.flight.pivot;
+        let need = w.cross(w.cross(r)).length();
+        // Indoors, assist works to keep up with the hull. Outside a fast
+        // spinning ship it stops trying and holds still in space instead.
+        let along = if self.bay().is_some() {
+            1.
+        } else {
+            (2. - 2. * need / JETS).clamp(0., 1.)
+        };
+        if w != Vec3::ZERO {
+            let turn = w * DT;
+            let follow = if self.assist || i.brake {
+                (turn * along).clamp_length_max(FOLLOW * DT)
+            } else {
+                Vec3::ZERO
+            };
+            self.head = Quat::from_scaled_axis(follow - turn) * self.head;
+        }
+        self.head = (self.head
+            * Quat::from_rotation_y(-i.turn[0])
+            * Quat::from_rotation_x(-i.turn[1])
+            * Quat::from_rotation_z(i.roll * DT * 1.75))
+        .normalize();
+        let stick = self.head * i.axes.clamp_length_max(1.);
+        let still = w.cross(r) * (along - 1.);
+        if i.brake {
+            let holding = self.hull.solid_at(self.pos, RADIUS + 6.);
+            // A grip does not slip. Jets give way a little.
+            let (goal, hold, most) = if holding {
+                (self.stay(w != Vec3::ZERO), lift * DT, GRIP)
+            } else {
+                (still, Vec3::ZERO, JETS)
+            };
+            self.velocity += ((goal - self.velocity) * 0.3 + hold).clamp_length_max(most * DT);
+        } else if self.assist {
+            let goal = stick * speed + still;
+            self.velocity += ((goal - self.velocity) * 0.18).clamp_length_max(JETS * DT);
+        } else {
+            // Jets cannot add speed past the limit, but do not take any away.
+            let next = self.velocity + stick * DT * 115.;
+            self.velocity = next.clamp_length_max(speed.max(self.velocity.length()));
+        }
+    }
+    /// Move for one tick and stop at whatever is in the way.
+    fn travel(&mut self, ship: &Motion) {
+        let w = self.flight.spin();
+        let r = self.pos - self.flight.pivot;
+        let (mut travel, velocity) = ship.carry(r, self.velocity, DT);
+        self.velocity = velocity;
+        if self.velocity.length_squared() < 0.0001 {
+            self.velocity = Vec3::ZERO;
+            if w == Vec3::ZERO {
+                travel = Vec3::ZERO;
+            }
+        }
+        // Conservative per-axis substeps plus sliding. The full displacement
+        // never tunnels a thin wall.
+        let count = (travel.length() / 0.75).ceil().max(1.);
+        for _ in 0..count as usize {
+            for axis in 0..3 {
+                if travel[axis] == 0. {
+                    continue;
+                }
+                let mut q = self.pos;
+                q[axis] += travel[axis] / count;
+                if self.hull.solid_at(q, RADIUS) || self.debris.blocks(&self.flight, q, RADIUS) {
+                    let hit = self.velocity[axis].abs();
+                    self.velocity[axis] = 0.;
+                    travel[axis] = 0.;
+                    let slide = self.velocity;
+                    self.velocity -= slide.clamp_length_max(hit * FRICTION);
+                } else {
+                    self.pos = q;
+                }
+            }
+        }
+        // The line stops anyone leaving, whichever way they are thrown.
+        let r = self.pos - self.flight.pivot;
+        if r.length() > LINE {
+            let out = r.normalize();
+            let inward = self.flight.pivot + out * LINE;
+            if !self.hull.solid_at(inward, RADIUS) {
+                self.pos = inward;
+            }
+            self.velocity -= out * self.velocity.dot(out).max(0.);
+        }
+    }
+}

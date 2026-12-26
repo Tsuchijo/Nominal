@@ -1,8 +1,8 @@
 //! Coordinates are in 5 cm cells. Bricks are contiguous for partial GPU writes.
 use glam::{IVec3, Vec3};
 /// Matches parts::GRID and the constants in trace.wgsl.
-pub const DIM: IVec3 = IVec3::new(448, 192, 512);
-pub const GRID: [usize; 3] = [56, 24, 64];
+pub const DIM: IVec3 = IVec3::new(448, 448, 512);
+pub const GRID: [usize; 3] = [56, 56, 64];
 pub const BRICKS: usize = GRID[0] * GRID[1] * GRID[2];
 pub const CELLS: usize = 512;
 pub fn index(p: IVec3) -> usize {
@@ -149,7 +149,7 @@ impl Volume {
         let b = (DIM.as_vec3() - o) * Vec3::from(inv);
         let mut t = a.min(b).max_element().max(0.);
         let far = a.max(b).min_element();
-        for _ in 0..1200 {
+        for _ in 0..1500 {
             if t > far {
                 break;
             }
@@ -247,6 +247,15 @@ impl Volume {
             self.dirty.insert(b);
         }
     }
+    /// A copy of the cells that leaves empty space untouched in memory.
+    pub fn snapshot(&self) -> Vec<u8> {
+        let mut out = vec![0; self.cells.len()];
+        for (b, _) in self.counts.iter().enumerate().filter(|c| *c.1 > 0) {
+            let span = b * CELLS..(b + 1) * CELLS;
+            out[span.clone()].copy_from_slice(&self.cells[span]);
+        }
+        out
+    }
     pub fn discard_undo(&mut self) {
         self.history.clear()
     }
@@ -255,6 +264,11 @@ pub mod editor;
 pub mod fracture;
 pub mod gunnery;
 pub mod hatch;
+pub mod items;
+pub mod modules;
 pub mod parts;
 pub mod pressure;
+pub mod suit;
+pub mod systems;
+pub mod thrust;
 pub mod yard;

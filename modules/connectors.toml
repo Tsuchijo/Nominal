@@ -1,0 +1,96 @@
+# Passages. Tubes open an arm to every port.
+[[module]]
+id = "HALLWAY"
+name = "HALLWAY"
+group = "CONNECTORS"
+note = "STRAIGHT CONNECTOR"
+shape = "tube"
+ports = ["aft", "fore"]
+
+[[module]]
+id = "GALLERY"
+name = "GALLERY"
+group = "CONNECTORS"
+note = "TWO TILE HALL WITH WINDOWS"
+shape = "tube"
+size = [1, 1, 2]
+ports = ["fore", "aft@0,0,1"]
+hardpoints = ["medium up", "medium down", "medium up@0,0,1", "medium down@0,0,1"]
+fixtures = ["windows"]
+
+[[module]]
+id = "CORNER"
+name = "CORNER"
+group = "CONNECTORS"
+note = "90 DEGREE CONNECTOR"
+shape = "tube"
+ports = ["fore", "starboard"]
+
+[[module]]
+id = "TEE"
+name = "TEE"
+group = "CONNECTORS"
+note = "THREE WAY CONNECTOR"
+shape = "tube"
+ports = ["fore", "aft", "starboard"]
+
+[[module]]
+id = "CROSS"
+name = "CROSS"
+group = "CONNECTORS"
+note = "FOUR WAY CONNECTOR"
+shape = "tube"
+ports = ["fore", "aft", "starboard", "port"]
+
+[[module]]
+id = "SHAFT"
+name = "SHAFT"
+group = "CONNECTORS"
+note = "PASSES THROUGH A DECK"
+shape = "shaft"
+ports = ["up", "down"]
+
+[[module]]
+id = "LIFT"
+name = "LIFT"
+group = "CONNECTORS"
+note = "FORE, AFT, UP AND DOWN"
+shape = "room"
+ports = ["fore", "aft", "up", "down"]
+
+[[module]]
+id = "HUB"
+name = "HUB"
+group = "CONNECTORS"
+note = "PORTS ON ALL SIX SIDES"
+shape = "room"
+ports = ["fore", "aft", "starboard", "port", "up", "down"]
+
+[[module]]
+id = "TRUSS"
+name = "TRUSS"
+group = "CONNECTORS"
+note = "OPEN FRAME WITH FOUR LARGE MOUNTS. NO CREW"
+shape = "truss"
+open = true
+ports = ["aft", "fore"]
+
+[[module]]
+id = "CUPOLA"
+name = "CUPOLA"
+group = "ROOMS"
+note = "GLASS OBSERVATION ROOM"
+shape = "room"
+ports = ["aft"]
+hardpoints = ["large down"]
+fixtures = ["cupola"]
+
+[[module]]
+id = "AIRLOCK"
+name = "AIRLOCK"
+group = "ROOMS"
+note = "OUTER HATCH FOR SPACEWALKS"
+shape = "room"
+ports = ["aft"]
+clear = ["fore"]
+fixtures = ["airlock"]

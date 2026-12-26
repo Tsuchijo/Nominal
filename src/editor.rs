@@ -1,7 +1,8 @@
 //! Shipyard state: camera, picking and edits. The window loop feeds it input
 //! and draws the ship it previews. No GPU or window types here.
 use crate::{
-    parts::{rotate, Design, Kind, Part, CATALOG, PRESETS, TILE},
+    modules::{all, catalog, Module, System},
+    parts::{middle, rotate, Bounds, Design, Gear, Part, PRESETS, TILE, TURNS},
     sim::Sim,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -11,6 +12,12 @@ pub const LENS: f32 = 0.72;
 pub enum Act {
     Launch,
     Turn,
+    /// Tip the part over about the port it docks with.
+    Tip,
+    /// Roll fresh stats for the whole ship.
+    Run,
+    /// Back to factory stats.
+    Factory,
     Undo,
     Cut,
     Preset,
@@ -18,28 +25,42 @@ pub enum Act {
     Leave,
 }
 /// Text buttons as (column, row, label), on the 100 x 56 glyph screen.
-pub const BUTTONS: [(usize, usize, &str, Act); 7] = [
-    (73, 40, " ENTER   LAUNCH          ", Act::Launch),
-    (73, 42, " R       TURN PART       ", Act::Turn),
-    (73, 43, " Z       UNDO            ", Act::Undo),
-    (73, 44, " V       CUTAWAY         ", Act::Cut),
-    (73, 45, " N       NEXT EXAMPLE    ", Act::Preset),
-    (73, 46, " BKSP    START OVER      ", Act::Clear),
+pub const BUTTONS: [(usize, usize, &str, Act); 10] = [
+    (73, 39, " ENTER   LAUNCH          ", Act::Launch),
+    (73, 40, " R       TURN PART       ", Act::Turn),
+    (73, 41, " T       ROLL PART       ", Act::Tip),
+    (73, 42, " G       NEW RUN STATS   ", Act::Run),
+    (73, 43, " F       FACTORY STATS   ", Act::Factory),
+    (73, 44, " Z       UNDO            ", Act::Undo),
+    (73, 45, " V       CUTAWAY         ", Act::Cut),
+    (73, 46, " N       NEXT EXAMPLE    ", Act::Preset),
+    (73, 47, " BKSP    START OVER      ", Act::Clear),
     (73, 48, " ESC     FLY STOCK SHIP  ", Act::Leave),
 ];
 pub const PALETTE_X: usize = 2;
-pub const PALETTE_WIDTH: usize = 20;
-pub fn palette_row(i: usize) -> usize {
-    match i {
-        0..=4 => 6 + i,
-        5..=12 => 8 + i,
-        _ => 10 + i,
-    }
+pub const PALETTE_WIDTH: usize = 24;
+pub const SEARCH_Y: usize = 4;
+pub const PALETTE_Y: usize = 6;
+pub const PALETTE_ROWS: usize = 42;
+/// One line of the parts list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Line {
+    Group(usize),
+    Module(usize),
+}
+/// What a click would add.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ghost {
+    Part(Part),
+    Gear(Gear),
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Hit {
-    Part(usize),
+    Line(Line),
+    Search,
     Act(Act),
+    /// Blank part of the list.
+    Nothing,
 }
 /// Side of a placed tile under the mouse.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -47,14 +68,27 @@ pub struct Hover {
     pub part: usize,
     pub tile: IVec3,
     pub dir: IVec3,
+    /// Hardpoint slot nearest the mouse, if this side has any.
+    pub slot: Option<u8>,
+    /// Equipment under the mouse, in front of the hull.
+    pub gear: Option<usize>,
 }
 pub struct Editor {
     pub design: Design,
     pub pick: usize,
     pub turn: usize,
+    pub tip: usize,
     pub hover: Option<Hover>,
     /// Part that a click would place, or why it cannot.
-    pub ghost: Option<Result<Part, &'static str>>,
+    pub ghost: Option<Result<Ghost, &'static str>>,
+    /// Production run that new parts come from. 0 is factory spec.
+    pub run: u32,
+    /// Filter typed into the parts list, and whether keys go to it.
+    pub search: String,
+    pub typing: bool,
+    /// The group unfolded in the parts list.
+    pub open: usize,
+    pub scroll: usize,
     /// Decks hidden from the top.
     pub cut: i32,
     pub message: String,
@@ -71,13 +105,19 @@ pub struct Editor {
 impl Editor {
     pub fn new(design: Design) -> Self {
         let mut e = Self {
+            run: design.parts.last().map_or(0, |p| p.run),
             design,
-            pick: 5,
+            pick: 0,
+            search: String::new(),
+            typing: false,
+            open: 0,
+            scroll: 0,
             turn: 0,
+            tip: 0,
             hover: None,
             ghost: None,
             cut: 0,
-            message: "PICK A PART, THEN CLICK A MINT RING ON THE SHIP".into(),
+            message: "PARTS DOCK AT MINT RINGS. EQUIPMENT GOES ON MARKED HARDPOINTS".into(),
             stale: true,
             undo: Vec::new(),
             preset: 0,
@@ -87,32 +127,130 @@ impl Editor {
             focus: Vec3::ZERO,
             mouse: None,
         };
+        e.show("HALLWAY");
         e.focus = e.middle();
         e.step_back();
         e
     }
-    pub fn kind(&self) -> Kind {
-        CATALOG[self.pick]
+    pub fn module(&self) -> Module {
+        all().nth(self.pick).unwrap()
+    }
+    /// Select by id. Unknown ids are ignored.
+    pub fn show(&mut self, id: &str) {
+        if let Some(i) = all().position(|m| m.id == id) {
+            self.select(i)
+        }
     }
     /// The design including the part under the cursor.
     pub fn draft(&self) -> Design {
         let mut d = self.design.clone();
-        if let Some(Ok(p)) = self.ghost {
-            d.parts.push(p);
+        match self.ghost {
+            Some(Ok(Ghost::Part(p))) => d.parts.push(p),
+            Some(Ok(Ghost::Gear(g))) => d.gear.push(g),
+            _ => {}
         }
         d
+    }
+    /// The parts list as shown: one open group, or everything that matches.
+    pub fn lines(&self) -> Vec<Line> {
+        let c = catalog();
+        let mut out = Vec::new();
+        for (g, name) in c.groups.iter().enumerate() {
+            let found: Vec<_> = (0..c.specs.len())
+                .filter(|&i| c.specs[i].group == *name)
+                .filter(|&i| self.search.is_empty() && g == self.open || self.matches(i))
+                .map(Line::Module)
+                .collect();
+            if self.search.is_empty() || !found.is_empty() {
+                out.push(Line::Group(g));
+                out.extend(found);
+            }
+        }
+        out
+    }
+    fn matches(&self, i: usize) -> bool {
+        let m = &catalog().specs[i];
+        let size = m.mount.map_or("", |s| s.name());
+        !self.search.is_empty()
+            && self.search.split_whitespace().all(|w| {
+                [m.name, m.group, m.note, size]
+                    .iter()
+                    .any(|t| t.contains(w))
+            })
+    }
+    /// Move through the parts list, opening groups along the way.
+    pub fn walk(&mut self, by: i32) {
+        let c = catalog();
+        let order: Vec<usize> = c
+            .groups
+            .iter()
+            .flat_map(|g| (0..c.specs.len()).filter(move |&i| c.specs[i].group == *g))
+            .filter(|&i| self.search.is_empty() || self.matches(i))
+            .collect();
+        if order.is_empty() {
+            return;
+        }
+        let next = match order.iter().position(|&i| i == self.pick) {
+            Some(at) => (at as i32 + by).rem_euclid(order.len() as i32) as usize,
+            None => 0,
+        };
+        self.select(order[next]);
+    }
+    pub fn unfold(&mut self, group: usize) {
+        self.search.clear();
+        self.typing = false;
+        self.open = group;
+        self.reveal();
+    }
+    pub fn roll(&mut self, by: i32) {
+        let most = self.lines().len().saturating_sub(PALETTE_ROWS);
+        self.scroll = (self.scroll as i32 + by).clamp(0, most as i32) as usize;
+    }
+    /// Scroll until the picked part shows.
+    fn reveal(&mut self) {
+        let lines = self.lines();
+        if let Some(at) = lines.iter().position(|l| *l == Line::Module(self.pick)) {
+            self.scroll = self
+                .scroll
+                .clamp((at + 1).saturating_sub(PALETTE_ROWS), at.max(1) - 1);
+        }
+        self.roll(0);
+    }
+    /// Characters for the filter. None deletes one.
+    pub fn typed(&mut self, c: Option<char>) {
+        match c {
+            Some(c) if self.search.len() < 18 && (c.is_ascii_alphanumeric() || c == ' ') => {
+                self.search.push(c.to_ascii_uppercase())
+            }
+            None => {
+                self.search.pop();
+            }
+            _ => {}
+        }
+        self.scroll = 0;
+        if !self.search.is_empty() && !self.matches(self.pick) {
+            self.walk(0);
+        }
+    }
+    /// Rebuild every part from another production run.
+    pub fn reroll(&mut self, run: u32) {
+        let mut d = self.design.clone();
+        self.run = run;
+        d.parts.iter_mut().for_each(|p| p.run = run);
+        d.gear.iter_mut().for_each(|g| g.run = run);
+        self.change(d);
     }
     pub fn preview(&self) -> Sim {
         Sim::from_design(&self.draft())
     }
     /// Center of the placed parts, in design cells.
     fn middle(&self) -> Vec3 {
-        let (lo, hi) = self.design.bounds();
+        let (lo, hi) = self.design.core();
         (lo + hi + 1).as_vec3() * TILE as f32 * 0.5
     }
     /// Fit the whole ship in view.
     fn step_back(&mut self) {
-        let (lo, hi) = self.design.bounds();
+        let (lo, hi) = self.design.core();
         self.distance = 150. + ((hi - lo + 1).max_element() * TILE) as f32 * 0.5;
     }
     /// Ease the view toward the middle of the ship. True while moving.
@@ -139,7 +277,7 @@ impl Editor {
     }
     /// Height above which the cutaway hides the ship, in design cells.
     fn ceiling(&self) -> Option<f32> {
-        let top = self.design.bounds().1.y;
+        let top = self.design.core().1.y;
         (self.cut > 0).then(|| ((top + 1 - self.cut) * TILE + TILE / 2 + 12) as f32)
     }
     /// The same height in hull cells, for the renderer.
@@ -148,36 +286,44 @@ impl Editor {
     }
     /// Box around the tiles of the part being placed, in hull cells.
     pub fn frame(&self) -> Option<(Vec3, Vec3, bool)> {
-        let (lo, hi, ok) = match (self.ghost?, self.hover) {
-            (Ok(p), _) => {
+        let s = self.shift();
+        let cells = |(lo, hi): Bounds, ok| (lo.as_vec3() + s, (hi + 1).as_vec3() + s, ok);
+        Some(match (self.ghost?, self.hover) {
+            (Ok(Ghost::Part(p)), _) => {
                 let (lo, hi) = p
                     .tiles()
                     .fold((IVec3::MAX, IVec3::MIN), |(a, b), t| (a.min(t), b.max(t)));
-                (lo, hi, true)
+                cells((lo * TILE, hi * TILE + TILE - 1), true)
             }
-            (Err(_), Some(h)) => (h.tile + h.dir, h.tile + h.dir, false),
+            (Ok(Ghost::Gear(g)), _) => cells(g.bounds(&self.design.hardpoint(&g)?), true),
+            (Err(_), Some(h)) => {
+                let t = (h.tile + h.dir) * TILE;
+                cells((t, t + TILE - 1), false)
+            }
             _ => return None,
-        };
-        let s = self.shift();
-        Some((
-            (lo * TILE).as_vec3() + s,
-            ((hi + 1) * TILE).as_vec3() + s,
-            ok,
-        ))
+        })
     }
     pub fn orbit(&mut self, dx: f32, dy: f32) {
         self.yaw -= dx;
         self.pitch = (self.pitch - dy).clamp(-1.5, 1.5);
     }
     pub fn zoom(&mut self, n: f32) {
-        self.distance = (self.distance * (-n * 0.08).exp()).clamp(120., 900.);
+        self.distance = (self.distance * (-n * 0.08).exp()).clamp(120., 1100.);
     }
     /// Which text control is at a glyph cell.
-    pub fn control(x: usize, y: usize) -> Option<Hit> {
+    pub fn control(&self, x: usize, y: usize) -> Option<Hit> {
         if (PALETTE_X..PALETTE_X + PALETTE_WIDTH).contains(&x) {
-            return (0..CATALOG.len())
-                .find(|&i| palette_row(i) == y)
-                .map(Hit::Part);
+            if y == SEARCH_Y {
+                return Some(Hit::Search);
+            }
+            if (PALETTE_Y..PALETTE_Y + PALETTE_ROWS).contains(&y) {
+                let line = self.lines().get(y - PALETTE_Y + self.scroll).copied();
+                // Below a short list the ship is still in view.
+                return line.map(Hit::Line);
+            }
+        }
+        if x >= 73 && (5..39).contains(&y) {
+            return Some(Hit::Nothing);
         }
         BUTTONS
             .iter()
@@ -190,26 +336,32 @@ impl Editor {
         let hover = uv.and_then(|uv| self.find(uv));
         if hover != self.hover {
             self.hover = hover;
-            self.turn = 0;
+            // Equipment keeps its turn from one mount to the next.
+            if self.module().mount.is_none() {
+                self.turn = 0;
+                self.tip = 0;
+            }
         }
         self.refresh();
     }
     fn refresh(&mut self) {
         let ghost = self.hover.map(|h| {
+            if self.module().mount.is_some() {
+                return self.mounting(h).map(Ghost::Gear);
+            }
+            if h.gear.is_some() {
+                return Err("EQUIPMENT IS IN THE WAY");
+            }
             let options = self.options(h);
-            match options
-                .iter()
-                .filter(|p| self.design.fits(**p).is_ok())
-                .count()
-            {
-                0 => Err(options.first().map_or("NO PORT ON THIS SIDE", |p| {
-                    self.design.fits(*p).unwrap_err()
-                })),
-                n => Ok(options
-                    .into_iter()
-                    .filter(|p| self.design.fits(*p).is_ok())
-                    .nth(self.turn % n)
-                    .unwrap()),
+            match self.good(&options) {
+                good if good.is_empty() => Err(options
+                    .first()
+                    .and_then(|o| o.first())
+                    .map_or_else(|| self.no_port(h), |p| self.design.fits(*p).unwrap_err())),
+                good => {
+                    let ways = &good[self.turn % good.len()];
+                    Ok(Ghost::Part(ways[self.tip % ways.len()]))
+                }
             }
         });
         if ghost != self.ghost {
@@ -217,24 +369,80 @@ impl Editor {
             self.ghost = ghost;
         }
     }
-    /// Every way the current part can mate with a port.
-    fn options(&self, h: Hover) -> Vec<Part> {
-        let host = self.design.parts[h.part];
-        let mut out: Vec<Part> = Vec::new();
-        if !host.ports().any(|p| p == (h.tile, h.dir)) {
-            return out;
+    /// Only the options that fit, still grouped by port.
+    fn good(&self, options: &[Vec<Part>]) -> Vec<Vec<Part>> {
+        options
+            .iter()
+            .map(|o| {
+                o.iter()
+                    .copied()
+                    .filter(|p| self.design.fits(*p).is_ok())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|o| !o.is_empty())
+            .collect()
+    }
+    fn no_port(&self, h: Hover) -> &'static str {
+        if self.design.parts[h.part]
+            .ports()
+            .any(|p| (p.tile, p.dir) == (h.tile, h.dir))
+        {
+            "CREW AND CARGO PORTS DO NOT MATCH"
+        } else {
+            "NO PORT ON THIS SIDE"
         }
-        let kind = self.kind();
-        for rot in 0..if kind.fixed() { 1 } else { 4 } {
-            for &(t, d) in kind.ports() {
-                let part = Part {
-                    kind,
-                    at: h.tile + h.dir - rotate(t, rot),
-                    rot,
-                };
-                if rotate(d, rot) == -h.dir && !out.contains(&part) {
-                    out.push(part);
+    }
+    fn mounting(&self, h: Hover) -> Result<Gear, &'static str> {
+        if h.gear.is_some() {
+            return Err("HARDPOINT IN USE");
+        }
+        let gear = Gear {
+            module: self.module(),
+            tile: h.tile,
+            dir: h.dir,
+            slot: h.slot.ok_or("NO HARDPOINT ON THIS SIDE")?,
+            turn: (self.turn % 4) as u8,
+            run: self.run,
+        };
+        self.design.fits_gear(gear).map(|_| gear)
+    }
+    /// Every way the current part can mate with a port, grouped by which of its
+    /// own ports it uses. Within a group it rolls about the port, upright first.
+    fn options(&self, h: Hover) -> Vec<Vec<Part>> {
+        let host = self.design.parts[h.part];
+        let Some(port) = host.ports().find(|p| (p.tile, p.dir) == (h.tile, h.dir)) else {
+            return Vec::new();
+        };
+        let module = self.module();
+        // Bare passages look the same from several sides. Offer each shape once.
+        let plain = module.fixtures.is_empty() && module.draw.is_empty() && module.store.is_empty();
+        let mut seen = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        for p in module.ports.iter().filter(|p| p.class == port.class) {
+            let mut ways: Vec<Part> = Vec::new();
+            for rot in 0..if module.fixed { 1 } else { TURNS } {
+                if rotate(p.dir, rot) != -h.dir {
+                    continue;
                 }
+                let part = Part {
+                    module,
+                    at: h.tile + h.dir - rotate(p.tile, rot),
+                    rot,
+                    run: self.run,
+                };
+                let mut shape: Vec<_> = part
+                    .ports()
+                    .map(|p| (p.tile.to_array(), p.dir.to_array()))
+                    .collect();
+                shape.sort_unstable();
+                let mut tiles: Vec<_> = part.tiles().map(|t| t.to_array()).collect();
+                tiles.sort_unstable();
+                if !plain || seen.insert((shape, tiles)) {
+                    ways.push(part);
+                }
+            }
+            if !ways.is_empty() {
+                out.push(ways);
             }
         }
         out
@@ -254,28 +462,58 @@ impl Editor {
         let inv = ray.map(|v| 1. / if v.abs() < 1e-7 { 1e-7 } else { v });
         let mut best = None;
         let mut nearest = f32::INFINITY;
+        let mut test = |(lo, hi): (Vec3, Vec3), make: &dyn Fn(IVec3, Vec3) -> Hover| {
+            if lo.y > ceiling {
+                return;
+            }
+            let (a, b) = ((lo - eye) * inv, (hi - eye) * inv);
+            let (near, far) = (a.min(b), a.max(b));
+            let t = near.max_element();
+            if t < far.min_element() && far.min_element() > 0. && t < nearest {
+                let axis = (0..3).find(|&k| near[k] == t).unwrap();
+                let mut dir = IVec3::ZERO;
+                if t > 0. {
+                    dir[axis] = -ray[axis].signum() as i32;
+                } else {
+                    dir = IVec3::Y;
+                }
+                nearest = t;
+                best = Some(make(dir, eye + ray * t.max(0.)));
+            }
+        };
         for (i, p) in self.design.parts.iter().enumerate() {
+            let points: Vec<_> = p.hardpoints().collect();
             for tile in p.tiles() {
                 let lo = (tile * TILE).as_vec3() + 4.;
-                let hi = lo + TILE as f32 - 8.;
-                if lo.y > ceiling {
-                    continue;
-                }
-                let (a, b) = ((lo - eye) * inv, (hi - eye) * inv);
-                let (near, far) = (a.min(b), a.max(b));
-                let t = near.max_element();
-                if t < far.min_element() && far.min_element() > 0. && t < nearest {
-                    let axis = (0..3).find(|&k| near[k] == t).unwrap();
-                    let mut dir = IVec3::ZERO;
-                    if t > 0. {
-                        dir[axis] = -ray[axis].signum() as i32;
-                    } else {
-                        dir = IVec3::Y;
-                    }
-                    nearest = t;
-                    best = Some(Hover { part: i, tile, dir });
-                }
+                test((lo, lo + TILE as f32 - 8.), &|dir, at| Hover {
+                    part: i,
+                    tile,
+                    dir,
+                    slot: points
+                        .iter()
+                        .filter(|h| (h.tile, h.dir) == (tile, dir))
+                        .min_by_key(|h| {
+                            (at.floor().as_ivec3() - middle(tile) - h.cell).length_squared()
+                        })
+                        .map(|h| h.slot),
+                    gear: None,
+                });
             }
+        }
+        for (i, g) in self.design.gear.iter().enumerate() {
+            let Some(h) = self.design.hardpoint(g) else {
+                continue;
+            };
+            let host = self.design.parts.iter();
+            let part = host.clone().position(|p| p.tiles().any(|t| t == g.tile));
+            let (lo, hi) = g.bounds(&h);
+            test((lo.as_vec3(), (hi + 1).as_vec3()), &|_, _| Hover {
+                part: part.unwrap_or(0),
+                tile: g.tile,
+                dir: g.dir,
+                slot: Some(g.slot),
+                gear: Some(i),
+            });
         }
         best
     }
@@ -288,17 +526,15 @@ impl Editor {
         self.hover = None;
         self.ghost = None;
         self.stale = true;
-        let decks = self.design.bounds();
+        let decks = self.design.core();
         self.cut = self.cut.min(decks.1.y - decks.0.y + 1);
         self.aim(self.mouse);
     }
     pub fn place(&mut self) {
         match self.ghost {
-            Some(Ok(p)) => {
-                let mut d = self.design.clone();
-                d.parts.push(p);
-                self.message = format!("{} ADDED", p.kind.name());
-                self.change(d);
+            Some(Ok(_)) => {
+                self.message = format!("{} ADDED", self.module().name);
+                self.change(self.draft());
             }
             Some(Err(why)) => self.message = why.into(),
             None => {}
@@ -306,38 +542,69 @@ impl Editor {
     }
     pub fn remove(&mut self) {
         let Some(h) = self.hover else { return };
-        let kind = self.design.parts[h.part].kind;
-        if kind == Kind::Bridge {
-            self.message = "EVERY SHIP KEEPS ITS BRIDGE".into();
-            return;
-        }
         let mut d = self.design.clone();
-        d.parts.remove(h.part);
-        self.message = format!("{} REMOVED", kind.name());
+        let name = if let Some(i) = h.gear {
+            d.gear.remove(i).module.name
+        } else {
+            let module = d.parts[h.part].module;
+            if module.system == System::Helm {
+                self.message = "EVERY SHIP KEEPS ITS BRIDGE".into();
+                return;
+            }
+            d.remove(h.part);
+            module.name
+        };
+        self.message = format!("{name} REMOVED");
         self.change(d);
     }
     pub fn select(&mut self, i: usize) {
-        self.pick = i % CATALOG.len();
+        let c = catalog();
+        self.pick = i % c.specs.len();
         self.turn = 0;
+        self.tip = 0;
         self.message.clear();
+        let group = c.specs[self.pick].group;
+        self.open = c.groups.iter().position(|g| *g == group).unwrap_or(0);
+        self.reveal();
         self.refresh();
     }
     /// Everything but launching and leaving, which belong to the window loop.
     pub fn act(&mut self, act: Act) {
         match act {
-            Act::Turn => {
-                self.turn += 1;
+            Act::Turn | Act::Tip => {
+                // With a single port to dock by, both keys roll the part.
+                let ports = self.hover.map_or(0, |h| self.good(&self.options(h)).len());
+                if act == Act::Turn && (self.module().mount.is_some() || ports > 1) {
+                    self.turn += 1;
+                } else {
+                    self.tip += 1;
+                }
+                if self.module().mount.is_some() && act == Act::Tip {
+                    self.turn += 1;
+                }
                 self.refresh();
+            }
+            Act::Run => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |t| t.as_nanos());
+                self.reroll((now / 1000 % 9999) as u32 + 1);
+                self.message = format!("RUN {}   EVERY MODULE HAS NEW STATS", self.run);
+            }
+            Act::Factory => {
+                self.reroll(0);
+                self.message = "FACTORY STATS".into();
             }
             Act::Undo => {
                 if let Some(d) = self.undo.pop() {
+                    self.run = d.parts.last().map_or(0, |p| p.run);
                     self.design = d;
                     self.message = "UNDONE".into();
                     self.settle();
                 }
             }
             Act::Cut => {
-                let (lo, hi) = self.design.bounds();
+                let (lo, hi) = self.design.core();
                 self.cut = (self.cut + 1) % (hi.y - lo.y + 2);
                 self.message = if self.cut > 0 {
                     format!("CUTAWAY   DECK {}", hi.y - lo.y + 2 - self.cut)
@@ -350,6 +617,7 @@ impl Editor {
                 let (name, text) = PRESETS[self.preset % PRESETS.len()];
                 self.preset += 1;
                 self.change(Design::from_text(text).expect("presets are tested"));
+                self.run = 0;
                 self.step_back();
                 self.message = format!("EXAMPLE   {name}");
             }

@@ -12,15 +12,15 @@ pub const RADIUS: f32 = 3.;
 pub struct Turret {
     pub pod: usize,
     pub pivot: Vec3,
-    /// Yaw of the mount in the hull.
-    pub base: f32,
+    /// Orientation of the mount in the hull.
+    pub base: Quat,
     pub yaw: f32,
     pub pitch: f32,
     pub cooldown: f32,
     pub pulse: f32,
 }
 impl Turret {
-    pub fn new(pod: usize, pivot: Vec3, base: f32) -> Self {
+    pub fn new(pod: usize, pivot: Vec3, base: Quat) -> Self {
         Self {
             pod,
             pivot,
@@ -32,7 +32,7 @@ impl Turret {
         }
     }
     pub fn orientation(&self) -> Quat {
-        Quat::from_rotation_y(self.base + self.yaw) * Quat::from_rotation_x(self.pitch)
+        self.base * Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch)
     }
 }
 impl Sim {
@@ -53,7 +53,7 @@ impl Sim {
         let dir = self.basis()[0];
         // Check the whole barrel path up to the outer glass.
         let seat = self.guns[k].pivot;
-        let out = Quat::from_rotation_y(self.guns[k].base) * Vec3::NEG_Z;
+        let out = self.guns[k].base * Vec3::NEG_Z;
         let mut muzzle = self.pos;
         for i in 0..100 {
             let p = self.pos + dir * (i as f32 * 0.45);
@@ -68,16 +68,35 @@ impl Sim {
         }
         self.guns[k].cooldown = 1.8;
         self.guns[k].pulse = 0.65;
-        self.ship.set_load(Device::Rail, id, 16.);
+        let shot = pod.stats.get(crate::modules::Stat::Shot);
+        // The stock gun has no stats of its own.
+        let shot = if shot > 0. { shot } else { 16. };
+        self.ship.set_load(Device::Rail, id, shot);
         self.ship.solve(0.);
         let arm = self.flight.attitude * ((self.pos - self.flight.pivot) * 0.05);
         let o = self.flight.pos + arm;
         let d = self.flight.attitude * dir;
-        self.flight.velocity -= d * 0.16;
-        self.flight.omega -= arm.cross(d) * 0.006;
+        if self.design.is_some() {
+            let f = &mut self.flight;
+            // About what 0.16 m/s takes on a 60 T ship.
+            let kick = d * -10.;
+            let old = (f.attitude, f.velocity, f.omega);
+            f.velocity += kick / self.mass.max(1.);
+            let torque = f.attitude.inverse() * arm.cross(kick);
+            f.omega += f.attitude * (f.inertia.inverse() * torque);
+            let jolt = f.since(old.0, old.1, old.2);
+            for i in self.items.iter_mut().filter(|i| i.slot.is_none()) {
+                i.velocity = jolt.carry(i.pos - f.pivot, i.velocity, 0.).1;
+            }
+        } else {
+            self.flight.velocity -= d * 0.16;
+            self.flight.omega -= arm.cross(d) * 0.006;
+        }
         // Nothing stops a gun from pointing at its own ship.
         if let Some(hit) = self.hull.pick(muzzle, dir) {
-            self.hull.cut(hit, hit + dir * 70., 6.);
+            let tough = self.ship.toughness(hit);
+            self.hull
+                .cut(hit, hit + dir * (70. / tough), 6. / tough.sqrt());
             self.hull.discard_undo();
             self.fracture();
             self.notify("YOU HIT YOUR OWN SHIP");
