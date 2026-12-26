@@ -53,17 +53,17 @@ fn swing(s: &mut Sim, pod: usize, outer: bool, shut: bool) {
     run(s, 1.);
 }
 #[test]
-fn out_in_a_minute_and_back_in_half() {
+fn six_seconds_each_way() {
     let raider = include_str!("../ships/raider.txt");
     let gunship = PRESETS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
     for text in [PRESETS[0].1, gunship, raider] {
         let (mut s, pod) = ready(text);
         assert!(!s.switch_fills(pod));
         press(&mut s, pod);
-        run(&mut s, 30.);
+        run(&mut s, 3.);
         assert!((air(&s, pod) - 0.1).abs() < 0.005, "{}", air(&s, pod));
-        assert!((s.airlock(pod).unwrap().1 - 30.).abs() < 1.);
-        run(&mut s, 31.);
+        assert!((s.airlock(pod).unwrap().1 - 3.).abs() < 0.2);
+        run(&mut s, 4.);
         assert_eq!(phase(&s, pod), Phase::Empty);
         // Life support leaves it alone, and does not call it a fault.
         run(&mut s, 60.);
@@ -74,9 +74,9 @@ fn out_in_a_minute_and_back_in_half() {
             assert!(v.air > 0.199, "the rest of the ship keeps its air");
         }
         press(&mut s, pod);
-        run(&mut s, 15.);
+        run(&mut s, 3.);
         assert!((air(&s, pod) - 0.1).abs() < 0.005, "{}", air(&s, pod));
-        run(&mut s, 16.);
+        run(&mut s, 4.);
         assert_eq!(phase(&s, pod), Phase::Normal);
         assert!(air(&s, pod) > 0.199);
     }
@@ -85,10 +85,10 @@ fn out_in_a_minute_and_back_in_half() {
 fn pressing_again_turns_it_around() {
     let (mut s, pod) = scout();
     press(&mut s, pod);
-    run(&mut s, 20.);
+    run(&mut s, 3.);
     press(&mut s, pod);
     assert_eq!(phase(&s, pod), Phase::Filling);
-    run(&mut s, 5.);
+    run(&mut s, 1.);
     press(&mut s, pod);
     assert_eq!(phase(&s, pod), Phase::Emptying);
 }
@@ -109,7 +109,7 @@ fn the_switch_is_optional() {
 fn a_calm_way_out() {
     let (mut s, pod) = scout();
     press(&mut s, pod);
-    run(&mut s, 62.);
+    run(&mut s, 7.);
     let speed = s.flight.velocity;
     swing(&mut s, pod, true, false);
     run(&mut s, 5.);
@@ -120,7 +120,7 @@ fn a_calm_way_out() {
     assert_eq!(phase(&s, pod), Phase::Empty, "{}", s.message);
     swing(&mut s, pod, true, true);
     press(&mut s, pod);
-    run(&mut s, 31.);
+    run(&mut s, 7.);
     assert!(air(&s, pod) > 0.199);
 }
 #[test]
@@ -131,18 +131,18 @@ fn inner_hatch_and_power() {
     assert_eq!(phase(&s, pod), Phase::Normal, "would drain the ship");
     swing(&mut s, pod, false, true);
     press(&mut s, pod);
-    run(&mut s, 10.);
+    run(&mut s, 3.);
     // Opened half way through, it stops and the ship shares its air.
     swing(&mut s, pod, false, false);
     assert_eq!(phase(&s, pod), Phase::Normal);
     swing(&mut s, pod, false, true);
     run(&mut s, 30.);
     press(&mut s, pod);
-    run(&mut s, 62.);
+    run(&mut s, 7.);
     // The tank needs no power to let air in, but the pump does.
     s.ship.tripped = true;
     press(&mut s, pod);
-    run(&mut s, 31.);
+    run(&mut s, 7.);
     assert!(air(&s, pod) > 0.199, "{}", air(&s, pod));
     press(&mut s, pod);
     assert_eq!(phase(&s, pod), Phase::Normal, "{}", s.message);
@@ -152,7 +152,7 @@ fn no_suit_is_dangerous() {
     let (mut s, pod) = scout();
     s.crew.suited = false;
     press(&mut s, pod);
-    run(&mut s, 32.);
+    run(&mut s, 20.);
     assert!(s.crew.left().is_some() && !s.crew.lost);
     // There is time to change your mind.
     press(&mut s, pod);

@@ -98,7 +98,7 @@ Built. It is a standard one-tile room with its own oxygen tank.
 
 Built, in airlocks and loading bays.
 
-- Pumping out a full room takes 60 seconds and filling it takes 30. Both are in `Settings`.
+- Pumping out a full room takes 6 seconds, and so does filling it. Both are in `Settings`.
 - The air goes into a tank and comes back from it. The tank starts with one room of air and holds two.
 - The pump needs power. Letting air in does not. If the tank runs out, life support does the rest.
 - Life support leaves a room alone while it is pumped out.

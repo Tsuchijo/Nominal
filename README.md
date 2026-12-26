@@ -75,7 +75,7 @@ A life support room refills every docked room with oxygen made from fuel, which 
 
 You start without a suit. Click the white locker on the bridge or in the airlock to put one on or take it off, which takes 5 seconds. Ship controls do not work in a suit, but tools do. Without a suit you last 30 seconds where there is no air, then black out and start over. Getting back into air restores your breath.
 
-Airlocks and loading bays have a pressure switch, a black box with a mint and a red stripe in the corner by the inner hatch. Click it to pump the air out, which takes a minute, and again to let it back in, which takes half that. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. Using it is optional. You can open the outer hatch at full pressure and let the air rush out with you.
+Airlocks and loading bays have a pressure switch, a black box with a mint and a red stripe in the corner by the inner hatch. Click it to pump the air out, and again to let it back in. Each takes 6 seconds. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. Using it is optional. You can open the outer hatch at full pressure and let the air rush out with you.
 
 Foam only keeps the air in. To rebuild what was there, press 5, stay within 2.5 m and hold the mouse button on the damage. The welder works inward from sound metal, replaces foam as it goes and brings back consoles and machinery, but not cut wiring. The hole from a fresh laser cutter takes about 30 seconds and half the plate in a full welder. Hull plates from small and large storage rooms refill it.
 

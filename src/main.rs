@@ -658,7 +658,7 @@ fn custom_view(
                 s.head = flat * glam::Quat::from_rotation_x(rise);
             };
             s.crew.suited = true;
-            for n in 0..1860 {
+            for n in 0..240 {
                 aim(s);
                 if n == 60 {
                     s.click();

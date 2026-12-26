@@ -66,8 +66,8 @@ impl Default for Settings {
             gust: 150.,
             thrust: 1.,
             refill: 20.,
-            pump: 60.,
-            vent: 30.,
+            pump: 6.,
+            vent: 6.,
         }
     }
 }
