@@ -78,6 +78,8 @@ Airflow:
 - The suit is about 52 cm across, so small and medium holes pull and pin but cannot eject. A large one can.
 - **Proposed:** a player holding a station stays put. Letting go exposes them to the flow.
 - Loose objects get the same push. Secured ones stay put.
+- The ship is pushed the opposite way, from where the hole is, so a leak away from the center of mass also starts a spin. An open airlock does the same.
+- That push is realistic for the amount of air lost. Emptying one room moves a Scout about 2 cm/s and turns it about 0.5 degrees per second. It grows with cabin pressure, so 1 atm would give five times as much. `thrust` in the settings block scales it.
 
 ## Heavy repairs
 

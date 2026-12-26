@@ -545,8 +545,9 @@ impl Sim {
         if cleared {
             self.notify("BEACON CLEARED")
         }
-        let motion = self.flight.since(before.0, before.1, before.2);
+        // Leaks push the ship too, so this comes before measuring its motion.
         self.breathe();
+        let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);
         self.step_foam(i, &motion);
         self.sense();

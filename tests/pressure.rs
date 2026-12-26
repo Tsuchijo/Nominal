@@ -143,3 +143,25 @@ fn suit_can_fight_small_and_medium_but_not_large() {
     assert!(s.pull(81, 0.2, beside).length() > SUIT);
     assert!(s.gust(0.2, beside).length() > 100.);
 }
+#[test]
+fn escaped_air_is_counted_where_it_left() {
+    // Every leak size vents the same amount in the end. A shared pod adds its own.
+    for area in [1, 20, 100, 2000] {
+        let mut a = air(2);
+        a.volumes = vec![30., 10.];
+        let mut out = [0.; 2];
+        for _ in 0..200 * 60 {
+            a.step(1. / 60., &[area, 0], &[(0, 1, 1000)]);
+            out[0] += a.vented[0];
+            out[1] += a.vented[1];
+        }
+        let all: f32 = out.iter().sum();
+        assert!((all - 0.2 * 40.).abs() < 0.3, "{area}: {out:?}");
+        if area < 1600 {
+            assert_eq!(out[1], 0., "{area}");
+        }
+    }
+    // Five times the pressure, five times the push.
+    let s = Settings::default();
+    assert!((s.recoil(5.) - 5. * s.recoil(1.)).abs() < 1e-4);
+}

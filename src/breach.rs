@@ -71,6 +71,8 @@ pub struct Hole {
     /// Radius of a circle as big as the opening on the cabin side. Zero for a
     /// section that is gone entirely.
     pub radius: f32,
+    /// Direction the air leaves in.
+    pub out: Vec3,
 }
 /// A hole as the visor marks it.
 #[derive(Clone, Copy, Debug)]
@@ -89,6 +91,9 @@ struct Door {
     class: Class,
     travel: i32,
     area: u32,
+    at: Vec3,
+    /// Points from `inner` to `outer`.
+    out: Vec3,
 }
 pub struct Cabin {
     pub air: Air,
@@ -157,10 +162,13 @@ impl Cabin {
             .filter_map(|(hatch, h)| {
                 let at = |p: IVec3| owner[slot(p >> 6)?];
                 // Joints sit exactly on the line between two tiles.
-                let (inner, outer) = if h.center[h.axis] % TILE == 0 {
-                    (at(h.center - IVec3::AXES[h.axis])?, Some(at(h.center)?))
+                let axis = IVec3::AXES[h.axis].as_vec3();
+                let (inner, outer, out) = if h.center[h.axis] % TILE == 0 {
+                    let inner = at(h.center - IVec3::AXES[h.axis])?;
+                    (inner, Some(at(h.center)?), axis)
                 } else {
-                    (at(h.center)?, None)
+                    let side = (h.center - middle(h.center >> 6))[h.axis].signum();
+                    (at(h.center)?, None, axis * side as f32)
                 };
                 Some(Door {
                     hatch,
@@ -169,11 +177,21 @@ impl Cabin {
                     class: h.class(),
                     travel: -1,
                     area: 0,
+                    at: h.center.as_vec3(),
+                    out,
                 })
             })
             .collect();
+        let mut air = Air::new(Settings::default(), &holds);
+        air.volumes.fill(0.);
+        for (t, cells) in inside.0.iter().enumerate() {
+            if let (Some(pod), Some(cells)) = (owner[t], cells) {
+                let n: u32 = cells.iter().map(|w| w.count_ones()).sum();
+                air.volumes[pod] += n as f32 * 0.05f32.powi(3);
+            }
+        }
         Self {
-            air: Air::new(Settings::default(), &holds),
+            air,
             holes: Vec::new(),
             doors,
             owner,
@@ -209,12 +227,15 @@ impl Cabin {
                 bricks(t).map(|b| hull.counts[index(b) / CELLS]).sum()
             };
             self.gone[t] = left * 2 < self.built[t];
+        }
+        for t in 0..self.owner.len() {
             if let Some(pod) = self.owner[t].filter(|_| self.gone[t]) {
                 holes.push(Hole {
                     pod,
                     area: self.air.settings.wall.area,
                     at: middle(tile(t)).as_vec3(),
                     radius: 0.,
+                    out: self.away(hull, t),
                 });
             }
         }
@@ -238,6 +259,17 @@ impl Cabin {
         }
         self.holes = holes;
     }
+    /// Direction from what is left of the ship out through a missing tile.
+    fn away(&self, hull: &Volume, t: usize) -> Vec3 {
+        let here = |d: &&IVec3| {
+            slot(tile(t) + **d).is_some_and(|n| {
+                // A torn-off neighbor leaves its tile empty too.
+                !self.gone[n] && bricks(n).any(|b| hull.counts[index(b) / CELLS] > 0)
+            })
+        };
+        let left: IVec3 = SIDES.iter().filter(here).sum();
+        -left.as_vec3().normalize_or_zero()
+    }
     fn lost(&self, p: IVec3) -> bool {
         slot(p >> 6).is_some_and(|t| self.gone[t])
     }
@@ -258,17 +290,20 @@ impl Cabin {
         let mut next = 0;
         let mut outer = Cells::new();
         let mut mouths = 0;
-        let mut inner: Vec<(usize, Vec<IVec3>)> = Vec::new();
+        // Pod, its side of the opening, and which way the air goes in.
+        let mut inner: Vec<(usize, Vec<IVec3>, IVec3)> = Vec::new();
         while next < group.len() {
             let p = group[next];
             next += 1;
             let mut out = false;
             let mut room = None;
+            let mut flow = IVec3::ZERO;
             for d in SIDES {
                 let q = p + d;
                 if self.inside.has(q) {
-                    if room.is_none() && hull.get(q) == 0 && space.roomy(self, hull, q) {
-                        room = self.pod(q);
+                    if hull.get(q) == 0 && space.roomy(self, hull, q) {
+                        room = room.or(self.pod(q));
+                        flow -= d;
                     }
                 } else if self.lost(q) {
                     out = true;
@@ -286,15 +321,19 @@ impl Cabin {
             }
             if let Some(pod) = room {
                 match inner.iter_mut().find(|n| n.0 == pod) {
-                    Some(n) => n.1.push(p),
-                    None => inner.push((pod, vec![p])),
+                    Some(n) => {
+                        n.1.push(p);
+                        n.2 += flow;
+                    }
+                    None => inner.push((pod, vec![p], flow)),
                 }
             }
         }
         if mouths == 0 {
             return;
         }
-        for (pod, mouth) in inner {
+        for (pod, mouth, flow) in inner {
+            let out = flow.as_vec3().normalize_or_zero();
             let sum: Vec3 = mouth.iter().map(|p| p.as_vec3() + 0.5).sum();
             let mid = sum / mouth.len() as f32;
             let radius = (mouth.len() as f32 / std::f32::consts::PI).sqrt();
@@ -320,6 +359,7 @@ impl Cabin {
                         area,
                         at,
                         radius,
+                        out,
                     });
                     break;
                 }
@@ -394,6 +434,42 @@ impl Cabin {
             }
         }
         self.air.step(DT, &areas, &links)
+    }
+    /// Kicks on the ship from the air that left in the last step: where, in cells,
+    /// and how hard, in tonne metres per second.
+    fn recoil(&self) -> Vec<(Vec3, Vec3)> {
+        let empty = |pod: usize| {
+            let holes = self.holes.iter().filter(|h| h.pod == pod);
+            let area = holes.map(|h| h.area).sum();
+            self.air.settings.classify(area) == Some(Breach::Wall)
+        };
+        let mut kicks = Vec::new();
+        for (pod, &air) in self.air.vented.iter().enumerate() {
+            if air <= 0. {
+                continue;
+            }
+            let mut exits: Vec<(Vec3, Vec3, u32)> = self
+                .holes
+                .iter()
+                .filter(|h| h.pod == pod)
+                .map(|h| (h.at, h.out, h.area))
+                .collect();
+            for d in self.doors.iter().filter(|d| d.area > 0) {
+                match d.outer {
+                    None if d.inner == pod => exits.push((d.at, d.out, d.area)),
+                    // Out through what used to be the next room.
+                    Some(q) if d.inner == pod && empty(q) => exits.push((d.at, d.out, d.area)),
+                    Some(q) if q == pod && empty(d.inner) => exits.push((d.at, -d.out, d.area)),
+                    _ => {}
+                }
+            }
+            let total: u32 = exits.iter().map(|e| e.2).sum();
+            let push = self.air.settings.recoil(air);
+            for (at, out, area) in exits {
+                kicks.push((at, out * -push * area as f32 / total as f32));
+            }
+        }
+        kicks
     }
 }
 /// Tells space from sealed pockets inside walls and furniture.
@@ -552,7 +628,8 @@ impl Sim {
         marks.sort_by(|a, b| far(a).total_cmp(&far(b)));
         marks
     }
-    /// One tick of leaks, and the pull on whatever is not held down.
+    /// One tick of leaks, with the pull on whatever is not held down and the push
+    /// on the ship.
     pub(crate) fn breathe(&mut self) {
         let Some(design) = &self.design else {
             return;
@@ -569,6 +646,12 @@ impl Sim {
         }
         cabin.check_doors(&self.hull, plan, hatches, damaged);
         let bursts = cabin.step();
+        let f = &mut self.flight;
+        for (at, kick) in cabin.recoil() {
+            let twist = ((at - f.pivot) * 0.05).cross(kick);
+            f.velocity += f.attitude * kick / self.mass.max(1.);
+            f.omega += f.attitude * (f.inertia.inverse() * twist);
+        }
         let suit = self.mode == Mode::Suit;
         let push = |at: Vec3, v: &mut Vec3| {
             *v += cabin.pull(hatches, at) * DT;
