@@ -1,0 +1,198 @@
+//! Coordinates are in 5 cm cells. Bricks are contiguous for partial GPU writes.
+use glam::{IVec3, Vec3};
+use std::collections::BTreeSet;
+pub const DIM: IVec3 = IVec3::new(256, 128, 320);
+pub const BRICKS: usize = 32 * 16 * 40;
+pub const CELLS: usize = 512;
+pub fn index(p: IVec3) -> usize {
+    let [x, y, z] = p.to_array().map(|n| n as usize);
+    ((x / 8) + 32 * (y / 8 + 16 * (z / 8))) * CELLS + x % 8 + 8 * (y % 8 + 8 * (z % 8))
+}
+pub fn inside(p: IVec3) -> bool {
+    p.cmpge(IVec3::ZERO).all() && p.cmplt(DIM).all()
+}
+pub struct Volume {
+    pub cells: Vec<u8>,
+    pub counts: Vec<u32>,
+    pub dirty: BTreeSet<usize>,
+    history: Vec<Vec<(usize, u8)>>,
+}
+impl Volume {
+    pub fn empty() -> Self {
+        Self {
+            cells: vec![0; BRICKS * CELLS],
+            counts: vec![0; BRICKS],
+            dirty: BTreeSet::new(),
+            history: Vec::new(),
+        }
+    }
+    fn put(&mut self, i: usize, m: u8) {
+        let a = self.cells[i];
+        if a == m {
+            return;
+        }
+        self.cells[i] = m;
+        self.counts[i / CELLS] += u32::from(m != 0);
+        self.counts[i / CELLS] -= u32::from(a != 0);
+        self.dirty.insert(i / CELLS);
+    }
+    pub fn set(&mut self, p: IVec3, m: u8) {
+        if inside(p) {
+            self.put(index(p), m)
+        }
+    }
+    pub fn rect(&mut self, lo: [i32; 3], hi: [i32; 3], m: u8) {
+        for z in lo[2]..=hi[2] {
+            for y in lo[1]..=hi[1] {
+                for x in lo[0]..=hi[0] {
+                    self.set(IVec3::new(x, y, z), m);
+                }
+            }
+        }
+    }
+    pub fn undo(&mut self) {
+        if let Some(v) = self.history.pop() {
+            for (i, m) in v {
+                self.put(i, m)
+            }
+        }
+    }
+    pub fn reset(&mut self) {
+        while !self.history.is_empty() {
+            self.undo()
+        }
+    }
+    /// Capsule subtraction. Store original cells exactly, even for overlapping cuts.
+    pub fn cut(&mut self, start: Vec3, end: Vec3, r: f32) -> usize {
+        let d = end - start;
+        let lower = (start.min(end) - r).floor().as_ivec3().max(IVec3::ZERO);
+        let upper = (start.max(end) + r).ceil().as_ivec3().min(DIM - 1);
+        let mut edits = Vec::new();
+        for z in lower.z..=upper.z {
+            for y in lower.y..=upper.y {
+                for x in lower.x..=upper.x {
+                    let p = IVec3::new(x, y, z);
+                    let i = index(p);
+                    if self.cells[i] == 0 {
+                        continue;
+                    }
+                    let q = p.as_vec3() + 0.5 - start;
+                    let t = (q.dot(d) / d.length_squared().max(1e-6)).clamp(0., 1.);
+                    if (q - t * d).length_squared() <= r * r {
+                        edits.push((i, self.cells[i]));
+                        self.put(i, 0)
+                    }
+                }
+            }
+        }
+        let n = edits.len();
+        if n > 0 {
+            self.history.push(edits)
+        }
+        n
+    }
+    pub fn breach(&mut self) {
+        self.cut(Vec3::new(116., 78., 163.), Vec3::new(170., 111., 138.), 14.);
+    }
+    pub fn pick(&self, o: Vec3, d: Vec3) -> Option<Vec3> {
+        let ray = d.normalize_or_zero();
+        if ray == Vec3::ZERO {
+            return None;
+        }
+        let inv = ray
+            .to_array()
+            .map(|x| if x.abs() < 1e-8 { 1e20 } else { 1. / x });
+        let a = -o * Vec3::from(inv);
+        let b = (DIM.as_vec3() - o) * Vec3::from(inv);
+        let mut t = a.min(b).max_element().max(0.);
+        let far = a.max(b).min_element();
+        for _ in 0..740 {
+            if t > far {
+                break;
+            }
+            let p = (o
+                + ray * t
+                + Vec3::select(ray.cmpge(Vec3::ZERO), Vec3::ONE, -Vec3::ONE) * 0.00006103515625)
+                .floor()
+                .as_ivec3();
+            if !inside(p) {
+                break;
+            }
+            if self.cells[index(p)] != 0 {
+                return Some(p.as_vec3() + 0.5);
+            }
+            let boundary = p.as_vec3() + Vec3::select(ray.cmpge(Vec3::ZERO), Vec3::ONE, Vec3::ZERO);
+            t = ((boundary - o) * Vec3::from(inv)).min_element();
+        }
+        None
+    }
+}
+pub mod scene;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn layout() {
+        assert_eq!(index(DIM - 1), BRICKS * 512 - 1);
+        assert_eq!(index(IVec3::X * 8), 512);
+    }
+    #[test]
+    fn axial_pick() {
+        let mut v = Volume::empty();
+        v.set(IVec3::splat(4), 1);
+        assert_eq!(
+            v.pick(Vec3::new(4., 4., -10.), Vec3::Z),
+            Some(Vec3::splat(4.5))
+        );
+        assert_eq!(v.pick(Vec3::splat(-1.), Vec3::Z), None);
+    }
+    #[test]
+    fn restore() {
+        let mut v = scene::build();
+        let original = v.cells.clone();
+        let counts = v.counts.clone();
+        v.breach();
+        assert_ne!(original, v.cells);
+        v.cut(Vec3::splat(80.), Vec3::splat(105.), 25.);
+        v.reset();
+        assert_eq!(v.counts, counts);
+        assert!(original == v.cells);
+    }
+}
+pub mod flight;
+pub mod ship;
+pub mod sim;
+impl Volume {
+    pub fn get(&self, p: IVec3) -> u8 {
+        if inside(p) {
+            self.cells[index(p)]
+        } else {
+            0
+        }
+    }
+    pub fn solid_at(&self, p: Vec3, r: f32) -> bool {
+        let lo = (p - r).floor().as_ivec3().max(IVec3::ZERO);
+        let hi = (p + r).floor().as_ivec3().min(DIM - 1);
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let cell = IVec3::new(x, y, z);
+                    if self.get(cell) == 0 {
+                        continue;
+                    }
+                    let a = cell.as_vec3();
+                    if p.distance_squared(p.clamp(a, a + 1.)) < r * r {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+    pub fn discard_undo(&mut self) {
+        self.history.clear()
+    }
+}
+pub mod fracture;
+pub mod gunnery;
+pub mod hatch;

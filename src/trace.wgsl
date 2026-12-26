@@ -1,0 +1,340 @@
+// Shared camera and output for the window and offscreen captures.
+struct Body {center:vec4f,size:vec4f,x:vec4f,y:vec4f,z:vec4f}
+struct View {
+    eye: vec4f, forward: vec4f, right: vec4f, up: vec4f,
+    sun: vec4f, // direction and manual exposure
+    basis_x:vec4f, basis_y:vec4f, basis_z:vec4f,
+    ship:vec4f, // position in metres, gate index
+    pod:array<vec4f,4>, // end Z, light, pack, connection
+    gates:array<vec4f,4>,
+    frame: vec4f, marks:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,32>, // dimensions, history length, lamps
+}
+@group(0) @binding(0) var<uniform> cam: View;
+@group(0) @binding(1) var<storage,read> cells: array<u32>;
+@group(0) @binding(2) var<storage,read> counts: array<u32>;
+@group(0) @binding(3) var<storage,read_write> history: array<vec4f>;
+@group(0) @binding(4) var<storage,read> ui:array<u32>;
+@group(0) @binding(5) var<storage,read> pieces:array<u32>;
+var<private> guide:f32;
+
+struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32 }
+fn brick(c:vec3u)->u32 {return c.x/8u + 32u*(c.y/8u + 16u*(c.z/8u));}
+fn material(c:vec3u,b:u32)->u32{
+    let i=b*512u + c.x%8u+8u*(c.y%8u+8u*(c.z%8u));
+    return (cells[i/4u]>>((i%4u)*8u))&255u;
+}
+fn axis(v:vec3f,k:f32)->vec3f{
+    if(v.x==k){return vec3f(1,0,0);}
+    if(v.y==k){return vec3f(0,1,0);}
+    return vec3f(0,0,1);
+}
+// Skip empty 8^3 bricks, otherwise step to the nearest cell face.
+// Recompute t from the original ray to avoid accumulating roundoff.
+fn mainHull(o:vec3f,dir:vec3f,limit:f32)->Hit{
+    let d=select(dir,vec3f(0.0000001),abs(dir)<vec3f(1e-7));
+    let inv=1.0/d;
+    let a=-o*inv;
+    let b=(vec3f(256,128,320)-o)*inv;
+    let lo=min(a,b);let hi=max(a,b);
+    let near=max(lo.x,max(lo.y,lo.z));
+    var t=max(0.,near);
+    let far=min(limit,min(hi.x,min(hi.y,hi.z)));
+    var n=-sign(d)*axis(lo,near);
+    let positive=step(vec3f(0),d);
+    for(var j=0;j<740;j++){
+        if(t>=far){break;}
+        let p=o+d*t+sign(d)*0.00006103515625;
+        let c=vec3u(p);
+        if(any(c>=vec3u(256,128,320))||any(p<vec3f(0))){break;}
+        let id=brick(c);
+        let empty=counts[id]==0u;
+        if(!empty){
+            let m=material(c,id);
+            if(m!=0u && m!=10u){return Hit(o+d*t,n,m,t);}
+        }
+        let size=select(1.,8.,empty);
+        let face=(floor(p/size)+positive)*size;
+        let next=(face-o)*inv;
+        t=min(next.x,min(next.y,next.z));
+        n=-sign(d)*axis(next,t);
+    }
+    return Hit(o,vec3f(0),0u,limit);
+}
+// Two physical rails on a common yaw/elevation pivot, in ship coordinates.
+// They share the sight's basis; camera and shadow rays see the same carriage.
+fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
+    if(cam.tool.w<.5){return nearest;}
+    let yaw=cam.gun.x;
+    let pitch=cam.gun.y;
+    let forward=vec3f(cos(yaw)*cos(pitch),sin(pitch),-sin(yaw)*cos(pitch));
+    let right=vec3f(sin(yaw),0,cos(yaw));
+    let up=cross(right,forward);
+    let basis=mat3x3f(right,up,forward);
+    let ray=transpose(basis)*d;
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    let eye=transpose(basis)*(o-vec3f(213,66,150));
+    var h=nearest;
+    let slide=max(0.,cam.gun.z-.38)*28.;
+    for(var k=0;k<2;k++){
+        let side=select(-1.,1.,k==1);
+        let local=eye-vec3f(side*7.,-4.,0.);
+        let a=(vec3f(-1.9,-1.7,33.-slide)-local)*inv;
+        let b=(vec3f(1.9,1.7,89.-slide)-local)*inv;
+        let lo=min(a,b);let hi=max(a,b);
+        let t=max(lo.x,max(lo.y,lo.z));
+        if(t>0. && t<h.t && t<min(hi.x,min(hi.y,hi.z))){
+            let p=local+t*ray;
+            let n=basis*(-sign(ray)*axis(lo,t));
+            var m=select(3u,9u,abs(p.x)<.5||abs(p.y)<.5);
+            if(fract((p.z+slide)*.12)<.09){m=11u;}
+            h=Hit(o+d*t,n,m,t);
+        }
+    }
+    return h;
+}
+
+// Compact rigid bodies share a byte atlas. Transform rays into each local
+// volume so spin does not resample or erode the surviving cell geometry.
+fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
+    var h=carriage(o,d,mainHull(o,d,limit));
+    for(var j=0u;j<u32(cam.gun.w);j++){
+        let item=cam.parts[j];
+        let rot=mat3x3f(item.x.xyz,item.y.xyz,item.z.xyz);
+        let local=transpose(rot)*(o-item.center.xyz)+item.size.xyz*.5;
+        let ray=transpose(rot)*d;
+        let dir=select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+        let inv=1./dir;
+        let a=-local*inv;
+        let b=(item.size.xyz-local)*inv;
+        let lo=min(a,b);let hi=max(a,b);
+        let near=max(lo.x,max(lo.y,lo.z));
+        var t=max(0.,near);
+        let far=min(h.t,min(hi.x,min(hi.y,hi.z)));
+        if(t>=far){continue;}
+        var n=-sign(dir)*axis(lo,near);
+        for(var k=0;k<740;k++){
+            if(t>=far){break;}
+            let p=local+dir*t+sign(dir)*.00015;
+            let c=vec3u(p);
+            let sz=vec3u(item.size.xyz);
+            if(any(c>=sz)||any(p<vec3f(0))){break;}
+            let q=c.x+sz.x*(c.y+sz.y*c.z);
+            let m=(pieces[u32(item.center.w)+q/4u]>>((q%4u)*8u))&255u;
+            if(m!=0u && m!=10u){
+                h=Hit(o+t*d,rot*n,select(m,4u,m>=15u),t);break;
+            }
+            let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
+            t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
+        }
+    }
+    return h;
+}
+fn panel(h:Hit)->vec3f{
+    var uv=vec2f(h.p.x-80.,56.-h.p.y);
+    if(h.m==16u){uv=vec2f(162.-h.p.z,76.-h.p.y);}
+    if(h.m==17u){uv=vec2f(112.-h.p.x,75.-h.p.y);}
+    if(h.m==18u){uv=vec2f(h.p.z-134.,56.-h.p.y);}
+    let q=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*8.);
+    let cell=ui[5856u+(h.m-15u)*768u+q.x/8u+32u*(q.y/8u)];
+    let bits=ui[(cell&127u)*2u+(q.y%8u)/4u];
+    let ink=((bits>>(8u*(q.y%4u)+q.x%8u))&1u)>0u;
+    let style=cell/256u;
+    var fill=vec3f(.003,.011,.022);
+    var fg=vec3f(.68,1.0,1.4);
+    if(style==2u){fg=vec3f(2.,.42,.04);}
+    if(style==3u){fg=vec3f(.008,.016,.02);fill=vec3f(.04,.82,.58);}
+    if(style==4u){fill=vec3f(.014,.095,.105);fg=vec3f(.24,1.6,1.1);}
+    if(style==5u){fill=vec3f(.093,.028,.016);fg=vec3f(1.45,.32,.065);}
+    return select(fill,fg,ink);
+}
+
+fn hash(k:u32)->u32{
+    var x=k; x=(x^(x>>16u))*0x7feb352du;
+    x=(x^(x>>15u))*0x846ca68bu;
+    return x^(x>>16u);
+}
+var<private> seed:u32;
+fn rand()->f32{seed=hash(seed+31u);return f32(seed)*2.3283064e-10;}
+fn hemisphere(n:vec3f)->vec3f{
+    let z=rand()*2.-1.;let a=rand()*6.283185;
+    return normalize(n+vec3f(sqrt(1.-z*z)*vec2f(cos(a),sin(a)),z));
+}
+fn albedo(h:Hit)->vec3f{
+    let c=vec3u(h.p-h.n*0.01);
+    let grain=0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.;
+    switch h.m{
+        case 14u:{return vec3f(.04,.78,.53)*grain;}
+        case 19u,20u,21u:{return vec3f(.94,.09,.008);}
+        case 1u:{return vec3f(.75,.735,.69)*grain;}
+        case 2u:{return vec3f(.39,.41,.43)*grain;}
+        case 3u:{return vec3f(.105,.126,.15)*grain;}
+        case 4u:{return vec3f(.023,.025,.029)*grain;}
+        case 5u:{return vec3f(.74,.083,.018)*grain;}
+        case 8u:{return vec3f(.008,.026,.041);}
+        case 6u:{return vec3f(.11);}
+        case 9u:{return vec3f(.63,.27,.09)*grain;}
+        default:{return vec3f(.8);}
+    }
+}
+fn zone(z:f32)->vec4f{
+    for(var i=0u;i<4u;i++){if(z<cam.pod[i].x){return cam.pod[i];}}
+    return vec4f(0);
+}
+fn emission(h:Hit)->vec3f{
+    let m=h.m;
+    if(m==14u){return vec3f(.012,.21,.095);}
+    if(m>=19u){return vec3f(.64,.055,.004);}
+    if(m==11u){return vec3f(.32,.83,.54);}
+    if(m==13u){return vec3f(.8,.19,.018);}
+    let light=zone(h.p.z).y;
+    if(m==6u){return vec3f(4.,3.85,3.6)*light;}
+    if(m==7u){return vec3f(.45,1.8,2.4)*light;}
+    return vec3f(0);
+}
+// GGX microfacet lobe. All lighting is accumulated in linear space.
+fn spec(h:Hit,v:vec3f,l:vec3f)->vec3f{
+    let half_dir=normalize(v+l);let nh=max(0.,dot(h.n,half_dir));
+    let nv=max(.001,dot(h.n,v));let nl=max(.001,dot(h.n,l));
+    let a=select(.25,.07,h.m==8u||h.m==9u||h.m==3u);
+    let f0=select(vec3f(.04),albedo(h),h.m==9u);
+    let f=f0+(1.-f0)*pow(1.-clamp(dot(half_dir,v),0.,1.),5.);
+    let denom=nh*nh*(a*a-1.)+1.;
+    let k=a*.5;
+    return a*a*f/(4.*denom*denom*mix(nv,1.,k)*mix(nl,1.,k));
+}
+fn solar(h:Hit,v:vec3f,gloss:bool)->vec3f{
+    let l=cam.sun.xyz;
+    let nl=dot(l,h.n);
+    if(nl<=0.){return vec3f(0);}
+    if(trace(h.p+.012*h.n,l,550.).m!=0u){return vec3f(0);}
+    var brdf=albedo(h);
+    if(gloss){brdf+=spec(h,v,l);}
+    return vec3f(7.4,7.08,6.63)*nl*brdf;
+}
+// Two nearby fixture samples. Verify that the emitter still exists and is visible.
+fn cabin(h:Hit,v:vec3f)->vec3f{
+    var sum=vec3f(0);
+    if(h.p.x>135. && h.p.x<241. && h.p.z>118. && h.p.z<182.){
+        let lamp=vec3f(clamp(h.p.x,160.,218.),select(80.,89.,h.p.x>183.),150.);
+        let delta=lamp-h.p;
+        if(trace(h.p+h.n*.012,normalize(delta),length(delta)-.1).m==0u){
+            sum+=vec3f(.68,.86,1.)*albedo(h)*max(0.,dot(h.n,normalize(delta)))*290./(200.+dot(delta,delta))*zone(150.).y;
+        }
+        return sum;
+    }
+    if(zone(h.p.z).y==0.||h.p.y>=89.||abs(h.p.x-96.)>39.){return sum;}
+    for(var i=0;i<2;i++){
+        let j=clamp(floor((h.p.z-22.)/32.),0.,7.);
+        let jitter=select(.16,1.,cam.frame.z>0.);
+        let light=vec3f(84.5+24.*f32(i)+7.*(rand()-.5)*jitter,89.5,38.5+j*32.+22.*(rand()-.5)*jitter);
+        let dl=light-h.p;let l=normalize(dl);
+        let nl=max(dot(l,h.n),0.);
+        if(nl<=0.){continue;}
+        let oc=trace(h.p+h.n*.012,l,length(dl)+.1);
+        if(oc.m==6u && zone(oc.p.z).y>0.){
+            let f=nl*max(l.y,0.)*185./(120.+dot(dl,dl));
+            sum+=vec3f(1.,.95,.87)*f*(albedo(h)+min(spec(h,v,l),vec3f(.8)));
+        }
+    }
+    return sum;
+}
+fn world(v:vec3f)->vec3f{return mat3x3f(cam.basis_x.xyz,cam.basis_y.xyz,cam.basis_z.xyz)*v;}
+fn sky(local:vec3f)->vec3f{
+    let d=world(local);
+    let o=cam.ship.xyz+world((cam.eye.xyz-vec3f(96,64,160))*.05);
+    let c=vec3i(floor(d*620.));
+    let star=hash(u32(c.x*151+c.y*17581+c.z*777731));
+    let t=f32(star&65535u)/65535.;
+    let disk=max(dot(local,cam.sun.xyz),0.);
+    var col=vec3f(select(0.,.035+pow(t,10.),(star>>16u)<180u))+vec3f(1.,.97,.89)*(select(0.,100.,disk>.999989)+.36*pow(disk,3300.));
+    // Distant banded giant, visible through the window and any new hull openings.
+    let sun=world(cam.sun.xyz);
+    let center=vec3f(6400,-5000,-16600);
+    let to=center-o;
+    let along=dot(to,d);let sep=length(to-along*d);
+    if(along>0. && sep<6330.){
+        let n=normalize(d*(along-sqrt(max(0.,6330.*6330.-sep*sep)))-to);
+        let lat=n.y+.22*n.x+.009*sin(n.x*31.+n.y*10.)+.004*sin(n.x*72.);
+        let band=.48+.19*sin(45.*lat)+.12*sin(120.*lat)+.075*sin(320.*lat)+.04*sin(760.*lat);
+        let edge=pow(1.-max(dot(n,-d),0.),4.);
+        col=(mix(vec3f(.016,.05,.105),vec3f(.39,.63,.85),band*band)+edge*vec3f(.2,.54,.87))*(.055+1.5*max(dot(n,sun),0.));
+    }
+    var best=10000.;
+    if(abs(d.z)>.0001){
+        for(var i=0u;i<4u;i++){
+            let g=cam.gates[i];
+            let dist=(g.z-o.z)/d.z;
+            if(dist<0.||dist>best){continue;}
+            let q=o.xy+d.xy*dist-g.xy;
+            let r=length(q);let a=atan2(q.y,q.x);
+            let k=abs(fract(a*1.9098593+.5)-.5);
+            let tint=select(vec3f(.13,.35,.54),vec3f(1.,.28,.055),i==u32(cam.ship.w));
+            if(r>g.w && r<g.w+1.45){
+                col=select(vec3f(.08,.11,.13),tint*1.32,r<g.w+.34||k<.055);
+                best=dist;
+            }else if(k<.045 && r>g.w+1.4 && r<g.w+2.7){col=tint*3.;best=dist;}
+        }
+    }
+    for(var j=0u;j<5u;j++){
+        let mark=cam.marks[j];let rel=mark.xyz-o;
+        let t0=dot(rel,d);let perp=t0*d-rel;
+        let r=length(perp);
+        if(mark.w>0. && t0>0. && t0<best && r<mark.w){
+            let n=(perp-d*sqrt(max(0.,mark.w*mark.w-r*r)))/mark.w;
+            let stripe=abs(n.y)<.13||abs(n.z)<.095||r>mark.w*.91;
+            col=select(vec3f(.21,.075,.034)*(.24+max(0.,dot(n,sun))*3.),vec3f(2.3,.33,.045),stripe);
+            best=t0;
+        }
+    }
+    return col;
+}
+fn render(o:vec3f,d:vec3f)->vec3f{
+    let h=trace(o,d,1600.);
+    if(h.m==0u){return sky(d);}
+    if(h.m>=15u&&h.m<=18u){guide=600.;return panel(h);}
+    let base=albedo(h);
+    guide=f32(h.m)*16.+dot(h.n,vec3f(1,2,3))+4.;
+    let direct=solar(h,-d,true);
+    if(direct.r>0.){guide+=256.;}
+    var color=direct+cabin(h,-d)+emission(h);
+    if(cam.frame.w>0.){
+        let aim=max(0.,dot(d,cam.forward.xyz));
+        color+=base*pow(aim,22.)*max(0.,dot(-d,h.n))*1100./(350.+h.t*h.t);
+    }
+    // INDIRECT START
+    if(cam.frame.z<.5){return color+base*vec3f(.024,.038,.06);}
+    let bounce=hemisphere(h.n);
+    let second=trace(h.p+h.n*.012,bounce,500.);
+    // One cosine-weighted diffuse bounce of sunlight. A faint cool environment
+    // term provides shadow detail and short-range contact occlusion.
+    var fill=vec3f(.024,.037,.062);
+    if(second.m!=0u){
+        fill*=.13+.87*smoothstep(0.,40.,second.t);
+        fill+=.5*solar(second,-bounce,false)+.018*emission(second);
+    }
+    color+=base*fill;
+    if(h.m==8u||h.m==9u){
+        let r=reflect(d,h.n);let refl=trace(h.p+.012*h.n,r,500.);
+        if(refl.m!=0u){color+=.24*(solar(refl,-r,false)+emission(refl)+.08*albedo(refl));}
+    }
+    return color;
+    // INDIRECT END
+}
+@compute @workgroup_size(8,8)
+fn main(@builtin(global_invocation_id) id:vec3u){
+    if(any(id.xy>=vec2u(cam.frame.xy))){return;}
+    let i=id.x+id.y*u32(cam.frame.x);
+    seed=hash(i+u32(cam.frame.z)*198491317u);
+    let uv=(2.*(vec2f(id.xy)+select(vec2f(.5),vec2f(rand(),rand()),cam.frame.z>0.))-cam.frame.xy)/cam.frame.y;
+    let d=normalize(cam.forward.xyz+cam.forward.w*(uv.x*cam.right.xyz-uv.y*cam.up.xyz));
+    var sample_color=render(cam.eye.xyz,d);
+    // Sight rails are fixed to the rotating carriage and recoil on discharge.
+    if(cam.tool.z>0. && cam.tool.w>0.){
+        sample_color+=vec3f(.32,.8,1.)*max(0.,cam.gun.z-.48)*8./(.02+dot(uv,uv)*8.);
+    }
+    if(cam.tool.x>0. && uv.y>0. && uv.y<.98 && abs(uv.x-uv.y*.78)<.005){
+        guide=710.;sample_color=select(vec3f(5.,.2,.012),vec3f(.01,1.9,.83),cam.tool.y>0.);
+    }
+    let linear=mix(history[i].rgb,sample_color,1./(1.+cam.frame.z));
+    history[i]=vec4f(linear,guide);
+}

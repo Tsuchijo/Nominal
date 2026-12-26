@@ -1,0 +1,467 @@
+use super::*;
+use nominal::{Volume, CELLS};
+use wgpu::{self as w, util::DeviceExt};
+#[derive(Resource)]
+pub(crate) struct Gpu {
+    frame: u32,
+    last: [[f32; 4]; ROWS],
+    hud: w::Buffer,
+    pieces: w::Buffer,
+    screens: Vec<u32>,
+    device: w::Device,
+    queue: w::Queue,
+    resolve: w::ComputePipeline,
+    resolve_group: w::BindGroup,
+    pipe: w::ComputePipeline,
+    group: w::BindGroup,
+    params: w::Buffer,
+    cells: w::Buffer,
+    counts: w::Buffer,
+    pixels: w::Buffer,
+    width: u32,
+    height: u32,
+    screen: Option<Screen>,
+}
+struct Screen {
+    surface: w::Surface<'static>,
+    config: w::SurfaceConfiguration,
+    pipe: w::RenderPipeline,
+    group: w::BindGroup,
+}
+impl Gpu {
+    pub(crate) async fn new(
+        win: Option<Arc<Window>>,
+        width: u32,
+        height: u32,
+        hull: &Volume,
+    ) -> Self {
+        diagnostics::note("Opening graphics surface");
+        let instance = w::Instance::default();
+        let surface = win
+            .as_ref()
+            .map(|s| instance.create_surface(s.clone()).unwrap());
+        let adapter = instance
+            .request_adapter(&w::RequestAdapterOptions {
+                compatible_surface: surface.as_ref(),
+                power_preference: w::PowerPreference::HighPerformance,
+                ..Default::default()
+            })
+            .await
+            .expect("No compatible GPU");
+        let info = adapter.get_info();
+        diagnostics::note(&format!(
+            "Adapter {} / {:?}, {} x {}",
+            info.name, info.backend, width, height
+        ));
+        let (device, queue) = adapter
+            .request_device(
+                &w::DeviceDescriptor {
+                    required_limits: w::Limits {
+                        max_storage_buffers_per_shader_stage: 5,
+                        ..w::Limits::downlevel_defaults().using_resolution(adapter.limits())
+                    },
+                    ..Default::default()
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        diagnostics::note("Allocating graphics buffers");
+        use w::BufferUsages as U;
+        let init = |contents: &[u8], usage| {
+            device.create_buffer_init(&w::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage,
+            })
+        };
+        let hud = init(&vec![0; hud::WORDS * 4], U::STORAGE | U::COPY_DST);
+        let pieces = device.create_buffer(&w::BufferDescriptor {
+            label: Some("Fragments"),
+            size: nominal::fracture::BUDGET as u64,
+            usage: U::STORAGE | U::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let params = init(&[0; ROWS * 16], U::UNIFORM | U::COPY_DST);
+        let cells = init(&hull.cells, U::STORAGE | U::COPY_DST);
+        let counts = init(bytemuck::cast_slice(&hull.counts), U::STORAGE | U::COPY_DST);
+        let size = (width * height * 4) as u64;
+        let hist = device.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size: size * 4,
+            usage: U::STORAGE,
+            mapped_at_creation: false,
+        });
+        let pixels = device.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size,
+            usage: U::STORAGE | U::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let full = std::env::args().any(|a| a == "--full");
+        let compact =
+            std::env::args().any(|a| a == "--compact") || (cfg!(target_os = "macos") && !full);
+        let pipe = match make_tracer(&device, compact).await {
+            Ok(p) => p,
+            Err(reason) => {
+                diagnostics::note(&format!(
+                    "Trace pipeline failed: {reason}. Trying alternate pipeline"
+                ));
+                make_tracer(&device, !compact)
+                    .await
+                    .expect("Neither trace pipeline could start")
+            }
+        };
+        let group = bind(
+            &device,
+            &pipe.get_bind_group_layout(0),
+            &[&params, &cells, &counts, &hist, &hud, &pieces],
+        );
+        let module = device.create_shader_module(w::ShaderModuleDescriptor {
+            label: Some("Resolve"),
+            source: w::ShaderSource::Wgsl(include_str!("resolve.wgsl").into()),
+        });
+        diagnostics::note("Building resolve pipeline");
+        let resolve = device.create_compute_pipeline(&w::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let resolve_group = bind(
+            &device,
+            &resolve.get_bind_group_layout(0),
+            &[&params, &hist, &pixels, &hud],
+        );
+        let screen = surface.map(|surface| {
+            let s = win.unwrap().inner_size();
+            let config = surface
+                .get_default_config(&adapter, s.width.max(1), s.height.max(1))
+                .unwrap();
+            diagnostics::note(&format!("Configuring display {config:?}"));
+            surface.configure(&device, &config);
+            let (pipe, group) = display(&device, config.format, &params, &pixels);
+            Screen {
+                surface,
+                config,
+                pipe,
+                group,
+            }
+        });
+        Self {
+            frame: 0,
+            last: [[0.; 4]; ROWS],
+            hud,
+            pieces,
+            screens: vec![],
+            device,
+            queue,
+            resolve,
+            resolve_group,
+            pipe,
+            group,
+            params,
+            cells,
+            counts,
+            pixels,
+            width,
+            height,
+            screen,
+        }
+    }
+    fn read(&self) -> Vec<u8> {
+        let buffer = self.device.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size: self.pixels.size(),
+            usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut e = self.device.create_command_encoder(&Default::default());
+        e.copy_buffer_to_buffer(&self.pixels, 0, &buffer, 0, self.pixels.size());
+        self.queue.submit([e.finish()]);
+        buffer.slice(..).map_async(w::MapMode::Read, |r| r.unwrap());
+        self.device.poll(w::Maintain::Wait);
+        let pixels = buffer.slice(..).get_mapped_range().to_vec();
+        pixels
+    }
+    pub(crate) fn save(&self, path: &str) {
+        let mut enc = png::Encoder::new(
+            std::fs::File::create(path).unwrap(),
+            self.width,
+            self.height,
+        );
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.write_header()
+            .unwrap()
+            .write_image_data(&self.read())
+            .unwrap();
+    }
+}
+// The compact path keeps primary voxel and debris rays and direct sun shadows.
+// Remove secondary traversal at source so the Metal compiler need not inline it.
+fn tracer_source(compact: bool) -> String {
+    let shader = include_str!("trace.wgsl");
+    if !compact {
+        return shader.to_owned();
+    }
+    let (start, rest) = shader
+        .split_once("// INDIRECT START")
+        .expect("lighting marker");
+    let (_, end) = rest.split_once("// INDIRECT END").expect("lighting marker");
+    let start = start.replace("trace(h.p", "mainHull(h.p");
+    format!("{start}return color+base*vec3f(.024,.038,.06);\n{end}")
+}
+async fn make_tracer(device: &w::Device, compact: bool) -> Result<w::ComputePipeline, String> {
+    let label = if compact {
+        "Compact voxel traversal"
+    } else {
+        "Full voxel traversal"
+    };
+    diagnostics::note(label);
+    device.push_error_scope(w::ErrorFilter::Internal);
+    device.push_error_scope(w::ErrorFilter::Validation);
+    let module = device.create_shader_module(w::ShaderModuleDescriptor {
+        label: Some(label),
+        source: w::ShaderSource::Wgsl(tracer_source(compact).into()),
+    });
+    let pipe = device.create_compute_pipeline(&w::ComputePipelineDescriptor {
+        label: Some(label),
+        layout: None,
+        module: &module,
+        entry_point: Some("main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let validation = device.pop_error_scope().await;
+    let internal = device.pop_error_scope().await;
+    if let Some(e) = validation.or(internal) {
+        return Err(e.to_string());
+    }
+    Ok(pipe)
+}
+fn bind(device: &w::Device, layout: &w::BindGroupLayout, buf: &[&w::Buffer]) -> w::BindGroup {
+    let entries = buf
+        .iter()
+        .enumerate()
+        .map(|(i, b)| w::BindGroupEntry {
+            binding: i as u32,
+            resource: b.as_entire_binding(),
+        })
+        .collect::<Vec<_>>();
+    device.create_bind_group(&w::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &entries,
+    })
+}
+impl Gpu {
+    pub(crate) fn resize(&mut self, w: u32, h: u32) {
+        if let Some(s) = self.screen.as_mut() {
+            s.config.width = w.max(1);
+            s.config.height = h.max(1);
+            s.surface.configure(&self.device, &s.config);
+        }
+    }
+}
+pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
+    let mut params = game.params(gpu.width, gpu.height);
+    if params != gpu.last {
+        gpu.frame = 0;
+        gpu.last = params;
+    }
+    let hud = hud::draw(&game.sim, game.overlay);
+    if gpu.screens != hud[5856..] {
+        gpu.frame = 0;
+        gpu.screens = hud[5856..].to_vec();
+    }
+    if game.sim.debris.dirty {
+        gpu.queue
+            .write_buffer(&gpu.pieces, 0, &game.sim.debris.packed);
+        game.sim.debris.dirty = false;
+        gpu.frame = 0;
+    }
+    gpu.queue
+        .write_buffer(&gpu.hud, 0, bytemuck::cast_slice(&hud));
+    let lab = &mut game.sim;
+    if !lab.hull.dirty.is_empty() {
+        for &b in &lab.hull.dirty {
+            gpu.queue.write_buffer(
+                &gpu.cells,
+                (b * CELLS) as u64,
+                &lab.hull.cells[b * CELLS..(b + 1) * CELLS],
+            );
+        }
+        gpu.queue
+            .write_buffer(&gpu.counts, 0, bytemuck::cast_slice(&lab.hull.counts));
+        lab.hull.dirty.clear();
+        gpu.frame = 0;
+    }
+    params[17][2] = gpu.frame as f32;
+    gpu.queue
+        .write_buffer(&gpu.params, 0, bytemuck::cast_slice(&params));
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    if gpu.frame < 512 {
+        let mut p = enc.begin_compute_pass(&Default::default());
+        p.set_pipeline(&gpu.pipe);
+        p.set_bind_group(0, &gpu.group, &[]);
+        p.dispatch_workgroups(gpu.width.div_ceil(8), gpu.height.div_ceil(8), 1);
+        drop(p);
+        gpu.frame += 1;
+    }
+    {
+        let mut p = enc.begin_compute_pass(&Default::default());
+        p.set_pipeline(&gpu.resolve);
+        p.set_bind_group(0, &gpu.resolve_group, &[]);
+        p.dispatch_workgroups(gpu.width.div_ceil(8), gpu.height.div_ceil(8), 1);
+    }
+    let mut present = None;
+    if let Some(s) = &gpu.screen {
+        if let Ok(frame) = s.surface.get_current_texture() {
+            let view = frame.texture.create_view(&Default::default());
+            {
+                let mut p = enc.begin_render_pass(&w::RenderPassDescriptor {
+                    color_attachments: &[Some(w::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        ops: w::Operations {
+                            load: w::LoadOp::Clear(w::Color::BLACK),
+                            store: w::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+                p.set_pipeline(&s.pipe);
+                p.set_bind_group(0, &s.group, &[]);
+                let scale = (s.config.width as f32 / gpu.width as f32)
+                    .min(s.config.height as f32 / gpu.height as f32);
+                let (a, b) = (
+                    (gpu.width as f32 * scale).min(s.config.width as f32),
+                    (gpu.height as f32 * scale).min(s.config.height as f32),
+                );
+                p.set_viewport(
+                    ((s.config.width as f32 - a) * 0.5).max(0.),
+                    ((s.config.height as f32 - b) * 0.5).max(0.),
+                    a,
+                    b,
+                    0.,
+                    1.,
+                );
+                p.draw(0..3, 0..1);
+            }
+            present = Some(frame)
+        } else {
+            s.surface.configure(&gpu.device, &s.config)
+        }
+    }
+    gpu.queue.submit([enc.finish()]);
+    if let Some(f) = present {
+        f.present()
+    }
+}
+fn display(
+    device: &w::Device,
+    format: w::TextureFormat,
+    params: &w::Buffer,
+    pixels: &w::Buffer,
+) -> (w::RenderPipeline, w::BindGroup) {
+    let source = include_str!("display.wgsl").replace(
+        "SRGB_TARGET",
+        if format.is_srgb() { "true" } else { "false" },
+    );
+    let module = device.create_shader_module(w::ShaderModuleDescriptor {
+        label: None,
+        source: w::ShaderSource::Wgsl(source.into()),
+    });
+    let pipe = device.create_render_pipeline(&w::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: w::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(w::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            targets: &[Some(format.into())],
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview: None,
+        cache: None,
+    });
+    let group = bind(device, &pipe.get_bind_group_layout(0), &[params, pixels]);
+    (pipe, group)
+}
+
+#[test]
+#[ignore = "requires compute-capable adapter"]
+fn gameplay_render() {
+    use nominal::flight::Input;
+    let mut app = setup(None, 320);
+    let gpu = app.world().resource::<Gpu>();
+    for format in [
+        w::TextureFormat::Bgra8UnormSrgb,
+        w::TextureFormat::Rgba8Unorm,
+    ] {
+        let _ = display(&gpu.device, format, &gpu.params, &gpu.pixels);
+    }
+    fn capture(app: &mut App) -> Vec<u8> {
+        app.update();
+        app.world().resource::<Gpu>().read()
+    }
+    let edit = |app: &mut App, f: fn(&mut Sim)| {
+        let mut game = app.world_mut().resource_mut::<Game>();
+        game.overlay = false;
+        f(&mut game.sim)
+    };
+    edit(&mut app, |s| s.pos = Vec3::new(96., 65., 192.));
+    let closed = capture(&mut app);
+    edit(&mut app, |s| s.hull.breach());
+    let open = capture(&mut app);
+    let lit = open
+        .chunks_exact(4)
+        .zip(closed.chunks_exact(4))
+        .enumerate()
+        .filter(|(i, (a, b))| *i / 320 > 105 && a[0] > 215 && b[0] < 160)
+        .count();
+    assert!(
+        lit > 30,
+        "expected sunlight through the hull, got {lit} more bright pixels"
+    );
+    edit(&mut app, |s| s.hull.undo());
+    assert!(capture(&mut app) == closed);
+    edit(&mut app, |s| {
+        s.pos = Vec3::new(104., 64., 150.);
+        s.head = glam::Quat::from_rotation_y(1.57);
+        s.use_station();
+    });
+    let bright = capture(&mut app);
+    edit(&mut app, |s| s.toggle(2));
+    let dark = capture(&mut app);
+    assert!(
+        bright.iter().map(|x| *x as i64).sum::<i64>() > dark.iter().map(|x| *x as i64).sum::<i64>()
+    );
+    edit(&mut app, |s| {
+        s.head = glam::Quat::IDENTITY;
+        s.pos = Vec3::new(96., 66., 54.);
+        s.mode = Mode::Console(Role::Bridge);
+    });
+    let before = capture(&mut app);
+    edit(&mut app, |s| {
+        for _ in 0..300 {
+            s.step(Input {
+                axes: Vec3::NEG_Z,
+                ..Default::default()
+            });
+        }
+    });
+    let after = capture(&mut app);
+    assert!(before != after);
+}
