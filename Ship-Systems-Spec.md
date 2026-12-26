@@ -1,6 +1,6 @@
 # Ship systems spec: power, data and life support
 
-Draft for review. Only the pressure rules in `src/pressure.rs` exist so far. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
+Draft for review. Pressure, leaks and airflow work on yard-built ships, in `src/pressure.rs` and `src/breach.rs`. Nothing refills a pod yet. Power networks, diagnostics, data and pairing are not started. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
 
 ## Doors
 
@@ -91,7 +91,6 @@ Exterior equipment now exists. It sits on small, medium and large hardpoints, an
 - **Power (`ship.rs`):** `Ship::inspect` picks one copper island as the bus. It needs to become one network per island, each with its own reactors, batteries, load and breaker.
 - **Helm (`sim.rs`):** engines currently respond to the helm with no link between them. They will need one.
 - **Screens (`hud.rs`, `trace.wgsl`):** there are four screens, one per console type, and every console of a type shows the same content. Pairing needs a screen per console, and a way to draw any RGB color.
-- **Leaks:** finding a breach means checking whether air can get from a pod to space through the voxels. Do this only after the hull changes, near the change, not every tick. Counting can stop at the missing wall limit.
 - **Saves (`parts.rs`):** add lines for wires, device values and pairings. Older builds will reject files that contain them.
 
 ## Build order
@@ -100,7 +99,7 @@ Exterior equipment now exists. It sits on small, medium and large hardpoints, an
 2. Diagnostics chain and the bridge status screen
 3. Screens per console, with color
 4. Data cables, passthroughs and pairing
-5. Pressure, leaks and airflow
+5. Life support that refills pods
 
 ## Open questions
 

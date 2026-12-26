@@ -114,8 +114,8 @@ impl Air {
         self.pods.get(pod).copied().flatten().unwrap_or(0.)
     }
     /// Advance by `dt` seconds. `holes` is the open area of each pod in cells and
-    /// `open` lists pairs of pods with an open hatch between them.
-    pub fn step(&mut self, dt: f32, holes: &[u32], open: &[(usize, usize)]) -> Vec<Burst> {
+    /// `open` lists pairs of pods with an opening between them, and its area.
+    pub fn step(&mut self, dt: f32, holes: &[u32], open: &[(usize, usize, u32)]) -> Vec<Burst> {
         let s = self.settings;
         let n = self.pods.len();
         let mut leaks: Vec<Option<Breach>> = (0..n)
@@ -134,17 +134,20 @@ impl Air {
                 *p = 0.;
             }
         }
-        // An emptied pod is a large hole to its neighbors, and no longer part of
+        // An emptied pod is a hole to its neighbors, and no longer part of
         // the air they share.
         let mut group: Vec<usize> = (0..n).collect();
-        for &(a, b) in open {
-            if a >= n || b >= n || self.pods[a].is_none() || self.pods[b].is_none() {
+        for &(a, b, area) in open {
+            // Through a doorway, at most a large hole.
+            let gap = s.classify(area).min(Some(Breach::Large));
+            if gap.is_none() || a >= n || b >= n || self.pods[a].is_none() || self.pods[b].is_none()
+            {
                 continue;
             }
             match (gone[a], gone[b]) {
                 (true, true) => {}
-                (true, false) => leaks[b] = leaks[b].max(Some(Breach::Large)),
-                (false, true) => leaks[a] = leaks[a].max(Some(Breach::Large)),
+                (true, false) => leaks[b] = leaks[b].max(gap),
+                (false, true) => leaks[a] = leaks[a].max(gap),
                 (false, false) => {
                     let (from, to) = (group[a], group[b]);
                     group

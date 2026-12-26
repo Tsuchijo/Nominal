@@ -43,6 +43,10 @@ pub struct Sim {
     pub slots: Vec<crate::items::Slot>,
     /// Item in the player's hands.
     pub carry: Option<usize>,
+    /// Air aboard. Made on the first step of a yard-built ship.
+    pub cabin: Option<crate::breach::Cabin>,
+    /// The hull changed since the last look for leaks.
+    pub(crate) damaged: bool,
     pub debris: crate::fracture::Debris,
     pub foam: Vec<(f32, Vec<IVec3>)>,
     pub beam: f32,
@@ -50,7 +54,7 @@ pub struct Sim {
     pub buffered: bool,
     pub hatches: Vec<crate::hatch::Hatch>,
     pub hull: Volume,
-    blueprint: Vec<u8>,
+    pub(crate) blueprint: Vec<u8>,
     pub ship: Ship,
     pub flight: Flight,
     pub pos: Vec3,
@@ -132,6 +136,8 @@ impl Sim {
             items: Vec::new(),
             slots: Vec::new(),
             carry: None,
+            cabin: None,
+            damaged: false,
             tool: Tool::Hands,
             debris: Default::default(),
             foam: Vec::new(),
@@ -240,6 +246,7 @@ impl Sim {
     }
     /// Recheck wiring and mass after the hull changes.
     pub fn survey(&mut self) {
+        self.damaged = true;
         self.ship.inspect(&self.hull);
         if self.design.is_some() {
             self.ship.generate(self.sun());
@@ -609,6 +616,7 @@ impl Sim {
             self.notify("BEACON CLEARED")
         }
         let motion = self.flight.since(before.0, before.1, before.2);
+        self.breathe();
         self.step_items(&motion);
         self.sense();
         if self.mode == Mode::Suit {

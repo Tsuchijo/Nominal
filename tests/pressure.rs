@@ -5,7 +5,7 @@ fn air(n: usize) -> Air {
     Air::new(Settings::default(), &vec![true; n])
 }
 /// Seconds until every listed pod is empty.
-fn drain(a: &mut Air, holes: &[u32], open: &[(usize, usize)], pods: &[usize]) -> f32 {
+fn drain(a: &mut Air, holes: &[u32], open: &[(usize, usize, u32)], pods: &[usize]) -> f32 {
     for i in 0..60 * 600 {
         if pods.iter().all(|&p| a.pressure(p) <= 0.) {
             return i as f32 * DT;
@@ -75,17 +75,17 @@ fn sealing_stops_the_leak() {
 }
 #[test]
 fn shared_air_lasts_longer_and_a_hatch_saves_the_rest() {
-    let chain = [(0, 1), (1, 2)];
+    let chain = [(0, 1, 1301), (1, 2, 1301)];
     near(drain(&mut air(3), &[17, 0, 0], &chain, &[0, 1, 2]), 30.);
     let mut a = air(3);
-    near(drain(&mut a, &[17, 0, 0], &[(1, 2)], &[0]), 10.);
+    near(drain(&mut a, &[17, 0, 0], &[(1, 2, 1301)], &[0]), 10.);
     assert!((a.pressure(1) - 0.2).abs() < 1e-5 && (a.pressure(2) - 0.2).abs() < 1e-5);
 }
 #[test]
 fn missing_wall_empties_one_pod_at_once() {
     let mut a = air(3);
     let holes = [1600, 0, 0];
-    let burst = a.step(DT, &holes, &[(0, 1)]);
+    let burst = a.step(DT, &holes, &[(0, 1, 1301)]);
     assert_eq!(
         burst,
         [Burst {
@@ -95,8 +95,11 @@ fn missing_wall_empties_one_pod_at_once() {
     );
     assert_eq!(a.pressure(0), 0.);
     assert!(a.pressure(1) > 0.19);
-    assert!(a.step(DT, &holes, &[(0, 1)]).is_empty(), "bursts once");
-    near(drain(&mut a, &holes, &[(0, 1)], &[1]), 5.);
+    assert!(
+        a.step(DT, &holes, &[(0, 1, 1301)]).is_empty(),
+        "bursts once"
+    );
+    near(drain(&mut a, &holes, &[(0, 1, 1301)], &[1]), 5.);
     assert_eq!(a.pressure(2), 0.2);
 }
 #[test]
@@ -104,7 +107,7 @@ fn opening_a_hatch_evens_out_without_making_air() {
     let mut a = air(2);
     a.step(DT, &[1600, 0], &[]);
     for _ in 0..600 {
-        a.step(DT, &[0, 0], &[(0, 1)]);
+        a.step(DT, &[0, 0], &[(0, 1, 1301)]);
         assert!((a.pressure(0) + a.pressure(1) - 0.2).abs() < 1e-4);
     }
     assert!((a.pressure(0) - 0.1).abs() < 1e-3);
@@ -113,7 +116,7 @@ fn opening_a_hatch_evens_out_without_making_air() {
 fn truss_holds_and_passes_no_air() {
     let mut a = Air::new(Settings::default(), &[true, false, true]);
     for _ in 0..600 {
-        a.step(DT, &[81, 0, 0], &[(0, 1), (1, 2)]);
+        a.step(DT, &[81, 0, 0], &[(0, 1, 1301), (1, 2, 1301)]);
     }
     assert_eq!((a.pressure(0), a.pressure(1), a.pressure(2)), (0., 0., 0.2));
 }

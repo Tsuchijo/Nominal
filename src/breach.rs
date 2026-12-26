@@ -1,0 +1,512 @@
+//! Finds holes between cabins and space, and moves air and people through them.
+//! Yard-built ships only. The rules and numbers are in pressure.rs.
+//!
+//! Every pod remembers which cells were open air inside it when it was built.
+//! After the hull changes, missing wall cells are grouped into holes, and a hole
+//! counts when it joins remembered air to the outside. Its size is the smaller of
+//! its inner and outer mouths, so a wide crater with a pinhole is a pinhole.
+use crate::{
+    index,
+    modules::Class,
+    parts::{middle, Design, GRID, TILE},
+    pressure::{Air, Breach, Settings},
+    sim::{Mode, Sim, DT},
+    Volume, CELLS,
+};
+use glam::{IVec3, Vec3};
+const SIDES: [IVec3; 6] = [
+    IVec3::X,
+    IVec3::NEG_X,
+    IVec3::Y,
+    IVec3::NEG_Y,
+    IVec3::Z,
+    IVec3::NEG_Z,
+];
+fn slot(tile: IVec3) -> Option<usize> {
+    (tile.cmpge(IVec3::ZERO).all() && tile.cmplt(GRID).all())
+        .then(|| (tile.x + GRID.x * (tile.y + GRID.y * tile.z)) as usize)
+}
+fn tile(slot: usize) -> IVec3 {
+    let t = slot as i32;
+    IVec3::new(t % GRID.x, t / GRID.x % GRID.y, t / (GRID.x * GRID.y))
+}
+/// Lowest cell of each brick in a tile.
+fn bricks(slot: usize) -> impl Iterator<Item = IVec3> {
+    let base = tile(slot) * TILE;
+    (0..512).map(move |b| base + IVec3::new(b % 8, b / 8 % 8, b / 64) * 8)
+}
+/// A set of cells that takes memory only for the tiles it touches.
+struct Cells(Vec<Option<Box<[u64; 4096]>>>);
+impl Cells {
+    fn new() -> Self {
+        Self(vec![None; GRID.element_product() as usize])
+    }
+    fn split(p: IVec3) -> Option<(usize, usize, u64)> {
+        let q = p & (TILE - 1);
+        let i = (q.x + TILE * (q.y + TILE * q.z)) as usize;
+        slot(p >> 6).map(|t| (t, i / 64, 1 << (i % 64)))
+    }
+    fn has(&self, p: IVec3) -> bool {
+        Self::split(p)
+            .is_some_and(|(t, i, bit)| self.0[t].as_ref().is_some_and(|b| b[i] & bit != 0))
+    }
+    /// True when `p` is inside the grid and was not in the set yet.
+    fn add(&mut self, p: IVec3) -> bool {
+        let Some((t, i, bit)) = Self::split(p) else {
+            return false;
+        };
+        let word = &mut self.0[t].get_or_insert_with(|| Box::new([0; 4096]))[i];
+        let new = *word & bit == 0;
+        *word |= bit;
+        new
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Hole {
+    pub pod: usize,
+    /// Open area in cells.
+    pub area: u32,
+    pub at: Vec3,
+}
+/// What a hatch separates. `outer` is None for one that opens to space.
+struct Door {
+    hatch: usize,
+    inner: usize,
+    outer: Option<usize>,
+    class: Class,
+    travel: i32,
+    area: u32,
+}
+pub struct Cabin {
+    pub air: Air,
+    pub holes: Vec<Hole>,
+    doors: Vec<Door>,
+    /// Pod that owns each tile.
+    owner: Vec<Option<usize>>,
+    /// Open air inside each airtight pod, as built.
+    inside: Cells,
+    /// Solid cells each tile was built with, and whether most of them are gone.
+    built: Vec<u32>,
+    gone: Vec<bool>,
+    /// Largest breach already announced for each pod.
+    told: Vec<Option<Breach>>,
+}
+impl Cabin {
+    /// `plan` is the undamaged hull, with airlocks shut.
+    fn new(design: &Design, plan: &[u8], pods: usize, hatches: &[crate::hatch::Hatch]) -> Self {
+        let shift = design.offset();
+        let mut owner = vec![None; GRID.element_product() as usize];
+        for (i, p) in design.parts.iter().enumerate() {
+            for t in p.tiles() {
+                if let Some(s) = slot(t + shift) {
+                    owner[s] = Some(i);
+                }
+            }
+        }
+        let mut joined = std::collections::HashSet::new();
+        for j in design.joints().iter().filter(|j| j.open) {
+            joined.insert((j.tile + shift, j.dir));
+            joined.insert((j.tile + shift + j.dir, -j.dir));
+        }
+        let mut inside = Cells::new();
+        let mut holds = vec![false; pods];
+        for (i, p) in design.parts.iter().enumerate() {
+            if !p.module.walkable {
+                continue;
+            }
+            let rooms: Vec<IVec3> = p
+                .tiles()
+                .take(p.module.enclosed().len())
+                .map(|t| t + shift)
+                .collect();
+            holds[i] = flood(plan, &rooms, &joined, &mut inside);
+            if !holds[i] {
+                for t in rooms {
+                    inside.0[slot(t).unwrap()] = None;
+                }
+            }
+        }
+        let built = (0..owner.len())
+            .map(|t| {
+                if inside.0[t].is_none() {
+                    return 0;
+                }
+                let solid = |b: IVec3| {
+                    let i = index(b);
+                    plan[i..i + CELLS].iter().filter(|m| **m != 0).count() as u32
+                };
+                bricks(t).map(solid).sum()
+            })
+            .collect();
+        let doors = hatches
+            .iter()
+            .enumerate()
+            .filter_map(|(hatch, h)| {
+                let at = |p: IVec3| owner[slot(p >> 6)?];
+                // Joints sit exactly on the line between two tiles.
+                let (inner, outer) = if h.center[h.axis] % TILE == 0 {
+                    (at(h.center - IVec3::AXES[h.axis])?, Some(at(h.center)?))
+                } else {
+                    (at(h.center)?, None)
+                };
+                Some(Door {
+                    hatch,
+                    inner,
+                    outer,
+                    class: h.class(),
+                    travel: -1,
+                    area: 0,
+                })
+            })
+            .collect();
+        Self {
+            air: Air::new(Settings::default(), &holds),
+            holes: Vec::new(),
+            doors,
+            owner,
+            inside,
+            built,
+            gone: vec![false; GRID.element_product() as usize],
+            told: vec![None; pods],
+        }
+    }
+    fn pod(&self, p: IVec3) -> Option<usize> {
+        self.owner[slot(p >> 6)?]
+    }
+    /// Pod whose cabin air surrounds `p`. None out in the open, even close by.
+    pub fn at(&self, p: Vec3) -> Option<usize> {
+        let p = p.floor().as_ivec3();
+        self.pod(p).filter(|_| self.inside.has(p))
+    }
+    /// Measure every hole again.
+    fn scan(&mut self, hull: &Volume, plan: &[u8]) {
+        let mut seen = Cells::new();
+        let mut space = Space {
+            outside: Cells::new(),
+            pocket: Cells::new(),
+        };
+        let mut holes = Vec::new();
+        // A section that tore away needs no tracing. All of it is a hole.
+        for t in 0..self.owner.len() {
+            let left: u32 = if self.built[t] == 0 {
+                0
+            } else {
+                bricks(t).map(|b| hull.counts[index(b) / CELLS]).sum()
+            };
+            self.gone[t] = left * 2 < self.built[t];
+            if let Some(pod) = self.owner[t].filter(|_| self.gone[t]) {
+                holes.push(Hole {
+                    pod,
+                    area: self.air.settings.wall.area,
+                    at: middle(tile(t)).as_vec3(),
+                });
+            }
+        }
+        for t in 0..self.owner.len() {
+            // Only tiles with cabin air in them can have a wall worth checking.
+            if self.inside.0[t].is_none() || self.gone[t] {
+                continue;
+            }
+            for corner in bricks(t) {
+                let i = index(corner);
+                if hull.cells[i..i + CELLS] == plan[i..i + CELLS] {
+                    continue;
+                }
+                for c in 0..CELLS as i32 {
+                    let p = corner + IVec3::new(c % 8, c / 8 % 8, c / 64);
+                    if self.missing(hull, plan, p) && seen.add(p) {
+                        self.trace(hull, plan, p, &mut seen, &mut space, &mut holes);
+                    }
+                }
+            }
+        }
+        self.holes = holes;
+    }
+    fn lost(&self, p: IVec3) -> bool {
+        slot(p >> 6).is_some_and(|t| self.gone[t])
+    }
+    fn missing(&self, hull: &Volume, plan: &[u8], p: IVec3) -> bool {
+        crate::inside(p) && plan[index(p)] != 0 && hull.get(p) == 0 && !self.inside.has(p)
+    }
+    /// Follow one group of missing cells and note where it leads.
+    fn trace(
+        &self,
+        hull: &Volume,
+        plan: &[u8],
+        start: IVec3,
+        seen: &mut Cells,
+        space: &mut Space,
+        holes: &mut Vec<Hole>,
+    ) {
+        let mut stack = vec![start];
+        let mut outer = 0;
+        let mut inner: Vec<(usize, u32, Vec3)> = Vec::new();
+        while let Some(p) = stack.pop() {
+            let mut out = false;
+            let mut room = None;
+            for d in SIDES {
+                let q = p + d;
+                if self.inside.has(q) {
+                    if hull.get(q) == 0 {
+                        room = self.pod(q);
+                    }
+                } else if self.lost(q) {
+                    out = true;
+                } else if self.missing(hull, plan, q) {
+                    if seen.add(q) {
+                        stack.push(q);
+                    }
+                } else if hull.get(q) == 0 {
+                    out |= space.open(self, hull, plan, q);
+                }
+            }
+            outer += out as u32;
+            if let Some(pod) = room {
+                let at = p.as_vec3() + 0.5;
+                match inner.iter_mut().find(|n| n.0 == pod) {
+                    Some(n) => {
+                        n.1 += 1;
+                        n.2 += at;
+                    }
+                    None => inner.push((pod, 1, at)),
+                }
+            }
+        }
+        if outer > 0 {
+            holes.extend(inner.into_iter().map(|(pod, n, sum)| Hole {
+                pod,
+                area: n.min(outer),
+                at: sum / n as f32,
+            }));
+        }
+    }
+    /// Open area of every hatch that moved, or all of them after damage.
+    fn check_doors(
+        &mut self,
+        hull: &Volume,
+        plan: &[u8],
+        hatches: &[crate::hatch::Hatch],
+        all: bool,
+    ) {
+        for d in &mut self.doors {
+            let h = &hatches[d.hatch];
+            if !all && h.travel == d.travel {
+                continue;
+            }
+            d.travel = h.travel;
+            d.area = h
+                .plane(d.class)
+                // A cut through a shut airlock is found as an ordinary hole.
+                .filter(|&p| hull.get(p) == 0 && (d.outer.is_some() || plan[index(p)] == 0))
+                .count() as u32;
+        }
+    }
+    /// Everything that pulls on something floating at `p`, in cells/s².
+    fn pull(&self, hatches: &[crate::hatch::Hatch], p: Vec3) -> Vec3 {
+        let Some(pod) = self.at(p) else {
+            return Vec3::ZERO;
+        };
+        let s = &self.air.settings;
+        let here = self.air.pressure(pod);
+        if here <= 0. {
+            return Vec3::ZERO;
+        }
+        let holes = self.holes.iter().filter(|h| h.pod == pod);
+        let mut sum: Vec3 = holes.map(|h| s.pull(h.area, here, h.at - p)).sum();
+        for d in &self.doors {
+            let next = match d.outer {
+                None if d.inner == pod => 0.,
+                Some(q) if d.inner == pod => self.air.pressure(q),
+                Some(q) if q == pod => self.air.pressure(d.inner),
+                _ => continue,
+            };
+            let to = hatches[d.hatch].center.as_vec3() + 0.5 - p;
+            sum += s.pull(d.area, (here - next).max(0.), to);
+        }
+        sum
+    }
+    fn step(&mut self) -> Vec<crate::pressure::Burst> {
+        let mut areas = vec![0; self.told.len()];
+        for h in &self.holes {
+            areas[h.pod] += h.area;
+        }
+        let mut links = Vec::new();
+        for d in self.doors.iter().filter(|d| d.area > 0) {
+            match d.outer {
+                Some(q) => links.push((d.inner, q, d.area)),
+                None => areas[d.inner] += d.area,
+            }
+        }
+        self.air.step(DT, &areas, &links)
+    }
+}
+/// Tells space from sealed pockets inside walls and furniture.
+struct Space {
+    outside: Cells,
+    pocket: Cells,
+}
+impl Space {
+    fn open(&mut self, c: &Cabin, hull: &Volume, plan: &[u8], start: IVec3) -> bool {
+        if !crate::inside(start) || self.outside.has(start) {
+            return true;
+        }
+        if self.pocket.has(start) {
+            return false;
+        }
+        let mut found = vec![start];
+        let mut seen = Cells::new();
+        seen.add(start);
+        let mut next = 0;
+        let mut out = false;
+        while next < found.len() && !out {
+            let p = found[next];
+            next += 1;
+            for d in SIDES {
+                let q = p + d;
+                // Hulls stop short of the tile edge, so pockets never reach it.
+                if !crate::inside(q) || c.pod(q) != c.pod(p) || self.outside.has(q) {
+                    out = true;
+                    break;
+                }
+                if plan[index(q)] == 0 && hull.get(q) == 0 && !c.inside.has(q) && seen.add(q) {
+                    found.push(q);
+                }
+            }
+        }
+        let set = if out {
+            &mut self.outside
+        } else {
+            &mut self.pocket
+        };
+        for p in found {
+            set.add(p);
+        }
+        out
+    }
+}
+/// Fill a pod with air from the middle of each tile. False if it gets out other
+/// than through a docked doorway.
+fn flood(
+    plan: &[u8],
+    rooms: &[IVec3],
+    joined: &std::collections::HashSet<(IVec3, IVec3)>,
+    air: &mut Cells,
+) -> bool {
+    let empty = |p: IVec3| crate::inside(p) && plan[index(p)] == 0;
+    let mut stack = Vec::new();
+    for &t in rooms {
+        let c = middle(t);
+        // Furniture may stand in the middle.
+        let near = (0..16).find_map(|r| SIDES.map(|d| c + d * r).into_iter().find(|p| empty(*p)));
+        if let Some(p) = near.filter(|p| air.add(*p)) {
+            stack.push(p);
+        }
+    }
+    if stack.is_empty() {
+        return false;
+    }
+    while let Some(p) = stack.pop() {
+        for d in SIDES {
+            let q = p + d;
+            if !empty(q) {
+                if !crate::inside(q) {
+                    return false;
+                }
+                continue;
+            }
+            let (from, to) = (p >> 6, q >> 6);
+            if from != to && !rooms.contains(&to) {
+                if !joined.contains(&(from, d)) {
+                    return false;
+                }
+                continue;
+            }
+            if air.add(q) {
+                stack.push(q);
+            }
+        }
+    }
+    true
+}
+impl Sim {
+    /// Cabin pressure where the crew member is, in atmospheres. None on ships
+    /// without air.
+    pub fn pressure(&self) -> Option<f32> {
+        let c = self.cabin.as_ref()?;
+        Some(c.at(self.pos).map_or(0., |i| c.air.pressure(i)))
+    }
+    /// One tick of leaks, and the pull on whatever is not held down.
+    pub(crate) fn breathe(&mut self) {
+        let Some(design) = &self.design else {
+            return;
+        };
+        let (plan, hatches) = (&self.blueprint, &self.hatches);
+        let first = self.cabin.is_none();
+        let mut cabin = self
+            .cabin
+            .take()
+            .unwrap_or_else(|| Cabin::new(design, plan, self.ship.pods.len(), hatches));
+        let damaged = std::mem::take(&mut self.damaged) || first;
+        if damaged {
+            cabin.scan(&self.hull, plan);
+        }
+        cabin.check_doors(&self.hull, plan, hatches, damaged);
+        let bursts = cabin.step();
+        let suit = self.mode == Mode::Suit;
+        let push = |at: Vec3, v: &mut Vec3| {
+            *v += cabin.pull(hatches, at) * DT;
+            let Some(b) = cabin
+                .at(at)
+                .and_then(|i| bursts.iter().find(|b| b.pod == i))
+            else {
+                return;
+            };
+            let holes = cabin.holes.iter().filter(|h| h.pod == b.pod);
+            if let Some(h) = holes.max_by_key(|h| h.area) {
+                *v += cabin.air.settings.gust(b.pressure, h.at - at);
+            }
+        };
+        if suit {
+            push(self.pos, &mut self.velocity);
+        }
+        for (i, item) in self.items.iter_mut().enumerate() {
+            if item.slot.is_none() && self.carry != Some(i) {
+                push(item.pos, &mut item.velocity);
+            }
+        }
+        if damaged {
+            if let Some(text) = cabin.news(&self.ship) {
+                self.notify(text);
+            }
+        }
+        self.cabin = Some(cabin);
+    }
+}
+impl Cabin {
+    /// Announce the worst pod that just started leaking faster.
+    fn news(&mut self, ship: &crate::ship::Ship) -> Option<String> {
+        let mut worst = None;
+        for pod in 0..self.told.len() {
+            let area = self
+                .holes
+                .iter()
+                .filter(|h| h.pod == pod)
+                .map(|h| h.area)
+                .sum();
+            let size = self.air.settings.classify(area);
+            if size > self.told[pod] && size > worst.map(|w: (Breach, usize)| w.0) {
+                worst = size.map(|s| (s, pod));
+            }
+            self.told[pod] = size;
+        }
+        worst.map(|(size, pod)| {
+            let how = match size {
+                Breach::Small => "SMALL LEAK",
+                Breach::Medium => "LEAK",
+                Breach::Large => "LARGE BREACH",
+                Breach::Wall => "OPEN TO SPACE",
+            };
+            format!("{how}   /   {}", ship.pods[pod].spec.name)
+        })
+    }
+}

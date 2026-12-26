@@ -260,6 +260,7 @@ impl Volume {
         self.history.clear()
     }
 }
+pub mod breach;
 pub mod editor;
 pub mod fracture;
 pub mod gunnery;
