@@ -172,6 +172,25 @@ fn a_helpless_ship_loses() {
     }
     assert_eq!(s.duel.as_ref().unwrap().over, Some(Some(0)));
 }
+/// Suits, air and plate belong to each player, and fainting loses.
+#[test]
+fn running_out_of_air_loses() {
+    let mut s = Sim::duel([&ship("GUNSHIP"), &ship("GUNSHIP")]);
+    s.crew.suited = true;
+    s.weld.left = 5;
+    s.swap_crew();
+    assert!(!s.crew.suited && s.weld.left > 5);
+    // Outside with nothing on.
+    s.pos = s.flight.pivot + Vec3::new(0., 400., 0.);
+    s.swap_crew();
+    s.pos = s.flight.pivot + Vec3::new(0., 400., 0.);
+    for _ in 0..(nominal::locker::BREATH / DT) as usize + 10 {
+        s.step_duel([&idle(), &idle()]);
+    }
+    let d = s.duel.as_ref().unwrap();
+    assert_eq!((d.over, d.blackout), (Some(Some(0)), true));
+    assert!(!s.crew.lost && s.weld.left == 5);
+}
 #[test]
 fn the_click_that_takes_a_gun_does_not_fire_it() {
     let mut s = Sim::duel([&ship("GUNSHIP"), &ship("GUNSHIP")]);

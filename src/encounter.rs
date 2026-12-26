@@ -88,7 +88,9 @@ crew! {
     mode: Mode,
     station: usize,
     tool: crate::sim::Tool,
-    kit: [bool; 3],
+    kit: [bool; 4],
+    weld: crate::weld::Weld,
+    crew: crate::locker::Crew,
     carry: Option<usize>,
     assist: bool,
     footing: crate::suit::Footing,
@@ -302,6 +304,8 @@ impl Sim {
     }
     /// Move over to the other ship for good, with whatever is in hand.
     pub(crate) fn board(&mut self) {
+        // Finish checking the ship being left.
+        self.inspect_weld();
         let Some(link) = self.link() else { return };
         let held = self.carry.take().map(|i| {
             let mut item = self.remove_item(i);

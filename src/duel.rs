@@ -22,6 +22,8 @@ pub struct Duel {
     pub down: [f32; 2],
     /// Set once it is decided. None inside means neither ship is left.
     pub over: Option<Option<usize>>,
+    /// It was decided by somebody running out of air.
+    pub blackout: bool,
 }
 /// Things people do once rather than hold down.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -219,6 +221,7 @@ impl Sim {
                 2 => Tool::Laser,
                 3 => Tool::Foam,
                 4 => Tool::Saw,
+                5 => Tool::Weld,
                 _ => Tool::Hands,
             }),
             Action::Cycle(n) if nav => self.cycle(n as i32),
@@ -266,7 +269,15 @@ impl Sim {
             for (slot, able) in std::iter::once(here).chain(there) {
                 d.down[slot] = if able { 0. } else { d.down[slot] + DT };
             }
-            d.over = match d.down.map(|t| t >= GRACE) {
+            let mut fainted = [false; 2];
+            self.each_crew(|s| fainted[s.id] = s.crew.lost);
+            d.blackout = fainted != [false; 2];
+            let beaten = if d.blackout {
+                fainted
+            } else {
+                d.down.map(|t| t >= GRACE)
+            };
+            d.over = match beaten {
                 [false, false] => None,
                 [true, true] => Some(None),
                 [a, _] => Some(Some(a as usize)),
@@ -305,7 +316,9 @@ impl Sim {
                 Some(Target::Ship) => 1.,
                 Some(_) => 2.,
             };
-            add(&[role, lock, s.foam.left as f32]);
+            add(&[role, lock, s.foam.left as f32, s.weld.left as f32]);
+            add(&[s.crew.gasping, s.crew.suited as u8 as f32]);
+            add(&[s.pressure().unwrap_or(-1.)]);
         });
         let ships = [
             Some((&self.flight, &self.hull, &self.ship, &self.items)),

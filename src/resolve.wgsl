@@ -13,8 +13,8 @@ struct View {
 @group(0) @binding(2) var<storage,read_write> output_pixels:array<u32>;
 @group(0) @binding(3) var<storage,read> hud:array<u32>;
 struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
-struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds
-    marks:vec4f, mark:array<vec4f,8> } // count; place, kind, size or angle
+struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, alarm and lack of air
+    marks:vec4f, mark:array<vec4f,8>, arc:vec4f } // count; place, kind, size or angle; welding arc
 @group(0) @binding(4) var<uniform> leaks:Leaks;
 fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
 // Leak vision. A bright rim around each hole, with rings and streaks running into
@@ -60,6 +60,43 @@ fn leak_vision(p:vec2u,rgb:vec3f)->vec3f{
         col=mix(col,tint,clamp(ink*select(.6,.95,open),0.,.95));
     }
     return col;
+}
+// Sight closes in and loses its color without air.
+fn faint(p:vec2u,rgb:vec3f)->vec3f{
+    let k=clamp(leaks.info.w,0.,1.);
+    if(k==0.){return rgb;}
+    let q=(vec2f(p)+.5)/cam.frame.xy*2.-1.;
+    let throb=.03*sin(leaks.info.y*(5.+6.*k));
+    let open=mix(1.7,.25,k)+throb;
+    let grey=vec3f(dot(rgb,vec3f(.3,.59,.11)));
+    return mix(rgb,grey,k*.8)*(1.-smoothstep(open-.45*k-.05,open+.25,length(q))*min(k*4.,1.));
+}
+// Red light around the edge of the visor while an alarm is on.
+fn warning(p:vec2u,rgb:vec3f)->vec3f{
+    if(leaks.info.z==0.){return rgb;}
+    let q=abs((vec2f(p)+.5)/cam.frame.xy*2.-1.);
+    let edge=smoothstep(.72,1.05,max(q.x,q.y));
+    let beat=.5+.5*sin(leaks.info.y*6.2831853);
+    return mix(rgb,vec3f(1.,.07,.04),edge*(.12+.4*beat));
+}
+// The glare of the welder, with a few sparks. It flickers quickly.
+fn glare(p:vec2u,rgb:vec3f)->vec3f{
+    if(leaks.arc.w==0.){return rgb;}
+    let to=leaks.arc.xyz-cam.eye.xyz;
+    let depth=dot(to,cam.forward.xyz);
+    if(depth<1.){return rgb;}
+    let zoom=1./(depth*cam.forward.w);
+    let uv=(2.*(vec2f(p)+.5)-cam.frame.xy)/cam.frame.y;
+    let q=(uv-vec2f(dot(to,cam.right.xyz),-dot(to,cam.up.xyz))*zoom)/zoom; // cells
+    let r=length(q);
+    let beat=floor(leaks.info.y*24.);
+    let flick=.7+.3*noise(beat);
+    var glow=flick*(1.6*exp(-r*r*.9)+.5*exp(-r*.45));
+    let lane=atan2(q.y,q.x)*4.4563384; // 28 lanes
+    let n=noise(floor(lane)+beat*3.7);
+    let base=8.*noise(floor(lane)*1.7+beat);
+    glow+=step(.72,n)*step(base,r)*step(r,base+2.5)*(1.-smoothstep(.1,.35,abs(fract(lane)-.5)))*.9;
+    return min(rgb+glow*mix(vec3f(1.,.6,.25),vec3f(.75,.9,1.),exp(-r*.35)),vec3f(1.));
 }
 fn stroke(d:f32,w:f32)->f32{return 1.-smoothstep(w,w*2.,abs(d));}
 fn segment(p:vec2f,a:vec2f,b:vec2f)->f32{
@@ -164,5 +201,5 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let x=(sum/weight+halo*.00074)*cam.sun.w;
     let mapped=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),vec3f(0),vec3f(1));
     let srgb=select(mapped*12.92,1.055*pow(mapped,vec3f(1./2.4))-.055,mapped>vec3f(.0031308));
-    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,leak_vision(id.xy,srgb))),1.));
+    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,leak_vision(id.xy,glare(id.xy,warning(id.xy,faint(id.xy,srgb)))))),1.));
 }

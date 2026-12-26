@@ -1,0 +1,94 @@
+//! Putting on a suit, and what happens without one when the air is gone. Gloves
+//! are too clumsy for the ship's controls, so nobody can wear one all the time.
+//! Tools work either way.
+use crate::{
+    ship::Mount,
+    sim::{Mode, Sim, DT},
+};
+use glam::{IVec3, Vec3};
+/// Seconds to put a suit on or take it off.
+pub const CHANGE: f32 = 5.;
+/// Seconds without air before the crew member blacks out for good.
+pub const BREATH: f32 = 30.;
+/// Pressure needed to stay awake without a suit, in atmospheres.
+pub const THIN: f32 = 0.1;
+/// Getting your breath back is this much quicker than losing it.
+const RECOVER: f32 = 3.;
+/// Farthest from the locker while changing, in cells.
+const REACH: f32 = 50.;
+#[derive(Default, Clone)]
+pub struct Crew {
+    pub suited: bool,
+    /// Seconds spent changing, and the locker being used.
+    pub changing: Option<(f32, Vec3)>,
+    /// Seconds without air.
+    pub gasping: f32,
+    /// Blacked out. The scene should start over.
+    pub lost: bool,
+}
+impl Crew {
+    /// Seconds left before blacking out, while short of air.
+    pub fn left(&self) -> Option<f32> {
+        (self.gasping > 0.).then(|| (BREATH - self.gasping).max(0.))
+    }
+}
+impl Sim {
+    /// Pod with a fitting under the crosshair within reach, and its corner cells.
+    pub(crate) fn aimed_box(
+        &self,
+        parts: impl Fn(&Mount) -> [Option<(IVec3, IVec3)>; 4],
+    ) -> Option<(usize, (IVec3, IVec3))> {
+        let hit = self.hull.pick(self.pos, self.basis()[0])?;
+        if self.pos.distance(hit) > 44. {
+            return None;
+        }
+        let c = hit.floor().as_ivec3();
+        let pods = self.ship.pods.iter().enumerate();
+        pods.flat_map(|(i, p)| parts(&p.mount).into_iter().flatten().map(move |b| (i, b)))
+            .find(|(_, (lo, hi))| c.cmpge(*lo).all() && c.cmple(*hi).all())
+    }
+    /// Middle of the suit locker under the crosshair, within reach.
+    pub fn aimed_locker(&self) -> Option<Vec3> {
+        let (_, (lo, hi)) = self.aimed_box(|m| m.lockers)?;
+        Some((lo + hi + 1).as_vec3() * 0.5)
+    }
+    /// Whether somebody without a suit could breathe here.
+    pub fn breathable(&self) -> bool {
+        match self.pressure() {
+            Some(p) => p >= THIN,
+            // The stock ship has no air model. Indoors is good enough.
+            None => self.bay().is_some(),
+        }
+    }
+    /// Refuse to work the ship's controls in a suit.
+    pub(crate) fn clumsy(&mut self) -> bool {
+        if self.crew.suited {
+            self.notify("TAKE OFF YOUR SUIT TO USE CONTROLS");
+        }
+        self.crew.suited
+    }
+    pub(crate) fn step_crew(&mut self) {
+        if let Some((t, at)) = self.crew.changing {
+            if self.mode != Mode::Suit || self.pos.distance(at) > REACH {
+                self.crew.changing = None;
+                self.notify("TOO FAR FROM THE LOCKER");
+            } else if t + DT < CHANGE {
+                self.crew.changing = Some((t + DT, at));
+            } else {
+                self.crew.changing = None;
+                self.crew.suited = !self.crew.suited;
+                self.notify(if self.crew.suited {
+                    "SUIT ON"
+                } else {
+                    "SUIT OFF"
+                });
+            }
+        }
+        if self.crew.suited || self.breathable() {
+            self.crew.gasping = (self.crew.gasping - DT * RECOVER).max(0.);
+        } else {
+            self.crew.gasping += DT;
+            self.crew.lost |= self.crew.gasping >= BREATH;
+        }
+    }
+}

@@ -89,7 +89,8 @@ impl Sim {
     /// Debug shortcut.
     pub fn refill(&mut self) {
         self.foam.left = FULL;
-        self.notify("DEBUG   /   FOAM REFILLED");
+        self.weld.left = crate::weld::FULL;
+        self.notify("DEBUG   /   FOAM AND PLATE REFILLED");
     }
     fn missing(&self, c: IVec3) -> bool {
         // Grips swing through their own cells, and are not damage.
@@ -115,7 +116,7 @@ impl Sim {
             // Keep screens and grips clear.
             && !SIDES
                 .iter()
-                .any(|d| matches!(self.hull.get(c + *d), 15..=21))
+                .any(|d| matches!(self.hull.get(c + *d), 15..=21 | 26 | 27))
     }
     fn supported(&self, c: IVec3) -> bool {
         SIDES.iter().any(|d| self.hull.get(c + *d) != 0)

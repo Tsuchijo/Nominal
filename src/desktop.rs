@@ -620,6 +620,7 @@ impl ApplicationHandler for Client {
                                     K::Digit2 => Action::Draw(2),
                                     K::Digit3 => Action::Draw(3),
                                     K::Digit4 => Action::Draw(4),
+                                    K::Digit5 => Action::Draw(5),
                                     _ => return,
                                 };
                                 act_on(s, action, fighting.then_some(&mut self.actions));
@@ -705,6 +706,14 @@ impl ApplicationHandler for Client {
                     let Some(net) = self.net.as_mut().filter(|n| n.fighting()) else {
                         self.turn = [0.; 2];
                         s.step(input);
+                        if s.crew.lost {
+                            let mut next = s.rebuild().with_raider();
+                            next.notify("YOU BLACKED OUT   /   STARTING OVER");
+                            next.remaining = 6.;
+                            game.replace(next);
+                            self.accum = 0.;
+                            break;
+                        }
                         continue;
                     };
                     // Asked for only once per tick, however long that takes.

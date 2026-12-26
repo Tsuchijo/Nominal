@@ -285,6 +285,7 @@ impl Volume {
         self.history.clear()
     }
 }
+pub mod airlock;
 pub mod breach;
 pub mod duel;
 pub mod editor;
@@ -294,6 +295,8 @@ pub mod fracture;
 pub mod gunnery;
 pub mod hatch;
 pub mod items;
+pub mod life;
+pub mod locker;
 mod maths;
 pub mod modules;
 pub mod net;
@@ -304,4 +307,5 @@ pub mod systems;
 pub mod thrust;
 pub mod torpedo;
 pub mod track;
+pub mod weld;
 pub mod yard;

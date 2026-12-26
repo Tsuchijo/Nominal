@@ -44,7 +44,8 @@ const ITEMS: usize = 48;
 const LAMPS: usize = 4;
 /// Leaks the visor can mark at once, and rows of the buffer that lists them.
 const LEAKS: usize = 8;
-const LEAK_ROWS: usize = MARKS_AT + 1 + MARKS;
+/// The last row is the welding arc.
+const LEAK_ROWS: usize = MARKS_AT + 2 + MARKS;
 /// Flight marks on the window share that buffer, since they move every frame too.
 const MARKS_AT: usize = 1 + 2 * LEAKS;
 const MARKS: usize = 8;
@@ -161,6 +162,13 @@ impl Game {
     fn leak_params(&self, time: f32) -> [[f32; 4]; LEAK_ROWS] {
         let mut a = [[0.; 4]; LEAK_ROWS];
         let s = &self.sim;
+        a[0][1] = time;
+        let alarm = s.alarm().is_some() && s.bay().is_some() && self.yard.is_none();
+        a[0][2] = alarm as u8 as f32;
+        a[0][3] = s.crew.gasping / nominal::locker::BREATH;
+        if let Some(p) = s.weld.arc.filter(|_| self.yard.is_none()) {
+            a[LEAK_ROWS - 1] = p.extend(1.).into();
+        }
         if self.overlay && self.yard.is_none() && !s.help {
             let marks = radar::marks(s);
             a[MARKS_AT][0] = marks.len().min(MARKS) as f32;
@@ -173,7 +181,7 @@ impl Game {
             return a;
         }
         let marks = s.leaks();
-        a[0] = [marks.len().min(LEAKS) as f32, time, 0., 0.];
+        a[0][0] = marks.len().min(LEAKS) as f32;
         for (i, m) in marks.iter().take(LEAKS).enumerate() {
             a[1 + 2 * i] = m.at.extend(m.radius).into();
             a[2 + 2 * i] = [m.size as u8 as f32 / 3., m.clear as u8 as f32, 0., 0.];
@@ -750,6 +758,102 @@ fn custom_view(
             let to = (c + Vec3::new(26., 0., 0.) - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-to.x).atan2(-to.z))
                 * glam::Quat::from_rotation_x(to.y.asin());
+        }
+        "locker-room" => {
+            let pods = &s.ship.pods;
+            let p = pods.iter().find(|p| p.mount.lockers[1].is_some());
+            let p = p.expect("no locker room");
+            let mid = |b: Option<(glam::IVec3, glam::IVec3)>| {
+                let (lo, hi) = b.unwrap();
+                (lo + hi + 1).as_vec3() * 0.5
+            };
+            let (a, b) = (mid(p.mount.lockers[0]), mid(p.mount.lockers[3]));
+            let along = (b - a).normalize();
+            s.pos = p.center + 0.5 - along * 26. + (p.center - a).with_y(0.).normalize() * 4.;
+            let d = (b - along * 6. - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
+        }
+        // Facing the suit locker on a bridge that has lost its air.
+        "locker" => {
+            for h in &mut s.hatches {
+                h.closing = true;
+            }
+            let c = s.ship.pods[0].center + 0.5;
+            s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 5.);
+            s.fracture();
+            let (lo, hi) = s.ship.pods[0].mount.lockers[0].unwrap();
+            let to = (lo + hi + 1).as_vec3() * 0.5;
+            for _ in 0..1500 {
+                s.pos = to + Vec3::new(24., 2., -6.);
+                s.velocity = Vec3::ZERO;
+                s.step(Default::default());
+            }
+            let d = (to - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
+        }
+        // At the pressure switch, half way through pumping out.
+        "airlock" => {
+            for h in &mut s.hatches {
+                h.closing = true;
+            }
+            let pods = &s.ship.pods;
+            let p = pods.iter().find(|p| p.mount.switch.is_some());
+            let p = p.expect("no airlock");
+            let (c, (lo, hi)) = (p.center + 0.5, p.mount.switch.unwrap());
+            let d = (lo + hi + 1).as_vec3() * 0.5 - c;
+            let aim = |s: &mut Sim| {
+                s.pos = c;
+                s.velocity = Vec3::ZERO;
+                let flat = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
+                let rise = (d.y / d.x.hypot(d.z)).atan();
+                s.head = flat * glam::Quat::from_rotation_x(rise);
+            };
+            s.crew.suited = true;
+            for n in 0..240 {
+                aim(s);
+                if n == 60 {
+                    s.click();
+                }
+                s.step(Default::default());
+            }
+            aim(s);
+        }
+        // In front of the valve panel, with trouble next door.
+        "life" => {
+            let k = s
+                .ship
+                .pods
+                .iter()
+                .position(|p| p.system == System::LifeSupport);
+            let k = k.expect("no life support");
+            let p = s.ship.pods[k].mount.panel.unwrap();
+            let to = p.corner + p.across * 16. + p.down * 12.;
+            for h in &mut s.hatches {
+                h.closing = true;
+            }
+            let c = s.ship.pods[0].center + 0.5;
+            s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 5.);
+            s.fracture();
+            for _ in 0..500 {
+                s.pos = to + p.normal() * 24.;
+                s.velocity = Vec3::ZERO;
+                s.step(Default::default());
+            }
+            let d = (to - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
+        }
+        // Partway through rebuilding a foamed hole beside the helm.
+        "weld" => {
+            custom_view(game, design, "foam", part, near);
+            let s = &mut game.sim;
+            s.tool = nominal::sim::Tool::Weld;
+            for _ in 0..500 {
+                s.step(nominal::flight::Input {
+                    trigger: true,
+                    brake: true,
+                    ..Default::default()
+                });
+            }
         }
         // Halfway through sealing a hole beside the helm.
         "foam" => {

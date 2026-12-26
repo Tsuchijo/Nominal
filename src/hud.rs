@@ -6,9 +6,9 @@ use nominal::{
     ship::{Device, Role},
     sim::{Mode, Sim},
 };
-/// Font, visor text, five screens, then the radar picture.
+/// Font, visor text, six screens, then the radar picture.
 pub const WORDS: usize = RADAR + 2 * crate::radar::PLANE;
-const RADAR: usize = 256 + 100 * 56 + 5 * 32 * 24;
+const RADAR: usize = 256 + 100 * 56 + 6 * 32 * 24;
 pub struct Hud(Vec<u32>);
 impl Hud {
     fn new() -> Self {
@@ -494,6 +494,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         },
     );
     h.screen(3, 8, 3, " <<    ENGAGE FIRE CONTROL");
+    valves(&mut h, s);
     if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
         crate::radar::draw(&mut h, s);
     }
@@ -516,7 +517,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.center(
             32,
             4,
-            " WASD   SPACE / C   Q / E    |    1 HANDS   2 LASER   3 FOAM   4 SAW   R STOW ",
+            " WASD   SPACE / C   Q / E    |    1 HANDS   2 LASER   3 FOAM   4 SAW   5 WELD   R STOW ",
         );
         h.center(
             35,
@@ -549,6 +550,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 Tool::Laser => "2 LASER",
                 Tool::Foam => "3 FOAM",
                 Tool::Saw => "4 COLLAR SAW",
+                Tool::Weld => "5 WELDER",
             };
             let zone =
                 if s.design.is_none() && s.pos.x >= 134. && s.pos.x < 184. && s.bay().is_some() {
@@ -559,7 +561,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if s.other.is_some() {
                 h.line(2, 49, if s.mine { 4 } else { 2 }, &format!(" {} ", s.name));
             }
-            h.line(2, 53, 3, &format!(" {zone}  /  {tool} "));
+            let suit = if s.crew.suited { "/  SUITED " } else { "" };
+            h.line(2, 53, 3, &format!(" {zone}  /  {tool} {suit}"));
             if s.tool != Tool::Hands {
                 if s.free_slot(nominal::modules::Size::Small).is_some() {
                     h.center(50, 4, " R   STOW TOOL HERE ");
@@ -570,6 +573,18 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     h.line(78, 53, style, &format!(" FOAM {n} % "));
                     if n > 0 {
                         h.center(51, 3, " HOLD TO SPRAY THE EDGE OF A HOLE ");
+                    }
+                } else if s.tool == Tool::Weld {
+                    let n = s.weld.percent();
+                    let style = if n < 20 { 2 } else { 4 };
+                    h.line(78, 53, style, &format!(" PLATE {n} % "));
+                    if s.weld.arc.is_some() && s.weld.todo > 0 {
+                        let t = s.weld.seconds();
+                        h.center(51, 3, &format!(" WELDING   {t} S LEFT "));
+                    } else if s.weld.arc.is_some() {
+                        h.center(51, 3, " CLEARING FOAM ");
+                    } else if n > 0 {
+                        h.center(51, 3, " HOLD TO REBUILD DAMAGE ");
                     }
                 } else if s.tool != Tool::Saw {
                     h.line(78, 53, 2, &format!(" DIA {:.2} M ", s.radius * 0.1));
@@ -585,6 +600,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Load(i) => format!(" LOAD {} ", grid.pods[i].spec.name),
                         Offer::LetGo => " LET GO ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
+                        Offer::Restock => " RESTOCK WELDER ".to_owned(),
                     },
                 );
             } else if let Some(i) = s.aimed_item() {
@@ -593,11 +609,26 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let belt = i.spec().tool.is_some_and(|t| !s.has(t));
                 let verb = if belt { "PUT ON BELT" } else { "TAKE" };
                 h.center(51, 3, &format!(" {verb} {}   {kg:.0} KG ", i.spec().name));
+            } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
+                let act = if s.crew.suited { "TAKE OFF" } else { "PUT ON" };
+                h.center(51, 3, &format!(" {act} SUIT "));
+            } else if let Some(pod) = s.aimed_switch() {
+                let fills = s.switch_fills(pod);
+                h.center(
+                    51,
+                    3,
+                    if fills {
+                        " LET AIR IN "
+                    } else {
+                        " PUMP AIR OUT "
+                    },
+                );
             } else if let Some((m, _)) = s.point() {
                 let label = match m {
                     15 | 19 => " TAKE HELM ",
                     26 if s.radar_aim().is_some() => " LOCK ON ",
                     16 | 17 => " TOUCH CIRCUIT ",
+                    27 => " TOUCH VALVE ",
                     18 | 21 => " TAKE GUN ",
                     20 => {
                         if grid.tripped {
@@ -785,6 +816,39 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     } else if matches!(s.mode, Mode::Console(Role::Bridge | Role::Weapons)) {
         h.line(77, 4, 4, " WHEEL, SHIFT  ZOOM ");
     }
+    if let Some((phase, left)) = s.bay().and_then(|i| s.airlock(i)) {
+        use nominal::airlock::Phase;
+        let text = match phase {
+            Phase::Emptying => Some("PUMPING AIR OUT"),
+            Phase::Filling => Some("LETTING AIR IN"),
+            _ => None,
+        };
+        if let Some(text) = text {
+            h.center(40, 3, &format!(" {text}   {:.0} S ", left.ceil()));
+        }
+    }
+    if let Some((t, _)) = s.crew.changing {
+        let left = (nominal::locker::CHANGE - t).ceil();
+        h.center(44, 3, &format!(" CHANGING   {left:.0} S "));
+    }
+    if let Some(left) = s.crew.left() {
+        let what = if s.breathable() || s.crew.suited {
+            "CATCHING YOUR BREATH"
+        } else {
+            "NO AIR"
+        };
+        h.center(10, 2, &format!(" {what}   /   {left:.0} S LEFT "));
+    }
+    if let Some(why) = s.alarm().filter(|_| s.bay().is_some()) {
+        // Flashes about once a second.
+        if s.timer % 1. < 0.65 {
+            h.center(
+                8,
+                2,
+                &format!(" ALARM   /   LIFE SUPPORT DOWN   /   {why} "),
+            );
+        }
+    }
     track(&mut h, s);
     if s.remaining > 0. {
         h.center(42, 2, &format!(" {} ", s.message))
@@ -794,32 +858,76 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
 /// How a duel stands, and anything about the connection.
 fn duel(h: &mut Hud, s: &Sim, notes: &[(u32, String)]) {
     for (i, (style, text)) in notes.iter().enumerate() {
-        h.center(15 + 2 * i, *style, &format!(" {text} "));
+        h.center(20 + 2 * i, *style, &format!(" {text} "));
     }
     let Some(d) = &s.duel else { return };
     let (me, them) = (s.id, 1 - s.id);
     if let Some(winner) = d.over {
         let (style, text) = match winner {
+            Some(w) if d.blackout && w == me => (3, " YOU WIN   /   THEY RAN OUT OF AIR "),
+            Some(_) if d.blackout => (2, " YOU LOSE   /   YOU RAN OUT OF AIR "),
+            None if d.blackout => (2, " NOBODY WINS   /   YOU BOTH RAN OUT OF AIR "),
             Some(w) if w == me => (3, " YOU WIN   /   THEIR SHIP IS DEAD "),
             Some(_) => (2, " YOU LOSE   /   YOUR SHIP IS DEAD "),
             None => (2, " NOBODY WINS   /   BOTH SHIPS ARE DEAD "),
         };
-        h.center(10, style, text);
-        h.center(12, 4, " F2   SHIPYARD AND REMATCH ");
+        h.center(14, style, text);
+        h.center(16, 4, " F2   SHIPYARD AND REMATCH ");
         return;
     }
     let left = |k: usize| (nominal::duel::GRACE - d.down[k]).ceil();
     if d.down[me] > 0. {
         let n = left(me);
         h.center(
-            10,
+            14,
             2,
             &format!(" YOUR SHIP CANNOT FLY OR SHOOT   /   {n:.0} S TO FIX IT "),
         );
     }
     if d.down[them] > 0. {
         let n = left(them);
-        h.center(12, 3, &format!(" ENEMY DISABLED   /   {n:.0} S "));
+        h.center(16, 3, &format!(" ENEMY DISABLED   /   {n:.0} S "));
+    }
+}
+/// The valve panel.
+fn valves(h: &mut Hud, s: &Sim) {
+    use nominal::life::{Supply, LOW, PAGE, TOP};
+    h.screen(5, 0, 3, " 06   LIFE SUPPORT");
+    let fuel = s.ship.fuel() / s.ship.tankage().max(0.001) * 100.;
+    match s.alarm() {
+        Some(why) => h.screen(5, 2, 5, &format!(" DOWN  /  {why}")),
+        None => h.screen(5, 2, 1, &format!(" RUNNING        FUEL {fuel:3.0} %")),
+    }
+    let all = s.valves();
+    let bad = all
+        .iter()
+        .filter(|v| v.air < LOW && v.supply != Supply::Pumped)
+        .count();
+    if bad > 0 {
+        h.screen(
+            5,
+            3,
+            5,
+            &format!(" O2 FAULT  /  {bad} OF {} ROOMS", all.len()),
+        );
+    }
+    let (page, pages) = s.valve_page();
+    for (n, v) in all.iter().skip(page * PAGE).take(PAGE).enumerate() {
+        let style = match v.supply {
+            Supply::Good | Supply::Filling if v.open => 4,
+            Supply::Good | Supply::Filling | Supply::Pumped => 1,
+            _ => 5,
+        };
+        let valve = if v.open { "OPEN" } else { "SHUT" };
+        let name = s.ship.pods[v.pod].spec.name;
+        let text = format!(" {valve}  {name:12.12} {:.2} {}", v.air, v.supply.label());
+        h.screen(5, TOP + n, style, &text);
+    }
+    if pages > 1 {
+        let text = format!(" PAGE {} OF {pages}    TOUCH FOR NEXT", page + 1);
+        h.screen(5, 23, 3, &text);
+    } else {
+        h.screen(5, 23, 3, " TOUCH ROOM TO TURN VALVE");
     }
 }
 /// Range and closing speed of the lock.

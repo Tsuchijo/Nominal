@@ -54,6 +54,12 @@ fracture.rs looks for loose pieces with bit masks, one brick at a time. That tak
 
 On the GPU each ship keeps its own cell buffer, numbered by Sim::slot, so boarding uploads nothing. The shader traces the other hull in its own axes and shades it there, with `deck` choosing which cells, sun direction and lights apply. The two ships do not cast shadows on each other.
 
+life.rs runs the life support plants each tick from Sim::breathe. Every docked joint gets up to four air lines, one on each diagonal just outside the doorway, listed from the blueprint and checked after damage. They are ordinary frame cells, not a separate material. A plant reaches every pod joined by at least one whole line. Air::fill shares its output, and the fuel comes from Ship::drink. Valves live in Cabin and are touched through panel material 27.
+
+airlock.rs runs the pressure switch in every pod with an airlock or cargo door fixture. Its state sits in Cabin::locks, and Cabin::held keeps life support out while it is in use.
+
+locker.rs holds the crew member's suit, the change timer and the time spent without air. This belongs to the crew rather than a ship, so it is not swapped when boarding. The client starts the scene over when Crew.lost is set, and in a duel that player loses.
+
 ## Duels
 
 duel.rs holds the rules for two players and net.rs the connection. Both computers run the whole simulation and send only controls, since two hulls are far too large to send. A Frame is one player's Input for a tick plus the Actions they pressed. Neither side runs a tick until it has both frames for it. Frames are sent two or more ticks ahead, from the ping measured in the shipyard, so controls act about 33 ms late. The side that runs ahead slows by 3 percent.
@@ -73,6 +79,8 @@ A Crew is every field of Sim that belongs to one person, listed in the crew! mac
 Subtractive actions run a six-neighbor connectivity pass. The group containing the bridge anchor stays in the parent frame, falling back to the largest group if that cell is lost. Other groups of at least 32 cells enter a bounded dense atlas. Linear velocity includes the parent angular contribution at the bounding-box center plus a small separation impulse. Spin inherits parent angular velocity plus a tumble. The GPU transforms rays into each moving grid and compares nearest hits for primary, shadow and indirect rays. Suit collision uses the same transforms. Large cuts can stall a frame. When the atlas is full, a larger piece replaces the smallest one.
 
 A collar saw removes a predefined slice at a joint. The same connectivity code handles freeform laser cuts. foam.rs moves globs of foam with Motion::carry, like loose items. A glob that lands within reach of missing blueprint cells becomes a swell, which adds a rough lump of solid material 14 a few cells at a time. Lumps ignore the blueprint apart from a slight preference for gaps. New cells need something solid beside them, which may be more foam. Globs that land away from damage are removed. If foam overlaps surviving material in the original mount of a nearby aligned body, the body snaps back using only its actual surviving cells. The approach approximates adhesive capture. It does not solve rigid-body constraints. Foam is permanent until cut. It cannot substitute for copper, power packs or console cores.
+
+weld.rs copies blueprint cells back into the hull, nearest to the aim first and only beside solid material that is not foam. It skips copper and grips. Once nothing is left to rebuild nearby, it strips foam that covers no gap. Leaks are measured on every pass. Wiring, mass and loose parts are checked when the arc goes out.
 
 pressure.rs holds the rules for cabin air and every balance number. breach.rs remembers which cells were open air in each pod, and after damage groups missing wall cells into holes that join that air to space.
 

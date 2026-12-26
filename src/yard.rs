@@ -161,6 +161,10 @@ pub fn assemble(design: &Design) -> Built {
         let draw = stats.get(Stat::Draw);
         match module.system {
             System::Helm => add(Device::Guidance, "GUIDANCE", 1, draw, true),
+            System::LifeSupport => {
+                add(Device::LifeSupport, "LIFE SUPPORT", 1, draw, true);
+                circuits.last_mut().unwrap().row += 1;
+            }
             System::Engine => {
                 // One switch for each direction of thrust.
                 let (n, label) = [
@@ -777,6 +781,46 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     for f in &module.fixtures {
         fixture(p, f, &mut m);
     }
+    let has = |f: &str| module.fixtures.iter().any(|g| g == f);
+    let spots: &[(i32, i32)] = if has("helm") {
+        &[(19, 19)]
+    } else if has("command deck") {
+        &[(-19, 91)]
+    } else if has("airlock") {
+        &[(-19, 19)]
+    } else if has("lockers") {
+        &[(-19, -15), (-19, -5), (-19, 5), (-19, 15)]
+    } else {
+        &[]
+    };
+    for (locker, &(x, z)) in m.lockers.iter_mut().zip(spots) {
+        // Away from the corners it has to reach the flat of the wall.
+        let back = if z.abs() == 19 { x - 3 } else { -23 };
+        let (a, b) = (
+            p.cell(IVec3::new(back, -13, z - 3)),
+            p.cell(IVec3::new(x + 3, 11, z + 3)),
+        );
+        p.rect([back, -13, z - 3], [x + 3, 11, z + 3], 1);
+        p.rect([back, -13, z - 3], [x + 3, -13, z + 3], 4);
+        p.rect([back, -5, z - 3], [x + 3, -4, z + 3], 11);
+        p.rect([back, 0, z - 3], [x + 3, 6, z + 3], 8);
+        *locker = Some((a.min(b), a.max(b)));
+    }
+    if module
+        .fixtures
+        .iter()
+        .any(|g| *g == "airlock" || *g == "cargo door")
+    {
+        // A box in the corner by the inner hatch, clear of every doorway.
+        let (a, b) = (
+            p.cell(IVec3::new(16, -1, 16)),
+            p.cell(IVec3::new(20, 9, 20)),
+        );
+        p.rect([16, -1, 16], [20, 9, 20], 4);
+        p.rect([16, 5, 16], [20, 7, 20], 11);
+        p.rect([16, 1, 16], [20, 3, 20], 5);
+        m.switch = Some((a.min(b), a.max(b)));
+    }
     if let Some([x, z]) = module.pack {
         m.battery = pack(p, x, z);
     }
@@ -902,6 +946,14 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
                 }
             }
             m.core = Some(p.cell(IVec3::new(0, 21, 0)));
+        }
+        "scrubber" => {
+            p.rect([-26, -15, -22], [-18, 15, 22], 3);
+            p.rect([-17, -14, -22], [-17, 14, 22], 4);
+            p.rect([-16, -12, -18], [-16, 11, 13], 27);
+            m.panel = display(p, 27, [-15., 12., 14.], Vec3::NEG_Z);
+            m.console = Some(p.cell(IVec3::new(-20, 0, 0)));
+            m.reach = turned(p, IVec3::new(16, 16, 24));
         }
         "drive" => {
             p.rect([-23, -23, 15], [23, 20, 25], 3);

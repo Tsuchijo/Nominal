@@ -72,7 +72,7 @@ impl Ship {
             .filter(|p| p.connected && p.system != System::Reactor)
     }
     /// Take fuel for pod `i`, from the shared supply and then its own tank.
-    fn drink(&mut self, i: usize, tonnes: f32) {
+    pub(crate) fn drink(&mut self, i: usize, tonnes: f32) {
         let mut need = tonnes;
         if self.pods[i].connected {
             let pool = self.fuel();
@@ -277,6 +277,7 @@ impl Sim {
                 System::Battery => (-p.net).max(0.) / p.stats.get(Stat::Discharge).max(0.1),
                 System::Helm if live(ship, Device::Guidance, i) => 1.,
                 System::PointDefense if live(ship, Device::PointDefense, i) => 1.,
+                System::LifeSupport if live(ship, Device::LifeSupport, i) => 1.,
                 System::Torpedo if live(ship, Device::Tube, i) => 1.,
                 _ => 0.,
             };

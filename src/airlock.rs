@@ -1,0 +1,157 @@
+//! The pressure switch inside airlocks and loading bays. It pumps the air into a
+//! tank and lets it back in later. Nobody has to use it: the hatches open at any
+//! pressure, and then the air simply rushes out.
+use crate::{
+    breach::Cabin,
+    life::LOW,
+    sim::{Sim, DT},
+};
+/// Most air the tank holds, in rooms full.
+const TANK: f32 = 2.;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    /// An ordinary room, supplied by life support.
+    Normal,
+    Emptying,
+    /// Kept empty. Life support leaves it alone.
+    Empty,
+    Filling,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lock {
+    phase: Phase,
+    /// Air in the tank, in rooms full.
+    tank: f32,
+}
+impl Default for Lock {
+    fn default() -> Self {
+        Self {
+            phase: Phase::Normal,
+            tank: 1.,
+        }
+    }
+}
+impl Cabin {
+    /// Whether the pressure switch is keeping life support out of a pod.
+    pub(crate) fn held(&self, pod: usize) -> bool {
+        self.locks[pod].is_some_and(|l| l.phase != Phase::Normal)
+    }
+    /// Seconds until a change of pressure is done.
+    fn wait(&self, pod: usize) -> f32 {
+        let s = &self.air.settings;
+        let part = self.air.pressure(pod) / s.full;
+        match self.locks[pod].map(|l| l.phase) {
+            Some(Phase::Emptying) => part * s.pump,
+            Some(Phase::Filling) => (1. - part) * s.vent,
+            _ => 0.,
+        }
+    }
+}
+impl Sim {
+    fn pump_power(&self) -> bool {
+        self.ship.supply && !self.ship.tripped
+    }
+    /// One tick of every pressure switch aboard.
+    pub(crate) fn step_locks(&mut self, cabin: &mut Cabin) {
+        for pod in 0..cabin.locks.len() {
+            let Some(mut lock) = cabin.locks[pod] else {
+                continue;
+            };
+            let (inner, outer) = cabin.ajar(pod);
+            let full = cabin.air.settings.full;
+            let mut say = None;
+            match lock.phase {
+                Phase::Normal => continue,
+                // The room is part of the ship again.
+                _ if inner => {
+                    if lock.phase != Phase::Empty {
+                        say = Some("INNER HATCH OPEN   /   PRESSURE SWITCH OFF");
+                    }
+                    lock.phase = Phase::Normal;
+                }
+                Phase::Emptying if !self.pump_power() => {
+                    say = Some("AIR PUMP STOPPED   /   NO POWER");
+                    lock.phase = Phase::Normal;
+                }
+                Phase::Emptying => {
+                    let rate = full * DT / cabin.air.settings.pump.max(DT);
+                    lock.tank = (lock.tank - cabin.air.add(pod, -rate) / full).min(TANK);
+                    if cabin.air.pressure(pod) <= 0. {
+                        say = Some("AIR PUMPED OUT   /   OUTER HATCH READY");
+                        lock.phase = Phase::Empty;
+                    }
+                }
+                Phase::Empty => {}
+                Phase::Filling if outer => {
+                    say = Some("OUTER HATCH OPEN   /   FILLING STOPPED");
+                    lock.phase = Phase::Empty;
+                }
+                Phase::Filling => {
+                    let rate = full * DT / cabin.air.settings.vent.max(DT);
+                    lock.tank -= cabin.air.add(pod, rate.min(lock.tank * full)) / full;
+                    if cabin.air.pressure(pod) >= full * 0.999 {
+                        say = Some("PRESSURE RESTORED   /   INNER HATCH READY");
+                        lock.phase = Phase::Normal;
+                    } else if lock.tank <= 1e-5 {
+                        // Life support has to do the rest.
+                        let supplied = cabin.fed[pod] && cabin.valves[pod];
+                        say = (!supplied).then_some("AIR TANK EMPTY   /   NO LIFE SUPPORT");
+                        lock.phase = Phase::Normal;
+                    }
+                }
+            }
+            cabin.locks[pod] = Some(lock);
+            if let Some(text) = say {
+                self.announce(text);
+            }
+        }
+    }
+    /// Pod whose pressure switch is under the crosshair, within reach.
+    pub fn aimed_switch(&self) -> Option<usize> {
+        let pod = self.aimed_box(|m| [m.switch, None, None, None])?.0;
+        self.cabin.as_ref()?.locks[pod].map(|_| pod)
+    }
+    /// What the pressure switch in a pod is doing, and the seconds it has left.
+    pub fn airlock(&self, pod: usize) -> Option<(Phase, f32)> {
+        let c = self.cabin.as_ref()?;
+        Some((c.locks.get(pod).copied()??.phase, c.wait(pod)))
+    }
+    /// Whether the switch would let air in rather than pump it out.
+    pub fn switch_fills(&self, pod: usize) -> bool {
+        match self.airlock(pod) {
+            Some((Phase::Emptying | Phase::Empty, _)) => true,
+            Some((Phase::Filling, _)) | None => false,
+            Some((Phase::Normal, _)) => self
+                .cabin
+                .as_ref()
+                .is_some_and(|c| c.air.pressure(pod) < LOW),
+        }
+    }
+    pub(crate) fn touch_switch(&mut self, pod: usize) {
+        let fills = self.switch_fills(pod);
+        let power = self.pump_power();
+        let Some(cabin) = &mut self.cabin else { return };
+        let (inner, outer) = cabin.ajar(pod);
+        let Some(lock) = &mut cabin.locks[pod] else {
+            return;
+        };
+        let text = if inner {
+            "SHUT THE INNER HATCH FIRST"
+        } else if fills && outer {
+            "SHUT THE OUTER HATCH FIRST"
+        } else if fills {
+            lock.phase = Phase::Filling;
+            "LETTING AIR IN"
+        } else if !power {
+            "AIR PUMP HAS NO POWER"
+        } else {
+            lock.phase = Phase::Emptying;
+            if self.crew.suited {
+                "PUMPING AIR OUT"
+            } else {
+                "PUMPING AIR OUT   /   YOU HAVE NO SUIT ON"
+            }
+        };
+        self.notify(text);
+    }
+}
