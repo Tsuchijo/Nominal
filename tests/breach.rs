@@ -1,5 +1,5 @@
 //! Leaks measured from the damaged hull of real ships.
-use glam::Vec3;
+use glam::{Vec3, Vec3Swizzles};
 use nominal::{
     flight::Input,
     modules::{all, System},
@@ -246,4 +246,31 @@ fn timing() {
         let lost = ms(&mut || step(&mut s, 1));
         println!("{name}: first {first:.1}  idle {idle:.3}  cut {scan:.1}  split {split:.1}  lost {lost:.1} ms");
     }
+}
+#[test]
+fn leaks_are_marked_where_they_are() {
+    let mut s = ship(PLAIN);
+    sit(&mut s);
+    assert!(s.leaks().is_empty());
+    cut(&mut s, 0, 4.);
+    step(&mut s, 1);
+    let c = s.ship.pods[0].center + 0.5;
+    let marks = s.leaks();
+    assert_eq!(marks.len(), 1, "{marks:?}");
+    let m = marks[0];
+    assert!((m.radius - 4.).abs() < 1., "{m:?}");
+    assert!((m.at - c).yz().length() < 2., "{m:?}");
+    assert_eq!(m.size, size(&s, 0).unwrap());
+    // In plain view from the middle of the room, but not from two rooms away.
+    s.pos = c;
+    assert!(s.leaks()[0].clear);
+    s.pos = s.ship.pods[2].center + 0.5;
+    assert!(!s.leaks()[0].clear);
+    // The nearest comes first.
+    cut(&mut s, 1, 2.);
+    step(&mut s, 1);
+    s.pos = c;
+    let marks = s.leaks();
+    assert_eq!(marks.len(), 2);
+    assert!(marks[0].radius > marks[1].radius, "{marks:?}");
 }

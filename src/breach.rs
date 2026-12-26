@@ -68,6 +68,18 @@ pub struct Hole {
     /// Open area in cells.
     pub area: u32,
     pub at: Vec3,
+    /// Radius of a circle as big as the opening on the cabin side. Zero for a
+    /// section that is gone entirely.
+    pub radius: f32,
+}
+/// A hole as the visor marks it.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark {
+    pub at: Vec3,
+    pub radius: f32,
+    pub size: Breach,
+    /// False when something solid is in the way.
+    pub clear: bool,
 }
 /// What a hatch separates. `outer` is None for one that opens to space.
 struct Door {
@@ -202,6 +214,7 @@ impl Cabin {
                     pod,
                     area: self.air.settings.wall.area,
                     at: middle(tile(t)).as_vec3(),
+                    radius: 0.,
                 });
             }
         }
@@ -284,6 +297,7 @@ impl Cabin {
         for (pod, mouth) in inner {
             let sum: Vec3 = mouth.iter().map(|p| p.as_vec3() + 0.5).sum();
             let mid = sum / mouth.len() as f32;
+            let radius = (mouth.len() as f32 / std::f32::consts::PI).sqrt();
             // A patch can leave gaps all around it, so point at a real one.
             let far = |p: &&IVec3| (p.as_vec3() + 0.5).distance_squared(mid);
             let at = mouth
@@ -301,7 +315,12 @@ impl Cabin {
             while !layer.is_empty() {
                 area = area.min(layer.len() as u32);
                 if layer.iter().any(|p| outer.has(*p)) {
-                    holes.push(Hole { pod, area, at });
+                    holes.push(Hole {
+                        pod,
+                        area,
+                        at,
+                        radius,
+                    });
                     break;
                 }
                 let mut deeper = Vec::new();
@@ -507,6 +526,31 @@ impl Sim {
     pub fn pressure(&self) -> Option<f32> {
         let c = self.cabin.as_ref()?;
         Some(c.at(self.pos).map_or(0., |i| c.air.pressure(i)))
+    }
+    /// Holes for the visor to point out, nearest first. Missing sections are left
+    /// out, since they are plain to see and have no edge to patch.
+    pub fn leaks(&self) -> Vec<Mark> {
+        let Some(c) = &self.cabin else {
+            return Vec::new();
+        };
+        let mut marks: Vec<Mark> = c
+            .holes
+            .iter()
+            .filter(|h| h.radius > 0.)
+            .filter_map(|h| {
+                let to = h.at - self.pos;
+                let hit = self.hull.pick(self.pos, to);
+                Some(Mark {
+                    at: h.at,
+                    radius: h.radius,
+                    size: c.air.settings.classify(h.area)?,
+                    clear: hit.is_none_or(|p| p.distance(self.pos) + 1. > to.length()),
+                })
+            })
+            .collect();
+        let far = |m: &Mark| m.at.distance_squared(self.pos);
+        marks.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        marks
     }
     /// One tick of leaks, and the pull on whatever is not held down.
     pub(crate) fn breathe(&mut self) {

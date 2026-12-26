@@ -12,6 +12,54 @@ struct View {
 @group(0) @binding(1) var<storage,read> history:array<vec4f>;
 @group(0) @binding(2) var<storage,read_write> output_pixels:array<u32>;
 @group(0) @binding(3) var<storage,read> hud:array<u32>;
+struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
+struct Leaks { info:vec4f, list:array<Leak,8> } // count, seconds
+@group(0) @binding(4) var<uniform> leaks:Leaks;
+fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
+// Leak vision. A bright rim around each hole, with rings and streaks running into
+// it the way the air does. The middle stays clear so the hole can still be seen.
+fn leak_vision(p:vec2u,rgb:vec3f)->vec3f{
+    var col=rgb;
+    let uv=(2.*(vec2f(p)+.5)-cam.frame.xy)/cam.frame.y;
+    let time=leaks.info.y;
+    for(var i=0u;i<u32(leaks.info.x);i++){
+        let leak=leaks.list[i];
+        let to=leak.at.xyz-cam.eye.xyz;
+        let depth=dot(to,cam.forward.xyz);
+        if(depth<1.){continue;}
+        let zoom=1./(depth*cam.forward.w);
+        let q=uv-vec2f(dot(to,cam.right.xyz),-dot(to,cam.up.xyz))*zoom;
+        // Never too small to notice from across the ship.
+        let hole=max((leak.at.w+1.)*zoom,.022);
+        let reach=clamp(hole*1.4,.09,.42);
+        let r=length(q);
+        let s=(r-hole)/reach;
+        if(s<-.5||s>1.){continue;}
+        let bad=leak.look.x;
+        let open=leak.look.y>.5;
+        let tint=mix(vec3f(1.,.68,.12),vec3f(1.,.13,.07),smoothstep(0.,.67,bad));
+        let fade=(1.-max(s,0.))*(1.-max(s,0.));
+        let pulse=.8+.2*sin(time*(4.+5.*bad));
+        let angle=atan2(q.y,q.x);
+        // Behind a wall the rim is dashed and there is no flow.
+        let dash=select(step(.45,fract(angle*1.9098593+time*.15)),1.,open);
+        let width=max(.0045,3./cam.frame.y);
+        var ink=exp(-pow((r-hole)/width,2.))*dash*pulse;
+        if(s>0.&&open){
+            let ring=pow(.5+.5*cos(6.2831853*(s*2.6+time*(.9+.9*bad))),10.);
+            let lane=(angle+3.1415927)*7.6394373; // 48 lanes
+            let n=noise(floor(lane)+f32(i)*61.);
+            let run=fract(s*1.3+time*(.9+.8*n+bad)+n*7.);
+            let side=1.-smoothstep(.12,.42,abs(fract(lane)-.5));
+            let streak=side*smoothstep(.55,1.,1.-run)*step(.35,n);
+            ink+=fade*(.10+.42*ring+.75*streak);
+        }else if(s>0.){
+            ink+=fade*.16*pulse;
+        }
+        col=mix(col,tint,clamp(ink*select(.6,.95,open),0.,.95));
+    }
+    return col;
+}
 // Fixed 100 x 56 glyph grid. The CPU sends glyph IDs, not a full image.
 fn overlay(p:vec2u,rgb:vec3f)->vec3f{
     let offset=abs(vec2f(p)+.5-cam.frame.xy*.5)*450./cam.frame.y;
@@ -66,5 +114,5 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let x=(sum/weight+halo*.00074)*cam.sun.w;
     let mapped=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),vec3f(0),vec3f(1));
     let srgb=select(mapped*12.92,1.055*pow(mapped,vec3f(1./2.4))-.055,mapped>vec3f(.0031308));
-    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,srgb),1.));
+    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,leak_vision(id.xy,srgb)),1.));
 }

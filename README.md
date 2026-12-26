@@ -86,6 +86,7 @@ Point defense starts switched off. Once on, it fires at range targets within 160
 | Right click | Put tool away or leave a station |
 | F | Use equipped action or release station |
 | G / L | Toggle nearby inline hatch / suit lamp |
+| V | Toggle leak vision, on by default |
 | Tab / P | Toggle visor / save a capture to ~/Nominal-capture.png on Mac or capture.png elsewhere |
 | Esc, F1 or Enter | Pause or resume |
 | F2 or B | Open the shipyard |
@@ -101,7 +102,7 @@ The inventory is a fixed set of tools. Suits carry one object at a time. The rai
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, helm, power, engine, rail, hull, hot, carry, foam, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, helm, power, engine, rail, hull, hot, carry, foam, leak, leak-behind, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

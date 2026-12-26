@@ -44,7 +44,7 @@ pressure.rs holds the rules for cabin air and every balance number. breach.rs re
 
 ## Rendering
 
-The wgpu compute pass traverses the main grid with empty-brick skipping. Direct sun uses shadow rays, with cabin fixture samples, approximate bounce light and temporal accumulation. Motion and changing screens reset history. The resolve pass performs limited bilateral filtering, glow, tone mapping and visor composition. Only changed hull bricks and newly packed debris require geometry uploads. The display pass letterboxes the internal image. The Apple build targets Metal through wgpu. The automated graphics test runs offscreen on Linux using Vulkan.
+The wgpu compute pass traverses the main grid with empty-brick skipping. Direct sun uses shadow rays, with cabin fixture samples, approximate bounce light and temporal accumulation. Motion and changing screens reset history. The resolve pass performs limited bilateral filtering, glow, tone mapping and visor composition. It also draws leak vision from its own small buffer, filled from Sim::leaks each frame, so the animation does not reset history. Only changed hull bricks and newly packed debris require geometry uploads. The display pass letterboxes the internal image. The Apple build targets Metal through wgpu. The automated graphics test runs offscreen on Linux using Vulkan.
 
 
 ## Mac startup

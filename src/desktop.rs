@@ -373,6 +373,11 @@ impl ApplicationHandler for Client {
                             K::KeyZ => s.assist = !s.assist,
                             K::KeyL => s.flash = !s.flash,
                             K::F9 => s.refill(),
+                            K::KeyV => {
+                                game.leak_vision = !game.leak_vision;
+                                let on = if game.leak_vision { "ON" } else { "OFF" };
+                                game.sim.notify(format!("LEAK VISION   /   {on}"));
+                            }
                             K::F5 | K::F6 => {
                                 let next = if k == K::F5 {
                                     s.rebuild()
