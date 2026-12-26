@@ -260,6 +260,7 @@ impl Volume {
         self.history.clear()
     }
 }
+pub mod breach;
 pub mod editor;
 pub mod fracture;
 pub mod gunnery;
@@ -267,6 +268,7 @@ pub mod hatch;
 pub mod items;
 pub mod modules;
 pub mod parts;
+pub mod pressure;
 pub mod suit;
 pub mod systems;
 pub mod thrust;

@@ -64,6 +64,16 @@ impl Hatch {
             class,
         }
     }
+    pub fn class(&self) -> Class {
+        self.class
+    }
+    /// Every cell the closed leaf covers.
+    pub fn plane(&self, class: Class) -> impl Iterator<Item = IVec3> + '_ {
+        (-19..=19)
+            .flat_map(|y| (-19..=19).map(move |x| (x, y)))
+            .filter(move |&(x, y)| opening(class, x, y))
+            .map(|(x, y)| self.center + Self::map(self.axis, x, y))
+    }
     fn anchor(&self) -> IVec3 {
         self.center + Self::map(self.axis, 0, self.stroke() - self.travel)
     }

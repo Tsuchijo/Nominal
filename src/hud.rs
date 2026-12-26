@@ -559,6 +559,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 };
                 h.center(51, 3, label);
             }
+            if let Some(p) = s.pressure().filter(|_| s.bay().is_some()) {
+                let low = p < 0.15;
+                h.line(2, 51, if low { 2 } else { 4 }, &format!(" AIR {p:.2} ATM "));
+            }
             let pull = s.spin_pull();
             if pull > 0.03 {
                 h.line(

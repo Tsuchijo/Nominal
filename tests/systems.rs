@@ -550,7 +550,16 @@ fn freight_fits_through_cargo_ports() {
     assert!(s.items[i].pos.z < center.z - 30., "the door starts shut");
     let door = s.hatches.iter_mut().find(|h| h.closing).unwrap();
     door.closing = false;
-    step(&mut s, 120, Input::default());
+    // Air rushing out would blow the container back, so let it all go first.
+    let rest = s.items[i].pos;
+    for _ in 0..60 * 120 {
+        s.step(Input::default());
+        s.items[i].pos = rest;
+        s.items[i].velocity = Vec3::ZERO;
+        if s.cabin.as_ref().unwrap().air.pressure(bay) == 0. {
+            break;
+        }
+    }
     s.items[i].velocity = Vec3::Z * 25.;
     for _ in 0..300 {
         // Nothing else pushes it, so counter the drag of cabin air.
