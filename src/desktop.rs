@@ -1,7 +1,7 @@
 //! Window events translate to pilot inputs. No game rules in the window loop.
 use super::*;
 use nominal::{
-    editor::{Act, Hit},
+    editor::{Act, Hit, Line, PALETTE_WIDTH, PALETTE_X},
     flight::Input,
     sim::DT,
 };
@@ -26,6 +26,7 @@ pub fn launch(width: u32) {
         grab: false,
         mouse: [0.; 2],
         drag: None,
+        wheel: 0.,
     };
     diagnostics::note("Starting window loop");
     EventLoop::new().unwrap().run_app(&mut client).unwrap();
@@ -43,6 +44,8 @@ struct Client {
     /// Pointer in window pixels, and how far a held button has dragged it.
     mouse: [f32; 2],
     drag: Option<f32>,
+    /// Part of a line scrolled so far.
+    wheel: f32,
 }
 /// Position in the letterboxed 16:9 image, 0 to 1 each way.
 fn place(w: &Window, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
@@ -113,7 +116,7 @@ impl Client {
                     let spot = place(window, now);
                     let over = spot.is_some_and(|p| {
                         let (x, y) = glyph(p);
-                        Editor::control(x, y).is_some()
+                        e.control(x, y).is_some()
                     });
                     e.aim(
                         spot.filter(|_| !over)
@@ -130,11 +133,13 @@ impl Client {
                 } else if let Some(moved) = self.drag.take() {
                     let control = place(window, self.mouse).and_then(|p| {
                         let (x, y) = glyph(p);
-                        Editor::control(x, y)
+                        e.control(x, y)
                     });
                     match (button, control) {
                         _ if moved > 8. => {}
-                        (MouseButton::Left, Some(Hit::Part(i))) => e.select(i),
+                        (MouseButton::Left, Some(Hit::Line(Line::Module(i)))) => e.select(i),
+                        (MouseButton::Left, Some(Hit::Line(Line::Group(g)))) => e.unfold(g),
+                        (MouseButton::Left, Some(Hit::Search)) => e.typing = true,
                         (MouseButton::Left, Some(Hit::Act(a))) => after = act(e, a),
                         (MouseButton::Left, None) => e.place(),
                         (MouseButton::Right, None) => e.remove(),
@@ -142,25 +147,50 @@ impl Client {
                     }
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => e.zoom(match delta {
-                MouseScrollDelta::LineDelta(_, y) => *y,
-                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.,
-            }),
+            WindowEvent::MouseWheel { delta, .. } => {
+                let n = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => *y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.,
+                };
+                let list = PALETTE_X..PALETTE_X + PALETTE_WIDTH;
+                let over = place(window, self.mouse).is_some_and(|p| list.contains(&glyph(p).0));
+                // Trackpads send many small steps. Save them up for the list.
+                self.wheel = if over { self.wheel + n } else { 0. };
+                if over {
+                    let whole = self.wheel.trunc();
+                    self.wheel -= whole;
+                    e.roll(-whole as i32);
+                } else {
+                    e.zoom(n);
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 let PhysicalKey::Code(k) = event.physical_key else {
                     return;
                 };
-                let n = nominal::parts::CATALOG.len();
                 match k {
-                    K::ArrowDown => e.select(e.pick + 1),
-                    K::ArrowUp => e.select(e.pick + n - 1),
+                    K::ArrowDown => e.walk(1),
+                    K::ArrowUp => e.walk(-1),
+                    // Typing a filter takes every other key.
+                    K::Enter | K::NumpadEnter if e.typing => e.typing = false,
+                    K::Escape if e.typing || !e.search.is_empty() => e.unfold(e.open),
+                    K::Backspace if e.typing => e.typed(None),
+                    _ if e.typing => {
+                        for c in event.text.iter().flat_map(|t| t.chars()) {
+                            e.typed(Some(c));
+                        }
+                    }
+                    K::Slash => e.typing = true,
                     K::ArrowLeft => e.orbit(-0.12, 0.),
                     K::ArrowRight => e.orbit(0.12, 0.),
                     K::KeyR => e.act(Act::Turn),
+                    K::KeyT => e.act(Act::Tip),
                     K::KeyZ => e.act(Act::Undo),
                     K::KeyV => e.act(Act::Cut),
                     _ if event.repeat => {}
                     K::KeyN => e.act(Act::Preset),
+                    K::KeyG => e.act(Act::Run),
+                    K::KeyF => e.act(Act::Factory),
                     K::Backspace => e.act(Act::Clear),
                     K::Delete | K::KeyX => e.remove(),
                     K::Enter | K::NumpadEnter | K::F2 => after = act(e, Act::Launch),

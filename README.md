@@ -22,30 +22,48 @@ If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and l
 
 Press **F2** or **B** at any time to open the shipyard and build your own ship. You start with a bridge, or with the last ship you flew.
 
-1. Pick a part from the list with the mouse or the up and down arrows.
-2. Point at a side of the ship that has a mint docking ring. The part appears in place with a mint frame. An orange frame means it cannot go there, and the reason is shown at the bottom.
-3. Click to place it. R turns it to the next way it fits. Right-click removes the part under the mouse. Z undoes.
+1. Pick a part from the list with the mouse or the up and down arrows. Click a heading to open it, or press **/** and type to search by name, group, size or description.
+2. Hull modules dock at mint rings. Orange and mint striped rings are wide cargo ports, which only fit each other. Equipment goes on hardpoints, marked by corner brackets on the hull. Small ones come in fours, medium in pairs on rooms and large singly. The part appears in place with a mint frame. An orange frame means it cannot go there, and the reason is shown at the bottom.
+3. Click to place it. T rolls it about the port it docks with and R picks another of its ports, so any module can stand on end or lie on its side. Dock to a port on top of something to build upward. Right-click removes what is under the mouse. Z undoes.
 4. Drag to orbit, use the wheel to zoom, and press V to slice the decks away and look inside.
-5. Press Enter to fly it. You need a bridge, a reactor and an engine, all connected.
+5. Press Enter to fly it. You need a bridge, a reactor and an engine, all connected. The panel on the right lists how hard the ship can push and turn each way, and marks the ways it cannot move.
 
-Press N to step through three example ships. The current ship is saved when you leave the yard, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
+Press N to step through five example ships. The current ship is saved when you leave the yard, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
 
-| Part | Purpose |
-| --- | --- |
-| Bridge | Helm. One per ship, always facing forward |
-| Reactor | 10 MW and a breaker panel. Up to three |
-| Engine | Thrust. Draws 5 MW, or 8 with overdrive. Up to four |
-| Battery | 180 MJ of reserve |
-| Railgun | 16 MW for each shot. Needs open space ahead. Up to four |
-| Hallway, Gallery | Straight connectors, one and two tiles long. The gallery has windows |
-| Corner, Tee, Cross | Connectors for turns and junctions on one deck |
-| Shaft, Lift, Hub | Connectors between decks. The hub has ports on all six sides |
-| Hold | Two by two cargo bay with eight ports |
-| Cupola | Glass observation room |
-| Airlock | Outer hatch for getting outside without cutting a hole |
-| Truss | Open frame. Carries structure and power, not crew |
+Every module has stats, shown on the right. Press G to give the ship and the whole parts list stats from a new production run. Each number shows how far it is from the factory value, green for better and orange for worse. F goes back to factory stats. The run is saved with the ship.
 
-Ships can be up to 7 tiles wide, 3 decks high and 8 tiles long. A tile is 3.2 m. Heavier and longer ships accelerate and turn more slowly, and losing a section makes what is left more nimble. Every connection has a hatch, a sawable collar and a copper trunk. Loops of hallway keep the power on after a single cut. A gun aimed across your own ship will hit it.
+Ships can be up to 7 tiles wide, 7 high and 8 long, including equipment. A tile is 3.2 m. Every connection has a hatch, a sawable collar and a copper trunk. Loops of hallway keep the power on after a single cut. A gun aimed across your own ship will hit it.
+
+Modules are plain data files. See [modules/README.md](modules/README.md) to add your own.
+
+### Keeping it flying
+
+These rules apply to ships from the yard. The stock ship flies as before.
+
+- **Fuel** Engines, thrusters and evaporators share every connected tank. Reactors have their own supply, topped up from the tanks. Fuel has mass, so a full ship is slower. Losing a tank loses what was in it.
+- **Engines** An engine pushes away from its nozzle, and can face any way. Anything that does not push through the center of mass also turns the ship, harder the farther out it is. The flight computer combines engines, thrusters and flywheels to do what you ask and cancels unwanted spin when it can. Point at an engine or thruster in the shipyard to see what it gives. Up to eight engines, with a breaker for each direction.
+- **Thrusters** An RCS cluster pushes both ways along the surface it sits on. The bridge has flywheels that turn the ship slowly without fuel.
+- **Heat** Reactors, engines, thrusters and guns heat up, and coolant carries heat to the radiators. Radiators glow and work better when hot. Anything above 120 °C shuts down until it cools to 95 °C. An evaporator burns fuel for extra cooling and starts switched off.
+- **Toughness** Tough modules take shallower and narrower cuts. Armor slabs protect the hull below.
+- **Power** Solar wings work only when they face the sun. Each kind of equipment has its own row on the breaker panel.
+
+### Spin
+
+You and loose objects float freely. When the ship turns, the hull moves around you, and it feels like being thrown outward. The suit jets can keep up with about 0.7 g. Past that you end up against the outer wall. The visor shows how hard the spin pulls where you are. Hold X near a surface to hang on, up to 3 g.
+
+Indoors, a steady pull of 0.1 g or more becomes gravity. Your view turns until your feet point outward, WASD walks along whatever is now the floor, Space jumps and C crouches. Keep holding Space to add the jets. A long ship spinning end over end becomes two towers, with the bow and stern at the bottom, so close hatches to stop a fall and hold X with WASD to climb. To set it up, spin the ship from the helm, release the mouse and leave with F. The pull is stronger farther from the middle.
+
+On yard ships a working bridge holds a fast spin on a steady axis, with a short RCS burst to line it up and then flywheels alone. Without power most ships flip over when spun nose over tail. With assist off (Z) the suit does not follow the ship at all, so your view stays fixed on the stars. A safety line stops you 32.5 m out.
+
+Ships turn about their center of mass, which shifts as fuel burns and pieces come off. A lopsided ship tumbles.
+
+### Loose objects
+
+Ammo boxes, supplies, crates and containers are real objects. With hands selected, click one to take it. Aim at a free slot of its size or larger and click to secure it there, or click elsewhere to let go. Loose objects drift when the ship accelerates.
+
+Small storage has 18 small slots, medium storage 10 medium slots, and large storage 3 large and 15 small slots. Racks and lockers go outside. The loading bay has a wide outer door, and only cargo ports and the bay door are wide enough for containers.
+
+Point defense starts switched off. Once on, it fires at range targets within 160 m by itself. When it runs dry, carry an ammo box to the room it is mounted on and click.
 
 ## Controls
 
@@ -54,7 +72,7 @@ Ships can be up to 7 tiles wide, 3 decks high and 8 tiles long. A tile is 3.2 m.
 | Mouse, arrows | Look, apply helm torque or aim gun |
 | WASD, Space / C | Forward, left, back, right, up / down |
 | Q / E | Roll |
-| X | Brake. At the helm this requires a powered drive |
+| X | Brake, hold on, or climb with WASD in spin gravity. At the helm this requires a powered drive |
 | Shift, Z | Faster suit movement, toggle suit stabilization |
 | 1 / 2 / 3 / 4 | Hands / laser cutter / sealing foam / collar saw |
 | Left click | Touch, cut, spray, saw or shoot |
@@ -72,10 +90,12 @@ On a Mac keyboard you may need Fn with the function keys. The optional first com
 
 ## Prototype scope
 
-The inventory is a fixed set of tools. There is no cargo inventory or consumable stock yet. The railgun is a hitscan range exercise with stationary targets. No enemy AI, audio, atmosphere, multiplayer or save system. The suit stays in the bridge reference frame with a 32.5 m safety radius. Detached pieces drift and spin, block the suit and cast shadows. They do not run independent electronics, fight, collide with each other or support further carving. The engine caps debris at 32 bodies and 64 MiB per reset. Tiny chips and excess pieces are discarded. Reset if stranded.
+The inventory is a fixed set of tools. Suits carry one object at a time. The railgun is a hitscan range exercise with stationary targets. No enemy AI, audio, atmosphere, multiplayer or save system. The suit has a 32.5 m safety line. Objects do not collide with each other or fit through a doorway narrower than they are. Detached pieces drift and spin, block the suit and cast shadows. They do not run independent electronics, fight, collide with each other or support further carving. The engine caps debris at 32 bodies and 64 MiB per reset. Tiny chips and excess pieces are discarded. Reset if stranded.
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, helm, power, engine, rail, hull, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, helm, power, engine, rail, hull, hot, carry, split, and a part number with an optional -aft.
+
+Add `--part ENGINE` to the yard view to choose the part being placed.
 
 Run `cargo test --locked --release -- --include-ignored` for simulation and GPU tests. Offscreen example: `cargo run --locked --release -- --render rail.png 1120 8 rail`. Views include spawn, helm, power, branch, rail, shot, split, cabin, stern, cut, hull and help. Append --clean to hide visor text while preserving physical screens. See ARCHITECTURE.md for implementation details.

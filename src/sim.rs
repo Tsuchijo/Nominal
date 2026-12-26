@@ -8,7 +8,7 @@ use super::{
 use glam::{IVec3, Quat, Vec3};
 pub const DT: f32 = 1. / 60.;
 pub const MID: Vec3 = Vec3::new(96., 64., 160.);
-const RADIUS: f32 = 5.2;
+pub(crate) const RADIUS: f32 = 5.2;
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Mode {
     Suit,
@@ -30,8 +30,19 @@ pub struct Sim {
     pub station: usize,
     /// Set for ships assembled in the yard.
     pub design: Option<crate::parts::Design>,
-    /// Mass and moment of the intact ship, for scaling flight response.
+    /// Tonnes, all in. Yard-built ships only.
     pub mass: f32,
+    /// What `mass` is made of before fuel and freight.
+    pub bulk: crate::systems::Bulk,
+    /// Everything that pushes the ship.
+    pub rig: crate::thrust::Rig,
+    /// Temperature of the shared coolant loop, and the heat leaving it in MW.
+    pub coolant: f32,
+    pub rejecting: f32,
+    pub items: Vec<crate::items::Item>,
+    pub slots: Vec<crate::items::Slot>,
+    /// Item in the player's hands.
+    pub carry: Option<usize>,
     pub debris: crate::fracture::Debris,
     pub foam: Vec<(f32, Vec<IVec3>)>,
     pub beam: f32,
@@ -47,6 +58,7 @@ pub struct Sim {
     pub head: Quat,
     pub mode: Mode,
     pub assist: bool,
+    pub footing: crate::suit::Footing,
     pub radius: f32,
     pub message: String,
     pub remaining: f32,
@@ -83,9 +95,12 @@ impl Sim {
         let mut s = Self::assemble(b.ship, b.hull, b.hatches);
         s.flight.pivot = b.center;
         s.pos = b.spawn;
+        s.items = b.items;
+        s.slots = b.slots;
         s.design = Some(design.clone());
         s.message = "CLICK HELM GRIP TO FLY   /   F2 RETURNS TO THE SHIPYARD".into();
-        s.trim();
+        s.ship.generate(s.sun());
+        s.survey();
         s
     }
     /// A fresh copy of the current ship.
@@ -102,7 +117,7 @@ impl Sim {
             .iter()
             .enumerate()
             .filter(|(_, p)| p.spec.role == Role::Weapons)
-            .map(|(i, p)| crate::gunnery::Turret::new(i, p.mount.seat, p.mount.yaw))
+            .map(|(i, p)| crate::gunnery::Turret::new(i, p.mount.seat, p.mount.facing))
             .collect();
         Self {
             guns,
@@ -110,6 +125,13 @@ impl Sim {
             station: 0,
             design: None,
             mass: 0.,
+            bulk: Default::default(),
+            rig: Default::default(),
+            coolant: 20.,
+            rejecting: 0.,
+            items: Vec::new(),
+            slots: Vec::new(),
+            carry: None,
             tool: Tool::Hands,
             debris: Default::default(),
             foam: Vec::new(),
@@ -117,7 +139,7 @@ impl Sim {
             breaker_up: true,
             buffered: false,
             hatches,
-            blueprint: hull.cells.clone(),
+            blueprint: hull.snapshot(),
             hull,
             ship,
             flight: Flight::default(),
@@ -126,6 +148,7 @@ impl Sim {
             head: Quat::IDENTITY,
             mode: Mode::Suit,
             assist: true,
+            footing: Default::default(),
             radius: 9.,
             message: "CLICK HELM GRIP   /   BACK UP AND TURN RIGHT FOR RAIL".into(),
             remaining: 7.,
@@ -215,40 +238,16 @@ impl Sim {
         let pod = self.active()?;
         self.guns.iter().position(|g| g.pod == pod)
     }
-    /// Refit flight response to the hull that is left. Stock handling is fixed.
-    fn trim(&mut self) {
-        if self.design.is_none() {
-            return;
-        }
-        // Calibrated so a compact one-engine ship handles like the stock one.
-        const MOMENT: f32 = 4.0e9;
-        let (mass, moment) = crate::yard::weigh(&self.hull, self.flight.pivot);
-        self.mass = mass;
-        self.flight.agility = (MOMENT / moment.max(1.)).sqrt().clamp(0.3, 1.8);
-        self.throttle();
-    }
-    fn throttle(&mut self) {
-        const MASS: f32 = 480_000.;
-        let mut force = 0.;
-        let mut boost = false;
-        for c in self.ship.circuits.iter().filter(|c| c.live) {
-            match c.device {
-                Device::Propulsion => force += 3.6,
-                Device::Boost => {
-                    force += 5.4;
-                    boost = true;
-                }
-                _ => {}
-            }
-        }
-        let nominal = if boost { 9. } else { 3.6 };
-        self.flight.thrust = (force / nominal * MASS / self.mass.max(1.)).clamp(0.1, 5.);
-    }
     /// Recheck wiring and mass after the hull changes.
-    fn survey(&mut self) {
+    pub fn survey(&mut self) {
         self.ship.inspect(&self.hull);
+        if self.design.is_some() {
+            self.ship.generate(self.sun());
+        }
         self.ship.solve(0.);
-        self.trim();
+        if self.design.is_some() {
+            self.weigh();
+        }
     }
     fn grab(&mut self, pod: usize, engaged: bool) {
         if let Some(l) = self.ship.pods[pod].mount.lever {
@@ -299,6 +298,7 @@ impl Sim {
                 .map_or(Quat::IDENTITY, |g| g.orientation());
             self.grab(i, true);
         }
+        self.carry = None;
         self.station = i;
         self.velocity = Vec3::ZERO;
         self.mode = Mode::Console(r);
@@ -379,6 +379,9 @@ impl Sim {
         }
         if self.tool != Tool::Hands {
             self.edit(self.tool == Tool::Foam);
+            return;
+        }
+        if self.handle() {
             return;
         }
         let Some((m, p)) = self.point() else { return };
@@ -470,7 +473,9 @@ impl Sim {
                 self.notify("CUTTER RANGE 5.4 M");
                 return;
             }
-            self.hull.cut(hit, hit + d * 17., self.radius)
+            let tough = self.ship.toughness(hit);
+            self.hull
+                .cut(hit, hit + d * (17. / tough), self.radius / tough.sqrt())
         };
         if !restore && n > 0 {
             self.fracture();
@@ -551,6 +556,10 @@ impl Sim {
             self.fracture();
             self.notify("SEAL EXPIRED");
         }
+        let custom = self.design.is_some();
+        if custom {
+            self.ship.generate(self.sun());
+        }
         let trip = self.ship.tripped;
         self.ship.solve(DT);
         if !trip && self.ship.tripped {
@@ -577,56 +586,33 @@ impl Sim {
         }
         self.debris.step(DT);
         let pilot = self.mode == Mode::Console(Role::Bridge);
-        if self.design.is_some() {
-            self.throttle();
-        }
         let flight_input = if pilot { i } else { Input::default() };
-        if self.flight.advance(
-            flight_input,
-            self.ship.live(Device::Propulsion),
-            self.ship.live(Device::Boost),
-            DT,
-        ) {
+        if custom {
+            self.muster();
+        }
+        let f = &self.flight;
+        let before = (f.attitude, f.velocity, f.omega);
+        let cleared = if custom {
+            self.flight.drive(flight_input, &mut self.rig, DT);
+            self.run_systems();
+            self.defend();
+            self.flight.coast(DT)
+        } else {
+            self.flight.advance(
+                flight_input,
+                self.ship.live(Device::Propulsion),
+                self.ship.live(Device::Boost),
+                DT,
+            )
+        };
+        if cleared {
             self.notify("BEACON CLEARED")
         }
-        if self.mode != Mode::Suit {
-            return;
-        }
-        self.head = (self.head
-            * Quat::from_rotation_y(-i.turn[0])
-            * Quat::from_rotation_x(-i.turn[1])
-            * Quat::from_rotation_z(i.roll * DT * 1.75))
-        .normalize();
-        let v = self.head * i.axes.clamp_length_max(1.);
-        let speed = if i.fast { 98. } else { 48. };
-        if i.brake {
-            self.velocity *= 0.70;
-        } else if self.assist {
-            self.velocity = self.velocity.lerp(v * speed, 0.18);
-        } else {
-            self.velocity = (self.velocity + v * DT * 115.).clamp_length_max(speed);
-        }
-        if self.velocity.length_squared() < 0.0001 {
-            self.velocity = Vec3::ZERO
-        }
-        // Conservative per-axis substeps plus sliding. The full displacement never tunnels a thin wall.
-        let count = (self.velocity.length() * DT / 0.75).ceil().max(1.) as i32;
-        for _ in 0..count {
-            for axis in 0..3 {
-                if self.velocity[axis] == 0. {
-                    continue;
-                }
-                let mut q = self.pos;
-                q[axis] += self.velocity[axis] * DT / count as f32;
-                if self.hull.solid_at(q, RADIUS)
-                    || self.debris.blocks(&self.flight, q, RADIUS)
-                    || q.distance(self.flight.pivot) > 650.
-                {
-                    self.velocity[axis] = 0.
-                } else {
-                    self.pos = q;
-                }
-            }
+        let motion = self.flight.since(before.0, before.1, before.2);
+        self.step_items(&motion);
+        self.sense();
+        if self.mode == Mode::Suit {
+            self.step_suit(i, &motion);
         }
     }
 }

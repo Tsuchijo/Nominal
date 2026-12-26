@@ -1,0 +1,854 @@
+//! The module catalog, read from the TOML files in modules/. See
+//! modules/README.md for the format. Nothing here depends on the ship.
+use glam::{IVec3, Vec3};
+use serde::Deserialize;
+use std::{collections::HashMap, ops::Deref, sync::OnceLock};
+include!(concat!(env!("OUT_DIR"), "/modules.rs"));
+pub const TILE: i32 = 64;
+
+/// Declares a stat once: name in data files, label, unit, usual spread between
+/// runs, and whether more is better.
+macro_rules! stats {
+    ($($id:ident $key:literal $label:literal $unit:literal $spread:literal $more:literal;)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Stat { $($id),* }
+        pub const STATS: &[StatInfo] = &[$(StatInfo {
+            stat: Stat::$id, key: $key, label: $label, unit: $unit, spread: $spread, more: $more,
+        }),*];
+    };
+}
+pub struct StatInfo {
+    pub stat: Stat,
+    pub key: &'static str,
+    pub label: &'static str,
+    pub unit: &'static str,
+    pub spread: f32,
+    pub more: bool,
+}
+stats! {
+    // Equipment on top of the voxel hull, which weighs 1 T per 8000 cells.
+    Mass "mass" "MASS" "T" 0.12 false;
+    // Divides the size and depth of cuts and hits.
+    Toughness "toughness" "TOUGHNESS" "X" 0.15 true;
+    Power "power" "OUTPUT" "MW" 0.15 true;
+    Draw "draw" "DRAW" "MW" 0.12 false;
+    // Pulse load of each shot.
+    Shot "shot" "SHOT" "MW" 0.10 false;
+    Battery "battery" "BATTERY" "MJ" 0.15 true;
+    Discharge "discharge" "DISCHARGE" "MW" 0.10 true;
+    // Waste heat when working flat out.
+    Heat "heat" "HEAT" "MW" 0.18 false;
+    // Heat rejected with 80 C coolant.
+    Cooling "cooling" "COOLING" "MW" 0.15 true;
+    Thrust "thrust" "THRUST" "KN" 0.12 true;
+    // Force of one thruster cluster, sideways to its mount.
+    Rcs "rcs" "RCS" "KN" 0.12 true;
+    // Fuel-free torque from flywheels.
+    Gyro "gyro" "GYRO" "KNM" 0.10 true;
+    Fuel "fuel" "FUEL" "T" 0.08 true;
+    // Fuel used when working flat out.
+    Burn "burn" "BURN" "KG/S" 0.12 false;
+    Rounds "rounds" "ROUNDS" "" 0.10 true;
+}
+const COUNT: usize = STATS.len();
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Stats([f32; COUNT]);
+impl Stats {
+    pub fn get(&self, s: Stat) -> f32 {
+        self.0[s as usize]
+    }
+    pub fn set(&mut self, s: Stat, v: f32) {
+        self.0[s as usize] = v
+    }
+}
+fn hash(text: &str, run: u32, salt: u32) -> f32 {
+    let mut h = 0x811c9dc5u32;
+    let bytes = run.to_le_bytes().into_iter().chain(salt.to_le_bytes());
+    for b in text.bytes().chain(bytes) {
+        h = (h ^ b as u32).wrapping_mul(0x01000193);
+    }
+    h = (h ^ (h >> 16)).wrapping_mul(0x7feb352d);
+    h = (h ^ (h >> 15)).wrapping_mul(0x846ca68b);
+    (h ^ (h >> 16)) as f32 / u32::MAX as f32
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Size {
+    Small,
+    Medium,
+    Large,
+}
+impl Size {
+    pub fn name(self) -> &'static str {
+        match self {
+            Size::Small => "SMALL",
+            Size::Medium => "MEDIUM",
+            Size::Large => "LARGE",
+        }
+    }
+    /// Where slots of this size sit on a 64 cell face.
+    fn layout(self, shape: Shape) -> &'static [(i32, i32)] {
+        match (self, shape) {
+            (Size::Medium, Shape::Room) => &[(-14, 0), (14, 0)],
+            (Size::Small, _) => &[(-12, -12), (12, -12), (-12, 12), (12, 12)],
+            _ => &[(0, 0)],
+        }
+    }
+}
+/// What a module does. Behavior for each lives in ship.rs and systems.rs, and
+/// is driven entirely by stats.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum System {
+    #[default]
+    None,
+    Helm,
+    Reactor,
+    Engine,
+    Battery,
+    Railgun,
+    Tank,
+    Rcs,
+    Radiator,
+    Evaporator,
+    Solar,
+    PointDefense,
+    Floodlight,
+}
+impl System {
+    /// Screens, guns and lamps have a fixed amount of room in the shader.
+    pub fn limit(self) -> usize {
+        match self {
+            System::Helm => 1,
+            System::Reactor => 3,
+            System::Engine => 8,
+            System::Railgun | System::Floodlight => 4,
+            _ => usize::MAX,
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    /// Draws nothing by itself. Used by hardpoint equipment.
+    #[default]
+    None,
+    Room,
+    Tube,
+    Shaft,
+    Truss,
+}
+impl Shape {
+    /// Cells from the tile center to the outer surface.
+    pub fn surface(self) -> i32 {
+        if self == Shape::Room {
+            28
+        } else {
+            24
+        }
+    }
+}
+/// Only ports of the same class mate.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Class {
+    Crew,
+    /// Wide enough to float freight through.
+    Cargo,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Port {
+    pub tile: IVec3,
+    pub dir: IVec3,
+    pub class: Class,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Hardpoint {
+    pub tile: IVec3,
+    pub dir: IVec3,
+    /// Which of the slots on this face.
+    pub slot: u8,
+    pub size: Size,
+    /// First free cell above the skin, from the tile's center cell.
+    pub cell: IVec3,
+}
+/// Voxel shapes, drawn in order. Later ones overwrite earlier ones.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draw {
+    /// Opposite corners, both included.
+    #[serde(rename = "box")]
+    pub rect: Option<[i32; 6]>,
+    /// Center of the first end, and length along `axis`.
+    pub drum: Option<[i32; 4]>,
+    #[serde(default)]
+    pub axis: Axis,
+    /// Radius at each end.
+    #[serde(default)]
+    pub r: [f32; 2],
+    /// Wall thickness. Solid when absent.
+    pub wall: Option<f32>,
+    pub m: String,
+    /// Axes to reflect across, such as "x" or "xz".
+    #[serde(default)]
+    pub mirror: String,
+    /// Copies, and the step between them.
+    pub repeat: Option<[i32; 4]>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Axis {
+    X,
+    #[default]
+    Y,
+    Z,
+}
+/// A block of places for loose items, with a tray under each.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Store {
+    pub size: Size,
+    pub at: [i32; 3],
+    #[serde(default = "one")]
+    pub count: [i32; 3],
+    #[serde(default)]
+    pub step: [i32; 3],
+    /// Items here at launch.
+    #[serde(default)]
+    pub holds: Vec<String>,
+}
+fn one() -> [i32; 3] {
+    [1; 3]
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Raw {
+    id: String,
+    name: String,
+    group: String,
+    #[serde(default)]
+    note: String,
+    #[serde(default)]
+    system: System,
+    #[serde(default)]
+    shape: Shape,
+    mount: Option<Size>,
+    #[serde(default = "one")]
+    size: [i32; 3],
+    #[serde(default)]
+    reserve: Vec<[i32; 3]>,
+    #[serde(default)]
+    ports: Vec<String>,
+    #[serde(default)]
+    clear: Vec<String>,
+    hardpoints: Option<Vec<String>>,
+    #[serde(default)]
+    fixed: bool,
+    #[serde(default)]
+    open: bool,
+    #[serde(default)]
+    fixtures: Vec<String>,
+    pack: Option<[i32; 2]>,
+    #[serde(default)]
+    draw: Vec<Draw>,
+    #[serde(default)]
+    store: Vec<Store>,
+    #[serde(default)]
+    stats: HashMap<String, f32>,
+    #[serde(default)]
+    spread: HashMap<String, f32>,
+}
+#[derive(Debug)]
+pub struct Spec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub group: &'static str,
+    pub note: &'static str,
+    pub system: System,
+    pub shape: Shape,
+    /// Hardpoint size, for equipment that goes outside. None for hull modules.
+    pub mount: Option<Size>,
+    /// Enclosed tiles. These come first in `tiles`.
+    pub size: IVec3,
+    pub tiles: Vec<IVec3>,
+    pub ports: Vec<Port>,
+    /// Tiles that must stay empty: muzzle, exhaust or outer door.
+    pub clear: Vec<IVec3>,
+    pub hardpoints: Vec<Hardpoint>,
+    /// Never turned, because it acts along the ship's forward axis.
+    pub fixed: bool,
+    /// Crew can pass through.
+    pub walkable: bool,
+    pub fixtures: Vec<String>,
+    pub pack: Option<[i32; 2]>,
+    pub draw: Vec<(Draw, u8)>,
+    pub store: Vec<Store>,
+    /// Bounds of the drawn cells, for equipment.
+    pub bounds: (IVec3, IVec3),
+    base: Stats,
+    spread: Stats,
+}
+impl Spec {
+    /// Stats as built in a given run. Run 0 is the factory specification.
+    pub fn stats(&self, run: u32) -> Stats {
+        let mut out = self.base;
+        if run > 0 {
+            for (i, v) in out.0.iter_mut().enumerate() {
+                // Two rolls, so most copies land near the middle.
+                let r = hash(self.id, run, 2 * i as u32) + hash(self.id, run, 2 * i as u32 + 1);
+                *v *= 1. + self.spread.0[i] * (r - 1.);
+            }
+        }
+        out
+    }
+    pub fn enclosed(&self) -> &[IVec3] {
+        &self.tiles[..(self.size.element_product()) as usize]
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Module(u16);
+impl Deref for Module {
+    type Target = Spec;
+    fn deref(&self) -> &Spec {
+        &catalog().specs[self.0 as usize]
+    }
+}
+impl std::fmt::Debug for Module {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self.id)
+    }
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ItemSpec {
+    pub id: String,
+    pub name: String,
+    pub size: Size,
+    /// Width in cells. Items are cubes.
+    pub width: i32,
+    pub mass: f32,
+    pub color: [f32; 3],
+    /// Reloads point defense when brought to its room.
+    #[serde(default)]
+    pub ammo: bool,
+}
+pub struct Catalog {
+    pub specs: Vec<Spec>,
+    pub items: Vec<ItemSpec>,
+    ids: HashMap<&'static str, Module>,
+    /// Group names in listing order.
+    pub groups: Vec<&'static str>,
+    /// Files or modules that could not be used, and why.
+    pub errors: Vec<String>,
+}
+pub fn catalog() -> &'static Catalog {
+    static ALL: OnceLock<Catalog> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut files: Vec<(String, String)> = FILES
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        // A folder of extra modules, for trying things without rebuilding.
+        if let Some(dir) = std::env::var_os("NOMINAL_MODULES") {
+            let mut extra: Vec<_> = std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|f| f.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+                .collect();
+            extra.sort();
+            for p in extra {
+                if let Ok(text) = std::fs::read_to_string(&p) {
+                    files.push((p.display().to_string(), text));
+                }
+            }
+        }
+        Catalog::read(&files)
+    })
+}
+pub fn find(id: &str) -> Option<Module> {
+    catalog().ids.get(id).copied()
+}
+/// For ids known to exist. Panics otherwise.
+pub fn module(id: &str) -> Module {
+    find(id).unwrap_or_else(|| panic!("no module {id}"))
+}
+pub fn all() -> impl Iterator<Item = Module> {
+    (0..catalog().specs.len()).map(|i| Module(i as u16))
+}
+pub fn item(id: &str) -> Option<usize> {
+    catalog().items.iter().position(|i| i.id == id)
+}
+/// Names used in the data for voxel materials. IDs match trace.wgsl.
+pub fn material(name: &str) -> Option<u8> {
+    Some(match name {
+        "none" => 0,
+        "white" => 1,
+        "grey" => 2,
+        "dark" => 3,
+        "black" => 4,
+        "orange" => 5,
+        "lamp" => 6,
+        "strip" => 7,
+        "gloss" => 8,
+        "copper" => 9,
+        "glass" => 10,
+        "mint" => 11,
+        "exhaust" => 22,
+        "flood" => 23,
+        "radiator" => 24,
+        "solar" => 25,
+        _ => return None,
+    })
+}
+pub const FIXTURES: [&str; 9] = [
+    "helm",
+    "railgun",
+    "reactor",
+    "drive",
+    "bank",
+    "windows",
+    "cupola",
+    "airlock",
+    "cargo door",
+];
+fn side(name: &str) -> Result<IVec3, String> {
+    Ok(match name {
+        "fore" => IVec3::NEG_Z,
+        "aft" => IVec3::Z,
+        "port" => IVec3::NEG_X,
+        "starboard" => IVec3::X,
+        "up" => IVec3::Y,
+        "down" => IVec3::NEG_Y,
+        _ => return Err(format!("unknown side {name:?}")),
+    })
+}
+/// "side" or "side@x,y,z" for a tile other than the first.
+fn face(text: &str) -> Result<(IVec3, IVec3), String> {
+    let (name, tile) = text.split_once('@').unwrap_or((text, "0,0,0"));
+    let n: Vec<i32> = tile
+        .split(',')
+        .map(|n| {
+            n.trim()
+                .parse()
+                .map_err(|_| format!("bad tile in {text:?}"))
+        })
+        .collect::<Result<_, _>>()?;
+    match n[..] {
+        [x, y, z] => Ok((IVec3::new(x, y, z), side(name.trim())?)),
+        _ => Err(format!("bad tile in {text:?}")),
+    }
+}
+/// Any vector on the plane crossing `dir`. `b` is height unless dir is vertical.
+pub fn across(dir: IVec3, t: i32, a: i32, b: i32) -> IVec3 {
+    dir * t
+        + if dir.y != 0 {
+            IVec3::new(a, 0, b)
+        } else {
+            IVec3::new(dir.z.abs() * a, b, dir.x.abs() * a)
+        }
+}
+/// Child tables win, key by key. `stats` and `spread` merge one level deeper.
+fn inherit(parent: &toml::Table, child: &toml::Table) -> toml::Table {
+    let mut out = parent.clone();
+    for (k, v) in child {
+        match (out.get_mut(k), v) {
+            (Some(toml::Value::Table(a)), toml::Value::Table(b)) => {
+                a.extend(b.iter().map(|(k, v)| (k.clone(), v.clone())))
+            }
+            _ => {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    out
+}
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+fn stats(table: &HashMap<String, f32>, start: Stats) -> Result<Stats, String> {
+    let mut out = start;
+    for (k, v) in table {
+        let info = STATS
+            .iter()
+            .find(|s| s.key == k)
+            .ok_or_else(|| format!("unknown stat {k:?}"))?;
+        if !v.is_finite() || *v < 0. {
+            return Err(format!("{k} must be zero or more"));
+        }
+        out.set(info.stat, *v);
+    }
+    Ok(out)
+}
+fn build(raw: Raw) -> Result<Spec, String> {
+    let size = IVec3::from(raw.size);
+    if size.cmplt(IVec3::ONE).any() || size.element_product() > 32 {
+        return Err("size must be 1 or more each way".into());
+    }
+    if size != IVec3::ONE && raw.shape != Shape::Room && raw.shape != Shape::Tube {
+        return Err("only rooms and tubes can cover several tiles".into());
+    }
+    if size.y != 1 {
+        return Err("modules are one deck high".into());
+    }
+    if raw.id.is_empty()
+        || raw
+            .id
+            .contains(|c: char| c.is_whitespace() || "@#".contains(c))
+    {
+        return Err("id cannot contain spaces, @ or #".into());
+    }
+    if raw.mount.is_none() == (raw.shape == Shape::None) {
+        return Err("give hull modules a shape, or equipment a mount".into());
+    }
+    let mut tiles = Vec::new();
+    if raw.mount.is_none() {
+        for z in 0..size.z {
+            for x in 0..size.x {
+                tiles.push(IVec3::new(x, 0, z));
+            }
+        }
+        for t in &raw.reserve {
+            tiles.push((*t).into());
+        }
+    } else {
+        tiles.push(IVec3::ZERO);
+    }
+    let mut ports = Vec::new();
+    for text in &raw.ports {
+        let (class, rest) = match text.split_once(':') {
+            Some(("cargo", rest)) => (Class::Cargo, rest),
+            Some(_) => return Err(format!("unknown port class in {text:?}")),
+            None => (Class::Crew, text.as_str()),
+        };
+        let (tile, dir) = face(rest)?;
+        if !tiles.contains(&tile) || tiles.contains(&(tile + dir)) {
+            return Err(format!("port {text:?} is not on the outside"));
+        }
+        if class == Class::Cargo && (dir.y != 0 || raw.shape != Shape::Room) {
+            return Err("cargo ports go on the sides of rooms".into());
+        }
+        ports.push(Port { tile, dir, class });
+    }
+    let clear: Vec<_> = raw
+        .clear
+        .iter()
+        .map(|t| face(t).map(|(t, d)| t + d))
+        .collect::<Result<_, _>>()?;
+    // Unless told otherwise, every free outer face takes equipment.
+    let mut faces: Vec<(IVec3, IVec3, Size)> = Vec::new();
+    match (&raw.hardpoints, raw.mount) {
+        (_, Some(_)) => {}
+        (Some(list), _) => {
+            for text in list {
+                let (size, rest) = text
+                    .split_once(' ')
+                    .ok_or("write hardpoints as \"large up\"")?;
+                let size = match size {
+                    "small" => Size::Small,
+                    "medium" => Size::Medium,
+                    "large" => Size::Large,
+                    _ => return Err(format!("unknown hardpoint size {size:?}")),
+                };
+                let (t, d) = face(rest)?;
+                faces.push((t, d, size));
+            }
+        }
+        (None, None) => {
+            for &t in &tiles[..size.element_product() as usize] {
+                for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
+                    let arm = raw.shape != Shape::Room
+                        && (ports.iter().any(|p| (p.tile, p.dir) == (t, d))
+                            || tiles.contains(&(t + d)));
+                    if tiles.contains(&(t + d)) || clear.contains(&(t + d)) || arm {
+                        continue;
+                    }
+                    let size = match raw.shape {
+                        Shape::Room if d.y != 0 => Size::Large,
+                        Shape::Truss => Size::Large,
+                        _ => Size::Medium,
+                    };
+                    faces.push((t, d, size));
+                }
+            }
+        }
+    }
+    let surface = raw.shape.surface();
+    let hardpoints = faces
+        .into_iter()
+        .flat_map(|(tile, dir, size)| {
+            size.layout(raw.shape)
+                .iter()
+                .enumerate()
+                .map(move |(i, &(a, b))| Hardpoint {
+                    tile,
+                    dir,
+                    slot: i as u8,
+                    size,
+                    cell: across(dir, surface + 1, a, b),
+                })
+        })
+        .collect();
+    for f in &raw.fixtures {
+        if !FIXTURES.contains(&f.as_str()) {
+            return Err(format!("unknown fixture {f:?}"));
+        }
+    }
+    let mut draw = Vec::new();
+    let mut bounds = (IVec3::MAX, IVec3::MIN);
+    for d in raw.draw {
+        let m = material(&d.m).ok_or_else(|| format!("unknown material {:?}", d.m))?;
+        if d.rect.is_some() == d.drum.is_some() {
+            return Err("each draw entry needs a box or a drum".into());
+        }
+        if d.repeat.is_some_and(|r| !(1..=64).contains(&r[0])) {
+            return Err("repeat 1 to 64 times".into());
+        }
+        if m != 0 {
+            for (lo, hi) in d.extents() {
+                bounds = (bounds.0.min(lo), bounds.1.max(hi));
+            }
+        }
+        draw.push((d, m));
+    }
+    for s in &raw.store {
+        if s.count.iter().any(|n| !(1..=16).contains(n)) {
+            return Err("store counts run from 1 to 16".into());
+        }
+        let half = slot_half(s.size);
+        let end: IVec3 = IVec3::from(s.at) + (IVec3::from(s.count) - 1) * IVec3::from(s.step);
+        let (a, b) = (IVec3::from(s.at).min(end), IVec3::from(s.at).max(end));
+        bounds = (bounds.0.min(a - half - 1), bounds.1.max(b + half));
+    }
+    if raw.mount.is_some() {
+        if bounds.0.y != 0 {
+            return Err("equipment has to start at y = 0, on the skin".into());
+        }
+        let room = match raw.mount.unwrap() {
+            Size::Small => 10,
+            Size::Medium => 13,
+            Size::Large => 200,
+        };
+        // Large equipment may overhang. The others share a face with neighbors.
+        let (lo, hi) = (bounds.0.abs().max(bounds.1.abs()), room);
+        if lo.x > hi || lo.z > hi {
+            return Err(format!("too wide for its mount, keep within {hi} cells"));
+        }
+    }
+    let mut usual = Stats::default();
+    for s in STATS {
+        usual.set(s.stat, s.spread);
+    }
+    let mut plain = Stats::default();
+    plain.set(Stat::Toughness, 1.);
+    let base = stats(&raw.stats, plain)?;
+    if base.get(Stat::Toughness) <= 0. {
+        return Err("toughness must be above zero".into());
+    }
+    let spread = stats(&raw.spread, usual)?;
+    if spread.0.iter().any(|s| *s >= 1.) {
+        return Err("spread must be below 1".into());
+    }
+    Ok(Spec {
+        id: leak(raw.id),
+        name: leak(raw.name),
+        group: leak(raw.group),
+        note: leak(raw.note),
+        system: raw.system,
+        shape: raw.shape,
+        mount: raw.mount,
+        size,
+        tiles,
+        ports,
+        clear,
+        hardpoints,
+        fixed: raw.fixed,
+        walkable: !raw.open,
+        fixtures: raw.fixtures,
+        pack: raw.pack,
+        draw,
+        store: raw.store,
+        bounds,
+        base,
+        spread,
+    })
+}
+/// Half width of the space kept for an item, not counting its tray.
+pub fn slot_half(size: Size) -> i32 {
+    match size {
+        Size::Small => 5,
+        Size::Medium => 9,
+        Size::Large => 14,
+    }
+}
+impl Draw {
+    /// Each copy as (offset, reflection).
+    pub fn copies(&self) -> Vec<(IVec3, IVec3)> {
+        let [n, x, y, z] = self.repeat.unwrap_or([1, 0, 0, 0]);
+        let mut flips = vec![IVec3::ONE];
+        for (k, c) in ['x', 'y', 'z'].into_iter().enumerate() {
+            if self.mirror.contains(c) {
+                for mut f in flips.clone() {
+                    f[k] = -1;
+                    flips.push(f);
+                }
+            }
+        }
+        (0..n)
+            .flat_map(|i| {
+                flips
+                    .iter()
+                    .map(move |f| (IVec3::new(x, y, z) * i, *f))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+    /// Unreflected bounds of one copy.
+    pub fn span(&self) -> (IVec3, IVec3) {
+        if let Some([a, b, c, d, e, f]) = self.rect {
+            let (p, q) = (IVec3::new(a, b, c), IVec3::new(d, e, f));
+            return (p.min(q), p.max(q));
+        }
+        let [x, y, z, len] = self.drum.unwrap_or_default();
+        let r = self.r[0].max(self.r[1]).ceil() as i32;
+        let axis = IVec3::AXES[self.axis as usize];
+        let c = IVec3::new(x, y, z);
+        let side = (IVec3::ONE - axis) * r;
+        (c - side, c + side + axis * (len.max(1) - 1))
+    }
+    fn extents(&self) -> Vec<(IVec3, IVec3)> {
+        let (lo, hi) = self.span();
+        self.copies()
+            .into_iter()
+            .map(|(o, f)| {
+                let (a, b) = ((lo + o) * f, (hi + o) * f);
+                (a.min(b), a.max(b))
+            })
+            .collect()
+    }
+    /// Whether an unreflected cell inside `span` is filled.
+    pub fn fills(&self, p: IVec3) -> bool {
+        let Some([x, y, z, len]) = self.drum else {
+            return true;
+        };
+        let k = self.axis as usize;
+        let mut d = (p - IVec3::new(x, y, z)).as_vec3();
+        let t = d[k] / (len.max(2) - 1) as f32;
+        d[k] = 0.;
+        let r = self.r[0] + (self.r[1] - self.r[0]) * t;
+        let far = Vec3::length(d);
+        far <= r + 0.3 && self.wall.is_none_or(|w| far > r - w)
+    }
+}
+impl Catalog {
+    /// Later files replace modules with the same id. Bad entries are skipped
+    /// and reported, so one typo cannot take the game down.
+    pub fn read(files: &[(String, String)]) -> Self {
+        let mut errors = Vec::new();
+        let mut order: Vec<String> = Vec::new();
+        let mut tables: HashMap<String, (String, toml::Table)> = HashMap::new();
+        let mut items: Vec<ItemSpec> = Vec::new();
+        let mut groups: Vec<&'static str> = Vec::new();
+        for (file, text) in files {
+            let table = match text.parse::<toml::Table>() {
+                Ok(t) => t,
+                Err(e) => {
+                    errors.push(format!("{file}: {e}"));
+                    continue;
+                }
+            };
+            for (key, list) in table {
+                if key == "groups" {
+                    // Optional listing order. Others follow as they turn up.
+                    for g in list.as_array().into_iter().flatten() {
+                        groups.extend(g.as_str().map(|g| leak(g.to_owned())));
+                    }
+                    continue;
+                }
+                let list = list.as_array().cloned().unwrap_or_default();
+                match key.as_str() {
+                    "module" => {
+                        for t in list {
+                            let id = t.get("id").and_then(|v| v.as_str()).map(str::to_owned);
+                            let (Some(id), toml::Value::Table(t)) = (id, t) else {
+                                errors.push(format!("{file}: a module has no id"));
+                                continue;
+                            };
+                            if !tables.contains_key(&id) {
+                                order.push(id.clone());
+                            } else if tables[&id].0 == *file {
+                                errors.push(format!("{file}: {id} appears twice"));
+                            }
+                            tables.insert(id, (file.clone(), t));
+                        }
+                    }
+                    "item" => {
+                        for t in list {
+                            match t.try_into::<ItemSpec>() {
+                                Ok(i) if i.width <= 2 * slot_half(i.size) => {
+                                    items.retain(|o| o.id != i.id);
+                                    items.push(i)
+                                }
+                                Ok(i) => errors.push(format!("{file}: {} is too wide", i.id)),
+                                Err(e) => errors.push(format!("{file}: {e}")),
+                            }
+                        }
+                    }
+                    _ => errors.push(format!("{file}: unknown section {key:?}")),
+                }
+            }
+        }
+        let mut specs = Vec::new();
+        let mut ids = HashMap::new();
+        for id in order {
+            let file = &tables[&id].0;
+            let spec = Self::resolve(&tables, &id, 0)
+                .and_then(|t| t.try_into::<Raw>().map_err(|e| e.to_string()))
+                .and_then(build)
+                .and_then(|s| {
+                    let holds = s.store.iter().flat_map(|s| &s.holds);
+                    for h in holds {
+                        if !items.iter().any(|i| i.id == *h) {
+                            return Err(format!("unknown item {h:?}"));
+                        }
+                    }
+                    Ok(s)
+                });
+            match spec {
+                Ok(s) => {
+                    if !groups.contains(&s.group) {
+                        groups.push(s.group);
+                    }
+                    ids.insert(s.id, Module(specs.len() as u16));
+                    specs.push(s);
+                }
+                Err(e) => errors.push(format!("{file}: {id}: {e}")),
+            }
+        }
+        groups.retain(|g| specs.iter().any(|s: &Spec| s.group == *g));
+        Self {
+            specs,
+            items,
+            ids,
+            groups,
+            errors,
+        }
+    }
+    fn resolve(
+        all: &HashMap<String, (String, toml::Table)>,
+        id: &str,
+        depth: usize,
+    ) -> Result<toml::Table, String> {
+        let (_, own) = all.get(id).ok_or_else(|| format!("no module {id:?}"))?;
+        let mut own = own.clone();
+        let Some(like) = own.remove("like") else {
+            return Ok(own);
+        };
+        if depth > 8 {
+            return Err("inherits from itself".into());
+        }
+        let like = like.as_str().ok_or("like must be a module id")?;
+        Ok(inherit(&Self::resolve(all, like, depth + 1)?, &own))
+    }
+}

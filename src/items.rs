@@ -1,0 +1,248 @@
+//! Loose objects aboard. They live in the ship's frame, so thrust sends
+//! anything unsecured drifting the other way.
+use crate::{
+    flight::Motion,
+    modules::{catalog, slot_half, ItemSpec, Size, Stat, System},
+    sim::{Mode, Sim, Tool, DT},
+    Volume,
+};
+use glam::{IVec3, Quat, Vec3};
+/// Arm's length, in cells.
+const REACH: f32 = 50.;
+pub struct Item {
+    pub kind: usize,
+    pub pos: Vec3,
+    /// Cells per second relative to the ship.
+    pub velocity: Vec3,
+    pub rotation: Quat,
+    pub spin: Vec3,
+    pub slot: Option<usize>,
+}
+impl Item {
+    pub fn spec(&self) -> &'static ItemSpec {
+        &catalog().items[self.kind]
+    }
+    pub fn mass(&self) -> f32 {
+        self.spec().mass
+    }
+    pub fn half(&self) -> f32 {
+        self.spec().width as f32 * 0.5
+    }
+}
+/// A place to secure one item.
+#[derive(Clone, Copy, Debug)]
+pub struct Slot {
+    pub pos: Vec3,
+    pub size: Size,
+    /// Tray cell. Without it there is nothing to hold on to.
+    pub root: IVec3,
+    pub up: IVec3,
+}
+/// What a click would do with the item in hand.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Offer {
+    Stow(usize),
+    Load(usize),
+    LetGo,
+}
+/// Whether the leading face of a box at `p` would touch the hull.
+fn bump(v: &Volume, p: Vec3, half: f32, axis: usize, forward: bool) -> bool {
+    let mut lo = (p - half + 0.05).floor().as_ivec3();
+    let mut hi = (p + half - 0.05).floor().as_ivec3();
+    if forward {
+        lo[axis] = hi[axis]
+    } else {
+        hi[axis] = lo[axis]
+    }
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                if v.get(IVec3::new(x, y, z)) != 0 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+impl Sim {
+    /// Loose item under the crosshair, within reach and not behind the hull.
+    pub fn aimed_item(&self) -> Option<usize> {
+        let d = self.basis()[0];
+        let wall = self
+            .hull
+            .pick(self.pos, d)
+            .map_or(REACH, |h| h.distance(self.pos));
+        let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| {
+                let to = item.pos - self.pos;
+                let (a, b) = ((to - item.half()) * inv, (to + item.half()) * inv);
+                let near = a.min(b).max_element();
+                (near < a.max(b).min_element() && near > 0. && near < wall + 1.)
+                    .then_some((i, near))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+    /// Where the item in hand would go.
+    pub fn offer(&self) -> Option<Offer> {
+        let item = &self.items[self.carry?];
+        let size = item.spec().size;
+        let d = self.basis()[0];
+        let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
+        let slot = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(i, s)| {
+                s.size >= size && !used.contains(i) && !matches!(self.hull.get(s.root), 0 | 14)
+            })
+            .filter_map(|(i, s)| {
+                let to = s.pos - self.pos;
+                let along = to.dot(d);
+                let off = (to - d * along).length();
+                (along > 0. && to.length() < REACH + 14. && off < slot_half(s.size) as f32 + 3.)
+                    .then_some((i, off + to.length() * 0.1))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = slot {
+            return Some(Offer::Stow(i));
+        }
+        if item.spec().ammo {
+            if let Some(room) = self.bay() {
+                let gun = self.ship.pods.iter().position(|p| {
+                    p.system == System::PointDefense
+                        && p.host == Some(room)
+                        && p.terminal
+                        && p.rounds < p.stats.get(Stat::Rounds).floor()
+                });
+                if let Some(g) = gun {
+                    return Some(Offer::Load(g));
+                }
+            }
+        }
+        Some(Offer::LetGo)
+    }
+    /// Take, stow, load or let go. False when there is nothing to handle.
+    pub fn handle(&mut self) -> bool {
+        if self.mode != Mode::Suit || self.tool != Tool::Hands {
+            return false;
+        }
+        let Some(offer) = self.offer() else {
+            let Some(i) = self.aimed_item() else {
+                return false;
+            };
+            self.items[i].slot = None;
+            self.carry = Some(i);
+            self.notify(self.items[i].spec().name.as_str());
+            return true;
+        };
+        let i = self.carry.take().unwrap();
+        match offer {
+            Offer::Stow(s) => {
+                let slot = self.slots[s];
+                let item = &mut self.items[i];
+                item.slot = Some(s);
+                // Rest on the tray rather than hang in the middle.
+                let gap = slot_half(slot.size) as f32 + 0.5 - item.half();
+                item.pos = slot.pos - slot.up.as_vec3() * gap;
+                item.velocity = Vec3::ZERO;
+                item.spin = Vec3::ZERO;
+                item.rotation = Quat::IDENTITY;
+                self.notify("SECURED");
+            }
+            Offer::Load(g) => {
+                self.items.swap_remove(i);
+                let p = &mut self.ship.pods[g];
+                p.rounds = p.stats.get(Stat::Rounds).floor();
+                self.notify("POINT DEFENSE LOADED");
+            }
+            Offer::LetGo => {
+                let push = self.basis()[0] * 8.;
+                let item = &mut self.items[i];
+                item.velocity = self.velocity + push;
+                item.spin = Vec3::new(0.3, 0.2, -0.25);
+            }
+        }
+        true
+    }
+    pub fn step_items(&mut self, ship: &Motion) {
+        if self.tool != Tool::Hands {
+            self.carry = None;
+        }
+        let ahead = self.basis()[0];
+        for i in 0..self.items.len() {
+            let held = self.carry == Some(i);
+            let item = &mut self.items[i];
+            if let Some(s) = item.slot {
+                if matches!(self.hull.get(self.slots[s].root), 0 | 14) {
+                    item.slot = None;
+                    item.spin = Vec3::new(0.1, 0.3, 0.2);
+                }
+                continue;
+            }
+            let half = item.half();
+            let mut travel;
+            if held {
+                let goal = self.pos + ahead * (half * 1.5 + 13.);
+                item.velocity = ((goal - item.pos) * 9.).clamp_length_max(150.);
+                travel = item.velocity * DT;
+                item.rotation = item.rotation.slerp(Quat::IDENTITY, 0.1);
+            } else {
+                if self.ship.tile_pod(item.pos).is_some() {
+                    // Cabin air turns with the ship and slows things down.
+                    item.velocity *= 1. - 0.08 * DT;
+                }
+                let away = item.pos - self.pos;
+                if away.length() < half + 6. {
+                    item.velocity += away.normalize_or_zero() * 90. * DT;
+                }
+                item.spin = ship.turn() * item.spin;
+                item.rotation =
+                    (Quat::from_scaled_axis(item.spin * DT) * ship.turn() * item.rotation)
+                        .normalize();
+                (travel, item.velocity) =
+                    ship.carry(item.pos - self.flight.pivot, item.velocity, DT);
+            }
+            if item.velocity.length_squared() < 0.01 && travel.length_squared() < 1e-4 {
+                continue;
+            }
+            let n = (travel.abs().max_element() / 0.9).ceil().max(1.);
+            for _ in 0..n as usize {
+                for axis in 0..3 {
+                    let step = travel[axis] / n;
+                    if step == 0. {
+                        continue;
+                    }
+                    let mut p = item.pos;
+                    p[axis] += step;
+                    if bump(&self.hull, p, half, axis, step > 0.) {
+                        let hit = item.velocity[axis].abs();
+                        item.velocity[axis] *= -0.35;
+                        travel[axis] = 0.;
+                        // Walls grip a little, so freight does not slide forever.
+                        item.velocity -= item.velocity.clamp_length_max(hit * 0.2);
+                        item.spin *= 0.8;
+                    } else {
+                        item.pos = p;
+                    }
+                }
+            }
+        }
+        // Snagged behind something.
+        if let Some(i) = self.carry {
+            if self.items[i].pos.distance(self.pos) > 90. {
+                self.carry = None;
+                self.notify("LOST YOUR GRIP");
+            }
+        }
+        // Lost in space. Nobody is going back for it.
+        let pivot = self.flight.pivot;
+        if self.carry.is_none() {
+            self.items.retain(|i| i.pos.distance(pivot) < 6000.);
+        }
+    }
+}

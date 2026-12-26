@@ -5,32 +5,23 @@
 //! mated ports bridge that gap, so a cut collar really does free a section.
 use crate::{
     brick_origin,
-    hatch::Hatch,
-    parts::{rotate, Design, Joint, Kind, Part, GRID, TILE},
+    hatch::{opening, Hatch},
+    items::{Item, Slot},
+    modules::{Class, Module, Shape, Size, Stat, System},
+    parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
     ship::{Circuit, Device, Lever, Mount, Panel, Pod, PodSpec, Role, Seam, Ship},
     Volume, BRICKS,
 };
-use glam::{IVec3, Vec3};
-use std::f32::consts::FRAC_PI_2;
+use glam::{IVec3, Quat, Vec3};
 pub struct Built {
     pub ship: Ship,
     pub hull: Volume,
     pub hatches: Vec<Hatch>,
+    pub slots: Vec<Slot>,
+    pub items: Vec<Item>,
     /// Center of mass in cells.
     pub center: Vec3,
     pub spawn: Vec3,
-}
-/// Mass, and moment about `pivot`, in cells.
-pub fn weigh(v: &Volume, pivot: Vec3) -> (f32, f32) {
-    let (mut mass, mut moment) = (0f64, 0f64);
-    for b in 0..BRICKS {
-        if v.counts[b] > 0 {
-            let r = brick_origin(b).as_vec3() + 4. - pivot;
-            mass += v.counts[b] as f64;
-            moment += v.counts[b] as f64 * r.length_squared() as f64;
-        }
-    }
-    (mass as f32, moment as f32)
 }
 pub fn center_of_mass(v: &Volume) -> Vec3 {
     let (mut mass, mut sum) = (0f64, glam::DVec3::ZERO);
@@ -40,27 +31,19 @@ pub fn center_of_mass(v: &Volume) -> Vec3 {
     }
     (sum / mass.max(1.)).as_vec3()
 }
-/// Center cell of a tile in the hull volume.
-fn middle(tile: IVec3) -> IVec3 {
-    tile * TILE + TILE / 2
-}
 /// Draws in part-local cells.
 struct Pen<'a> {
     v: &'a mut Volume,
     at: IVec3,
-    rot: u8,
+    basis: Basis,
 }
 impl Pen<'_> {
     fn cell(&self, p: IVec3) -> IVec3 {
-        self.at + rotate(p, self.rot)
+        self.at + self.basis.apply(p)
     }
     /// Continuous coordinates turn about the middle of the center cell.
     fn point(&self, p: Vec3) -> Vec3 {
-        let q = glam::Quat::from_rotation_y(self.yaw());
-        (self.at.as_vec3() + 0.5 + q * (p - 0.5)).halves()
-    }
-    fn yaw(&self) -> f32 {
-        self.rot as f32 * FRAC_PI_2
+        (self.at.as_vec3() + 0.5 + self.basis.vector(p - 0.5)).halves()
     }
     fn dot(&mut self, x: i32, y: i32, z: i32, m: u8) {
         let p = self.cell(IVec3::new(x, y, z));
@@ -69,6 +52,43 @@ impl Pen<'_> {
     fn rect(&mut self, lo: [i32; 3], hi: [i32; 3], m: u8) {
         let (a, b) = (self.cell(lo.into()), self.cell(hi.into()));
         self.v.rect(a.min(b).into(), a.max(b).into(), m)
+    }
+    /// The shapes listed in a module's data file.
+    fn drawing(&mut self, module: Module) {
+        for (d, m) in &module.draw {
+            let (lo, hi) = d.span();
+            for (offset, flip) in d.copies() {
+                for z in lo.z..=hi.z {
+                    for y in lo.y..=hi.y {
+                        for x in lo.x..=hi.x {
+                            let p = IVec3::new(x, y, z);
+                            if d.fills(p) {
+                                let q = (p + offset) * flip;
+                                self.dot(q.x, q.y, q.z, *m);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    /// Trays for loose items. Returns the slots and what starts in them.
+    fn shelves(&mut self, module: Module) -> Vec<(Slot, Option<usize>)> {
+        slots(module)
+            .into_iter()
+            .map(|(c, size, item)| {
+                let (lo, hi) = tray(c, size);
+                self.rect(lo.into(), hi.into(), 4);
+                self.rect([c.x - 1, lo.y, lo.z], [c.x + 1, lo.y, hi.z], 5);
+                let slot = Slot {
+                    pos: self.cell(c).as_vec3() + 0.5,
+                    size,
+                    root: self.cell(c.with_y(lo.y)),
+                    up: self.basis.0[1],
+                };
+                (slot, item)
+            })
+            .collect()
     }
 }
 trait Snap {
@@ -80,20 +100,32 @@ impl Snap for Vec3 {
         (self * 2.).round() / 2.
     }
 }
+/// Like `ring`, for either doorway. Below 20 is the opening and 20 its rim.
+fn rim(class: Class, a: i32, b: i32) -> i32 {
+    if class == Class::Crew {
+        return ring(a, b);
+    }
+    if opening(class, a, b) {
+        return 0;
+    }
+    let near = |n: i32| {
+        (-n..=n).any(|i| {
+            let w = n - i.abs();
+            (-w..=w).any(|j| opening(class, a + i, b + j))
+        })
+    };
+    if near(1) {
+        20
+    } else if near(4) {
+        22
+    } else {
+        a.abs().max(b.abs()).max(25)
+    }
+}
 /// The octagonal doorway shared by collars, tubes and hatches.
 fn ring(a: i32, b: i32) -> i32 {
     let (a, b) = (a.abs(), b.abs());
     a.max(b).max((a + b) * 7 / 10)
-}
-/// Cell on a plane crossing `dir`, `t` cells out from the origin.
-fn across(dir: IVec3, t: i32, a: i32, b: i32) -> IVec3 {
-    dir * t
-        + if dir.y != 0 {
-            IVec3::new(a, 0, b)
-        } else {
-            // b is always height, so decks stay down.
-            IVec3::new(dir.z.abs() * a, b, dir.x.abs() * a)
-        }
 }
 pub fn assemble(design: &Design) -> Built {
     let shift = design.offset();
@@ -110,90 +142,156 @@ pub fn assemble(design: &Design) -> Built {
     let mut circuits = Vec::new();
     let mut hatches = Vec::new();
     let mut seams = Vec::new();
-    let mut tiles = vec![u8::MAX; (GRID.x * GRID.y * GRID.z) as usize];
-    let drives = design.count(Kind::Engine);
-    let (mut drive, mut gun) = (0, 0);
-    for (i, part) in design.parts.iter().enumerate() {
-        let part = Part {
-            at: part.at + shift,
-            ..*part
-        };
-        for t in part.tiles() {
-            tiles[(t.x + GRID.x * (t.y + GRID.y * t.z)) as usize] = i as u8;
-        }
-        let mut pen = Pen {
-            v: &mut v,
-            at: middle(part.at),
-            rot: part.rot,
-        };
-        shell(&mut pen, part.kind);
-        let mut mount = fit(&mut pen, part.kind);
-        let hub = trunk_hub(part.at, &joints);
-        mount.feed = (hub - 1, hub + 1);
-        if part.kind == Kind::Airlock {
-            let axis = if part.rot % 2 == 0 { 2 } else { 0 };
-            hatches.push(Hatch::new(pen.cell(IVec3::new(0, 0, -26)), axis).shut(pen.v));
-        }
-        let (role, capacity, discharge, light) = match part.kind {
-            Kind::Bridge => (Role::Bridge, 72., 4., 1.),
-            Kind::Reactor => (Role::Distribution, 48., 3., 0.3),
-            Kind::Engine => (Role::Engine, 90., 8., 0.3),
-            Kind::Battery => (Role::Storage, 180., 6., 0.3),
-            Kind::Rail => (Role::Weapons, 42., 4., 0.3),
-            _ => (Role::Link, 0., 0., 0.1),
-        };
-        let id = i as u16;
-        pods.push(Pod::new(
-            PodSpec {
-                id,
-                name: part.kind.name(),
-                role,
-                start: 0,
-                end: 0,
-                socket: 0,
-                capacity,
-                discharge,
-            },
-            mount,
-        ));
-        let mut add = |device, label, row, mw, requested| {
+    let mut tiles = vec![u16::MAX; (GRID.x * GRID.y * GRID.z) as usize];
+    let mut places: Vec<(Slot, Option<usize>)> = Vec::new();
+    let mut guns = 0;
+    // Rows are ranked here and closed up once every circuit is known.
+    let mut wire = |id: u16, module: Module, stats: &crate::modules::Stats, facing: IVec3| {
+        let mut add = |device, label, rank: usize, mw, requested| {
             circuits.push(Circuit {
                 device,
                 pod: id,
                 label,
-                row,
+                row: rank * 8,
                 mw,
                 requested,
                 live: false,
             })
         };
-        if part.kind != Kind::Truss {
-            add(Device::Light(id), "CABIN LIGHTS", 0, light, true);
-        }
-        match part.kind {
-            Kind::Bridge => add(Device::Guidance, "GUIDANCE", 1, 2., true),
-            Kind::Engine => {
-                let label = ["MAIN DRIVE", "DRIVE 2", "DRIVE 3", "DRIVE 4"][drive];
-                add(Device::Propulsion, label, 2 + drive, 5., true);
-                add(Device::Boost, "OVERDRIVE", 2 + drives, 3., false);
-                drive += 1;
+        let draw = stats.get(Stat::Draw);
+        match module.system {
+            System::Helm => add(Device::Guidance, "GUIDANCE", 1, draw, true),
+            System::Engine => {
+                // One switch for each direction of thrust.
+                let (n, label) = [
+                    (IVec3::NEG_Z, "MAIN DRIVE"),
+                    (IVec3::Z, "RETRO DRIVE"),
+                    (IVec3::NEG_X, "DRIVE LEFT"),
+                    (IVec3::X, "DRIVE RIGHT"),
+                    (IVec3::Y, "DRIVE UP"),
+                    (IVec3::NEG_Y, "DRIVE DOWN"),
+                ]
+                .into_iter()
+                .enumerate()
+                .find_map(|(n, (d, label))| (d == facing).then_some((n, label)))
+                .unwrap();
+                add(Device::Propulsion, label, 2, draw, true);
+                circuits.last_mut().unwrap().row += n;
+                let id = circuits.last().unwrap().pod;
+                circuits.push(Circuit {
+                    device: Device::Boost,
+                    pod: id,
+                    label: "OVERDRIVE",
+                    row: 24,
+                    mw: draw * 0.6,
+                    requested: false,
+                    live: false,
+                });
             }
-            Kind::Rail => {
-                let label = ["RAILGUN", "RAILGUN 2", "RAILGUN 3", "RAILGUN 4"][gun];
-                let row = 2 + drives + (drives > 0) as usize + gun;
-                add(Device::Rail, label, row, 0., true);
-                gun += 1;
+            System::Railgun => {
+                let n = guns.min(2);
+                guns += 1;
+                let label = ["RAILGUN", "RAILGUN 2", "OTHER GUNS"][n];
+                add(Device::Rail, label, 4, 0., true);
+                circuits.last_mut().unwrap().row += n;
             }
-            _ => {}
+            System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
+            System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
+            System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
+            System::PointDefense => add(Device::PointDefense, "POINT DEF", 8, draw, false),
+            System::Floodlight => add(Device::Floodlight, "FLOODLIGHTS", 9, draw, true),
+            System::None | System::Reactor | System::Battery | System::Tank | System::Solar => {}
         }
+        if module.mount.is_none() && module.walkable {
+            let mw = match module.system {
+                System::Helm => 1.,
+                System::None => 0.1,
+                _ => 0.3,
+            };
+            circuits.push(Circuit {
+                device: Device::Light(id),
+                pod: id,
+                label: "CABIN LIGHTS",
+                row: 0,
+                mw,
+                requested: true,
+                live: false,
+            });
+        }
+    };
+    let pod = |id: u16, module: Module, run: u32, mount: Mount| {
+        let stats = module.stats(run);
+        let role = match module.system {
+            System::Helm => Role::Bridge,
+            System::Reactor => Role::Distribution,
+            System::Engine => Role::Engine,
+            System::Battery => Role::Storage,
+            System::Railgun => Role::Weapons,
+            _ => Role::Link,
+        };
+        let spec = PodSpec {
+            id,
+            name: module.name,
+            role,
+            start: 0,
+            end: 0,
+            socket: 0,
+            capacity: stats.get(Stat::Battery),
+            discharge: stats.get(Stat::Discharge),
+        };
+        let mut p = Pod::new(spec, mount);
+        p.system = module.system;
+        p.stats = stats;
+        p.fuel = stats.get(Stat::Fuel);
+        p.rounds = stats.get(Stat::Rounds).floor();
+        p
+    };
+    for (i, part) in design.parts.iter().enumerate() {
+        let part = Part {
+            at: part.at + shift,
+            ..*part
+        };
+        let own: Vec<IVec3> = part.tiles().collect();
+        for t in &own {
+            tiles[(t.x + GRID.x * (t.y + GRID.y * t.z)) as usize] = i as u16;
+        }
+        let mut pen = Pen {
+            v: &mut v,
+            at: middle(part.at),
+            basis: Basis::of(part.rot),
+        };
+        shell(&mut pen, part.module);
+        let mut mount = fit(&mut pen, part.module);
+        pen.drawing(part.module);
+        places.extend(pen.shelves(part.module));
+        let tall = own[..part.module.enclosed().len()]
+            .iter()
+            .any(|t| t.with_y(part.at.y) == part.at && t.y != part.at.y);
+        let hub = trunk_hub(part.at, tall || vertical(part.at, &joints));
+        mount.feed = (hub - 1, hub + 1);
+        let front = pen.basis.apply(IVec3::NEG_Z);
+        let axis = normal_axis(front);
+        for (fixture, z, class) in [
+            ("airlock", -26, Class::Crew),
+            ("cargo door", -26, Class::Cargo),
+        ] {
+            if part.module.fixtures.iter().any(|f| f == fixture) {
+                let at = pen.cell(IVec3::new(0, 0, z));
+                hatches.push(Hatch::sized(at, axis, class).shut(pen.v));
+            }
+        }
+        let mut p = pod(i as u16, part.module, part.run, mount);
+        p.center = own.iter().map(|t| middle(*t).as_vec3()).sum::<Vec3>() / own.len() as f32;
+        p.facing = front;
+        wire(i as u16, part.module, &p.stats, front);
+        pods.push(p);
     }
-    circuits.sort_by_key(|c| c.row);
     for j in &joints {
         let c = middle(j.tile) + j.dir * (TILE / 2);
-        collar(&mut v, c, j.dir, j.open);
-        let axis = j.dir.abs().to_array().iter().position(|&n| n == 1).unwrap();
+        collar(&mut v, c, j.dir, j.open, j.class);
+        let axis = normal_axis(j.dir);
         if j.open {
-            hatches.push(Hatch::new(c, axis));
+            hatches.push(Hatch::sized(c, axis, j.class));
         }
         let side = IVec3::ONE - j.dir;
         seams.push(Seam {
@@ -207,14 +305,13 @@ pub fn assemble(design: &Design) -> Built {
     // Copper last. It has to pass through every wall and collar on its way.
     for (i, part) in design.parts.iter().enumerate() {
         let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
-        for &t in &own {
-            if part.kind == Kind::Engine && t != own[0] {
-                continue;
-            }
+        // Reserved tiles hold nozzles and the like, not wiring.
+        let own = &own[..part.module.enclosed().len()];
+        for &t in own {
             let mut dirs: Vec<IVec3> = own
                 .iter()
                 .map(|o| *o - t)
-                .filter(|d| d.length_squared() == 1 && part.kind != Kind::Engine)
+                .filter(|d| d.length_squared() == 1)
                 .collect();
             for j in &joints {
                 if j.parts.0 == i && j.tile == t {
@@ -223,16 +320,98 @@ pub fn assemble(design: &Design) -> Built {
                     dirs.push(-j.dir);
                 }
             }
-            copper(&mut v, t, &dirs, part.kind);
+            let slim = matches!(part.module.shape, Shape::Tube | Shape::Shaft);
+            copper(&mut v, t, &dirs, slim);
         }
+    }
+    // Corner marks show where equipment goes and how large it may be.
+    for p in &design.parts {
+        let p = Part {
+            at: p.at + shift,
+            ..*p
+        };
+        for h in p.hardpoints() {
+            let (n, m): (i32, u8) = match h.size {
+                Size::Small => (6, 4),
+                Size::Medium => (11, 4),
+                Size::Large => (20, 5),
+            };
+            let c = middle(h.tile) + h.cell - h.dir;
+            for a in -n..=n {
+                for b in -n..=n {
+                    let (far, near) = (a.abs().max(b.abs()), a.abs().min(b.abs()));
+                    let q = c + across(h.dir, 0, a, b);
+                    if far == n && near > n - n / 3 - 1 && matches!(v.get(q), 1..=4) {
+                        v.set(q, m);
+                    }
+                }
+            }
+        }
+    }
+    // Equipment goes on over the finished skin.
+    for g in &design.gear {
+        let Some(h) = design.hardpoint(g) else {
+            continue;
+        };
+        let at = middle(g.tile + shift) + h.cell;
+        let mut pen = Pen {
+            v: &mut v,
+            at,
+            basis: g.basis(),
+        };
+        pen.drawing(g.module);
+        places.extend(pen.shelves(g.module));
+        let host = design
+            .parts
+            .iter()
+            .position(|p| p.tiles().any(|t| t == g.tile));
+        let mount = Mount {
+            console: Some(at),
+            feed: host.map_or((at, at), |i| pods[i].mount.feed),
+            ..Default::default()
+        };
+        let id = pods.len() as u16;
+        let mut p = pod(id, g.module, g.run, mount);
+        let (lo, hi) = g.bounds(&h);
+        p.bounds = Some((lo + shift * TILE, hi + shift * TILE));
+        p.center = (lo + hi + 1).as_vec3() * 0.5 + (shift * TILE).as_vec3();
+        p.normal = g.dir;
+        p.facing = g.basis().apply(IVec3::NEG_Z);
+        p.host = host;
+        wire(id, g.module, &p.stats, p.facing);
+        pods.push(p);
+    }
+    circuits.sort_by_key(|c| c.row);
+    let mut rows: Vec<usize> = circuits.iter().map(|c| c.row).collect();
+    rows.dedup();
+    for c in &mut circuits {
+        c.row = rows.iter().position(|r| *r == c.row).unwrap();
     }
     let bridge = design
         .parts
         .iter()
-        .position(|p| p.kind == Kind::Bridge)
+        .position(|p| p.module.system == System::Helm)
         .unwrap_or(0);
     let anchor = pods[bridge].mount.console.unwrap_or(IVec3::ZERO);
     let spawn = middle(design.parts[bridge].at + shift).as_vec3() + Vec3::new(0.5, 2., 12.);
+    let mut items = Vec::new();
+    let mut slots = Vec::new();
+    for (i, (slot, kind)) in places.into_iter().enumerate() {
+        if let Some(kind) = kind {
+            let mut item = Item {
+                kind,
+                pos: slot.pos,
+                velocity: Vec3::ZERO,
+                rotation: Quat::IDENTITY,
+                spin: Vec3::ZERO,
+                slot: Some(i),
+            };
+            let gap = crate::modules::slot_half(slot.size) as f32 + 0.5 - item.half();
+            item.pos -= slot.up.as_vec3() * gap;
+            items.push(item);
+        }
+        slots.push(slot);
+    }
     let mut ship = Ship::wire(pods, circuits, seams, anchor);
     ship.tiles = tiles;
     ship.inspect(&v);
@@ -242,9 +421,14 @@ pub fn assemble(design: &Design) -> Built {
         ship,
         hull: v,
         hatches,
+        slots,
+        items,
         center,
         spawn,
     }
+}
+fn normal_axis(dir: IVec3) -> usize {
+    (0..3).find(|&k| dir[k] != 0).unwrap()
 }
 fn vertical(tile: IVec3, joints: &[Joint]) -> bool {
     joints
@@ -253,19 +437,16 @@ fn vertical(tile: IVec3, joints: &[Joint]) -> bool {
 }
 /// The cell every branch of a tile's wiring passes through. Tiles with a deck
 /// hatch route around the opening instead of across it.
-fn trunk_hub(tile: IVec3, joints: &[Joint]) -> IVec3 {
-    let x = if vertical(tile, joints) { 20 } else { 0 };
+fn trunk_hub(tile: IVec3, looped: bool) -> IVec3 {
+    let x = if looped { 20 } else { 0 };
     middle(tile) + IVec3::new(x, -22, 0)
 }
-fn copper(v: &mut Volume, tile: IVec3, dirs: &[IVec3], kind: Kind) {
+fn copper(v: &mut Volume, tile: IVec3, dirs: &[IVec3], tube: bool) {
     let c = middle(tile);
-    let tube = matches!(
-        kind,
-        Kind::Hall | Kind::LongHall | Kind::Corner | Kind::Tee | Kind::Cross
-    );
+    let looped = dirs.iter().any(|d| d.y != 0);
     let mut run = |a: IVec3, b: IVec3| {
         let (lo, hi) = (a.min(b), a.max(b));
-        if tube {
+        if tube && !looped {
             // Open the deck above the conductor so the crew can follow it.
             v.rect(
                 (c + lo + IVec3::new(-1, 2, -1)).into(),
@@ -277,7 +458,6 @@ fn copper(v: &mut Volume, tile: IVec3, dirs: &[IVec3], kind: Kind) {
         v.rect((c + lo).into(), (c + hi).into(), 13);
     };
     let deck = |x, z| IVec3::new(x, -22, z);
-    let looped = dirs.iter().any(|d| d.y != 0);
     if looped {
         for s in [-20, 20] {
             run(deck(-20, s), deck(20, s));
@@ -296,10 +476,10 @@ fn copper(v: &mut Volume, tile: IVec3, dirs: &[IVec3], kind: Kind) {
         }
     }
 }
-fn collar(v: &mut Volume, c: IVec3, dir: IVec3, open: bool) {
+fn collar(v: &mut Volume, c: IVec3, dir: IVec3, open: bool, class: Class) {
     for a in -27..=27 {
         for b in -27..=27 {
-            let edge = ring(a, b);
+            let edge = rim(class, a, b);
             if edge < 20 {
                 if open {
                     for t in -8..=8 {
@@ -308,7 +488,7 @@ fn collar(v: &mut Volume, c: IVec3, dir: IVec3, open: bool) {
                 }
                 continue;
             }
-            if a.abs() + b.abs() > 50 {
+            if a.abs() + b.abs() > 50 || edge > 27 {
                 continue;
             }
             let (m, half): (u8, i32) = match edge {
@@ -330,22 +510,26 @@ fn collar(v: &mut Volume, c: IVec3, dir: IVec3, open: bool) {
         }
     }
 }
-fn shell(p: &mut Pen, kind: Kind) {
-    match kind {
-        Kind::Hall | Kind::LongHall | Kind::Corner | Kind::Tee | Kind::Cross | Kind::Shaft => {
-            tubes(p, kind)
-        }
-        Kind::Truss => truss(p),
-        Kind::Hold => room(p, IVec3::new(2, 1, 2)),
-        _ => room(p, IVec3::ONE),
+fn shell(p: &mut Pen, module: Module) {
+    match module.shape {
+        Shape::Tube | Shape::Shaft => tubes(p, module),
+        Shape::Truss => truss(p),
+        Shape::Room => room(p, module.size),
+        Shape::None => {}
     }
     // Mint rings mark every place another part can dock. Mating covers them.
-    for &(t, d) in kind.ports() {
-        for a in -22i32..=22 {
-            for b in -22i32..=22 {
-                if (20..=22).contains(&ring(a, b)) {
-                    let q = t * TILE + across(d, 28, a, b);
-                    p.dot(q.x, q.y, q.z, 11);
+    for port in &module.ports {
+        for a in -26i32..=26 {
+            for b in -26i32..=26 {
+                let e = rim(port.class, a, b);
+                if !(20..=22).contains(&e) {
+                    continue;
+                }
+                let q = port.tile * TILE + across(port.dir, 28, a, b);
+                // Freight ports are orange and mint, so the two are easy to tell apart.
+                let striped = port.class == Class::Cargo && (a + b).rem_euclid(8) < 4;
+                if p.v.get(p.cell(q)) != 0 {
+                    p.dot(q.x, q.y, q.z, if striped { 5 } else { 11 });
                 }
             }
         }
@@ -424,11 +608,11 @@ fn room(p: &mut Pen, n: IVec3) {
     }
 }
 /// Slim octagonal passages from the tile center to each port.
-fn tubes(p: &mut Pen, kind: Kind) {
+fn tubes(p: &mut Pen, module: Module) {
     let mut arms: Vec<(IVec3, IVec3, i32)> =
-        kind.ports().iter().map(|&(t, d)| (t, d, 28)).collect();
-    for &a in kind.tiles() {
-        for &b in kind.tiles() {
+        module.ports.iter().map(|p| (p.tile, p.dir, 28)).collect();
+    for &a in module.enclosed() {
+        for &b in module.enclosed() {
             if (a - b).length_squared() == 1 {
                 arms.push((a, b - a, 32));
             }
@@ -436,7 +620,7 @@ fn tubes(p: &mut Pen, kind: Kind) {
     }
     // Shafts have squarer corners, leaving room for the riser.
     let edge = |a: i32, b: i32| {
-        if kind == Kind::Shaft {
+        if module.shape == Shape::Shaft {
             a.abs().max(b.abs()).max((a.abs() + b.abs()) * 11 / 20)
         } else {
             ring(a, b)
@@ -492,22 +676,10 @@ fn tubes(p: &mut Pen, kind: Kind) {
             }
         }
     }
-    match kind {
-        Kind::LongHall => {
-            for s in [-1, 1] {
-                for (a, b) in [(-18, 20), (44, 82)] {
-                    for x in 20..=24 {
-                        p.rect([s * x, -6, a], [s * x, 6, b], if x == 22 { 10 } else { 0 });
-                    }
-                }
-            }
+    if module.shape == Shape::Shaft {
+        for y in -4..=4 {
+            p.rect([-6, y * 6, -19], [6, y * 6 + 1, -18], 5);
         }
-        Kind::Shaft => {
-            for y in -4..=4 {
-                p.rect([-6, y * 6, -19], [6, y * 6 + 1, -18], 5);
-            }
-        }
-        _ => {}
     }
 }
 fn truss(p: &mut Pen) {
@@ -533,19 +705,28 @@ fn truss(p: &mut Pen) {
             }
         }
     }
+    // A saddle on each side carries equipment.
+    for s in [-1, 1] {
+        p.rect([-19, s * 13, -6], [19, s * 24, 6], 3);
+        p.rect([-17, s * 13, -4], [17, s * 22, 4], 0);
+        p.rect([s * 17, -15, -6], [s * 24, 15, 6], 3);
+        p.rect([s * 17, -13, -4], [s * 22, 13, 4], 0);
+    }
 }
 fn display(p: &Pen, material: u8, corner: [f32; 3], across: Vec3) -> Option<Panel> {
     Some(Panel {
         material,
         corner: p.point(corner.into()),
-        across: (glam::Quat::from_rotation_y(p.yaw()) * across).round(),
+        across: p.basis.vector(across),
+        down: p.basis.vector(Vec3::NEG_Y),
     })
 }
 fn grip(p: &mut Pen, base: [i32; 3], out: IVec3, right: IVec3, material: u8, up: bool) -> Lever {
     let l = Lever {
         base: p.cell(base.into()),
-        out: rotate(out, p.rot),
-        right: rotate(right, p.rot),
+        out: p.basis.apply(out),
+        right: p.basis.apply(right),
+        up: p.basis.apply(IVec3::Y),
         material,
     };
     crate::ship::lever(p.v, l, up);
@@ -558,15 +739,24 @@ fn pack(p: &mut Pen, x: i32, z: i32) -> Option<IVec3> {
     p.rect([x - 2, -10, z - 2], [x + 2, 10, z + 2], 5);
     Some(p.cell(IVec3::new(x, 0, z)))
 }
-fn fit(p: &mut Pen, kind: Kind) -> Mount {
+fn fit(p: &mut Pen, module: Module) -> Mount {
     let mut m = Mount {
-        yaw: p.yaw(),
+        facing: p.basis.quat(),
         ..Default::default()
     };
-    let turned = |p: &Pen, v: IVec3| rotate(v, p.rot).abs().as_vec3();
-    match kind {
-        Kind::Bridge | Kind::Rail => {
-            let gun = kind == Kind::Rail;
+    for f in &module.fixtures {
+        fixture(p, f, &mut m);
+    }
+    if let Some([x, z]) = module.pack {
+        m.battery = pack(p, x, z);
+    }
+    m
+}
+fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
+    let turned = |p: &Pen, v: IVec3| p.basis.apply(v).abs().as_vec3();
+    match name {
+        "helm" | "railgun" => {
+            let gun = name == "railgun";
             // Glazed front with a low console, so the crew looks out over it.
             for x in -21i32..=21 {
                 for y in -13i32..=21 {
@@ -588,7 +778,6 @@ fn fit(p: &mut Pen, kind: Kind) -> Mount {
             let g = if gun { 21 } else { 19 };
             m.lever = Some(grip(p, [19, -13, -13], IVec3::Z, IVec3::X, g, false));
             m.seat = p.point(Vec3::new(0.5, 2.5, if gun { 0.5 } else { 4.5 }));
-            m.battery = pack(p, -19, 19);
             if gun {
                 // Barbette plates around the glazing.
                 for x in [-24, 23] {
@@ -596,7 +785,7 @@ fn fit(p: &mut Pen, kind: Kind) -> Mount {
                 }
             }
         }
-        Kind::Reactor => {
+        "reactor" => {
             p.rect([-26, -15, -22], [-18, 15, 22], 3);
             p.rect([-17, -14, -22], [-17, 14, 22], 4);
             p.rect([-16, -12, -20], [-16, 11, 11], 16);
@@ -623,13 +812,8 @@ fn fit(p: &mut Pen, kind: Kind) -> Mount {
                 }
             }
             m.core = Some(p.cell(IVec3::new(0, 21, 0)));
-            m.battery = pack(p, 19, 19);
-            // Radiators stay within the tile so decks can stack.
-            for x in -4..=4 {
-                p.rect([x * 4, 28, -18], [x * 4, 30, 18], 3);
-            }
         }
-        Kind::Engine => {
+        "drive" => {
             p.rect([-23, -23, 15], [23, 20, 25], 3);
             p.rect([-20, -11, 14], [20, 12, 15], 4);
             p.rect([-16, -9, 13], [15, 10, 13], 17);
@@ -639,10 +823,9 @@ fn fit(p: &mut Pen, kind: Kind) -> Mount {
             m.panel = display(p, 17, [16., 11., 13.], Vec3::NEG_X);
             m.console = Some(p.cell(IVec3::new(0, 0, 18)));
             m.reach = turned(p, IVec3::new(24, 14, 14));
-            m.battery = pack(p, -19, -19);
             nozzle(p);
         }
-        Kind::Battery => {
+        "bank" => {
             for s in [-1, 1] {
                 p.rect([s * 17, -20, -18], [s * 25, 18, 18], 3);
                 for y in 0..4 {
@@ -653,20 +836,16 @@ fn fit(p: &mut Pen, kind: Kind) -> Mount {
             m.battery = Some(p.cell(IVec3::new(20, 0, 0)));
             m.console = m.battery;
         }
-        Kind::Hold => {
-            for (lo, hi, c) in [
-                ([21, -23, 21], [43, -5, 43], 5),
-                ([22, -5, 23], [40, 8, 39], 3),
-                ([-23, -23, 26], [-10, -9, 38], 2),
-                ([74, -23, 25], [87, -4, 40], 9),
-                ([26, -23, -23], [38, -10, -11], 2),
-            ] {
-                p.rect(lo, hi, c);
-                let mid = (lo[0] + hi[0]) / 2;
-                p.rect([mid - 1, lo[1], lo[2]], [mid + 1, hi[1], hi[2]], 4);
+        "windows" => {
+            for s in [-1, 1] {
+                for (a, b) in [(-18, 20), (44, 82)] {
+                    for x in 20..=24 {
+                        p.rect([s * x, -6, a], [s * x, 6, b], if x == 22 { 10 } else { 0 });
+                    }
+                }
             }
         }
-        Kind::Cupola => {
+        "cupola" => {
             for z in -28i32..=10 {
                 for y in -20i32..=28 {
                     for x in -28i32..=28 {
@@ -690,7 +869,24 @@ fn fit(p: &mut Pen, kind: Kind) -> Mount {
             }
             p.rect([-9, -23, -14], [9, -17, -7], 5);
         }
-        Kind::Airlock => {
+        "cargo door" => {
+            for x in -27i32..=27 {
+                for y in -27i32..=27 {
+                    let e = rim(Class::Cargo, x, y);
+                    if e < 20 {
+                        p.rect([x, y, -31], [x, y, -20], 0);
+                    } else if e <= 22 && x.abs() + y.abs() < 44 {
+                        let stripe = if (x + y).rem_euclid(8) < 4 { 5 } else { 4 };
+                        p.rect([x, y, -30], [x, y, -23], if e == 20 { 11 } else { stripe });
+                    }
+                }
+            }
+            // Guide rails run in from the door.
+            for s in [-1, 1] {
+                p.rect([s * 12, -23, -22], [s * 13, -22, 22], 5);
+            }
+        }
+        "airlock" => {
             for x in -24i32..=24 {
                 for y in -24i32..=24 {
                     let e = ring(x, y);
@@ -710,7 +906,6 @@ fn fit(p: &mut Pen, kind: Kind) -> Mount {
         }
         _ => {}
     }
-    m
 }
 fn nozzle(p: &mut Pen) {
     for z in 26i32..=92 {

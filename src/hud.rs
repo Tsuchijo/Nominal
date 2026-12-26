@@ -1,6 +1,8 @@
 use font8x8::{UnicodeFonts, BASIC_FONTS};
 use nominal::{
     editor::Editor,
+    items::Offer,
+    modules::{Stat, System, STATS},
     ship::{Device, Role},
     sim::{Mode, Sim},
 };
@@ -42,68 +44,248 @@ impl Hud {
 }
 /// Parts list, statistics and buttons around the ship view.
 fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
-    use nominal::{editor, parts::CATALOG};
+    use nominal::{
+        editor::{self, Ghost, Line, PALETTE_ROWS, PALETTE_WIDTH, PALETTE_X, PALETTE_Y},
+        modules::catalog,
+    };
     h.line(2, 2, 3, " NOMINAL   /   SHIPYARD ");
-    for (row, text) in [
-        (5, " SYSTEMS"),
-        (12, " CONNECTORS"),
-        (22, " ROOMS AND FRAMES"),
-    ] {
-        h.line(2, row, 1, &format!("{text:20}"));
-    }
-    for (i, k) in CATALOG.iter().enumerate() {
-        let n = e.design.count(*k);
-        let n = if n > 0 {
-            format!("X{n}")
-        } else {
-            String::new()
+    let w = PALETTE_WIDTH;
+    let find = match (e.typing, e.search.is_empty()) {
+        (true, _) => format!(" / {}_", e.search),
+        (_, false) => format!(" / {}", e.search),
+        _ => " /  SEARCH PARTS".into(),
+    };
+    let style = if e.typing { 3 } else { 4 };
+    h.line(PALETTE_X, editor::SEARCH_Y, style, &format!("{find:w$}"));
+    let lines = e.lines();
+    for (row, line) in lines.iter().skip(e.scroll).take(PALETTE_ROWS).enumerate() {
+        let (style, text) = match *line {
+            Line::Group(g) => {
+                let name = catalog().groups[g];
+                let n = catalog().specs.iter().filter(|m| m.group == name).count();
+                let open = e.search.is_empty() && g == e.open;
+                let mark = if open { '-' } else { '+' };
+                (1, format!(" {mark} {name:15}{n:>4} "))
+            }
+            Line::Module(i) => {
+                let m = nominal::modules::all().nth(i).unwrap();
+                let n = match e.design.count(m) {
+                    0 => String::new(),
+                    n => format!("X{n}"),
+                };
+                let mark = if i == e.pick { '>' } else { ' ' };
+                (
+                    if i == e.pick { 3 } else { 4 },
+                    format!("  {mark} {:16.16}{n:>3} ", m.name),
+                )
+            }
         };
-        let mark = if i == e.pick { '>' } else { ' ' };
+        h.line(PALETTE_X, PALETTE_Y + row, style, &format!("{text:w$.w$}"));
+    }
+    if lines.len() > e.scroll + PALETTE_ROWS {
         h.line(
-            editor::PALETTE_X,
-            editor::palette_row(i),
-            if i == e.pick { 3 } else { 4 },
-            &format!(" {mark} {:12}{n:>4} ", k.name()),
+            PALETTE_X,
+            PALETTE_Y + PALETTE_ROWS,
+            1,
+            &format!("{:w$}", " MORE BELOW"),
         );
     }
+    let mut row = 5;
+    let mut side = |h: &mut Hud, style, text: String| {
+        h.line(73, row, style, &format!("{text:25.25}"));
+        row += 1;
+    };
     let ship = &s.ship;
     let short = ship.load > ship.capacity || !ship.supply;
     let capacity = if ship.supply { ship.capacity } else { 0. };
-    let accel = if ship.live(Device::Boost) { 9. } else { 3.6 } * s.flight.thrust;
-    let drives = ship.live(Device::Propulsion);
-    h.line(73, 5, 1, &format!("{:25}", " THIS SHIP"));
-    for (i, (style, text)) in [
-        (4, format!(" PARTS       {:6}", e.draft().parts.len())),
-        (4, format!(" MASS        {:6.0} T", s.mass / 8000.)),
-        (
-            if short { 2 } else { 4 },
-            format!(" POWER    {:4.1} / {:2.0} MW", ship.load.abs(), capacity),
-        ),
-        (
-            4,
-            format!(
-                " STORED      {:6.0} MJ",
-                ship.pods.iter().map(|p| p.spec.capacity).sum::<f32>()
-            ),
-        ),
-        (
-            if drives { 4 } else { 2 },
-            format!(" THRUST      {:6.1} M/S2", if drives { accel } else { 0. }),
-        ),
-        (4, format!(" HANDLING    {:6.0} %", s.flight.agility * 100.)),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        h.line(73, 6 + i, style, &format!("{text:25}"));
+    let a = &s.rig.authority;
+    let bad = |b| if b { 2 } else { 4 };
+    let burn: f32 = ship
+        .pods
+        .iter()
+        .filter(|p| p.system == System::Engine)
+        .map(|p| p.stats.get(Stat::Burn))
+        .sum();
+    let seconds = ship.fuel() * 1000. / burn.max(0.01);
+    let (made, shed) = ship.heat_budget();
+    side(h, 1, " THIS SHIP".into());
+    let count = e.draft().modules().count();
+    side(h, 4, format!(" {count:3} PARTS   {:6.0} T", s.mass));
+    side(
+        h,
+        bad(short),
+        format!(" POWER    {:4.1} / {:4.1} MW", ship.load.abs(), capacity),
+    );
+    let stored: f32 = ship.pods.iter().map(|p| p.spec.capacity).sum();
+    side(h, 4, format!(" STORED      {stored:6.0} MJ"));
+    side(
+        h,
+        bad(made > shed),
+        format!(" HEAT     {made:4.1} / {shed:4.1} MW"),
+    );
+    side(
+        h,
+        bad(ship.fuel() < 0.1),
+        format!(" FUEL        {:6.1} T", ship.fuel()),
+    );
+    // Engines may point many ways, so rate the fuel by total thrust.
+    let total: f32 = ship
+        .pods
+        .iter()
+        .filter(|p| p.system == System::Engine)
+        .map(|p| p.stats.get(Stat::Thrust))
+        .sum();
+    let v = total / s.mass.max(1.) * if burn > 0. { seconds } else { 0. };
+    side(h, 4, format!(" DELTA V     {v:6.0} M/S"));
+    side(h, 1, " MOVES           M/S2".into());
+    let pairs = [
+        ("FORE", 5, "AFT", 4),
+        ("LEFT", 1, "RIGHT", 0),
+        ("UP", 2, "DOWN", 3),
+    ];
+    for (p, i, q, j) in pairs {
+        let (x, y) = (a.push[i], a.push[j]);
+        side(
+            h,
+            bad(x.min(y) < 0.1),
+            format!(" {p:5}{x:5.1}  {q:5}{y:5.1}"),
+        );
     }
-    let status = match e.design.ready() {
-        Err(why) => (2, format!(" {why}")),
-        Ok(()) if short => (2, " RUNS DOWN ITS BATTERIES".into()),
-        Ok(()) => (3, " READY TO FLY".into()),
+    side(h, 1, " TURNS           DEG/S2".into());
+    let pairs = [("PITCH UP", 0, 1), ("YAW LEFT", 2, 3), ("ROLL LEFT", 4, 5)];
+    for (name, i, j) in pairs {
+        let (x, y) = (a.turn[i].to_degrees(), a.turn[j].to_degrees());
+        let name = name.split(' ').next().unwrap();
+        let ends = if name == "PITCH" {
+            ("UP", "DN")
+        } else {
+            ("L", "R")
+        };
+        side(
+            h,
+            bad(x.min(y) < 3.),
+            format!(" {name:5} {:2}{x:4.0}   {:2}{y:4.0}", ends.0, ends.1),
+        );
+    }
+    if !s.slots.is_empty() {
+        let freight: f32 = s.items.iter().map(|i| i.mass()).sum();
+        let used = s.items.len();
+        side(
+            h,
+            4,
+            format!(" STORAGE  {used:3} / {:<3} {freight:4.1}T", s.slots.len()),
+        );
+    }
+    let ready = e.design.ready();
+    let weak = a.weakest_push() < 0.1 || a.weakest_turn() < 0.05;
+    // Pushing hard one way should not set the ship spinning.
+    let pulls = (0..6).any(|k| a.push[k] > 0.3 && a.drift[k] > 0.03);
+    side(
+        h,
+        if ready.is_err() || short || weak || pulls || made > shed {
+            2
+        } else {
+            3
+        },
+        match ready {
+            Err(why) => format!(" {why}"),
+            _ if short => " RUNS DOWN ITS BATTERIES".into(),
+            _ if weak => " CANNOT MOVE EVERY WAY".into(),
+            _ if pulls => " THRUST IS OFF CENTER".into(),
+            _ if made > shed => " OVERHEATS AT FULL THRUST".into(),
+            _ => " READY TO FLY".into(),
+        },
+    );
+    row += 1;
+    let mut side = |h: &mut Hud, style, text: String| {
+        h.line(73, row, style, &format!("{text:25.25}"));
+        row += 1;
     };
-    h.line(73, 13, status.0, &format!("{:25}", status.1));
-    let ready = e.design.ready().is_ok();
+    let m = e.module();
+    let (now, plain) = (m.stats(e.run), m.stats(0));
+    side(h, 1, format!(" {}", m.name));
+    side(
+        h,
+        1,
+        match (m.mount, e.run) {
+            (Some(size), _) => format!(" {} HARDPOINT", size.name()),
+            (_, 0) => " FACTORY STATS".into(),
+            (_, n) => format!(" RUN {n}"),
+        },
+    );
+    for info in STATS {
+        let (v, base) = (now.get(info.stat), plain.get(info.stat));
+        if v == 0. || (info.stat == Stat::Toughness && v == 1.) {
+            continue;
+        }
+        let change = (v / base - 1.) * 100.;
+        let delta = if change.abs() < 0.5 {
+            String::new()
+        } else {
+            format!("{change:+.0}%")
+        };
+        let style = if change.abs() < 0.5 {
+            4
+        } else if (change > 0.) == info.more {
+            3
+        } else {
+            2
+        };
+        let digits = if v < 100. { 1 } else { 0 };
+        side(
+            h,
+            style,
+            format!(" {:9} {v:5.digits$} {:4}{delta:>4}", info.label, info.unit),
+        );
+    }
+    // What the part under the mouse adds, placed or not.
+    let parts = e.draft().parts.len();
+    let pod = match (e.ghost, e.hover) {
+        (Some(Ok(Ghost::Part(_))), _) => Some(parts - 1),
+        (Some(Ok(Ghost::Gear(_))), _) => Some(ship.pods.len() - 1),
+        (_, Some(h)) => Some(h.gear.map_or(h.part, |g| parts + g)),
+        _ => None,
+    };
+    if let Some(p) = pod.filter(|p| *p < ship.pods.len()) {
+        let (push, turn) = s.rig.gives(p);
+        let both = |on: &[bool; 6], names: [[&str; 3]; 3]| -> String {
+            (0..3)
+                .filter_map(|k| match (on[2 * k], on[2 * k + 1]) {
+                    (true, true) => Some(names[k][2]),
+                    (true, _) => Some(names[k][0]),
+                    (_, true) => Some(names[k][1]),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let push = both(
+            &push,
+            [
+                ["RIGHT", "LEFT", "L/R"],
+                ["UP", "DOWN", "UP/DN"],
+                ["AFT", "FORE", "F/A"],
+            ],
+        );
+        let turn = both(
+            &turn,
+            [
+                ["PITCH-UP", "PITCH-DN", "PITCH"],
+                ["YAW-L", "YAW-R", "YAW"],
+                ["ROLL-L", "ROLL-R", "ROLL"],
+            ],
+        );
+        if !(push.is_empty() && turn.is_empty()) {
+            side(h, 1, format!(" {} GIVES", ship.pods[p].spec.name));
+            side(h, 3, format!(" PUSH {push}"));
+            side(
+                h,
+                3,
+                format!(" TURN {}", if turn.is_empty() { "NONE" } else { &turn }),
+            );
+        }
+    }
+    let ready = ready.is_ok();
     for (x, y, label, act) in editor::BUTTONS {
         let style = match act {
             editor::Act::Launch if ready => 3,
@@ -113,10 +295,13 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     }
     let note = match e.ghost {
         Some(Err(why)) => (2, why.to_owned()),
-        _ => (1, format!("{}   /   {}", e.kind().name(), e.kind().note())),
+        _ => (1, format!("{}   /   {}", m.name, m.note)),
     };
     h.center(50, note.0, &format!(" {} ", note.1));
-    if !e.message.is_empty() {
+    let broken = &catalog().errors;
+    if let Some(first) = broken.first() {
+        h.center(51, 2, &format!(" {:.90} ", first.replace('\n', " ")));
+    } else if !e.message.is_empty() {
         h.center(51, 4, &format!(" {} ", e.message));
     }
     h.center(
@@ -172,6 +357,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         ),
     );
     h.screen(0, 6, 1, &power);
+    let fuel = grid.fuel() / grid.tankage().max(0.001) * 100.;
+    let service = format!(" FUEL {fuel:3.0} %      COOLANT {:3.0} C", s.coolant);
+    let warm = s.coolant > 90. || fuel < 10.;
+    if s.design.is_some() {
+        h.screen(0, 7, if warm { 2 } else { 1 }, &service);
+        h.screen(1, 3, if warm { 2 } else { 1 }, &service);
+    }
     h.screen(
         0,
         8,
@@ -205,7 +397,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         } else {
             "OFF"
         };
-        let label = format!("  [{}]  {:12}   {:2.0} MW", status, c.label, c.mw);
+        // Yard ships have many small loads that would round to nothing.
+        let mw = if s.design.is_some() {
+            format!("{:5.1}", c.mw)
+        } else {
+            format!(" {:2.0}", c.mw)
+        };
+        let label = format!("  [{status}]  {:12}  {mw} MW", c.label);
         let style = if c.live { 4 } else { 5 };
         h.screen(1, 4 + i * pitch, style, &label);
         if c.drive {
@@ -250,11 +448,20 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             " 04   RAILGUN      /  STARBOARD"
         },
     );
+    let shot = s
+        .guns
+        .first()
+        .map(|g| grid.pods[g.pod].stats.get(Stat::Shot))
+        .filter(|v| *v > 0.)
+        .unwrap_or(16.);
     h.screen(
         3,
         2,
         1,
-        &format!(" TARGETS  {}/5       SHOT  16 MW", s.hits.count_ones()),
+        &format!(
+            " TARGETS  {}/5       SHOT  {shot:.0} MW",
+            s.hits.count_ones()
+        ),
     );
     h.screen(3, 4, 2, &power);
     h.screen(
@@ -295,6 +502,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
     }
 
     h.0[256] = 1;
+    if s.design.is_some() {
+        h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
+        if let Some((name, t)) = grid.hottest().filter(|p| p.1 > 85.) {
+            h.line(2, 5, 2, &format!(" {name}  {t:.0} C "));
+        }
+    }
     match s.mode {
         Mode::Suit => {
             let tool = match s.tool {
@@ -316,6 +529,20 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 } else {
                     h.center(51, 2, " AIM AT COLLAR ");
                 }
+            } else if let Some(offer) = s.offer() {
+                h.center(
+                    51,
+                    3,
+                    match offer {
+                        Offer::Stow(_) => " SECURE HERE ",
+                        Offer::Load(_) => " LOAD POINT DEFENSE ",
+                        Offer::LetGo => " LET GO ",
+                    },
+                );
+            } else if let Some(i) = s.aimed_item() {
+                let i = &s.items[i];
+                let kg = i.mass() * 1000.;
+                h.center(51, 3, &format!(" TAKE {}   {kg:.0} KG ", i.spec().name));
             } else if let Some((m, _)) = s.point() {
                 let label = match m {
                     15 | 19 => " TAKE HELM ",
@@ -331,6 +558,19 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                     _ => "",
                 };
                 h.center(51, 3, label);
+            }
+            let pull = s.spin_pull();
+            if pull > 0.03 {
+                h.line(
+                    76,
+                    51,
+                    if pull > 0.7 { 2 } else { 4 },
+                    &if s.gravity().is_some() {
+                        format!(" GRAVITY {pull:.1} G ")
+                    } else {
+                        format!(" SPIN {pull:.1} G ")
+                    },
+                );
             }
             if s.near_hatch().is_some() {
                 h.center(49, 4, " G   HATCH ")

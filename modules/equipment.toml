@@ -1,0 +1,201 @@
+# Equipment for hardpoints outside the hull. y points away from the skin and
+# starts at 0. Small mounts fit within 10 cells of the middle and medium within
+# 13. Large equipment may overhang. Anything fits a mount of its size or larger.
+[[module]]
+id = "RCS_QUAD"
+name = "RCS QUAD"
+group = "MANEUVER"
+note = "TURNS AND STRAFES. WORKS BEST FAR FROM THE MIDDLE"
+system = "rcs"
+mount = "small"
+stats = { mass = 0.3, rcs = 16, draw = 0.05, heat = 0.1, burn = 3.2 }
+draw = [
+  { box = [-4, 0, -4, 4, 1, 4], m = "dark" },
+  { box = [-3, 2, -3, 3, 7, 3], m = "white" },
+  { drum = [4, 5, 0, 5], axis = "x", r = [1.5, 2.6], m = "black", mirror = "x" },
+  { drum = [0, 5, 4, 5], axis = "z", r = [1.5, 2.6], m = "black", mirror = "z" },
+  { box = [-1, 8, -1, 1, 8, 1], m = "orange" },
+]
+
+[[module]]
+id = "RCS_HEAVY"
+like = "RCS_QUAD"
+name = "HEAVY RCS BLOCK"
+note = "FOR LARGE SHIPS. THIRSTY"
+mount = "medium"
+stats = { mass = 0.9, rcs = 45, draw = 0.2, heat = 0.3, burn = 10 }
+draw = [
+  { box = [-8, 0, -8, 8, 2, 8], m = "dark" },
+  { box = [-6, 3, -6, 6, 12, 6], m = "white" },
+  { box = [-6, 9, -6, 6, 9, 6], m = "orange" },
+  { drum = [7, 6, 0, 6], axis = "x", r = [2.5, 4.4], m = "black", mirror = "x" },
+  { drum = [0, 6, 7, 6], axis = "z", r = [2.5, 4.4], m = "black", mirror = "z" },
+]
+
+[[module]]
+id = "DROP_TANK"
+name = "OUTBOARD TANK"
+group = "MANEUVER"
+note = "9 T OF FUEL ON A LARGE MOUNT"
+system = "tank"
+mount = "large"
+stats = { mass = 1, toughness = 0.7, fuel = 9 }
+draw = [
+  { box = [-8, 0, -18, 8, 3, 18], m = "dark" },
+  { drum = [0, 13, -24, 49], axis = "z", r = [11, 11], m = "white" },
+  { drum = [0, 13, -29, 5], axis = "z", r = [6, 11], m = "grey" },
+  { drum = [0, 13, 25, 5], axis = "z", r = [11, 6], m = "grey" },
+  { drum = [0, 13, -16, 3], axis = "z", r = [12, 12], m = "orange", repeat = [2, 0, 0, 30] },
+]
+
+[[module]]
+id = "FUEL_POD"
+name = "FUEL POD"
+group = "MANEUVER"
+note = "2 T OF FUEL ON A MEDIUM MOUNT"
+system = "tank"
+mount = "medium"
+stats = { mass = 0.3, toughness = 0.7, fuel = 2 }
+draw = [
+  { box = [-5, 0, -9, 5, 2, 9], m = "dark" },
+  { drum = [0, 9, -12, 25], axis = "z", r = [7, 7], m = "white" },
+  { drum = [0, 9, -7, 2], axis = "z", r = [8, 8], m = "orange", repeat = [2, 0, 0, 13] },
+]
+
+[[module]]
+id = "RADIATOR"
+name = "RADIATOR WING"
+group = "THERMAL"
+note = "MAIN HEAT REJECTION. FRAGILE"
+system = "radiator"
+mount = "large"
+stats = { mass = 1.5, toughness = 0.6, cooling = 7, draw = 0.2 }
+draw = [
+  { box = [-6, 0, -20, 6, 2, 20], m = "dark" },
+  { box = [-1, 3, -24, 1, 26, 24], m = "radiator" },
+  { box = [-2, 3, -24, 2, 26, -24], m = "grey", repeat = [5, 0, 0, 12] },
+  { box = [-2, 27, -24, 2, 27, 24], m = "white" },
+]
+
+[[module]]
+id = "RADIATOR_PANEL"
+name = "RADIATOR PANEL"
+group = "THERMAL"
+note = "FLUSH AND STURDY, FOR MEDIUM MOUNTS"
+system = "radiator"
+mount = "medium"
+stats = { mass = 0.5, cooling = 2.4, draw = 0.1 }
+draw = [
+  { box = [-10, 0, -13, 10, 1, 13], m = "dark" },
+  { box = [-10, 2, -13, 10, 3, 13], m = "radiator" },
+  { box = [-10, 4, -13, -9, 4, 13], m = "white", mirror = "x" },
+]
+
+[[module]]
+id = "EVAPORATOR"
+name = "EVAPORATOR"
+group = "THERMAL"
+note = "BOILS OFF FUEL FOR EMERGENCY COOLING"
+system = "evaporator"
+mount = "medium"
+stats = { mass = 0.6, cooling = 9, draw = 0.2, burn = 18 }
+draw = [
+  { box = [-9, 0, -9, 9, 2, 9], m = "dark" },
+  { drum = [0, 3, 0, 9], axis = "y", r = [8, 8], m = "grey" },
+  { drum = [0, 12, 0, 5], axis = "y", r = [4, 7], wall = 2, m = "black" },
+  { drum = [0, 6, 0, 2], axis = "y", r = [9, 9], m = "mint" },
+]
+
+[[module]]
+id = "SOLAR"
+name = "SOLAR WING"
+group = "POWER"
+note = "POWER WITHOUT FUEL WHILE IT FACES THE SUN"
+system = "solar"
+mount = "large"
+stats = { mass = 0.8, toughness = 0.5, power = 2.5 }
+draw = [
+  { box = [-4, 0, -4, 4, 2, 4], m = "dark" },
+  { box = [-1, 3, -1, 1, 9, 1], m = "grey" },
+  { box = [-22, 10, -26, 22, 10, 26], m = "grey" },
+  { box = [-21, 11, -25, -1, 11, -10], m = "solar", mirror = "x", repeat = [3, 0, 0, 17] },
+]
+
+[[module]]
+id = "POINT_DEFENSE"
+name = "POINT DEFENSE"
+group = "DEFENSE"
+note = "FIRES BY ITSELF. RELOADED BY HAND FROM THE ROOM BELOW"
+system = "pointdefense"
+mount = "medium"
+stats = { mass = 1.4, toughness = 1.4, draw = 0.6, heat = 0.8, rounds = 6 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [11, 11], m = "dark" },
+  { drum = [0, 3, 0, 9], axis = "y", r = [9, 7], m = "white" },
+  { box = [-7, 5, -4, 7, 11, 4], m = "grey" },
+  { drum = [4, 9, -13, 12], axis = "z", r = [1.4, 1.4], m = "black", mirror = "x" },
+  { drum = [0, 12, 2, 3], axis = "y", r = [3, 3], m = "mint" },
+]
+
+[[module]]
+id = "ARMOR"
+name = "ARMOR SLAB"
+group = "DEFENSE"
+note = "FOUR TIMES AS HARD TO CUT AS PLAIN HULL"
+mount = "large"
+stats = { mass = 7, toughness = 4 }
+draw = [
+  { box = [-24, 0, -24, 24, 4, 24], m = "grey" },
+  { box = [-22, 5, -22, 22, 5, 22], m = "white" },
+  { box = [-22, 5, -1, 22, 5, 1], m = "dark" },
+]
+
+[[module]]
+id = "FLOODLIGHT"
+name = "FLOODLIGHT"
+group = "UTILITY"
+note = "LIGHTS THE HULL AND ANYTHING NEARBY"
+system = "floodlight"
+mount = "small"
+stats = { mass = 0.1, draw = 0.2 }
+draw = [
+  { box = [-3, 0, -3, 3, 1, 3], m = "dark" },
+  { box = [-1, 2, -1, 1, 5, 1], m = "grey" },
+  { box = [-5, 6, -3, 5, 12, 3], m = "black" },
+  { box = [-4, 7, -4, 4, 11, -4], m = "flood" },
+]
+
+[[module]]
+id = "RACK"
+name = "CARGO RACK"
+group = "STORAGE"
+note = "OUTDOOR STORAGE. 4 MEDIUM SLOTS"
+mount = "large"
+stats = { mass = 0.6 }
+draw = [
+  { box = [-22, 0, -22, 22, 1, 22], m = "dark" },
+  { box = [-22, 2, -22, -21, 22, -21], m = "orange", mirror = "xz" },
+]
+
+[[module.store]]
+size = "medium"
+at = [-11, 11, -11]
+count = [2, 1, 2]
+step = [22, 0, 22]
+holds = ["CRATE"]
+
+[[module]]
+id = "LOCKER"
+name = "OUTSIDE LOCKER"
+group = "STORAGE"
+note = "OUTDOOR STORAGE. 1 SMALL SLOT"
+mount = "small"
+stats = { mass = 0.2 }
+draw = [
+  { box = [-7, 0, -7, 7, 1, 7], m = "dark" },
+  { box = [-7, 2, -7, -7, 9, 7], m = "white", mirror = "x" },
+]
+
+[[module.store]]
+size = "small"
+at = [0, 7, 0]

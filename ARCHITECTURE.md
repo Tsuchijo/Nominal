@@ -4,9 +4,9 @@
 
 The library runs without a window or GPU. Sim owns the fixed 60 Hz clock, ship, suit, tools, turret and debris. The executable uses Bevy App and ECS to host the game and renderer. Desktop events issue actions and fixed-step inputs. The CLI, replay and tests exercise the same simulation.
 
-The primary hull occupies a 448 × 192 × 512 grid of 5 cm cells. Each byte stores a material. Bricks contain 8³ contiguous bytes. The CPU retains a design mask to locate an opening for spraying foam. No tool copies original materials from the mask. The retractable hatch stores its own cells, including cuts, between moves.
+The primary hull occupies a 448 × 448 × 512 grid of 5 cm cells. Each byte stores a material. Bricks contain 8³ contiguous bytes. The CPU retains a design mask to locate an opening for spraying foam. No tool copies original materials from the mask. The retractable hatch stores its own cells, including cuts, between moves.
 
-Flight holds world position in metres, orientation, velocity and world angular velocity. Body commands produce bounded angular acceleration with greater authority about the roll axis. A scaled-axis quaternion integrates spin even with the drive off. This is an approximate axis response with fixed coefficients. There is no live inertia tensor or gyroscopic coupling. The brake applies bounded opposing acceleration. The pilot is carried by the parent frame. The gate test sweeps the segment between physics ticks.
+Flight holds world position in metres, orientation, velocity and world angular velocity. Body commands produce bounded angular acceleration with greater authority about the roll axis. A scaled-axis quaternion integrates spin even with the drive off. This is an approximate axis response with fixed coefficients. That describes the stock ship. Yard ships use a live inertia tensor, described below. The brake applies bounded opposing acceleration. The gate test sweeps the segment between physics ticks.
 
 ## Components and controls
 
@@ -18,11 +18,21 @@ The gun uses clamped yaw and elevation. The exterior rail pair uses oriented box
 
 ## Yard-built ships
 
-parts.rs holds the catalog and Design, a list of parts with a tile position and quarter turns. Ports, footprints and tiles that must stay clear are data on Kind. Design::fits is the only placement rule, used by the editor and the file loader. yard.rs turns a Design into voxels. Parts are drawn in local cells and turned by Pen. Shells stop short of the tile edge and only mated ports are bridged, so neighbors that are not joined stay separate bodies. Copper is laid last, along a route that does not depend on how parts are turned.
+modules.rs reads the catalog from modules/*.toml, which build.rs embeds in the binary. A Module is an index into it and dereferences to its Spec. Spec::stats(run) returns the stats for a production run by hashing the module id, run and stat, so only the run number is saved. Bad entries become messages in Catalog::errors, never panics.
 
-Both kinds of ship produce the same Ship. Each pod has a Mount with its console, screen, grip, seat, battery and feed cells. Ship::inspect floods copper from each reactor and calls the island with the most working reactors the bus. Circuits that share a row switch together. The two kinds differ in lighting zones, which are tiles or Z ranges, and in handling, which follows from mass and moment for yard ships and is fixed for stock.
+parts.rs holds Design: hull modules on the tile grid, and Gear on their hardpoints. Design::fits and Design::fits_gear are the only placement rules, used by the editor and the file loader. yard.rs turns a Design into voxels. Modules are drawn in local cells and turned by a Basis. Hull modules have 24 orientations, numbered in parts::rotate, and equipment stands on a face. Doorways have the same outline from every side, so tipped parts still line up. Shells stop short of the tile edge and only mated ports are bridged, so neighbors that are not joined stay separate bodies. Copper is laid along a route in ship axes that does not depend on how parts are turned.
 
-editor.rs has the camera, picking and edits, without window types. Picking tests tile boxes so the previewed part cannot get under the mouse. Each change assembles a whole new ship, and Volume::succeed uploads only the bricks that differ. To add a part, extend Kind, draw it in yard.rs and run the yard tests, which mate every part on every side and check that nothing is loose.
+Both kinds of ship produce the same Ship. Each pod has a Mount with its console, screen, grip, seat, battery and feed cells. Equipment is a pod too, fed by its host. It works while its root cell and that feed survive. Ship::inspect floods copper from each reactor and calls the island with the most working reactors the bus. Circuits that share a row switch together. The two kinds differ in lighting zones, which are tiles or Z ranges, and in handling.
+
+systems.rs runs only for yard ships. Sim::weigh totals mass and its moments when the hull changes. Sim::muster adds fuel and secured freight each tick, moves Flight::pivot to the center of mass and lists every nozzle. Sim::run_systems moves fuel and heat.
+
+thrust.rs treats engines, thrusters and flywheels alike. Each Nozzle is a force and a torque about the center of mass. Rig::fire finds the throttles that come closest to the wanted acceleration by bounded least squares, one nozzle at a time, starting from the last tick's answer. Authority is the same solve for each of the twelve directions, redone when the nozzles or mass change. Flight::coast conserves angular momentum, so lopsided ships tumble. When nobody steers, Flight::wobble asks the same nozzles to bring a fast spin onto the nearest principal axis, where flywheels alone can hold it.
+
+suit.rs and items.rs keep everything in ship axes but move it by Motion::carry, which converts to a straight line in space and back. Centrifugal, Coriolis and thrust effects all follow from that, for the stock ship too. Suit assist is a velocity controller with limited thrust. Sim::sense averages the centrifugal pull into Footing::down. While that is set, Sim::walk replaces Sim::float: a leg spring holds the eyes above the floor found by sweeping a small sphere along down, and friction, legs and jets each have a limit. The apparent acceleration that Motion gives is canceled in full only by feet or a grip. Each pod has a temperature and exchanges heat with one coolant loop. A pod with a Fault is off, which Ship::solve treats like an open switch. The crew and loose objects do not push back on the ship.
+
+items.rs has loose objects in the ship frame. They sweep one axis at a time as upright boxes, whatever their drawn rotation. A slot holds its item while the tray's root cell exists. The shader draws up to 48 of them as oriented boxes, nearest first. In compact mode they do not cast shadows.
+
+editor.rs has the camera, picking and edits, without window types. Picking tests boxes so the previewed part cannot get under the mouse. Each change assembles a whole new ship, and Volume::succeed uploads only the bricks that differ. To add a module, see modules/README.md. To add a behavior, extend System, give it a circuit in yard.rs and act on its stats in systems.rs.
 
 ## Fracture and sealing
 
