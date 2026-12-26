@@ -226,3 +226,41 @@ fn the_other_ship_does_not_sound_our_alarm() {
     assert!(!s.message.contains("LIFE SUPPORT"), "{}", s.message);
     s.visit(|s| assert_eq!(s.alarm(), Some("NO POWER")));
 }
+/// The slice of a doorway that the hatch slides through has air like the rest.
+#[test]
+fn doorways_have_air() {
+    let raider = include_str!("../ships/raider.txt");
+    for (name, text) in PRESETS
+        .iter()
+        .map(|p| (p.0, p.1))
+        .chain([("RAIDER", raider)])
+    {
+        let mut s = ship(text);
+        for h in s.hatches.iter_mut().filter(|h| !h.outer) {
+            h.closing = false;
+        }
+        step(&mut s, 60);
+        let doors: Vec<_> = s.hatches.iter().filter(|h| !h.outer).collect();
+        let mut spots = Vec::new();
+        for h in doors {
+            for (a, b) in [(0., 0.), (10., -8.), (-12., 6.)] {
+                for k in -40..=40 {
+                    let mut p = Vec3::splat(0.5);
+                    p[h.axis] += k as f32 * 0.25;
+                    p[(h.axis + 1) % 3] += a;
+                    p[(h.axis + 2) % 3] += b;
+                    spots.push(h.center.as_vec3() + p);
+                }
+            }
+        }
+        for p in spots {
+            // Some of these are inside furniture.
+            if s.hull.get(p.floor().as_ivec3()) != 0 {
+                continue;
+            }
+            s.pos = p;
+            assert!(s.pressure().unwrap() > 0.19, "{name} no air at {p}");
+            assert!(s.breathable());
+        }
+    }
+}

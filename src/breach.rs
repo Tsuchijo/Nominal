@@ -103,6 +103,8 @@ pub struct Cabin {
     owner: Vec<Option<usize>>,
     /// Open air inside each airtight pod, as built.
     inside: Cells,
+    /// Where the hatches slide shut. Solid as built, but part of the room when open.
+    doorways: Cells,
     /// Solid cells each tile was built with, and whether most of them are gone.
     built: Vec<u32>,
     gone: Vec<bool>,
@@ -201,6 +203,12 @@ impl Cabin {
                 air.volumes[pod] += n as f32 * 0.05f32.powi(3);
             }
         }
+        let mut doorways = Cells::new();
+        for h in hatches {
+            for p in h.plane(h.class()) {
+                doorways.add(p);
+            }
+        }
         let mut locks = vec![None; pods];
         for (i, p) in design.parts.iter().enumerate() {
             let has = |f: &str| p.module.fixtures.iter().any(|g| *g == f);
@@ -215,6 +223,7 @@ impl Cabin {
             doors,
             owner,
             inside,
+            doorways,
             built,
             gone: vec![false; GRID.element_product() as usize],
             told: vec![None; pods],
@@ -231,7 +240,8 @@ impl Cabin {
     /// Pod whose cabin air surrounds `p`. None out in the open, even close by.
     pub fn at(&self, p: Vec3) -> Option<usize> {
         let p = p.floor().as_ivec3();
-        self.pod(p).filter(|_| self.inside.has(p))
+        self.pod(p)
+            .filter(|_| self.inside.has(p) || self.doorways.has(p))
     }
     /// Measure every hole again.
     fn scan(&mut self, hull: &Volume, plan: &[u8]) {
