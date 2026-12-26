@@ -1,6 +1,6 @@
 # Ship systems spec: power, data and life support
 
-Draft for review. Nothing here is implemented yet. Items marked **Proposed** are suggestions that still need a yes.
+Draft for review. Only the pressure rules in `src/pressure.rs` exist so far. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
 
 ## Doors
 
@@ -57,8 +57,8 @@ Leaks use fixed times instead of real flow rates. Pressure falls in a straight l
 | --- | --- | --- |
 | Small | 60 s | Up to 16, about a 20 cm round hole |
 | Medium | 10 s | 17 to 80, up to about 50 cm round |
-| Large | 5 s | 81 to 1,149, big enough to fit through |
-| Missing wall | Instant | 1,150 or more, about half of one wall |
+| Large | 5 s | 81 to 1,599, big enough to fit through, including an open door |
+| Missing wall | Instant | 1,600 or more, about two thirds of one wall |
 
 Under these sizes the smallest cutter setting makes a small breach. A clean railgun hole and the largest cutter setting are both large.
 
@@ -76,17 +76,15 @@ Airflow:
 - A missing wall leaves no air to keep pushing, so it gives one gust instead, about 7.5 m/s beside the hole and weaker farther away.
 - The suit is about 52 cm across, so small and medium holes pull and pin but cannot eject. A large one can.
 - **Proposed:** a player holding a station stays put. Letting go exposes them to the flow.
-- Loose objects inside pods do not exist yet. They should use the same push once they do.
+- Loose objects get the same push. Secured ones stay put.
 
 ## External devices
 
-Out of scope here. Exterior mounting points are being added on a separate branch. What this system needs from a mount:
+Exterior equipment now exists. It sits on small, medium and large hardpoints, and the pod it is mounted on feeds it power automatically. Still needed for this system:
 
-- A power port and a data port on the inside of the hull
-- A stable device ID that wiring and pairing can refer to
-- A way to tell when the mount has been cut off
-
-Radiators do nothing until heat exists.
+- A data port at each mount, on the inside of the hull
+- A stable ID that wiring and pairing can refer to. A part's ID is currently its place in the list, so removing one can change the others
+- Separate handling for a mount that loses power, loses data or breaks off
 
 ## Code changes this implies
 
@@ -103,7 +101,6 @@ Radiators do nothing until heat exists.
 3. Screens per console, with color
 4. Data cables, passthroughs and pairing
 5. Pressure, leaks and airflow
-6. Heat and radiators
 
 ## Open questions
 

@@ -17,7 +17,7 @@ pub struct Leak {
     pub area: u32,
     /// Seconds to empty one full pod. Zero is instant.
     pub seconds: f32,
-    /// Pull beside the hole in a full pod, in cells/s². The suit manages 115.
+    /// Pull beside the hole in a full pod, in cells/s². The suit manages 150.
     pub pull: f32,
 }
 /// Everything to adjust for gameplay balance.
@@ -48,7 +48,8 @@ impl Default for Settings {
             small: leak(1, 60., 30.),
             medium: leak(17, 10., 90.),
             large: leak(81, 5., 400.),
-            wall: leak(1150, 0., 600.),
+            // An open doorway is up to 1509 cells and should count as large.
+            wall: leak(1600, 0., 600.),
             mixing: 0.5,
             reach: 30.,
             gust: 150.,

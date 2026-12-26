@@ -27,8 +27,9 @@ fn sizes_match_the_spec() {
         (17, Some(Breach::Medium)),
         (80, Some(Breach::Medium)),
         (81, Some(Breach::Large)),
-        (1149, Some(Breach::Large)),
-        (1150, Some(Breach::Wall)),
+        (1509, Some(Breach::Large)),
+        (1599, Some(Breach::Large)),
+        (1600, Some(Breach::Wall)),
     ] {
         assert_eq!(s.classify(area), size, "{area} cells");
     }
@@ -83,7 +84,7 @@ fn shared_air_lasts_longer_and_a_hatch_saves_the_rest() {
 #[test]
 fn missing_wall_empties_one_pod_at_once() {
     let mut a = air(3);
-    let holes = [1150, 0, 0];
+    let holes = [1600, 0, 0];
     let burst = a.step(DT, &holes, &[(0, 1)]);
     assert_eq!(
         burst,
@@ -101,7 +102,7 @@ fn missing_wall_empties_one_pod_at_once() {
 #[test]
 fn opening_a_hatch_evens_out_without_making_air() {
     let mut a = air(2);
-    a.step(DT, &[1150, 0], &[]);
+    a.step(DT, &[1600, 0], &[]);
     for _ in 0..600 {
         a.step(DT, &[0, 0], &[(0, 1)]);
         assert!((a.pressure(0) + a.pressure(1) - 0.2).abs() < 1e-4);
@@ -131,7 +132,7 @@ fn pull_points_at_the_hole_and_fades() {
 }
 #[test]
 fn suit_can_fight_small_and_medium_but_not_large() {
-    const SUIT: f32 = 115.;
+    const SUIT: f32 = nominal::suit::JETS;
     let s = Settings::default();
     let beside = Vec3::X * 5.;
     assert!(s.pull(16, 0.2, beside).length() < SUIT);
