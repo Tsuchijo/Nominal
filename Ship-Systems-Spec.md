@@ -73,6 +73,7 @@ All times, size limits and push strengths live together in one settings block, s
 Airflow:
 
 - Air pushes the player toward the hole. The push grows with breach size and pressure, and weakens with distance.
+- A missing wall leaves no air to keep pushing, so it gives one gust instead, about 7.5 m/s beside the hole and weaker farther away.
 - The suit is about 52 cm across, so small and medium holes pull and pin but cannot eject. A large one can.
 - **Proposed:** a player holding a station stays put. Letting go exposes them to the flow.
 - Loose objects inside pods do not exist yet. They should use the same push once they do.
