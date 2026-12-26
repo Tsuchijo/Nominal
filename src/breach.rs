@@ -283,7 +283,13 @@ impl Cabin {
         }
         for (pod, mouth) in inner {
             let sum: Vec3 = mouth.iter().map(|p| p.as_vec3() + 0.5).sum();
-            let at = sum / mouth.len() as f32;
+            let mid = sum / mouth.len() as f32;
+            // A patch can leave gaps all around it, so point at a real one.
+            let far = |p: &&IVec3| (p.as_vec3() + 0.5).distance_squared(mid);
+            let at = mouth
+                .iter()
+                .min_by(|a, b| far(a).total_cmp(&far(b)))
+                .map_or(mid, |p| p.as_vec3() + 0.5);
             // Spread out from the inner mouth a step at a time. The smallest
             // step on the way to space is the narrowest part.
             let mut area = mouths;

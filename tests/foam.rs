@@ -67,17 +67,11 @@ fn seal(s: &mut Sim, c: Vec3, radius: f32) -> Option<usize> {
         let a = t as f32 * 0.12;
         s.pos = place;
         s.velocity = Vec3::ZERO;
-        let rest = s
-            .cabin
-            .as_ref()
-            .unwrap()
-            .holes
-            .iter()
-            .find(|h| h.pod == ROOM);
-        match rest.filter(|h| h.area < 30).map(|h| h.at) {
-            Some(at) => look(s, at),
-            None => look(s, c + Vec3::new(26., a.cos() * r, a.sin() * r)),
-        }
+        let rest = s.cabin.as_ref().unwrap().holes.iter();
+        let rest = rest.filter(|h| h.pod == ROOM).max_by_key(|h| h.area);
+        let mid = rest.map_or(c, |h| h.at).with_x(c.x);
+        let r = if area(s) < 30 { 0. } else { r };
+        look(s, mid + Vec3::new(26., a.cos() * r, a.sin() * r));
         step(s, 1, true);
     }
     None
@@ -155,11 +149,31 @@ fn a_patch_is_lumpy_and_stays_near_the_hole() {
     assert!(proud > 30, "should bulge past the old surface");
 }
 #[test]
-fn wide_holes_need_something_stronger() {
-    let (mut s, c) = ready();
-    hole(&mut s, c, 10.);
-    assert!(seal(&mut s, c, 10.).is_none());
-    assert!(area(&s) > 0);
+fn bigger_holes_take_more_foam_but_nothing_forbids_them() {
+    let used = |radius: f32| {
+        let (mut s, c) = ready();
+        hole(&mut s, c, radius);
+        let mut spent = 0;
+        let mut ticks = 0;
+        for _ in 0..4 {
+            let t = seal(&mut s, c, radius);
+            spent += FULL - s.foam.left;
+            ticks += t.unwrap_or(60 * 20);
+            if t.is_some() {
+                break;
+            }
+            s.refill();
+        }
+        println!(
+            "radius {radius}: {spent} globs, {ticks} ticks, {} open, air {:.3}",
+            area(&s),
+            air(&s)
+        );
+        assert_eq!(area(&s), 0, "radius {radius}");
+        spent
+    };
+    let all: Vec<u32> = [4., 8., 12., 17.].map(used).into();
+    assert!(all.is_sorted() && all[3] > all[0] * 5, "{all:?}");
 }
 #[test]
 fn debug_refill() {

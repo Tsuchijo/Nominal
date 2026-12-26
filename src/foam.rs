@@ -1,23 +1,20 @@
 //! Sealing foam. The sprayer throws globs that fly like anything else that is
 //! loose, so escaping air drags them along. A glob that touches the edge of a
 //! hole sticks, swells into a lump and stays for good. Lumps pile up across the
-//! hole and over the wall around it, whatever shape the hull had there. Foam is
-//! weak, so it only reaches so far from solid hull. A glob that lands away from
-//! any damage shrivels up and is gone.
+//! hole and over the wall around it, whatever shape the hull had there. Nothing
+//! limits the size of a patch except the foam it takes. A glob that lands away
+//! from any damage shrivels up and is gone.
 use crate::{
     flight::{Input, Motion},
     index,
     sim::{Mode, Sim, Tool, DT, RADIUS},
 };
 use glam::{IVec3, Vec3};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 /// Globs in a full sprayer.
 pub const FULL: u32 = 120;
 /// Cells in the lump that one glob makes.
 pub const SWELL: u32 = 55;
-/// Farthest foam can hang from solid hull, in cells. Limits the size of hole it
-/// can close to about twice this.
-const SPAN: u8 = 7;
 /// Largest radius of one lump, in cells.
 const BULGE: f32 = 5.;
 /// Globs per second.
@@ -68,8 +65,6 @@ pub struct Foam {
     pub left: u32,
     pub globs: Vec<Glob>,
     swells: Vec<Swell>,
-    /// Steps from each foam cell to the nearest solid hull.
-    hang: HashMap<IVec3, u8>,
     wait: f32,
     shots: u32,
 }
@@ -79,7 +74,6 @@ impl Default for Foam {
             left: FULL,
             globs: Vec::new(),
             swells: Vec::new(),
-            hang: HashMap::new(),
             wait: 0.,
             shots: 0,
         }
@@ -122,42 +116,20 @@ impl Sim {
                 .iter()
                 .any(|d| matches!(self.hull.get(c + *d), 15..=21))
     }
-    /// How far a lump at `c` would hang from solid hull. None if nothing there
-    /// could hold it.
-    fn hang(&self, c: IVec3) -> Option<u8> {
-        let mut sides = 0;
-        let mut least = None;
-        for d in SIDES {
-            let n = match self.hull.get(c + d) {
-                0 => continue,
-                14 => self.foam.hang.get(&(c + d)).map(|n| n.saturating_add(1)),
-                _ => Some(0),
-            };
-            sides += 1;
-            least = [least, n].into_iter().flatten().min();
-        }
-        // A pit with foam nearly all round closes even at full stretch.
-        least.filter(|n| *n <= SPAN || sides >= 4)
+    fn supported(&self, c: IVec3) -> bool {
+        SIDES.iter().any(|d| self.hull.get(c + *d) != 0)
     }
-    /// The nearest damage a glob at `p` can creep to through open space, and
-    /// whether there was some that foam cannot hold on to.
-    fn foothold(&self, p: Vec3) -> (Option<IVec3>, bool) {
+    /// The nearest damage a glob at `p` can creep to through open space.
+    fn foothold(&self, p: Vec3) -> Option<IVec3> {
         let start = p.floor().as_ivec3();
         let mut queue = vec![start];
         let mut seen = HashSet::from([start]);
         let mut next = 0;
-        let mut beyond = false;
         while next < queue.len() {
             let c = queue[next];
             next += 1;
-            if self.missing(c) {
-                if self.hang(c).is_some() {
-                    if self.free(c) {
-                        return (Some(c), false);
-                    }
-                } else {
-                    beyond = true;
-                }
+            if self.missing(c) && self.supported(c) && self.free(c) {
+                return Some(c);
             }
             for d in SIDES {
                 let q = c + d;
@@ -169,7 +141,7 @@ impl Sim {
                 }
             }
         }
-        (None, beyond)
+        None
     }
     fn spray(&mut self, i: Input) {
         self.foam.wait = (self.foam.wait - DT).max(0.);
@@ -247,8 +219,7 @@ impl Sim {
             g.pos += travel / n;
             // A section adrift counts too, so foam can catch it.
             if self.hull.solid_at(g.pos, 1.5) || self.debris.blocks(&self.flight, g.pos, 1.5) {
-                let (hold, beyond) = self.foothold(g.pos);
-                if let Some(c) = hold {
+                if let Some(c) = self.foothold(g.pos) {
                     self.foam.shots += 1;
                     self.foam.swells.push(Swell {
                         at: c.as_vec3() + 0.5,
@@ -257,9 +228,6 @@ impl Sim {
                         edge: vec![c],
                     });
                     return false;
-                }
-                if beyond && self.remaining <= 0. {
-                    self.notify("HOLE TOO WIDE FOR FOAM");
                 }
                 g.missed = true;
                 g.life = CLING;
@@ -271,23 +239,22 @@ impl Sim {
     /// Add a few more cells, nearest first. False when done.
     fn grow(&mut self, s: &mut Swell, fresh: &mut Vec<IVec3>) -> bool {
         for _ in 0..PACE {
-            // The nearest cell that can still take foam. Others may have been
-            // filled since, or be too far out to hold.
-            let mut c = None;
-            while c.is_none() {
+            // The nearest cell nobody else has filled since.
+            let c = loop {
                 let near = |c: &IVec3| self.reluctance(s, *c);
                 let Some(k) = (0..s.edge.len())
                     .min_by(|a, b| near(&s.edge[*a]).total_cmp(&near(&s.edge[*b])))
                 else {
                     return false;
                 };
-                let q = s.edge.swap_remove(k);
-                c = self.free(q).then(|| self.hang(q)).flatten().map(|n| (q, n));
-            }
-            let (c, n) = c.unwrap();
+                let c = s.edge.swap_remove(k);
+                if self.free(c) && self.supported(c) {
+                    break c;
+                }
+            };
             self.hull.set(c, 14);
-            self.foam.hang.insert(c, n);
             fresh.push(c);
+            self.ooze(c, fresh);
             s.left -= 1;
             if s.left == 0 {
                 return false;
@@ -301,6 +268,19 @@ impl Sim {
             }
         }
         true
+    }
+    /// Close pits and channels one cell wide beside new foam at `c`. Nobody could
+    /// see or reach a leak that small under a patch.
+    fn ooze(&mut self, c: IVec3, fresh: &mut Vec<IVec3>) {
+        let mut check: Vec<IVec3> = SIDES.iter().map(|d| c + *d).collect();
+        while let Some(q) = check.pop() {
+            let sides = SIDES.iter().filter(|d| self.hull.get(q + **d) != 0);
+            if sides.count() >= 4 && self.missing(q) && self.free(q) {
+                self.hull.set(q, 14);
+                fresh.push(q);
+                check.extend(SIDES.iter().map(|d| q + *d));
+            }
+        }
     }
     /// Order in which a lump takes cells. Roughly round, with a rough skin, and
     /// a little keener to close a gap than to spread over the wall.
