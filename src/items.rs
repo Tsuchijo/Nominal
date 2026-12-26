@@ -9,6 +9,8 @@ use crate::{
 use glam::{IVec3, Quat, Vec3};
 /// Arm's length, in cells.
 const REACH: f32 = 50.;
+/// Seconds for a case to get from a magazine to a gun.
+pub const HOIST: f32 = 4.;
 pub struct Item {
     pub kind: usize,
     pub pos: Vec3,
@@ -112,17 +114,17 @@ impl Sim {
         if let Some((i, _)) = slot {
             return Some(Offer::Stow(i));
         }
-        if item.spec().ammo {
-            if let Some(room) = self.bay() {
-                let gun = self.ship.pods.iter().position(|p| {
-                    p.system == System::PointDefense
-                        && p.host == Some(room)
-                        && p.terminal
-                        && p.rounds < p.stats.get(Stat::Rounds).floor()
-                });
-                if let Some(g) = gun {
-                    return Some(Offer::Load(g));
-                }
+        // Weapons in this room, or mounted outside it.
+        if let Some(room) = self.bay() {
+            let mut pods = self.ship.pods.iter().enumerate();
+            let gun = pods.position(|(i, p)| {
+                (i == room || p.host == Some(room))
+                    && item.spec().feeds.contains(&p.system)
+                    && p.terminal
+                    && p.rounds < p.stats.get(Stat::Rounds).floor()
+            });
+            if let Some(g) = gun {
+                return Some(Offer::Load(g));
             }
         }
         if item.spec().foam && self.foam.left < crate::foam::FULL {
@@ -159,10 +161,8 @@ impl Sim {
                 self.notify("SECURED");
             }
             Offer::Load(g) => {
-                self.items.swap_remove(i);
-                let p = &mut self.ship.pods[g];
-                p.rounds = p.stats.get(Stat::Rounds).floor();
-                self.notify("POINT DEFENSE LOADED");
+                let case = self.items.swap_remove(i);
+                self.load(g, case.spec());
             }
             Offer::Refill => {
                 self.items.swap_remove(i);
@@ -177,6 +177,57 @@ impl Sim {
             }
         }
         true
+    }
+    fn load(&mut self, gun: usize, case: &ItemSpec) {
+        let p = &mut self.ship.pods[gun];
+        let most = p.stats.get(Stat::Rounds).floor();
+        p.rounds = case.rounds.map_or(most, |n| (p.rounds + n).min(most));
+        p.loading = 0.;
+        let name = p.spec.name;
+        self.notify(format!("{name} LOADED"));
+    }
+    /// Cases that fit a weapon, in magazines on the same trunk.
+    pub fn reserve(&self, gun: usize) -> impl Iterator<Item = usize> + '_ {
+        let system = self.ship.pods[gun].system;
+        self.items.iter().enumerate().filter_map(move |(i, item)| {
+            let place = self.slots[item.slot?].pos;
+            let room = &self.ship.pods[self.ship.tile_pod(place)?];
+            (room.system == System::Magazine
+                && room.connected
+                && item.spec().feeds.contains(&system))
+            .then_some(i)
+        })
+    }
+    /// Hoists bring cases from the magazines to weapons that have room for one.
+    pub(crate) fn supply(&mut self) {
+        for g in 0..self.ship.pods.len() {
+            let p = &self.ship.pods[g];
+            let most = p.stats.get(Stat::Rounds).floor();
+            if most < 1. || p.rounds >= most || !p.connected || !p.terminal {
+                continue;
+            }
+            // A full case tops up a gun that is nearly out.
+            let case = self
+                .reserve(g)
+                .find(|&i| match self.items[i].spec().rounds {
+                    Some(n) => p.rounds + n <= most,
+                    None => p.rounds <= most * 0.25,
+                });
+            let Some(i) = case else {
+                self.ship.pods[g].loading = 0.;
+                continue;
+            };
+            self.ship.pods[g].loading += DT;
+            if self.ship.pods[g].loading < HOIST {
+                continue;
+            }
+            let last = self.items.len() - 1;
+            let case = self.items.swap_remove(i);
+            if self.carry == Some(last) {
+                self.carry = Some(i);
+            }
+            self.load(g, case.spec());
+        }
     }
     pub fn step_items(&mut self, ship: &Motion) {
         if self.tool != Tool::Hands {

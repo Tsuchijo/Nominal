@@ -12,11 +12,19 @@ If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and l
 
 ## Try this first
 
-1. Face the bridge window and tap W to move closer. Look down at the teal HELM screen. Click it or the orange grip on the right. Hold W for two seconds and let go. Try a small sideways mouse input. The stars keep turning after your hand stops. Countersteer or hold X to arrest both translation and spin. Press F to float free.
-2. Press F5 for a fresh ship with the range targets alongside. From spawn, hold S about 1.3 seconds to back through the first collar. Facing the bow, POWER sits on the left. Click a circuit row to switch it. MAIN DRIVE frees 5 MW. The large orange lever opens or resets the main breaker. Main power loss leaves battery-backed lights running until their packs drain.
-3. Turn toward the opposite wall. Follow the luminous stripe through the T to the gun. Look down below the window and click the gun display or grip. Mouse to aim, left-click to fire. Five stationary targets are visible off starboard. Each hit removes one. The ship recoils. F releases the gun.
-4. A shot adds 16 MW for 0.65 seconds. Reload takes 1.8 seconds. On the standard 10 MW baseline the batteries must cover the whole spike. Try firing repeatedly with the main drive enabled, then repeat with it off. A shortfall lasting 0.35 seconds trips the breaker. Shed load and flip the grip at POWER. F6 swaps in an additional battery bay and resets the range.
-5. To test breakup, float just inside the side passage, a little before its orange band. Aim down at the band, select 4 and click. Look through the new seam as the gun pod drifts away. To try a temporary bond, repeat on a fresh ship and immediately press 3 and hold the mouse button on the same spot. Foam can catch sections still aligned within 60 cm and about 7 degrees. Keep filling the seam so it holds. The gap in the cable remains.
+You start on the bridge of a gunship, with a raider holding still about 100 m ahead and a little to the right. It has power, lights, guns and an airlock, but nobody aboard, so it never shoots back. F5 brings both ships back as new.
+
+1. **Fly.** Look down at the teal HELM screen and click it or the orange grip. WASD, Space and C push the ship, the mouse turns it and X brakes. Near the raider, X matches its speed. The top line shows range, direction and closing speed. F lets go.
+2. **Torpedo, for light hulls.** Go aft through the hatch, up the lift and forward to the TORPEDO ROOM above the bridge. Hatches start shut, so press G at each one. Click the screen, then click again to launch. The view switches to the camera in the nose. Steer with the mouse. It is live after 0.7 seconds. Its fuse sets it off about 3 m from a hull, or you can click. The shrapnel makes many small holes across several rooms, but armor stops it. The raider's point defense turret is on top and will shoot down what it can see, so come in from below. Right-click lets the torpedo fly on alone.
+3. **Railgun, for armor.** It is in the room to the right of the hub, so turn that side toward the raider first. A slug flies at 600 m/s and drills one narrow hole through about four walls. Nothing shoots it down. Each shot adds a 16 MW spike for 0.65 seconds. If the batteries cannot cover it the breaker trips. Reset it with the large orange lever in a reactor room.
+4. **Chain gun, for whatever is outside.** Left of the hub. Hold the button. It strips equipment off the hull, shoots down torpedoes and only just gets through a plain wall.
+5. **Beam cutter, for close work.** Left of the torpedo room. Hold the button and sweep. It cuts sections off a ship, but reaches only 30 m, draws 22 MW and heats up fast. The gunship can run it for about 12 seconds before the breaker trips.
+6. **Board.** Fly to within 20 m or so, brake, and leave through the loading bay. Your suit's safety line clips to whichever ship is nearer, and the bottom left shows which one that is. The raider's airlock is on its starboard side behind the bridge. Point at it and press G, or cut your own way in with the laser. Everything aboard works for you, including the helm. Until you take the helm its autopilot keeps it in place.
+7. **Break it.** At a gun, the top left shows whether the raider still has power, drive and helm. Without them it drifts wherever it is pushed.
+
+To test breakup by hand, select 4 and click an orange collar between two rooms. To stick it back on, press 3 straight away and hold the mouse button on the same spot. Foam can catch sections still aligned within 60 cm and about 7 degrees. Keep filling the seam so it holds. The gap in the cable remains.
+
+F6 swaps to the original hand-built ship and its variant with an extra battery bay. That ship has a railgun but no torpedoes.
 
 ## Shipyard
 
@@ -28,7 +36,7 @@ Press **F2** or **B** at any time to open the shipyard and build your own ship. 
 4. Drag to orbit, use the wheel to zoom, and press V to slice the decks away and look inside.
 5. Press Enter to fly it. You need a bridge, a reactor and an engine, all connected. The panel on the right lists how hard the ship can push and turn each way, and marks the ways it cannot move.
 
-Press N to step through five example ships. The current ship is saved when you leave the yard, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
+Press N to step through six example ships. The current ship is saved when you leave the yard, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
 
 Every module has stats, shown on the right. Press G to give the ship and the whole parts list stats from a new production run. Each number shows how far it is from the factory value, green for better and orange for worse. F goes back to factory stats. The run is saved with the ship.
 
@@ -53,7 +61,7 @@ You and loose objects float freely. When the ship turns, the hull moves around y
 
 Indoors, a steady pull of 0.1 g or more becomes gravity. Your view turns until your feet point outward, WASD walks along whatever is now the floor, Space jumps and C crouches. Keep holding Space to add the jets. A long ship spinning end over end becomes two towers, with the bow and stern at the bottom, so close hatches to stop a fall and hold X with WASD to climb. To set it up, spin the ship from the helm, release the mouse and leave with F. The pull is stronger farther from the middle.
 
-On yard ships a working bridge holds a fast spin on a steady axis, with a short RCS burst to line it up and then flywheels alone. Without power most ships flip over when spun nose over tail. With assist off (Z) the suit does not follow the ship at all, so your view stays fixed on the stars. A safety line stops you 32.5 m out.
+On yard ships a working bridge holds a fast spin on a steady axis, with a short RCS burst to line it up and then flywheels alone. Without power most ships flip over when spun nose over tail. With assist off (Z) the suit does not follow the ship at all, so your view stays fixed on the stars. A safety line stops you 32.5 m out from the nearer ship.
 
 Ships turn about their center of mass, which shifts as fuel burns and pieces come off. A lopsided ship tumbles.
 
@@ -69,7 +77,11 @@ Ammo boxes, supplies, crates and containers are real objects. With hands selecte
 
 Small storage has 18 small slots, medium storage 10 medium slots, and large storage 3 large and 15 small slots. Racks and lockers go outside. The loading bay has a wide outer door, and only cargo ports and the bay door are wide enough for containers.
 
-Point defense starts switched off. Once on, it fires at range targets within 160 m by itself. When it runs dry, carry an ammo box to the room it is mounted on and click.
+Point defense is on from the start. It fires at torpedoes from other ships within 90 m by itself, if its own hull is not in the way. It cannot stop slugs.
+
+Guns, tubes and point defense reload by themselves from any MAGAZINE on the same copper trunk, one case every 4 seconds. In the yard, point at a magazine, or pick one from the list, and press 1, 2 or 3 to add a case of slugs, shells or torpedoes. It holds ten, so a new case replaces one of whatever there is most of. Without a magazine, carry a case to the weapon's room and click. Ammo boxes also refill chain guns and point defense.
+
+Hatches start shut and have windows. A hole then empties one room rather than the ship.
 
 ## Controls
 
@@ -81,9 +93,9 @@ Point defense starts switched off. Once on, it fires at range targets within 160
 | X | Brake, hold on, or climb with WASD in spin gravity. At the helm this requires a powered drive |
 | Shift, Z | Faster suit movement, toggle suit stabilization |
 | 1 / 2 / 3 / 4 | Hands / laser cutter / sealing foam / collar saw |
-| Left click | Touch, cut, saw or shoot. Hold to spray foam |
+| Left click | Touch, cut, saw, shoot, launch or detonate. Hold to spray foam, fire the chain gun or cut with the beam |
 | Wheel | Tool diameter, 20 cm to 1.7 m |
-| Right click | Put tool away or leave a station |
+| Right click | Put tool away, leave a station or let go of a torpedo |
 | F | Use equipped action or release station |
 | G / L | Toggle nearby inline hatch / suit lamp |
 | V | Toggle leak vision, on by default |
@@ -98,7 +110,7 @@ On a Mac keyboard you may need Fn with the function keys. The optional first com
 
 ## Prototype scope
 
-The inventory is a fixed set of tools. Suits carry one object at a time. The railgun is a hitscan range exercise with stationary targets. No enemy AI, audio, atmosphere, multiplayer or save system. The suit has a 32.5 m safety line. Objects do not collide with each other or fit through a doorway narrower than they are. Detached pieces drift and spin, block the suit and cast shadows. They do not run independent electronics, fight, collide with each other or support further carving. The engine caps debris at 32 bodies and 64 MiB per reset. Tiny chips and excess pieces are discarded. Reset if stranded.
+The inventory is a fixed set of tools. Suits carry one object at a time. The raider has no crew or AI and never fires. Nothing hurts you, though blasts throw you about. Collisions push ships apart without damage. No audio, atmosphere, multiplayer or save system. The suit has a 32.5 m safety line to the nearer ship. Objects do not collide with each other or fit through a doorway narrower than they are. Detached pieces drift and spin, block the suit and cast shadows. They do not run independent electronics, fight, collide with each other or support further carving. The engine caps debris at 32 bodies and 64 MiB per reset. Tiny chips are discarded, and when it is full the smallest piece goes first. Reset if stranded.
 
 ## Development
 

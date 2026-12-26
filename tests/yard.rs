@@ -76,6 +76,7 @@ fn sound(tilt: u8) {
                             at: to.tile + to.dir - rotate(from.tile, rot),
                             rot,
                             run: 0,
+                            stock: None,
                         };
                         if rotate(from.dir, rot) == -to.dir && d.fits(part).is_ok() {
                             d.parts.push(part);
@@ -156,6 +157,7 @@ fn presets_are_powered_and_whole() {
 #[test]
 fn walk_to_engine_and_use_it() {
     let mut s = Sim::from_design(&preset(0));
+    open(&mut s);
     assert_eq!(s.bay(), Some(0));
     step(&mut s, 235, Vec3::Z);
     step(&mut s, 30, Vec3::ZERO);
@@ -200,6 +202,7 @@ fn docked(id: &str, rot: u8) -> Sim {
                 at: to.tile + to.dir - rotate(from.tile, rot),
                 rot,
                 run: 0,
+                stock: None,
             })
         })
         .find(|p| d.fits(*p).is_ok())
@@ -248,6 +251,12 @@ fn orientations_are_distinct_and_never_mirrored() {
         assert!((Basis::of(rot).quat() * Vec3::Y).distance(b[1].as_vec3()) < 1e-5);
     }
 }
+/// Open every hatch that does not lead outside.
+fn open(s: &mut Sim) {
+    for h in s.hatches.iter_mut().filter(|h| !h.outer) {
+        h.closing = false;
+    }
+}
 /// Float up a tower of tipped hallways, through every hatch.
 #[test]
 fn towers_are_walkable() {
@@ -275,6 +284,7 @@ fn towers_are_walkable() {
     let storage = d.parts.iter().any(|p| p.module.id == "STORAGE_SMALL");
     assert!(storage, "crew port should face down");
     let mut s = Sim::from_design(&d);
+    open(&mut s);
     let hub = s.ship.pods[1].center + 0.5;
     s.pos = hub;
     let top = s.ship.pods.last().unwrap().center.y;
@@ -326,6 +336,9 @@ fn ring_survives_one_cut() {
 #[test]
 fn saw_severs_the_drive() {
     let mut s = Sim::from_design(&preset(0));
+    // The seam is behind the hatch, out of reach while that is shut.
+    open(&mut s);
+    step(&mut s, 60, Vec3::ZERO);
     let engine = pods(&s, Role::Engine)[0];
     let ahead = |m: &&nominal::ship::Seam| {
         s.ship.tile_pod((m.aim.0 + m.aim.1) * 0.5 + Vec3::Z * 20.) == Some(engine)
@@ -363,7 +376,7 @@ fn airlock_opens_to_space() {
         .iter()
         .position(|p| p.spec.name == "AIRLOCK")
         .unwrap();
-    let outer = s.hatches.iter().position(|h| h.closing).unwrap();
+    let outer = s.hatches.iter().position(|h| h.outer).unwrap();
     let c = s.hatches[outer].center.as_vec3() + 0.5;
     s.pos = c - Vec3::X * 24.;
     assert_eq!(s.bay(), Some(lock));

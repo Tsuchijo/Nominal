@@ -1,5 +1,5 @@
 use super::*;
-use nominal::{Volume, CELLS};
+use nominal::{Volume, BRICKS, CELLS};
 use wgpu::{self as w, util::DeviceExt};
 #[derive(Resource)]
 pub(crate) struct Gpu {
@@ -17,7 +17,8 @@ pub(crate) struct Gpu {
     params: w::Buffer,
     leaks: w::Buffer,
     start: std::time::Instant,
-    cells: w::Buffer,
+    /// One for each ship.
+    cells: [w::Buffer; 2],
     counts: w::Buffer,
     pixels: w::Buffer,
     width: u32,
@@ -31,12 +32,7 @@ struct Screen {
     group: w::BindGroup,
 }
 impl Gpu {
-    pub(crate) async fn new(
-        win: Option<Arc<Window>>,
-        width: u32,
-        height: u32,
-        hull: &Volume,
-    ) -> Self {
+    pub(crate) async fn new(win: Option<Arc<Window>>, width: u32, height: u32) -> Self {
         diagnostics::note("Opening graphics surface");
         let instance = w::Instance::default();
         let surface = win
@@ -59,7 +55,7 @@ impl Gpu {
             .request_device(
                 &w::DeviceDescriptor {
                     required_limits: w::Limits {
-                        max_storage_buffers_per_shader_stage: 5,
+                        max_storage_buffers_per_shader_stage: 6,
                         ..w::Limits::downlevel_defaults().using_resolution(adapter.limits())
                     },
                     ..Default::default()
@@ -86,8 +82,17 @@ impl Gpu {
         });
         let params = init(&[0; ROWS * 16], U::UNIFORM | U::COPY_DST);
         let leaks = init(&[0; LEAK_ROWS * 16], U::UNIFORM | U::COPY_DST);
-        let cells = init(&hull.cells, U::STORAGE | U::COPY_DST);
-        let counts = init(bytemuck::cast_slice(&hull.counts), U::STORAGE | U::COPY_DST);
+        // Start out zeroed. Hulls arrive as changed bricks.
+        let blank = |size: usize| {
+            device.create_buffer(&w::BufferDescriptor {
+                label: None,
+                size: size as u64,
+                usage: U::STORAGE | U::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let cells = [blank(BRICKS * CELLS), blank(BRICKS * CELLS)];
+        let counts = blank(BRICKS * 4 * 2);
         let size = (width * height * 4) as u64;
         let hist = device.create_buffer(&w::BufferDescriptor {
             label: None,
@@ -118,7 +123,7 @@ impl Gpu {
         let group = bind(
             &device,
             &pipe.get_bind_group_layout(0),
-            &[&params, &cells, &counts, &hist, &hud, &pieces],
+            &[&params, &cells[0], &counts, &hist, &hud, &pieces, &cells[1]],
         );
         let module = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Resolve"),
@@ -299,18 +304,26 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     }
     gpu.queue
         .write_buffer(&gpu.hud, 0, bytemuck::cast_slice(&hud));
-    let lab = &mut game.sim;
-    if !lab.hull.dirty.is_empty() {
-        let bricks = lab.hull.dirty.sorted();
+    let lab = &mut *game;
+    let mut upload = |slot: usize, hull: &mut Volume| {
+        if hull.dirty.is_empty() {
+            return;
+        }
+        let bricks = hull.dirty.sorted();
         for run in bricks.chunk_by(|a, b| a + 1 == *b) {
             let span = run[0] * CELLS..(run[run.len() - 1] + 1) * CELLS;
             gpu.queue
-                .write_buffer(&gpu.cells, span.start as u64, &lab.hull.cells[span]);
+                .write_buffer(&gpu.cells[slot], span.start as u64, &hull.cells[span]);
         }
+        let start = (slot * BRICKS * 4) as u64;
         gpu.queue
-            .write_buffer(&gpu.counts, 0, bytemuck::cast_slice(&lab.hull.counts));
-        lab.hull.dirty.clear();
+            .write_buffer(&gpu.counts, start, bytemuck::cast_slice(&hull.counts));
+        hull.dirty.clear();
         gpu.frame = 0;
+    };
+    upload(lab.sim.slot, &mut lab.sim.hull);
+    if let Some(o) = &mut lab.sim.other {
+        upload(o.slot, &mut o.hull);
     }
     params[17][2] = gpu.frame as f32;
     gpu.queue

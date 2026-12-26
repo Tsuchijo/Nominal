@@ -196,6 +196,9 @@ fn stern(s: &Sim) -> f32 {
 fn fast_spin_pins_the_crew() {
     let run = |rate: f32| {
         let mut s = preset("SCOUT");
+        for h in s.hatches.iter_mut().filter(|h| !h.outer) {
+            h.closing = false;
+        }
         // In the bridge, facing the middle of the ship.
         s.head = Quat::from_rotation_y(std::f32::consts::PI);
         s.pos = s.ship.pods[0].center + 0.5;
@@ -229,7 +232,7 @@ fn spin_drifts_a_resting_crew_member_outward() {
 fn loose_freight_is_flung_outward() {
     let mut s = preset("FREIGHTER");
     fly(&mut s);
-    let i = s.items.iter().position(|i| i.spec().ammo).unwrap();
+    let i = s.items.iter().position(|i| i.spec().id == "AMMO").unwrap();
     let bay = s
         .ship
         .pods
@@ -342,6 +345,9 @@ fn walking_follows_the_floor() {
 #[test]
 fn climb_out_of_a_spinning_bow() {
     let mut s = preset("SCOUT");
+    for h in s.hatches.iter_mut().filter(|h| !h.outer) {
+        h.closing = false;
+    }
     wheel(&mut s, 0, 1.3);
     step(&mut s, 120, Input::default());
     let bow = s.pos.z;

@@ -1,13 +1,6 @@
 //! Ship dynamics in metres, seconds and radians. The cabin stays in local cell space.
 use crate::thrust::Rig;
 use glam::{Mat3, Quat, Vec3};
-pub const GATES: [Vec3; 4] = [
-    Vec3::new(0., 0., -85.),
-    Vec3::new(44., 15., -194.),
-    Vec3::new(-24., -12., -348.),
-    Vec3::new(0., 0., -530.),
-];
-pub const APERTURE: f32 = 13.;
 #[derive(Default, Clone, Copy)]
 pub struct Input {
     pub axes: Vec3,
@@ -15,7 +8,7 @@ pub struct Input {
     pub turn: [f32; 2],
     pub brake: bool,
     pub fast: bool,
-    /// Held down to use a tool that keeps running.
+    /// Held down to use a tool or a gun that keeps running.
     pub trigger: bool,
 }
 pub struct Flight {
@@ -24,7 +17,8 @@ pub struct Flight {
     pub attitude: Quat,
     /// Inertial angular velocity in world radians/second.
     pub omega: Vec3,
-    pub passed: usize,
+    /// What braking slows down to. The speed of whatever is nearby.
+    pub reference: Vec3,
     /// Point in cell space that sits at `pos`. The center of mass.
     pub pivot: Vec3,
     /// About the center of mass, in ship axes. Identity spins steadily.
@@ -66,7 +60,7 @@ impl Default for Flight {
             velocity: Vec3::ZERO,
             attitude: Quat::IDENTITY,
             omega: Vec3::ZERO,
-            passed: 0,
+            reference: Vec3::ZERO,
             pivot: crate::sim::MID,
             inertia: Mat3::IDENTITY,
             pending: Vec3::ZERO,
@@ -76,10 +70,7 @@ impl Default for Flight {
     }
 }
 impl Flight {
-    pub fn goal(&self) -> Option<Vec3> {
-        GATES.get(self.passed).copied()
-    }
-    pub fn advance(&mut self, i: Input, engine: bool, boost: bool, dt: f32) -> bool {
+    pub fn advance(&mut self, i: Input, engine: bool, boost: bool, dt: f32) {
         if engine {
             // Body-axis torque. The long hull rolls faster than it pitches or yaws.
             let torque = Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt).clamp_length_max(2. * dt)
@@ -91,7 +82,8 @@ impl Flight {
             }
             let accel = if boost { 9. } else { 3.6 };
             if i.brake {
-                self.velocity -= self.velocity.clamp_length_max(accel * dt * 1.6);
+                let v = self.velocity - self.reference;
+                self.velocity -= v.clamp_length_max(accel * dt * 1.6);
             } else {
                 self.velocity += self.attitude * i.axes.clamp_length_max(1.) * accel * dt;
             }
@@ -131,7 +123,7 @@ impl Flight {
         let inverse = self.attitude.inverse();
         let (push, turn) = if i.brake {
             self.pending = Vec3::ZERO;
-            let v = inverse * self.velocity;
+            let v = inverse * (self.velocity - self.reference);
             let d = -v.normalize_or_zero();
             (
                 d * (v.length() / dt).min(rig.reach(d)),
@@ -209,8 +201,8 @@ impl Flight {
         // Aim for the same speed, or a long correction would wear the spin down.
         axis * spin.length() * rate.signum() - spin
     }
-    /// Drift for one tick. True when a beacon gate is cleared.
-    pub fn coast(&mut self, dt: f32) -> bool {
+    /// Drift for one tick.
+    pub fn coast(&mut self, dt: f32) {
         let turned = |w: Vec3, t: f32| (Quat::from_scaled_axis(w * t) * self.attitude).normalize();
         if self.inertia == Mat3::IDENTITY || self.omega == Vec3::ZERO {
             self.attitude = turned(self.omega, dt);
@@ -224,17 +216,6 @@ impl Flight {
             self.attitude = turned(spin(half), dt);
             self.omega = spin(self.attitude);
         }
-        let old = self.pos;
         self.pos += self.velocity * dt;
-        if let Some(g) = self.goal() {
-            if old.z > g.z && self.pos.z <= g.z {
-                let collision = old.lerp(self.pos, (old.z - g.z) / (old.z - self.pos.z));
-                if collision.distance(g) < APERTURE {
-                    self.passed += 1;
-                    return true;
-                }
-            }
-        }
-        false
     }
 }

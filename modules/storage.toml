@@ -49,6 +49,22 @@ step = [0, 20, 21]
 holds = ["CRATE", "CRATE", "CRATE", "AMMO"]
 
 [[module]]
+id = "MAGAZINE"
+like = "STORAGE_MEDIUM"
+name = "MAGAZINE"
+group = "DEFENSE"
+note = "FEEDS EVERY WEAPON ABOARD. KEYS 1 TO 3 CHANGE WHAT IS IN IT"
+system = "magazine"
+stats = { toughness = 1.4 }
+
+[[module.store]]
+size = "medium"
+at = [12, -10, -10]
+count = [1, 2, 5]
+step = [0, 20, 21]
+holds = ["SLUGS", "SLUGS", "SLUGS", "SLUGS", "SHELLS", "SHELLS", "SHELLS", "TORPEDO", "TORPEDO", "TORPEDO"]
+
+[[module]]
 id = "HOLD"
 name = "LARGE STORAGE"
 group = "STORAGE"

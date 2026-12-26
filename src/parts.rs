@@ -1,7 +1,7 @@
 //! A ship design: hull modules on a tile grid, and equipment on their
 //! hardpoints. Knows where things may go, but nothing about voxels.
 pub use crate::modules::{across, TILE};
-use crate::modules::{find, slot_half, Class, Hardpoint, Module, Port, System};
+use crate::modules::{find, slot_half, Class, Hardpoint, Module, Port, Store, System, CASES};
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::collections::HashMap;
 /// The largest ship, in tiles. The hull volume is exactly this big.
@@ -64,6 +64,8 @@ pub struct Part {
     pub rot: u8,
     /// Which run it was built in, deciding its stats. 0 is factory spec.
     pub run: u32,
+    /// Cases of each kind in `CASES`. None is what the module comes with.
+    pub stock: Option<[u8; 3]>,
 }
 impl Part {
     pub fn new(id: &str, at: [i32; 3], rot: u8) -> Self {
@@ -72,7 +74,32 @@ impl Part {
             at: at.into(),
             rot,
             run: 0,
+            stock: None,
         }
+    }
+    /// How many cases of each kind a magazine carries.
+    pub fn cases(&self) -> [u8; 3] {
+        self.stock.unwrap_or_else(|| {
+            let held = |id: &str| {
+                let holds = self.module.store.iter().flat_map(|s| &s.holds);
+                holds.filter(|h| *h == id).count() as u8
+            };
+            CASES.map(held)
+        })
+    }
+    /// One more case of kind `k`, in place of whatever there is most of.
+    pub fn restock(&mut self, k: usize) {
+        let mut n = self.cases();
+        let room: i32 = self.module.store.iter().map(Store::places).sum();
+        if n.iter().map(|n| *n as i32).sum::<i32>() >= room {
+            let most = (0..3).filter(|i| *i != k).max_by_key(|&i| n[i]).unwrap();
+            if n[most] == 0 {
+                return;
+            }
+            n[most] -= 1;
+        }
+        n[k] += 1;
+        self.stock = Some(n);
     }
     pub fn shifted(self, by: IVec3) -> Self {
         Self {
@@ -388,16 +415,21 @@ impl Design {
         }
         Ok(())
     }
-    /// One line per module: id, tile, orientation, run. Equipment follows as
+    /// One line per module: id, tile, orientation, run, and for a magazine its
+    /// cases of slugs, shells and torpedoes. Equipment follows as
     /// @id, tile, side, slot, quarter turns, run.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         for p in &self.parts {
             let t = p.at;
             out += &format!(
-                "{} {} {} {} {} {}\n",
+                "{} {} {} {} {} {}",
                 p.module.id, t.x, t.y, t.z, p.rot, p.run
             );
+            if let Some([a, b, c]) = p.stock {
+                out += &format!(" {a},{b},{c}");
+            }
+            out.push('\n');
         }
         for g in &self.gear {
             let t = g.tile;
@@ -448,7 +480,19 @@ impl Design {
                     at: tile(1)?,
                     rot: turns(4, TURNS)?,
                     run: run(5)?,
+                    stock: match w.get(6) {
+                        None => None,
+                        Some(n) => {
+                            let n: Option<Vec<u8>> = n.split(',').map(|n| n.parse().ok()).collect();
+                            Some(<[u8; 3]>::try_from(n?).ok()?)
+                        }
+                    },
                 };
+                let room: i32 = part.module.store.iter().map(Store::places).sum();
+                let full = part.cases().iter().map(|n| *n as i32).sum::<i32>() > room;
+                if part.stock.is_some() && (part.module.system != System::Magazine || full) {
+                    return None;
+                }
                 match out.fits(part) {
                     Ok(()) | Err(LONELY) => out.parts.push(part),
                     Err(_) => return None,
@@ -495,10 +539,11 @@ pub fn tray(center: IVec3, size: crate::modules::Size) -> Bounds {
     )
 }
 /// Example ships for the yard.
-pub const PRESETS: [(&str, &str); 5] = [
+pub const PRESETS: [(&str, &str); 6] = [
     ("SCOUT", include_str!("../ships/scout.txt")),
     ("RING RUNNER", include_str!("../ships/ring_runner.txt")),
     ("GUNSHIP", include_str!("../ships/gunship.txt")),
     ("FREIGHTER", include_str!("../ships/freighter.txt")),
     ("COMPASS", include_str!("../ships/compass.txt")),
+    ("RAIDER", include_str!("../ships/raider.txt")),
 ];

@@ -6,7 +6,36 @@ size = "small"
 width = 9
 mass = 0.12
 color = [0.55, 0.16, 0.03]
-ammo = true
+feeds = ["pointdefense", "chaingun"]
+
+[[item]]
+id = "TORPEDO"
+name = "TORPEDO CASE"
+size = "medium"
+width = 15
+mass = 0.4
+color = [0.5, 0.05, 0.03]
+feeds = ["torpedo"]
+rounds = 1
+
+[[item]]
+id = "SLUGS"
+name = "SLUG CASE"
+size = "medium"
+width = 15
+mass = 0.6
+color = [0.1, 0.3, 0.5]
+feeds = ["railgun"]
+rounds = 6
+
+[[item]]
+id = "SHELLS"
+name = "SHELL CASE"
+size = "medium"
+width = 15
+mass = 0.5
+color = [0.6, 0.35, 0.04]
+feeds = ["chaingun", "pointdefense"]
 
 [[item]]
 id = "SUPPLIES"

@@ -91,6 +91,8 @@ pub struct Editor {
     pub scroll: usize,
     /// Decks hidden from the top.
     pub cut: i32,
+    /// What the next magazine will be stocked with.
+    pub cases: Option<[u8; 3]>,
     pub message: String,
     /// The preview no longer matches the design.
     pub stale: bool,
@@ -117,6 +119,7 @@ impl Editor {
             hover: None,
             ghost: None,
             cut: 0,
+            cases: None,
             message: "PARTS DOCK AT MINT RINGS. EQUIPMENT GOES ON MARKED HARDPOINTS".into(),
             stale: true,
             undo: Vec::new(),
@@ -429,6 +432,7 @@ impl Editor {
                     at: h.tile + h.dir - rotate(p.tile, rot),
                     rot,
                     run: self.run,
+                    stock: self.cases.filter(|_| module.system == System::Magazine),
                 };
                 let mut shape: Vec<_> = part
                     .ports()
@@ -556,6 +560,42 @@ impl Editor {
         };
         self.message = format!("{name} REMOVED");
         self.change(d);
+    }
+    /// The magazine under the mouse, or else the one about to be placed.
+    pub fn magazine(&self) -> Option<Part> {
+        let is = |p: &Part| p.module.system == System::Magazine;
+        let over = self.hover.filter(|h| h.gear.is_none());
+        over.map(|h| self.design.parts[h.part])
+            .filter(is)
+            .or_else(|| {
+                let mut p = Part::new(self.module().id, [0; 3], 0);
+                p.stock = self.cases;
+                Some(p).filter(is)
+            })
+    }
+    /// Trade one case in a magazine for one of kind `k`.
+    pub fn stock(&mut self, k: usize) {
+        let Some(mut p) = self.magazine() else {
+            self.message = "POINT AT A MAGAZINE TO STOCK IT".into();
+            return;
+        };
+        p.restock(k);
+        let [a, b, c] = p.cases();
+        self.message = format!("SLUGS {a}   SHELLS {b}   TORPEDOES {c}");
+        let at = self.hover.map(|h| h.part);
+        match at.filter(|&i| self.design.parts[i].module == p.module) {
+            Some(i) => {
+                let mut d = self.design.clone();
+                d.parts[i].stock = p.stock;
+                if d != self.design {
+                    self.change(d);
+                }
+            }
+            None => {
+                self.cases = p.stock;
+                self.refresh();
+            }
+        }
     }
     pub fn select(&mut self, i: usize) {
         let c = catalog();

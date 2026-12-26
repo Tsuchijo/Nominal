@@ -1,5 +1,6 @@
 //! Modules, equipment, fuel, heat, thrusters and freight.
 use glam::{IVec3, Quat, Vec3};
+use nominal::torpedo::Torpedo;
 use nominal::{
     editor::{Act, Editor, Ghost},
     flight::Input,
@@ -472,7 +473,7 @@ fn stored_items_have_room() {
 #[test]
 fn take_carry_and_stow() {
     let mut s = Sim::from_design(&preset("GUNSHIP"));
-    let i = s.items.iter().position(|i| i.spec().ammo).unwrap();
+    let i = s.items.iter().position(|i| i.spec().id == "AMMO").unwrap();
     let from = s.items[i].slot.unwrap();
     let at = s.items[i].pos;
     let room = s.ship.pods[s.ship.tile_pod(at).unwrap()].center;
@@ -495,7 +496,7 @@ fn take_carry_and_stow() {
 #[test]
 fn loose_items_shift_under_thrust() {
     let mut s = Sim::from_design(&preset("FREIGHTER"));
-    let i = s.items.iter().position(|i| i.spec().ammo).unwrap();
+    let i = s.items.iter().position(|i| i.spec().id == "AMMO").unwrap();
     let bay = s
         .ship
         .pods
@@ -548,8 +549,9 @@ fn freight_fits_through_cargo_ports() {
     s.items[i].velocity = Vec3::Z * 20.;
     step(&mut s, 180, Input::default());
     assert!(s.items[i].pos.z < center.z - 30., "the door starts shut");
-    let door = s.hatches.iter_mut().find(|h| h.closing).unwrap();
-    door.closing = false;
+    for h in &mut s.hatches {
+        h.closing = false;
+    }
     // Air rushing out would blow the container back, so let it all go first.
     let rest = s.items[i].pos;
     for _ in 0..60 * 120 {
@@ -582,21 +584,36 @@ fn point_defense_fires_and_is_reloaded_by_hand() {
     let g = pod(&s, System::PointDefense);
     let rounds = s.ship.pods[g].rounds;
     step(&mut s, 200, Input::default());
-    assert_eq!(s.ship.pods[g].rounds, rounds, "starts switched off");
-    toggle(&mut s, Device::PointDefense);
-    // Bring the ship to the targets, with the gun's side facing them.
-    s.flight.pos = nominal::gunnery::TARGETS[0] - Vec3::Y * 40.;
-    step(&mut s, 200, Input::default());
-    assert!(s.hits != 0, "no target hit");
+    assert_eq!(s.ship.pods[g].rounds, rounds, "nothing to shoot at");
+    // Its own torpedoes are left alone. Someone else's are not.
+    let top = s.ship.pods[g].center;
+    for owner in [s.slot, 1] {
+        let pos = s.global(top) + s.ship.pods[g].normal.as_vec3() * 60.;
+        s.ordnance.torpedoes.push(Torpedo {
+            pos,
+            velocity: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            aim: Quat::IDENTITY,
+            age: 1.,
+            guided: false,
+            owner,
+            base: Vec3::ZERO,
+        });
+        step(&mut s, 90, Input::default());
+        assert_eq!(s.ordnance.torpedoes.len(), (owner == s.slot) as usize);
+        s.ordnance.torpedoes.clear();
+    }
     assert!(s
         .ship
         .pods
         .iter()
         .any(|p| p.rounds < rounds && p.system == System::PointDefense));
+    // Nothing in the magazine, so somebody has to carry a box.
+    s.items.retain(|i| i.spec().id != "SHELLS");
     s.ship.pods[g].rounds = 0.;
     let host = s.ship.pods[g].host.unwrap();
     s.pos = s.ship.pods[host].center;
-    let i = s.items.iter().position(|i| i.spec().ammo).unwrap();
+    let i = s.items.iter().position(|i| i.spec().id == "AMMO").unwrap();
     s.items[i].slot = None;
     s.items[i].pos = s.pos + Vec3::NEG_Z * 15.;
     s.carry = Some(i);
@@ -607,4 +624,18 @@ fn point_defense_fires_and_is_reloaded_by_hand() {
     s.click();
     assert_eq!(s.items.len(), n - 1);
     assert_eq!(s.carry, None);
+}
+/// Number keys change the magazine about to be placed.
+#[test]
+fn stock_keys_apply_to_new_magazines() {
+    let mut e = Editor::new(preset("SCOUT"));
+    e.show("REACTOR");
+    e.stock(0);
+    assert!(e.cases.is_none() && e.message.contains("POINT AT"));
+    e.show("MAGAZINE");
+    for _ in 0..20 {
+        e.stock(1);
+    }
+    assert_eq!(e.cases, Some([0, 10, 0]));
+    assert_eq!(e.magazine().unwrap().cases(), [0, 10, 0]);
 }

@@ -138,6 +138,10 @@ impl Volume {
         self.cut(Vec3::new(116., 78., 163.), Vec3::new(170., 111., 138.), 14.);
     }
     pub fn pick(&self, o: Vec3, d: Vec3) -> Option<Vec3> {
+        self.pick_within(o, d, f32::INFINITY)
+    }
+    /// Center of the first solid cell within `far` cells.
+    pub fn pick_within(&self, o: Vec3, d: Vec3, far: f32) -> Option<Vec3> {
         let ray = d.normalize_or_zero();
         if ray == Vec3::ZERO {
             return None;
@@ -145,10 +149,20 @@ impl Volume {
         let inv = ray
             .to_array()
             .map(|x| if x.abs() < 1e-8 { 1e20 } else { 1. / x });
-        let a = -o * Vec3::from(inv);
-        let b = (DIM.as_vec3() - o) * Vec3::from(inv);
-        let mut t = a.min(b).max_element().max(0.);
-        let far = a.max(b).min_element();
+        let cross = |o: Vec3| {
+            let a = -o * Vec3::from(inv);
+            let b = (DIM.as_vec3() - o) * Vec3::from(inv);
+            (a.min(b).max_element(), a.max(b).min_element())
+        };
+        // Begin close to the box. Far away, single cells are lost to rounding.
+        let skip = (cross(o).0 - 2.).max(0.);
+        if skip >= far {
+            return None;
+        }
+        let (o, far) = (o + ray * skip, far - skip);
+        let (near, exit) = cross(o);
+        let mut t = near.max(0.);
+        let far = exit.min(far);
         for _ in 0..1500 {
             if t > far {
                 break;
@@ -161,10 +175,15 @@ impl Volume {
             if !inside(p) {
                 break;
             }
-            if self.cells[index(p)] != 0 {
+            let i = index(p);
+            if self.cells[i] != 0 {
                 return Some(p.as_vec3() + 0.5);
             }
-            let boundary = p.as_vec3() + Vec3::select(ray.cmpge(Vec3::ZERO), Vec3::ONE, Vec3::ZERO);
+            // Cross an empty brick in one go.
+            let size = if self.counts[i / CELLS] == 0 { 8 } else { 1 };
+            let low = (p / size * size).as_vec3();
+            let step = Vec3::splat(size as f32);
+            let boundary = low + Vec3::select(ray.cmpge(Vec3::ZERO), step, Vec3::ZERO);
             t = ((boundary - o) * Vec3::from(inv)).min_element();
         }
         None
@@ -247,6 +266,12 @@ impl Volume {
             self.dirty.insert(b);
         }
     }
+    /// Queue everything for upload, whatever the GPU holds now.
+    pub fn refresh(&mut self) {
+        for b in (0..BRICKS).filter(|b| self.counts[*b] != 0) {
+            self.dirty.insert(b);
+        }
+    }
     /// A copy of the cells that leaves empty space untouched in memory.
     pub fn snapshot(&self) -> Vec<u8> {
         let mut out = vec![0; self.cells.len()];
@@ -262,6 +287,7 @@ impl Volume {
 }
 pub mod breach;
 pub mod editor;
+pub mod encounter;
 pub mod foam;
 pub mod fracture;
 pub mod gunnery;
@@ -273,4 +299,5 @@ pub mod pressure;
 pub mod suit;
 pub mod systems;
 pub mod thrust;
+pub mod torpedo;
 pub mod yard;

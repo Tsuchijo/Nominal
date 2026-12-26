@@ -7,7 +7,7 @@ use crate::{
     brick_origin,
     hatch::{opening, Hatch},
     items::{Item, Slot},
-    modules::{Class, Module, Shape, Size, Stat, System},
+    modules::{item, Class, Module, Shape, Size, Stat, System, CASES},
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
     ship::{Circuit, Device, Lever, Mount, Panel, Pod, PodSpec, Role, Seam, Ship},
     Volume, BRICKS,
@@ -195,12 +195,29 @@ pub fn assemble(design: &Design) -> Built {
                 add(Device::Rail, label, 4, 0., true);
                 circuits.last_mut().unwrap().row += n;
             }
+            System::Chaingun => {
+                add(Device::Chain, "CHAIN GUNS", 4, draw, true);
+                circuits.last_mut().unwrap().row += 4;
+            }
+            System::Beam => {
+                add(Device::Beam, "BEAM CUTTER", 4, 0., true);
+                circuits.last_mut().unwrap().row += 5;
+            }
+            System::Torpedo => {
+                add(Device::Tube, "TORPEDOES", 4, draw, true);
+                circuits.last_mut().unwrap().row += 3;
+            }
             System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
             System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
             System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
-            System::PointDefense => add(Device::PointDefense, "POINT DEF", 8, draw, false),
+            System::PointDefense => add(Device::PointDefense, "POINT DEF", 8, draw, true),
             System::Floodlight => add(Device::Floodlight, "FLOODLIGHTS", 9, draw, true),
-            System::None | System::Reactor | System::Battery | System::Tank | System::Solar => {}
+            System::None
+            | System::Magazine
+            | System::Reactor
+            | System::Battery
+            | System::Tank
+            | System::Solar => {}
         }
         if module.mount.is_none() && module.walkable {
             let mw = match module.system {
@@ -226,7 +243,7 @@ pub fn assemble(design: &Design) -> Built {
             System::Reactor => Role::Distribution,
             System::Engine => Role::Engine,
             System::Battery => Role::Storage,
-            System::Railgun => Role::Weapons,
+            System::Railgun | System::Chaingun | System::Beam | System::Torpedo => Role::Weapons,
             _ => Role::Link,
         };
         let spec = PodSpec {
@@ -263,7 +280,15 @@ pub fn assemble(design: &Design) -> Built {
         shell(&mut pen, part.module);
         let mut mount = fit(&mut pen, part.module);
         pen.drawing(part.module);
-        places.extend(pen.shelves(part.module));
+        let mut shelves = pen.shelves(part.module);
+        if part.stock.is_some() {
+            let kinds = part.cases().into_iter().zip(CASES);
+            let mut cases = kinds.flat_map(|(n, id)| (0..n).map(move |_| item(id)));
+            for (_, held) in &mut shelves {
+                *held = cases.next().flatten();
+            }
+        }
+        places.extend(shelves);
         let tall = own[..part.module.enclosed().len()]
             .iter()
             .any(|t| t.with_y(part.at.y) == part.at && t.y != part.at.y);
@@ -277,7 +302,9 @@ pub fn assemble(design: &Design) -> Built {
         ] {
             if part.module.fixtures.iter().any(|f| f == fixture) {
                 let at = pen.cell(IVec3::new(0, 0, z));
-                hatches.push(Hatch::sized(at, axis, class).shut(pen.v));
+                let mut h = Hatch::sized(at, axis, class).shut(pen.v);
+                h.outer = true;
+                hatches.push(h);
             }
         }
         let mut p = pod(i as u16, part.module, part.run, mount);
@@ -291,7 +318,7 @@ pub fn assemble(design: &Design) -> Built {
         collar(&mut v, c, j.dir, j.open, j.class);
         let axis = normal_axis(j.dir);
         if j.open {
-            hatches.push(Hatch::sized(c, axis, j.class));
+            hatches.push(Hatch::sized(c, axis, j.class).shut(&mut v));
         }
         let side = IVec3::ONE - j.dir;
         seams.push(Seam {
@@ -755,8 +782,8 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
 fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
     let turned = |p: &Pen, v: IVec3| p.basis.apply(v).abs().as_vec3();
     match name {
-        "helm" | "railgun" => {
-            let gun = name == "railgun";
+        "helm" | "railgun" | "tubes" => {
+            let gun = name != "helm";
             // Glazed front with a low console, so the crew looks out over it.
             for x in -21i32..=21 {
                 for y in -13i32..=21 {
@@ -778,7 +805,7 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             let g = if gun { 21 } else { 19 };
             m.lever = Some(grip(p, [19, -13, -13], IVec3::Z, IVec3::X, g, false));
             m.seat = p.point(Vec3::new(0.5, 2.5, if gun { 0.5 } else { 4.5 }));
-            if gun {
+            if name == "railgun" {
                 // Barbette plates around the glazing.
                 for x in [-24, 23] {
                     p.rect([x, -20, -30], [x + 1, 20, -25], 5);

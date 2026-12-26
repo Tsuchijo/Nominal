@@ -32,6 +32,12 @@ pub fn launch(width: u32) {
     diagnostics::note("Starting window loop");
     EventLoop::new().unwrap().run_app(&mut client).unwrap();
 }
+/// The game starts in a warship with a gun, torpedoes and somebody to use them on.
+fn opening() -> Sim {
+    let text = nominal::parts::PRESETS.iter().find(|p| p.0 == "GUNSHIP");
+    let design = text.and_then(|p| nominal::parts::Design::from_text(p.1));
+    Sim::from_design(&design.expect("the gunship")).with_raider()
+}
 struct Client {
     width: u32,
     pending: Option<Arc<Window>>,
@@ -86,11 +92,12 @@ impl Client {
             return;
         };
         let mut game = app.world_mut().resource_mut::<Game>();
-        let design = game.sim.design.clone().unwrap_or_else(editor::load);
+        let design = game.sim.home().0.cloned().unwrap_or_else(editor::load);
         game.yard = Some(Editor::new(design));
         game.sim.help = false;
         game.sim.paused = false;
         self.grab = false;
+        self.held = false;
         self.drag = None;
         self.keys.clear();
         cursor(window, false);
@@ -194,6 +201,9 @@ impl Client {
                     K::KeyN => e.act(Act::Preset),
                     K::KeyG => e.act(Act::Run),
                     K::KeyF => e.act(Act::Factory),
+                    K::Digit1 => e.stock(0),
+                    K::Digit2 => e.stock(1),
+                    K::Digit3 => e.stock(2),
                     K::Backspace => e.act(Act::Clear),
                     K::Delete | K::KeyX => e.remove(),
                     K::Enter | K::NumpadEnter | K::F2 => after = act(e, Act::Launch),
@@ -205,8 +215,8 @@ impl Client {
         }
         let next = match after {
             After::Stay => return,
-            After::Fly => Sim::from_design(&e.design),
-            After::Stock => Sim::default(),
+            After::Fly => Sim::from_design(&e.design).with_raider(),
+            After::Stock => Sim::default().with_raider(),
         };
         if let Err(why) = editor::save(&e.design) {
             diagnostics::note(&format!("Could not save the ship: {why}"));
@@ -266,7 +276,7 @@ impl ApplicationHandler for Client {
         if self.pending.is_some() && !self.failed && matches!(event, WindowEvent::RedrawRequested) {
             let w = self.pending.as_ref().unwrap().clone();
             let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut app = setup(Some(w.clone()), self.width, Sim::default());
+                let mut app = setup(Some(w.clone()), self.width, opening());
                 app.world_mut().resource_mut::<Game>().sim.help = true;
                 diagnostics::note("Submitting first frame");
                 app.update();
@@ -382,9 +392,10 @@ impl ApplicationHandler for Client {
                                 let next = if k == K::F5 {
                                     s.rebuild()
                                 } else {
-                                    Sim::build(s.design.is_none() && !s.buffered)
+                                    let (design, buffered) = s.home();
+                                    Sim::build(design.is_none() && !buffered)
                                 };
-                                game.replace(next);
+                                game.replace(next.with_raider());
                             }
                             K::KeyP => {
                                 drop(game);
@@ -432,8 +443,13 @@ impl ApplicationHandler for Client {
                     self.turn = [0.; 2]
                 } else if matches!(button, MouseButton::Left | MouseButton::Right) {
                     if button == MouseButton::Left {
+                        let on_foot = s.mode == Mode::Suit;
                         self.held = true;
-                        s.click()
+                        s.click();
+                        // The click that takes a gun does not also fire it.
+                        self.held &= !on_foot || s.mode == Mode::Suit;
+                    } else if s.guiding().is_some() {
+                        s.cut_link()
                     } else if s.mode != Mode::Suit {
                         s.use_station()
                     } else {
@@ -467,7 +483,9 @@ impl ApplicationHandler for Client {
                         roll: key(K::KeyQ) - key(K::KeyE),
                         brake: key(K::KeyX) > 0.,
                         fast: key(K::ShiftLeft) > 0.,
-                        trigger: self.grab && (self.held || key(K::KeyF) > 0.),
+                        // F also takes a gun, so it only works tools on foot.
+                        trigger: self.grab
+                            && (self.held || s.mode == Mode::Suit && key(K::KeyF) > 0.),
                         turn,
                     });
                     self.accum -= DT;

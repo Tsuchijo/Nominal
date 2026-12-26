@@ -23,6 +23,8 @@ pub struct Hatch {
     pub axis: usize,
     pub travel: i32,
     pub closing: bool,
+    /// Leads outside.
+    pub outer: bool,
     cells: Vec<LeafCell>,
     class: Class,
 }
@@ -39,12 +41,15 @@ impl Hatch {
                 }
                 let design = if y <= -17 {
                     5
-                } else if x.abs() == 12 || y.abs() == 12 {
-                    4
-                } else if y == 0 && x.abs() < 7 {
-                    11
-                } else if x.abs() <= 8 && y.abs() < 7 {
+                } else if x.abs() <= 9 && y.abs() <= 7 {
+                    // Window.
+                    10
+                } else if x.abs() <= 11 && y.abs() <= 9 {
                     3
+                } else if y == -12 && x.abs() < 7 {
+                    11
+                } else if x.abs() == 14 || y.abs() == 12 {
+                    4
                 } else {
                     2
                 };
@@ -60,6 +65,7 @@ impl Hatch {
             axis,
             travel: 0,
             closing: false,
+            outer: false,
             cells,
             class,
         }

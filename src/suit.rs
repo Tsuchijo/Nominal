@@ -54,6 +54,15 @@ pub struct Footing {
     /// Where the crew member stands or holds on, while staying put.
     plant: Option<Vec3>,
 }
+impl Footing {
+    /// Forget which way was down, on moving to another ship.
+    pub(crate) fn reset(&mut self) {
+        *self = Self {
+            told: self.told,
+            ..Default::default()
+        };
+    }
+}
 /// Facing along `ahead` as nearly as possible with the head upright.
 fn upright(head: Quat, up: Vec3) -> Quat {
     let ahead = head * Vec3::NEG_Z;
@@ -271,6 +280,11 @@ impl Sim {
                 travel = Vec3::ZERO;
             }
         }
+        // Moving things may have caught up with the suit. Let it slip out.
+        let link = self.link();
+        let loose =
+            |s: &Self, q: Vec3| s.debris.blocks(&s.flight, q, RADIUS) || s.other_blocks(link, q);
+        let caught = loose(self, self.pos);
         // Conservative per-axis substeps plus sliding. The full displacement
         // never tunnels a thin wall.
         let count = (travel.length() / 0.75).ceil().max(1.);
@@ -281,7 +295,7 @@ impl Sim {
                 }
                 let mut q = self.pos;
                 q[axis] += travel[axis] / count;
-                if self.hull.solid_at(q, RADIUS) || self.debris.blocks(&self.flight, q, RADIUS) {
+                if self.hull.solid_at(q, RADIUS) || (!caught && loose(self, q)) {
                     let hit = self.velocity[axis].abs();
                     self.velocity[axis] = 0.;
                     travel[axis] = 0.;
