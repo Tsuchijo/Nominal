@@ -109,6 +109,8 @@ pub struct Cabin {
     /// Largest breach already announced for each pod.
     told: Vec<Option<Breach>>,
     pub(crate) joints: Vec<crate::life::Joint>,
+    /// Pressure switch of each pod that has one.
+    pub(crate) locks: Vec<Option<crate::airlock::Lock>>,
     /// Life support valve of each pod, true when open.
     pub valves: Vec<bool>,
     /// Pods with a whole line to a working plant.
@@ -199,8 +201,16 @@ impl Cabin {
                 air.volumes[pod] += n as f32 * 0.05f32.powi(3);
             }
         }
+        let mut locks = vec![None; pods];
+        for (i, p) in design.parts.iter().enumerate() {
+            let has = |f: &str| p.module.fixtures.iter().any(|g| *g == f);
+            if holds[i] && (has("airlock") || has("cargo door")) {
+                locks[i] = Some(Default::default());
+            }
+        }
         Self {
             air,
+            locks,
             holes: Vec::new(),
             doors,
             owner,
@@ -449,6 +459,17 @@ impl Cabin {
         }
         self.air.step(DT, &areas, &links)
     }
+    /// Whether any hatch of a pod is open to another pod, and to space.
+    pub(crate) fn ajar(&self, pod: usize) -> (bool, bool) {
+        let mut open = (false, false);
+        for d in self.doors.iter().filter(|d| d.area > 0) {
+            match d.outer {
+                None => open.1 |= d.inner == pod,
+                Some(q) => open.0 |= d.inner == pod || q == pod,
+            }
+        }
+        open
+    }
     /// Whether a pod has lost so much wall that it cannot hold any air.
     pub(crate) fn open(&self, pod: usize) -> bool {
         let holes = self.holes.iter().filter(|h| h.pod == pod);
@@ -693,6 +714,7 @@ impl Sim {
         for g in self.foam.globs.iter_mut().filter(|g| !g.missed) {
             push(g.pos, &mut g.velocity);
         }
+        self.step_locks(&mut cabin);
         self.replenish(&mut cabin);
         if damaged {
             if let Some(text) = cabin.news(&self.ship) {

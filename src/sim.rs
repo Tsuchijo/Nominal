@@ -442,6 +442,9 @@ impl Sim {
             };
             return;
         }
+        if let Some(pod) = self.aimed_switch() {
+            return self.touch_switch(pod);
+        }
         let Some((m, p)) = self.point() else { return };
         if (crate::ship::screen(m) || (19..=21).contains(&m)) && self.clumsy() {
             return;

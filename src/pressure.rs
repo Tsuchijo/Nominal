@@ -39,6 +39,9 @@ pub struct Settings {
     pub thrust: f32,
     /// Seconds for life support to fill one empty pod. Several share its output.
     pub refill: f32,
+    /// Seconds for an airlock to pump out all its air, and to let it back in.
+    pub pump: f32,
+    pub vent: f32,
 }
 /// Kilograms of oxygen in a cubic metre at one atmosphere and 20 C.
 const DENSITY: f32 = 1.33;
@@ -63,6 +66,8 @@ impl Default for Settings {
             gust: 150.,
             thrust: 1.,
             refill: 20.,
+            pump: 60.,
+            vent: 30.,
         }
     }
 }
@@ -143,6 +148,17 @@ impl Air {
     /// Whether this pod can hold air at all.
     pub fn holds(&self, pod: usize) -> bool {
         self.pods.get(pod).copied().flatten().is_some()
+    }
+    /// Change the pressure of one pod, between nothing and full. Returns the
+    /// change that was made.
+    pub fn add(&mut self, pod: usize, change: f32) -> f32 {
+        let full = self.settings.full;
+        let Some(Some(p)) = self.pods.get_mut(pod) else {
+            return 0.;
+        };
+        let old = *p;
+        *p = (old + change).clamp(0., full.max(old));
+        *p - old
     }
     /// Share one plant's output between the pods in `rooms` that are short of air.
     /// Those marked in `gone` take their share and lose it. Returns the air used,

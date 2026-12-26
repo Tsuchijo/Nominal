@@ -52,6 +52,8 @@ On the GPU each ship keeps its own cell buffer, numbered by Sim::slot, so boardi
 
 life.rs runs the life support plants each tick from Sim::breathe. Every docked joint gets up to four air lines, one on each diagonal just outside the doorway, listed from the blueprint and checked after damage. They are ordinary frame cells, not a separate material. A plant reaches every pod joined by at least one whole line. Air::fill shares its output, and the fuel comes from Ship::drink. Valves live in Cabin and are touched through panel material 26.
 
+airlock.rs runs the pressure switch in every pod with an airlock or cargo door fixture. Its state sits in Cabin::locks, and Cabin::held keeps life support out while it is in use.
+
 locker.rs holds the crew member's suit, the change timer and the time spent without air. This belongs to the crew rather than a ship, so it is not swapped when boarding. The client starts the scene over when Crew.lost is set.
 
 ## Fracture and sealing

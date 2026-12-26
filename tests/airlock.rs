@@ -1,0 +1,161 @@
+//! The pressure switch in airlocks and loading bays.
+use glam::{Quat, Vec3};
+use nominal::{
+    airlock::Phase,
+    flight::Input,
+    life::Supply,
+    parts::{Design, PRESETS},
+    sim::Sim,
+};
+/// A shut ship with the crew in front of the first pressure switch.
+fn ready(text: &str) -> (Sim, usize) {
+    let mut s = Sim::from_design(&Design::from_text(text).unwrap());
+    for h in &mut s.hatches {
+        h.closing = true;
+    }
+    let pod = s.ship.pods.iter().position(|p| p.mount.switch.is_some());
+    let pod = pod.expect("a switch");
+    s.pos = s.ship.pods[pod].center + 0.5;
+    s.crew.suited = true;
+    run(&mut s, 1.);
+    (s, pod)
+}
+fn scout() -> (Sim, usize) {
+    ready(PRESETS.iter().find(|p| p.0 == "SCOUT").unwrap().1)
+}
+fn run(s: &mut Sim, seconds: f32) {
+    let place = s.pos;
+    for _ in 0..(seconds * 60.) as usize {
+        s.step(Input::default());
+        s.pos = place;
+        s.velocity = Vec3::ZERO;
+    }
+}
+fn press(s: &mut Sim, pod: usize) {
+    let (lo, hi) = s.ship.pods[pod].mount.switch.unwrap();
+    let to = (lo + hi + 1).as_vec3() * 0.5;
+    s.head = Quat::from_rotation_arc(Vec3::NEG_Z, (to - s.pos).normalize());
+    assert_eq!(s.aimed_switch(), Some(pod), "in reach");
+    s.click();
+}
+fn air(s: &Sim, pod: usize) -> f32 {
+    s.cabin.as_ref().unwrap().air.pressure(pod)
+}
+fn phase(s: &Sim, pod: usize) -> Phase {
+    s.airlock(pod).unwrap().0
+}
+fn swing(s: &mut Sim, pod: usize, outer: bool, shut: bool) {
+    let c = s.ship.pods[pod].center;
+    let near =
+        |h: &&mut nominal::hatch::Hatch| h.outer == outer && h.center.as_vec3().distance(c) < 40.;
+    let h = s.hatches.iter_mut().find(near).unwrap();
+    h.closing = shut;
+    run(s, 1.);
+}
+#[test]
+fn out_in_a_minute_and_back_in_half() {
+    let raider = include_str!("../ships/raider.txt");
+    let gunship = PRESETS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
+    for text in [PRESETS[0].1, gunship, raider] {
+        let (mut s, pod) = ready(text);
+        assert!(!s.switch_fills(pod));
+        press(&mut s, pod);
+        run(&mut s, 30.);
+        assert!((air(&s, pod) - 0.1).abs() < 0.005, "{}", air(&s, pod));
+        assert!((s.airlock(pod).unwrap().1 - 30.).abs() < 1.);
+        run(&mut s, 31.);
+        assert_eq!(phase(&s, pod), Phase::Empty);
+        // Life support leaves it alone, and does not call it a fault.
+        run(&mut s, 60.);
+        assert_eq!(air(&s, pod), 0.);
+        let v = s.valves().into_iter().find(|v| v.pod == pod).unwrap();
+        assert_eq!(v.supply, Supply::Pumped);
+        for v in s.valves().iter().filter(|v| v.pod != pod) {
+            assert!(v.air > 0.199, "the rest of the ship keeps its air");
+        }
+        press(&mut s, pod);
+        run(&mut s, 15.);
+        assert!((air(&s, pod) - 0.1).abs() < 0.005, "{}", air(&s, pod));
+        run(&mut s, 16.);
+        assert_eq!(phase(&s, pod), Phase::Normal);
+        assert!(air(&s, pod) > 0.199);
+    }
+}
+#[test]
+fn pressing_again_turns_it_around() {
+    let (mut s, pod) = scout();
+    press(&mut s, pod);
+    run(&mut s, 20.);
+    press(&mut s, pod);
+    assert_eq!(phase(&s, pod), Phase::Filling);
+    run(&mut s, 5.);
+    press(&mut s, pod);
+    assert_eq!(phase(&s, pod), Phase::Emptying);
+}
+/// Going out without the switch still works, and so does coming back.
+#[test]
+fn the_switch_is_optional() {
+    let (mut s, pod) = scout();
+    swing(&mut s, pod, true, false);
+    run(&mut s, 8.);
+    assert!(air(&s, pod) < 0.05, "{}", air(&s, pod));
+    press(&mut s, pod);
+    assert_eq!(phase(&s, pod), Phase::Normal, "{}", s.message);
+    swing(&mut s, pod, true, true);
+    run(&mut s, 25.);
+    assert!(air(&s, pod) > 0.199, "life support fills it anyway");
+}
+#[test]
+fn a_calm_way_out() {
+    let (mut s, pod) = scout();
+    press(&mut s, pod);
+    run(&mut s, 62.);
+    let speed = s.flight.velocity;
+    swing(&mut s, pod, true, false);
+    run(&mut s, 5.);
+    assert!(s.flight.velocity.distance(speed) < 1e-4, "no air to escape");
+    // Open to space, it holds rather than wasting oxygen.
+    assert_eq!(phase(&s, pod), Phase::Empty);
+    press(&mut s, pod);
+    assert_eq!(phase(&s, pod), Phase::Empty, "{}", s.message);
+    swing(&mut s, pod, true, true);
+    press(&mut s, pod);
+    run(&mut s, 31.);
+    assert!(air(&s, pod) > 0.199);
+}
+#[test]
+fn inner_hatch_and_power() {
+    let (mut s, pod) = scout();
+    swing(&mut s, pod, false, false);
+    press(&mut s, pod);
+    assert_eq!(phase(&s, pod), Phase::Normal, "would drain the ship");
+    swing(&mut s, pod, false, true);
+    press(&mut s, pod);
+    run(&mut s, 10.);
+    // Opened half way through, it stops and the ship shares its air.
+    swing(&mut s, pod, false, false);
+    assert_eq!(phase(&s, pod), Phase::Normal);
+    swing(&mut s, pod, false, true);
+    run(&mut s, 30.);
+    press(&mut s, pod);
+    run(&mut s, 62.);
+    // The tank needs no power to let air in, but the pump does.
+    s.ship.tripped = true;
+    press(&mut s, pod);
+    run(&mut s, 31.);
+    assert!(air(&s, pod) > 0.199, "{}", air(&s, pod));
+    press(&mut s, pod);
+    assert_eq!(phase(&s, pod), Phase::Normal, "{}", s.message);
+}
+#[test]
+fn no_suit_is_dangerous() {
+    let (mut s, pod) = scout();
+    s.crew.suited = false;
+    press(&mut s, pod);
+    run(&mut s, 32.);
+    assert!(s.crew.left().is_some() && !s.crew.lost);
+    // There is time to change your mind.
+    press(&mut s, pod);
+    run(&mut s, 10.);
+    assert!(s.crew.left().is_none() && !s.crew.lost);
+}

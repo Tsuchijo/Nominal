@@ -1,8 +1,11 @@
 //! Putting on a suit, and what happens without one when the air is gone. Gloves
 //! are too clumsy for the ship's controls, so nobody can wear one all the time.
 //! Tools work either way.
-use crate::sim::{Mode, Sim, DT};
-use glam::Vec3;
+use crate::{
+    ship::Mount,
+    sim::{Mode, Sim, DT},
+};
+use glam::{IVec3, Vec3};
 /// Seconds to put a suit on or take it off.
 pub const CHANGE: f32 = 5.;
 /// Seconds without air before the crew member blacks out for good.
@@ -30,19 +33,26 @@ impl Crew {
     }
 }
 impl Sim {
-    /// Middle of the suit locker under the crosshair, within reach.
-    pub fn aimed_locker(&self) -> Option<Vec3> {
+    /// Pod with a fitting under the crosshair within reach, and its corner cells.
+    pub(crate) fn aimed_box(
+        &self,
+        part: impl Fn(&Mount) -> Option<(IVec3, IVec3)>,
+    ) -> Option<(usize, (IVec3, IVec3))> {
         let hit = self.hull.pick(self.pos, self.basis()[0])?;
         if self.pos.distance(hit) > 44. {
             return None;
         }
         let c = hit.floor().as_ivec3();
-        self.ship
-            .pods
-            .iter()
-            .filter_map(|p| p.mount.locker)
-            .find(|(lo, hi)| c.cmpge(*lo).all() && c.cmple(*hi).all())
-            .map(|(lo, hi)| (lo + hi + 1).as_vec3() * 0.5)
+        let mut boxes = self.ship.pods.iter().enumerate();
+        boxes.find_map(|(i, p)| {
+            let (lo, hi) = part(&p.mount)?;
+            (c.cmpge(lo).all() && c.cmple(hi).all()).then_some((i, (lo, hi)))
+        })
+    }
+    /// Middle of the suit locker under the crosshair, within reach.
+    pub fn aimed_locker(&self) -> Option<Vec3> {
+        let (_, (lo, hi)) = self.aimed_box(|m| m.locker)?;
+        Some((lo + hi + 1).as_vec3() * 0.5)
     }
     /// Whether somebody without a suit could breathe here.
     pub fn breathable(&self) -> bool {

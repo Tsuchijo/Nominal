@@ -791,6 +791,21 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
             m.locker = Some((a.min(b), a.max(b)));
         }
     }
+    if module
+        .fixtures
+        .iter()
+        .any(|g| *g == "airlock" || *g == "cargo door")
+    {
+        // A box in the corner by the inner hatch, clear of every doorway.
+        let (a, b) = (
+            p.cell(IVec3::new(16, -1, 16)),
+            p.cell(IVec3::new(20, 9, 20)),
+        );
+        p.rect([16, -1, 16], [20, 9, 20], 4);
+        p.rect([16, 5, 16], [20, 7, 20], 11);
+        p.rect([16, 1, 16], [20, 3, 20], 5);
+        m.switch = Some((a.min(b), a.max(b)));
+    }
     if let Some([x, z]) = module.pack {
         m.battery = pack(p, x, z);
     }

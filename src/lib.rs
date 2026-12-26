@@ -285,6 +285,7 @@ impl Volume {
         self.history.clear()
     }
 }
+pub mod airlock;
 pub mod breach;
 pub mod editor;
 pub mod encounter;

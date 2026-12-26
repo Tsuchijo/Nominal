@@ -583,6 +583,17 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
                 let act = if s.crew.suited { "TAKE OFF" } else { "PUT ON" };
                 h.center(51, 3, &format!(" {act} SUIT "));
+            } else if let Some(pod) = s.aimed_switch() {
+                let fills = s.switch_fills(pod);
+                h.center(
+                    51,
+                    3,
+                    if fills {
+                        " LET AIR IN "
+                    } else {
+                        " PUMP AIR OUT "
+                    },
+                );
             } else if let Some((m, _)) = s.point() {
                 let label = match m {
                     15 | 19 => " TAKE HELM ",
@@ -751,6 +762,17 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             }
         }
     }
+    if let Some((phase, left)) = s.bay().and_then(|i| s.airlock(i)) {
+        use nominal::airlock::Phase;
+        let text = match phase {
+            Phase::Emptying => Some("PUMPING AIR OUT"),
+            Phase::Filling => Some("LETTING AIR IN"),
+            _ => None,
+        };
+        if let Some(text) = text {
+            h.center(42, 3, &format!(" {text}   {:.0} S ", left.ceil()));
+        }
+    }
     if let Some((t, _)) = s.crew.changing {
         let left = (nominal::locker::CHANGE - t).ceil();
         h.center(44, 3, &format!(" CHANGING   {left:.0} S "));
@@ -789,7 +811,10 @@ fn valves(h: &mut Hud, s: &Sim) {
         None => h.screen(4, 2, 1, &format!(" RUNNING        FUEL {fuel:3.0} %")),
     }
     let all = s.valves();
-    let bad = all.iter().filter(|v| v.air < LOW).count();
+    let bad = all
+        .iter()
+        .filter(|v| v.air < LOW && v.supply != Supply::Pumped)
+        .count();
     if bad > 0 {
         h.screen(
             4,
@@ -802,7 +827,7 @@ fn valves(h: &mut Hud, s: &Sim) {
     for (n, v) in all.iter().skip(page * PAGE).take(PAGE).enumerate() {
         let style = match v.supply {
             Supply::Good | Supply::Filling if v.open => 4,
-            Supply::Good | Supply::Filling => 1,
+            Supply::Good | Supply::Filling | Supply::Pumped => 1,
             _ => 5,
         };
         let valve = if v.open { "OPEN" } else { "SHUT" };

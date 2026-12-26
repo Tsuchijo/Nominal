@@ -159,6 +159,8 @@ pub struct Mount {
     pub lever: Option<Lever>,
     /// Corner cells of the suit locker.
     pub locker: Option<(IVec3, IVec3)>,
+    /// Corner cells of the pressure switch.
+    pub switch: Option<(IVec3, IVec3)>,
     pub seat: Vec3,
     /// Which way the seat faces.
     pub facing: Quat,

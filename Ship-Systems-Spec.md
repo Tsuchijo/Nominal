@@ -94,6 +94,16 @@ Built. It is a standard one-tile room with its own oxygen tank.
 - Players never place air lines. They come with docking.
 - Later: a small backup for one room, once equipment can be mounted indoors.
 
+## Airlock pressure switch
+
+Built, in airlocks and loading bays.
+
+- Pumping out a full room takes 60 seconds and filling it takes 30. Both are in `Settings`.
+- The air goes into a tank and comes back from it. The tank starts with one room of air and holds two.
+- The pump needs power. Letting air in does not. If the tank runs out, life support does the rest.
+- Life support leaves a room alone while it is pumped out.
+- The switch refuses to run with the inner hatch open, or to fill with the outer hatch open. The hatches themselves are never locked.
+
 ## Suits
 
 Built. The crew start without a suit, and lockers are on the bridge and in the airlock.

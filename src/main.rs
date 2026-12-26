@@ -640,6 +640,33 @@ fn custom_view(
             let d = (to - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
         }
+        // At the pressure switch, half way through pumping out.
+        "airlock" => {
+            for h in &mut s.hatches {
+                h.closing = true;
+            }
+            let pods = &s.ship.pods;
+            let p = pods.iter().find(|p| p.mount.switch.is_some());
+            let p = p.expect("no airlock");
+            let (c, (lo, hi)) = (p.center + 0.5, p.mount.switch.unwrap());
+            let d = (lo + hi + 1).as_vec3() * 0.5 - c;
+            let aim = |s: &mut Sim| {
+                s.pos = c;
+                s.velocity = Vec3::ZERO;
+                let flat = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
+                let rise = (d.y / d.x.hypot(d.z)).atan();
+                s.head = flat * glam::Quat::from_rotation_x(rise);
+            };
+            s.crew.suited = true;
+            for n in 0..1860 {
+                aim(s);
+                if n == 60 {
+                    s.click();
+                }
+                s.step(Default::default());
+            }
+            aim(s);
+        }
         // In front of the valve panel, with trouble next door.
         "life" => {
             let k = s

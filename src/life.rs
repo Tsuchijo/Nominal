@@ -61,6 +61,8 @@ pub enum Supply {
     Cut,
     /// Most of a wall is gone.
     Open,
+    /// Airless on purpose.
+    Pumped,
 }
 impl Supply {
     pub fn label(self) -> &'static str {
@@ -71,6 +73,7 @@ impl Supply {
             Supply::Fault => "FAULT",
             Supply::Cut => "CUT",
             Supply::Open => "OPEN",
+            Supply::Pumped => "PUMPED",
         }
     }
 }
@@ -149,7 +152,7 @@ impl Sim {
                 *fed |= r;
             }
             let rooms: Vec<usize> = (0..reach.len())
-                .filter(|&i| reach[i] && cabin.valves[i])
+                .filter(|&i| reach[i] && cabin.valves[i] && !cabin.held(i))
                 .collect();
             let gone: Vec<bool> = rooms.iter().map(|&i| cabin.open(i)).collect();
             let used = cabin.air.fill(DT, &rooms, &gone);
@@ -182,6 +185,8 @@ impl Sim {
                 let air = c.air.pressure(pod);
                 let supply = if c.open(pod) {
                     Supply::Open
+                } else if c.held(pod) {
+                    Supply::Pumped
                 } else if !c.fed[pod] && c.alarm.is_none() {
                     Supply::Cut
                 } else if air < LOW {
