@@ -372,6 +372,7 @@ impl ApplicationHandler for Client {
                             K::KeyG => s.hatch(),
                             K::KeyZ => s.assist = !s.assist,
                             K::KeyL => s.flash = !s.flash,
+                            K::F9 => s.refill(),
                             K::F5 | K::F6 => {
                                 let next = if k == K::F5 {
                                     s.rebuild()

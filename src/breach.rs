@@ -3,8 +3,9 @@
 //!
 //! Every pod remembers which cells were open air inside it when it was built.
 //! After the hull changes, missing wall cells are grouped into holes, and a hole
-//! counts when it joins remembered air to the outside. Its size is the smaller of
-//! its inner and outer mouths, so a wide crater with a pinhole is a pinhole.
+//! counts when it joins remembered air to the outside. Its size is that of its
+//! narrowest part, so a wide crater with a pinhole is a pinhole, and so is a hole
+//! that is nearly foamed shut.
 use crate::{
     index,
     modules::Class,
@@ -184,6 +185,8 @@ impl Cabin {
         let mut space = Space {
             outside: Cells::new(),
             pocket: Cells::new(),
+            room: Cells::new(),
+            cut_off: Cells::new(),
         };
         let mut holes = Vec::new();
         // A section that tore away needs no tracing. All of it is a hole.
@@ -238,46 +241,74 @@ impl Cabin {
         space: &mut Space,
         holes: &mut Vec<Hole>,
     ) {
-        let mut stack = vec![start];
-        let mut outer = 0;
-        let mut inner: Vec<(usize, u32, Vec3)> = Vec::new();
-        while let Some(p) = stack.pop() {
+        let mut group = vec![start];
+        let mut next = 0;
+        let mut outer = Cells::new();
+        let mut mouths = 0;
+        let mut inner: Vec<(usize, Vec<IVec3>)> = Vec::new();
+        while next < group.len() {
+            let p = group[next];
+            next += 1;
             let mut out = false;
             let mut room = None;
             for d in SIDES {
                 let q = p + d;
                 if self.inside.has(q) {
-                    if hull.get(q) == 0 {
+                    if room.is_none() && hull.get(q) == 0 && space.roomy(self, hull, q) {
                         room = self.pod(q);
                     }
                 } else if self.lost(q) {
                     out = true;
                 } else if self.missing(hull, plan, q) {
                     if seen.add(q) {
-                        stack.push(q);
+                        group.push(q);
                     }
                 } else if hull.get(q) == 0 {
                     out |= space.open(self, hull, plan, q);
                 }
             }
-            outer += out as u32;
+            if out {
+                outer.add(p);
+                mouths += 1;
+            }
             if let Some(pod) = room {
-                let at = p.as_vec3() + 0.5;
                 match inner.iter_mut().find(|n| n.0 == pod) {
-                    Some(n) => {
-                        n.1 += 1;
-                        n.2 += at;
-                    }
-                    None => inner.push((pod, 1, at)),
+                    Some(n) => n.1.push(p),
+                    None => inner.push((pod, vec![p])),
                 }
             }
         }
-        if outer > 0 {
-            holes.extend(inner.into_iter().map(|(pod, n, sum)| Hole {
-                pod,
-                area: n.min(outer),
-                at: sum / n as f32,
-            }));
+        if mouths == 0 {
+            return;
+        }
+        for (pod, mouth) in inner {
+            let sum: Vec3 = mouth.iter().map(|p| p.as_vec3() + 0.5).sum();
+            let at = sum / mouth.len() as f32;
+            // Spread out from the inner mouth a step at a time. The smallest
+            // step on the way to space is the narrowest part.
+            let mut area = mouths;
+            let mut passed = Cells::new();
+            for p in &mouth {
+                passed.add(*p);
+            }
+            let mut layer = mouth;
+            while !layer.is_empty() {
+                area = area.min(layer.len() as u32);
+                if layer.iter().any(|p| outer.has(*p)) {
+                    holes.push(Hole { pod, area, at });
+                    break;
+                }
+                let mut deeper = Vec::new();
+                for p in &layer {
+                    for d in SIDES {
+                        let q = *p + d;
+                        if self.missing(hull, plan, q) && passed.add(q) {
+                            deeper.push(q);
+                        }
+                    }
+                }
+                layer = deeper;
+            }
         }
     }
     /// Open area of every hatch that moved, or all of them after damage.
@@ -344,8 +375,44 @@ impl Cabin {
 struct Space {
     outside: Cells,
     pocket: Cells,
+    room: Cells,
+    cut_off: Cells,
 }
 impl Space {
+    /// Whether cabin air at `start` is part of the room, rather than a bubble
+    /// trapped under a patch.
+    fn roomy(&mut self, c: &Cabin, hull: &Volume, start: IVec3) -> bool {
+        if self.room.has(start) {
+            return true;
+        }
+        if self.cut_off.has(start) {
+            return false;
+        }
+        let mut found = vec![start];
+        let mut seen = Cells::new();
+        seen.add(start);
+        let mut next = 0;
+        while next < found.len() && found.len() < 1500 {
+            let p = found[next];
+            next += 1;
+            for d in SIDES {
+                let q = p + d;
+                if c.inside.has(q) && hull.get(q) == 0 && seen.add(q) {
+                    found.push(q);
+                }
+            }
+        }
+        let big = next < found.len() || found.iter().any(|p| self.room.has(*p));
+        let set = if big {
+            &mut self.room
+        } else {
+            &mut self.cut_off
+        };
+        for p in found {
+            set.add(p);
+        }
+        big
+    }
     fn open(&mut self, c: &Cabin, hull: &Volume, plan: &[u8], start: IVec3) -> bool {
         if !crate::inside(start) || self.outside.has(start) {
             return true;

@@ -49,7 +49,7 @@ Goals: a small leak is slow and survivable. A large one throws the player and lo
 - Pods hold pure oxygen at 0.2 atm. That is about as much oxygen as normal air, with a fifth of the force on a breach. Fires burn faster in it than in normal air.
 - Each pod stores one pressure value. Truss has none.
 - A closed, undamaged hatch is airtight, so shutting it isolates a leak.
-- Foam is airtight and permanent. It has to be sprayed around the edge of a hole, swells to fill it, and runs out. Canisters refill it. Escaping air drags the spray along.
+- Foam is airtight and permanent. It has to be sprayed around the edge of a hole, piles up into a rough patch, and runs out. It cannot close holes wider than about 70 cm. Canisters refill it. Escaping air drags the spray along.
 
 Leaks use fixed times instead of real flow rates. Pressure falls in a straight line from full to empty over the time shown.
 
@@ -77,6 +77,15 @@ Airflow:
 - The suit is about 52 cm across, so small and medium holes pull and pin but cannot eject. A large one can.
 - **Proposed:** a player holding a station stays put. Letting go exposes them to the flow.
 - Loose objects get the same push. Secured ones stay put.
+
+## Heavy repairs
+
+Not started. Foam is a quick patch for small and medium damage. Holes too wide for it need a slower, stronger repair: the player stays at the damage with a welder for about 30 seconds.
+
+- Does welding restore the original hull, or add a visible plate?
+- Does it use up material, such as hull plates carried from storage?
+- Does it also reconnect cut power and data lines?
+- Can it be done in stages, or does leaving early lose the progress?
 
 ## External devices
 

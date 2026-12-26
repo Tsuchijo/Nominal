@@ -84,7 +84,7 @@ fn seal(s: &mut Sim, c: Vec3, radius: f32) -> Option<usize> {
 }
 #[test]
 fn foam_shuts_a_hole_for_good() {
-    for radius in [2., 4., 6., 9.] {
+    for radius in [2., 3., 4., 5., 6., 7.] {
         let (mut s, c) = ready();
         hole(&mut s, c, radius);
         step(&mut s, 1, false);
@@ -128,20 +128,46 @@ fn misses_clean_themselves_up() {
     assert!(s.hull.cells == before, "a miss should leave nothing behind");
 }
 #[test]
-fn foam_only_fills_what_was_there() {
+fn a_patch_is_lumpy_and_stays_near_the_hole() {
     let (mut s, c) = ready();
     hole(&mut s, c, 5.);
-    let plan = Sim::from_design(s.design.as_ref().unwrap()).hull.cells;
+    let plan = Sim::from_design(s.design.as_ref().unwrap()).hull;
     seal(&mut s, c, 5.).unwrap();
-    assert!(foam(&s) > 100);
-    let hatches: Vec<_> = s
-        .hull
-        .cells
-        .iter()
-        .zip(&plan)
-        .filter(|c| *c.0 == 14 && *c.1 == 0)
-        .collect();
-    assert!(hatches.is_empty());
+    let mut proud = 0;
+    let mut open = 0;
+    for x in 8..40 {
+        for y in -24..24 {
+            for z in -24..24 {
+                let p = c.floor().as_ivec3() + glam::IVec3::new(x, y, z);
+                let far = ((y * y + z * z) as f32).sqrt();
+                match (s.hull.get(p), plan.get(p)) {
+                    (14, was) => {
+                        assert!(far < 5. + 7., "foam strayed {far} cells");
+                        proud += (was == 0) as u32;
+                    }
+                    (0, was) if was != 0 => open += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+    println!("proud {proud}, unfilled {open}, foam {}", foam(&s));
+    assert!(proud > 30, "should bulge past the old surface");
+}
+#[test]
+fn wide_holes_need_something_stronger() {
+    let (mut s, c) = ready();
+    hole(&mut s, c, 10.);
+    assert!(seal(&mut s, c, 10.).is_none());
+    assert!(area(&s) > 0);
+}
+#[test]
+fn debug_refill() {
+    let (mut s, _) = ready();
+    step(&mut s, 60, true);
+    assert!(s.foam.left < FULL);
+    s.refill();
+    assert_eq!(s.foam.left, FULL);
 }
 #[test]
 fn escaping_air_carries_the_spray() {
@@ -218,7 +244,16 @@ fn a_breach_shrinks_as_it_fills() {
         s.pos = place;
         s.velocity = Vec3::ZERO;
         let a = t as f32 * 0.12;
-        look(&mut s, c + Vec3::new(26., a.cos() * 6., a.sin() * 6.));
+        let rest = s
+            .cabin
+            .as_ref()
+            .unwrap()
+            .holes
+            .first()
+            .filter(|h| h.area < 30);
+        let rim = c + Vec3::new(26., a.cos() * 6., a.sin() * 6.);
+        let aim = rest.map_or(rim, |h| h.at);
+        look(&mut s, aim);
         step(&mut s, 1, true);
         if seen.last() != Some(&rank(&s)) {
             seen.push(rank(&s));

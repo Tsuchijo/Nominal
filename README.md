@@ -61,7 +61,7 @@ Ships turn about their center of mass, which shifts as fuel burns and pieces com
 
 Holes in the hull let the air out, and pull you and anything loose toward them. Small ones take a minute to empty a room, larger ones seconds, and a large one can throw you out. Rooms joined by open hatches share their air, so close hatches with G to save the rest. Nothing refills the air yet.
 
-Press 3 and hold the mouse button to spray foam. It sticks to the edge of a hole, swells into the gap and stays until you cut it out. Work around the rim of a large hole, since there is nothing to catch foam in the middle. Escaping air drags the spray along, and foam that misses shrivels up. A full sprayer holds 120 globs. To refill it, take a foam canister from an airlock or storage room and click again.
+Press 3 and hold the mouse button to spray foam. It sticks to the edge of a hole and swells into lumps that pile up over the gap and the wall around it. A patch stays until you cut it out. Work around the rim of a large hole, since there is nothing to catch foam in the middle. Foam only reaches about 35 cm from solid hull, so it cannot close anything much wider than 70 cm. Escaping air drags the spray along, and foam that misses shrivels up. A full sprayer holds 120 globs. To refill it, take a foam canister from an airlock or storage room and click again.
 
 ### Loose objects
 
@@ -90,6 +90,7 @@ Point defense starts switched off. Once on, it fires at range targets within 160
 | Esc, F1 or Enter | Pause or resume |
 | F2 or B | Open the shipyard |
 | F5 / F6 | Reset this ship / switch between the two stock layouts |
+| F9 | Debug: refill the foam sprayer |
 | F10 | Quit |
 
 On a Mac keyboard you may need Fn with the function keys. The optional first command-line argument selects internal render width, default 800 on Mac and 1120 elsewhere. Try `cargo run --release --locked -- 800` for lower GPU cost.
