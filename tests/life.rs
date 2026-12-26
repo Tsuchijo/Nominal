@@ -214,3 +214,15 @@ fn lines_meet_however_parts_are_turned() {
     }
     assert!(n > 20, "{n}");
 }
+/// The raider's troubles are not ours, until we board it.
+#[test]
+fn the_other_ship_does_not_sound_our_alarm() {
+    let mut s = ship(PRESETS[0].1).with_raider();
+    step(&mut s, 2);
+    s.message.clear();
+    s.visit(|s| s.ship.tripped = true);
+    step(&mut s, 2);
+    assert_eq!(s.alarm(), None);
+    assert!(!s.message.contains("LIFE SUPPORT"), "{}", s.message);
+    s.visit(|s| assert_eq!(s.alarm(), Some("NO POWER")));
+}

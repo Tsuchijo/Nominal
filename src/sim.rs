@@ -65,6 +65,7 @@ pub struct Sim {
     pub debris: crate::fracture::Debris,
     pub foam: crate::foam::Foam,
     pub weld: crate::weld::Weld,
+    pub crew: crate::locker::Crew,
     pub beam: f32,
     pub(crate) breaker_up: bool,
     pub buffered: bool,
@@ -178,6 +179,7 @@ impl Sim {
             debris: Default::default(),
             foam: Default::default(),
             weld: Default::default(),
+            crew: Default::default(),
             beam: 0.,
             breaker_up: true,
             buffered: false,
@@ -320,6 +322,9 @@ impl Sim {
             self.notify("LOOK AT A PANEL WITHIN 2.2 M");
             return;
         };
+        if self.clumsy() {
+            return;
+        }
         let pod = &self.ship.pods[i];
         let (r, seat) = (pod.spec.role, pod.mount.seat);
         if !pod.terminal {
@@ -430,7 +435,17 @@ impl Sim {
         if self.handle() {
             return;
         }
+        if let Some(at) = self.aimed_locker() {
+            self.crew.changing = match self.crew.changing {
+                Some(_) => None,
+                None => Some((0., at)),
+            };
+            return;
+        }
         let Some((m, p)) = self.point() else { return };
+        if (crate::ship::screen(m) || (19..=21).contains(&m)) && self.clumsy() {
+            return;
+        }
         match m {
             15 | 18 | 19 | 21 => self.use_station(),
             20 => {
@@ -537,6 +552,7 @@ impl Sim {
         self.step_ordnance();
         let motion = self.step_vessel(i);
         self.step_weld(i);
+        self.step_crew();
         self.sense();
         if self.mode == Mode::Suit {
             self.step_suit(i, &motion);

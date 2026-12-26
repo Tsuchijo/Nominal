@@ -490,6 +490,14 @@ impl ApplicationHandler for Client {
                         turn,
                     });
                     self.accum -= DT;
+                    if s.crew.lost {
+                        let mut next = s.rebuild().with_raider();
+                        next.notify("YOU BLACKED OUT   /   STARTING OVER");
+                        next.remaining = 6.;
+                        game.replace(next);
+                        self.accum = 0.;
+                        break;
+                    }
                 }
                 drop(game);
                 app.update();

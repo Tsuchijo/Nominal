@@ -778,6 +778,19 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     for f in &module.fixtures {
         fixture(p, f, &mut m);
     }
+    for (f, x, z) in [("helm", 19, 19), ("airlock", -19, 19)] {
+        if module.fixtures.iter().any(|g| g == f) {
+            let (a, b) = (
+                p.cell(IVec3::new(x - 3, -13, z - 3)),
+                p.cell(IVec3::new(x + 3, 11, z + 3)),
+            );
+            p.rect([x - 3, -13, z - 3], [x + 3, 11, z + 3], 1);
+            p.rect([x - 3, -13, z - 3], [x + 3, -13, z + 3], 4);
+            p.rect([x - 3, -5, z - 3], [x + 3, -4, z + 3], 11);
+            p.rect([x - 3, 0, z - 3], [x + 3, 6, z + 3], 8);
+            m.locker = Some((a.min(b), a.max(b)));
+        }
+    }
     if let Some([x, z]) = module.pack {
         m.battery = pack(p, x, z);
     }

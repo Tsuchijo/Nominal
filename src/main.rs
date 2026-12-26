@@ -158,6 +158,7 @@ impl Game {
         a[0][1] = time;
         let alarm = s.alarm().is_some() && s.bay().is_some() && self.yard.is_none();
         a[0][2] = alarm as u8 as f32;
+        a[0][3] = s.crew.gasping / nominal::locker::BREATH;
         if let Some(p) = s.weld.arc.filter(|_| self.yard.is_none()) {
             a[LEAK_ROWS - 1] = p.extend(1.).into();
         }
@@ -620,6 +621,24 @@ fn custom_view(
             let to = (c + Vec3::new(26., 0., 0.) - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-to.x).atan2(-to.z))
                 * glam::Quat::from_rotation_x(to.y.asin());
+        }
+        // Facing the suit locker on a bridge that has lost its air.
+        "locker" => {
+            for h in &mut s.hatches {
+                h.closing = true;
+            }
+            let c = s.ship.pods[0].center + 0.5;
+            s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 5.);
+            s.fracture();
+            let (lo, hi) = s.ship.pods[0].mount.locker.unwrap();
+            let to = (lo + hi + 1).as_vec3() * 0.5;
+            for _ in 0..1500 {
+                s.pos = c + Vec3::new(0., 2., -4.);
+                s.velocity = Vec3::ZERO;
+                s.step(Default::default());
+            }
+            let d = (to - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
         }
         // In front of the valve panel, with trouble next door.
         "life" => {

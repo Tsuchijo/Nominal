@@ -290,6 +290,7 @@ pub mod editor;
 pub mod encounter;
 pub mod foam;
 pub mod life;
+pub mod locker;
 pub mod weld;
 pub mod fracture;
 pub mod gunnery;

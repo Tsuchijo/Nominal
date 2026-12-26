@@ -318,7 +318,8 @@ fn walking_follows_the_floor() {
         * Quat::from_rotation_x(-0.9);
     let from = s.pos;
     let height = from.dot(down);
-    step(&mut s, 20, stick(Vec3::NEG_Z));
+    // Stop on open floor, short of the suit locker overhead.
+    step(&mut s, 12, stick(Vec3::NEG_Z));
     let went = s.pos - from;
     assert!(went.x > 6., "{went}");
     assert!((s.pos.dot(down) - height).abs() < 2., "{went}");

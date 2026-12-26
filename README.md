@@ -19,7 +19,7 @@ You start on the bridge of a gunship, with a raider holding still about 100 m ah
 3. **Railgun, for armor.** It is in the room to the right of the hub, so turn that side toward the raider first. A slug flies at 600 m/s and drills one narrow hole through about four walls. Nothing shoots it down. Each shot adds a 16 MW spike for 0.65 seconds. If the batteries cannot cover it the breaker trips. Reset it with the large orange lever in a reactor room.
 4. **Chain gun, for whatever is outside.** Left of the hub. Hold the button. It strips equipment off the hull, shoots down torpedoes and only just gets through a plain wall.
 5. **Beam cutter, for close work.** Left of the torpedo room. Hold the button and sweep. It cuts sections off a ship, but reaches only 30 m, draws 22 MW and heats up fast. The gunship can run it for about 12 seconds before the breaker trips.
-6. **Board.** Fly to within 20 m or so, brake, and leave through the loading bay. Your suit's safety line clips to whichever ship is nearer, and the bottom left shows which one that is. The raider's airlock is on its starboard side behind the bridge. Point at it and press G, or cut your own way in with the laser. Everything aboard works for you, including the helm. Until you take the helm its autopilot keeps it in place.
+6. **Board.** Fly to within 20 m or so and brake. Put on a suit at the white locker on the bridge or in the airlock, then leave through the loading bay. Your suit's safety line clips to whichever ship is nearer, and the bottom left shows which one that is. The raider's airlock is on its starboard side behind the bridge. Point at it and press G, or cut your own way in with the laser. Everything aboard works for you, including the helm, once you take the suit off at a locker. Until you take the helm its autopilot keeps it in place.
 7. **Break it.** At a gun, the top left shows whether the raider still has power, drive and helm. Without them it drifts wherever it is pushed.
 
 To test breakup by hand, select 4 and click an orange collar between two rooms. To stick it back on, press 3 straight away and hold the mouse button on the same spot. Foam can catch sections still aligned within 60 cm and about 7 degrees. Keep filling the seam so it holds. The gap in the cable remains.
@@ -73,6 +73,8 @@ Press 3 and hold the mouse button to spray foam. It sticks to the edge of a hole
 
 A life support room refills every docked room with oxygen made from fuel, which costs next to nothing. It fills one empty room in about 20 seconds, or several more slowly, and keeps up with a small leak but not a larger one. Air lines come with every docked door frame. Touch a room on its panel to open or shut that valve. The panel marks rooms with too little oxygen, and an alarm sounds on the visor if life support is damaged, switched off or out of power or fuel.
 
+You start without a suit. Click the white locker on the bridge or in the airlock to put one on or take it off, which takes 5 seconds. Ship controls do not work in a suit, but tools do. Without a suit you last 30 seconds where there is no air, then black out and start over. Getting back into air restores your breath.
+
 Foam only keeps the air in. To rebuild what was there, press 5, stay within 2.5 m and hold the mouse button on the damage. The welder works inward from sound metal, replaces foam as it goes and brings back consoles and machinery, but not cut wiring. The hole from a fresh laser cutter takes about 30 seconds and half the plate in a full welder. Hull plates from small and large storage rooms refill it.
 
 ### Loose objects
@@ -114,11 +116,11 @@ On a Mac keyboard you may need Fn with the function keys. The optional first com
 
 ## Prototype scope
 
-The inventory is a fixed set of tools. Suits carry one object at a time. The raider has no crew or AI and never fires. Nothing hurts you, though blasts throw you about. Collisions push ships apart without damage. No audio, atmosphere, multiplayer or save system. The suit has a 32.5 m safety line to the nearer ship. Objects do not collide with each other or fit through a doorway narrower than they are. Detached pieces drift and spin, block the suit and cast shadows. They do not run independent electronics, fight, collide with each other or support further carving. The engine caps debris at 32 bodies and 64 MiB per reset. Tiny chips are discarded, and when it is full the smallest piece goes first. Reset if stranded.
+The inventory is a fixed set of tools. Suits carry one object at a time. The raider has no crew or AI and never fires. Only a lack of air can hurt you, though blasts throw you about. Collisions push ships apart without damage. No audio, multiplayer or save system. The suit has a 32.5 m safety line to the nearer ship. Objects do not collide with each other or fit through a doorway narrower than they are. Detached pieces drift and spin, block the suit and cast shadows. They do not run independent electronics, fight, collide with each other or support further carving. The engine caps debris at 32 bodies and 64 MiB per reset. Tiny chips are discarded, and when it is full the smallest piece goes first. Reset if stranded.
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, locker, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

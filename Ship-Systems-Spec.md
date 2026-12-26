@@ -94,6 +94,16 @@ Built. It is a standard one-tile room with its own oxygen tank.
 - Players never place air lines. They come with docking.
 - Later: a small backup for one room, once equipment can be mounted indoors.
 
+## Suits
+
+Built. The crew start without a suit, and lockers are on the bridge and in the airlock.
+
+- Changing takes 5 seconds, next to the locker.
+- Ship controls do not work in a suit, so wearing one all the time is not an option. Hatches and tools work either way.
+- Below 0.1 atm without a suit, the player has 30 seconds. This is generous for testing.
+- Blacking out restarts the scene for now.
+- Outside repairs in a suit are allowed.
+
 ## Heavy repairs
 
 Built, in `src/weld.rs`. Foam only keeps the air in. The welder rebuilds what was there.
@@ -135,5 +145,5 @@ Exterior equipment now exists. It sits on small, medium and large hardpoints, an
 
 1. Is wiring done in the shipyard, in flight, or both? **Proposed:** both, starting in the shipyard.
 2. Does a new ship work without any wiring? **Proposed:** yes. The helm and engines start wired, and the player can change it.
-3. What does an airless pod do to the player? The suit could have limited oxygen, or be unlimited for now.
+3. Should suits have limited oxygen? For now they are unlimited. Without one the player lasts 30 seconds in low air, then the scene restarts.
 4. Do the two stock ships get these systems, or only yard-built ships? **Proposed:** yard-built only at first.

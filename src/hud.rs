@@ -537,7 +537,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             if s.other.is_some() {
                 h.line(2, 49, if s.mine { 4 } else { 2 }, &format!(" {} ", s.name));
             }
-            h.line(2, 53, 3, &format!(" {zone}  /  {tool} "));
+            let suit = if s.crew.suited { "/  SUITED " } else { "" };
+            h.line(2, 53, 3, &format!(" {zone}  /  {tool} {suit}"));
             if s.tool != Tool::Hands {
                 if s.tool == Tool::Foam {
                     let n = s.foam.percent();
@@ -579,6 +580,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 let i = &s.items[i];
                 let kg = i.mass() * 1000.;
                 h.center(51, 3, &format!(" TAKE {}   {kg:.0} KG ", i.spec().name));
+            } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
+                let act = if s.crew.suited { "TAKE OFF" } else { "PUT ON" };
+                h.center(51, 3, &format!(" {act} SUIT "));
             } else if let Some((m, _)) = s.point() {
                 let label = match m {
                     15 | 19 => " TAKE HELM ",
@@ -746,6 +750,18 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 }
             }
         }
+    }
+    if let Some((t, _)) = s.crew.changing {
+        let left = (nominal::locker::CHANGE - t).ceil();
+        h.center(44, 3, &format!(" CHANGING   {left:.0} S "));
+    }
+    if let Some(left) = s.crew.left() {
+        let what = if s.breathable() || s.crew.suited {
+            "CATCHING YOUR BREATH"
+        } else {
+            "NO AIR"
+        };
+        h.center(10, 2, &format!(" {what}   /   {left:.0} S LEFT "));
     }
     if let Some(why) = s.alarm().filter(|_| s.bay().is_some()) {
         // Flashes about once a second.

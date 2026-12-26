@@ -157,6 +157,8 @@ pub struct Mount {
     pub reach: Vec3,
     pub panel: Option<Panel>,
     pub lever: Option<Lever>,
+    /// Corner cells of the suit locker.
+    pub locker: Option<(IVec3, IVec3)>,
     pub seat: Vec3,
     /// Which way the seat faces.
     pub facing: Quat,
@@ -214,6 +216,8 @@ pub struct Ship {
     pub tripped: bool,
     pub overload: f32,
 }
+/// Suit locker of the stock bridge.
+const LOCKER: (IVec3, IVec3) = (IVec3::new(62, 53, 60), IVec3::new(69, 77, 70));
 pub const BUS_X: i32 = 67;
 pub const BUS_Y: i32 = 49;
 impl PodSpec {
@@ -264,6 +268,7 @@ impl PodSpec {
             Role::Bridge => {
                 m.panel = panel(15, Vec3::new(80., 56., 38.), Vec3::X);
                 m.lever = lever(IVec3::new(115, 51, 37), IVec3::Z, IVec3::X, 19);
+                m.locker = Some(LOCKER);
                 m.seat = Vec3::new(96., 66., 54.);
             }
             Role::Distribution => {
@@ -708,6 +713,16 @@ fn collar(v: &mut Volume, z: i32) {
         }
     }
 }
+/// A white cabinet with a window and a mint stripe.
+fn locker(v: &mut Volume, (lo, hi): (IVec3, IVec3)) {
+    v.rect(lo.into(), hi.into(), 1);
+    let mut band = |a: i32, b: i32, m| {
+        v.rect(lo.with_y(lo.y + a).into(), hi.with_y(lo.y + b).into(), m);
+    };
+    band(8, 9, 11);
+    band(13, 19, 8);
+    band(0, 0, 4);
+}
 fn outfit(v: &mut Volume, s: PodSpec) {
     let z = s.battery().z;
     // Starboard removable battery casing and luminous identification stripe.
@@ -737,6 +752,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
             v.rect([76, 46, 35], [116, 55, 36], 4);
             v.rect([80, 46, 37], [111, 55, 37], 15);
             pull(v, s, false);
+            locker(v, LOCKER);
         }
         Role::Distribution => {
             v.rect([61, 50, z - 23], [73, 78, z + 23], 3);
