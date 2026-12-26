@@ -161,6 +161,10 @@ pub fn assemble(design: &Design) -> Built {
         let draw = stats.get(Stat::Draw);
         match module.system {
             System::Helm => add(Device::Guidance, "GUIDANCE", 1, draw, true),
+            System::LifeSupport => {
+                add(Device::LifeSupport, "LIFE SUPPORT", 1, draw, true);
+                circuits.last_mut().unwrap().row += 1;
+            }
             System::Engine => {
                 // One switch for each direction of thrust.
                 let (n, label) = [
@@ -839,6 +843,14 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
                 }
             }
             m.core = Some(p.cell(IVec3::new(0, 21, 0)));
+        }
+        "scrubber" => {
+            p.rect([-26, -15, -22], [-18, 15, 22], 3);
+            p.rect([-17, -14, -22], [-17, 14, 22], 4);
+            p.rect([-16, -12, -18], [-16, 11, 13], 26);
+            m.panel = display(p, 26, [-15., 12., 14.], Vec3::NEG_Z);
+            m.console = Some(p.cell(IVec3::new(-20, 0, 0)));
+            m.reach = turned(p, IVec3::new(16, 16, 24));
         }
         "drive" => {
             p.rect([-23, -23, 15], [23, 20, 25], 3);

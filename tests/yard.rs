@@ -417,7 +417,7 @@ fn placement_rules() {
     assert!(d.fits(at("HALLWAY", 2, 0, 2, 1)).is_err());
     // A hallway end meets a wall without a port.
     assert!(d.fits(at("HALLWAY", 1, 0, 1, 1)).is_err());
-    d.parts.retain(|p| p.module.id != "HALLWAY");
+    d.parts.retain(|p| p.module.id != "LIFE_SUPPORT");
     assert_eq!(d.ready(), Err("RECONNECT THE LOOSE PARTS"));
     assert!(Design::from_text("BRIDGE 0 0 0 0\nHUB 0 0 0 0").is_none());
     assert!(Design::from_text("BRIDGE 0 0 0 9").is_none());

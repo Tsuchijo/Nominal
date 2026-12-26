@@ -100,6 +100,7 @@ pub enum Device {
     Evaporator,
     PointDefense,
     Floodlight,
+    LifeSupport,
 }
 pub struct Circuit {
     pub device: Device,
@@ -110,6 +111,10 @@ pub struct Circuit {
     pub mw: f32,
     pub requested: bool,
     pub live: bool,
+}
+/// Materials that show a screen.
+pub fn screen(m: u8) -> bool {
+    matches!(m, 15..=18 | 26)
 }
 /// A 32 column display. `corner` is the top left as seen by the crew.
 #[derive(Clone, Copy, Debug)]

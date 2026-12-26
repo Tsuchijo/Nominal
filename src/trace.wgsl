@@ -200,7 +200,7 @@ fn panel(h:Hit)->vec3f{
         if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;break;}
     }
     let q=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*8.);
-    let cell=ui[5856u+(h.m-15u)*768u+q.x/8u+32u*(q.y/8u)];
+    let cell=ui[5856u+select(h.m-15u,4u,h.m==26u)*768u+q.x/8u+32u*(q.y/8u)];
     let bits=ui[(cell&127u)*2u+(q.y%8u)/4u];
     let ink=((bits>>(8u*(q.y%4u)+q.x%8u))&1u)>0u;
     let style=cell/256u;
@@ -411,7 +411,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     // Material sliced by the cutaway reads as a flat plan.
     if(above&&h.m!=0u&&h.t<.01){guide=730.;return albedo(h)*1.1+vec3f(.05,.02,.01);}
     if(h.m==0u){return sky(d);}
-    if(h.m>=15u&&h.m<=18u){guide=600.;return panel(h);}
+    if((h.m>=15u&&h.m<=18u)||h.m==26u){guide=600.;return panel(h);}
     let base=albedo(h);
     guide=f32(min(h.m,26u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     let direct=solar(h,-d,true);

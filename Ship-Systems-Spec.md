@@ -1,6 +1,6 @@
 # Ship systems spec: power, data and life support
 
-Draft for review. Pressure, leaks and airflow work on yard-built ships, in `src/pressure.rs` and `src/breach.rs`. Nothing refills a pod yet. Power networks, diagnostics, data and pairing are not started. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
+Draft for review. Pressure, leaks and airflow work on yard-built ships, in `src/pressure.rs` and `src/breach.rs`. Life support refills pods, in `src/life.rs`. Power networks, diagnostics, data and pairing are not started. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
 
 ## Doors
 
@@ -9,7 +9,7 @@ Every mated door carries the same services, laid out so that either pod can face
 | Service | Position in the collar | Joined by |
 | --- | --- | --- |
 | Power | Bottom center | Docking, automatic |
-| Air | Top center | Docking, automatic |
+| Air | All four diagonals, so parts line up at any turn. One whole line is enough | Docking, automatic |
 | Diagnostics | Alongside power (**Proposed**) | Docking, automatic |
 | Data passthrough | Left and right, as a matched pair | Player |
 
@@ -81,6 +81,19 @@ Airflow:
 - The ship is pushed the opposite way, from where the hole is, so a leak away from the center of mass also starts a spin. An open airlock does the same.
 - That push is realistic for the amount of air lost. Emptying one room moves a Scout about 2 cm/s and turns it about 0.5 degrees per second. It grows with cabin pressure, so 1 atm would give five times as much. `thrust` in the settings block scales it.
 
+## Life support
+
+Built. It is a standard one-tile room with its own oxygen tank.
+
+- One plant fills an empty pod in 20 seconds. Several pods share that output, so they fill more slowly.
+- It draws ship fuel for the oxygen, about 3.4 kg per room. The cost is not meant to hurt. The urgent repair is the punishment.
+- It keeps feeding pods that leak. That beats a small leak, but not a medium or large one.
+- Each pod has a manual valve on the panel. Automatic shutoff could be a later upgrade.
+- The panel warns of an O2 fault in any pod below 0.15 atm.
+- If it is damaged, switched off, or out of power or fuel, it stops and an alarm trips. Air already aboard stays good.
+- Players never place air lines. They come with docking.
+- Later: a small backup for one room, once equipment can be mounted indoors.
+
 ## Heavy repairs
 
 Built, in `src/weld.rs`. Foam only keeps the air in. The welder rebuilds what was there.
@@ -116,7 +129,7 @@ Exterior equipment now exists. It sits on small, medium and large hardpoints, an
 2. Diagnostics chain and the bridge status screen
 3. Screens per console, with color
 4. Data cables, passthroughs and pairing
-5. Life support that refills pods
+5. Life support that refills pods (done)
 
 ## Open questions
 

@@ -37,6 +37,8 @@ pub struct Settings {
     pub gust: f32,
     /// How hard escaping air pushes the ship. One is realistic, zero is off.
     pub thrust: f32,
+    /// Seconds for life support to fill one empty pod. Several share its output.
+    pub refill: f32,
 }
 /// Kilograms of oxygen in a cubic metre at one atmosphere and 20 C.
 const DENSITY: f32 = 1.33;
@@ -60,6 +62,7 @@ impl Default for Settings {
             reach: 30.,
             gust: 150.,
             thrust: 1.,
+            refill: 20.,
         }
     }
 }
@@ -97,6 +100,10 @@ impl Settings {
     pub fn recoil(&self, air: f32) -> f32 {
         air * DENSITY * EXHAUST * self.thrust / 1000.
     }
+    /// Tonnes of oxygen in so many cubic metres at one atmosphere.
+    pub fn weight(&self, air: f32) -> f32 {
+        air * DENSITY / 1000.
+    }
     fn toward(&self, strength: f32, pressure: f32, to: Vec3) -> Vec3 {
         let fade = 1. + (to.length() / self.reach.max(1.)).powi(2);
         to.normalize_or_zero() * strength * (pressure / self.full).clamp(0., 1.) / fade
@@ -132,6 +139,33 @@ impl Air {
     /// Zero in vacuum, in parts without air and for unknown pods.
     pub fn pressure(&self, pod: usize) -> f32 {
         self.pods.get(pod).copied().flatten().unwrap_or(0.)
+    }
+    /// Whether this pod can hold air at all.
+    pub fn holds(&self, pod: usize) -> bool {
+        self.pods.get(pod).copied().flatten().is_some()
+    }
+    /// Share one plant's output between the pods in `rooms` that are short of air.
+    /// Those marked in `gone` take their share and lose it. Returns the air used,
+    /// in cubic metres at one atmosphere.
+    pub fn fill(&mut self, dt: f32, rooms: &[usize], gone: &[bool]) -> f32 {
+        let full = self.settings.full;
+        let short: Vec<(usize, bool)> = rooms
+            .iter()
+            .zip(gone)
+            .map(|(&i, &g)| (i, g))
+            .filter(|&(i, _)| self.holds(i) && self.pressure(i) < full)
+            .collect();
+        let share = full * dt / self.settings.refill.max(dt) / short.len().max(1) as f32;
+        let mut used = 0.;
+        for (i, gone) in short {
+            let p = self.pressure(i);
+            let add = share.min(full - p);
+            if !gone {
+                self.pods[i] = Some(p + add);
+            }
+            used += add * self.volumes[i];
+        }
+        used
     }
     /// Advance by `dt` seconds. `holes` is the open area of each pod in cells and
     /// `open` lists pairs of pods with an opening between them, and its area.

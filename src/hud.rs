@@ -6,7 +6,7 @@ use nominal::{
     ship::{Device, Role},
     sim::{Mode, Sim},
 };
-pub const WORDS: usize = 256 + 100 * 56 + 4 * 32 * 24;
+pub const WORDS: usize = 256 + 100 * 56 + 5 * 32 * 24;
 pub struct Hud(Vec<u32>);
 impl Hud {
     fn new() -> Self {
@@ -485,6 +485,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         },
     );
     h.screen(3, 8, 3, " <<    ENGAGE FIRE CONTROL");
+    valves(&mut h, s);
     if let Some(e) = editor {
         yard(&mut h, s, e);
         return h.0;
@@ -582,6 +583,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 let label = match m {
                     15 | 19 => " TAKE HELM ",
                     16 | 17 => " TOUCH CIRCUIT ",
+                    26 => " TOUCH VALVE ",
                     18 | 21 => " TAKE GUN ",
                     20 => {
                         if grid.tripped {
@@ -745,11 +747,59 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             }
         }
     }
+    if let Some(why) = s.alarm().filter(|_| s.bay().is_some()) {
+        // Flashes about once a second.
+        if s.timer % 1. < 0.65 {
+            h.center(
+                8,
+                2,
+                &format!(" ALARM   /   LIFE SUPPORT DOWN   /   {why} "),
+            );
+        }
+    }
     track(&mut h, s);
     if s.remaining > 0. {
         h.center(46, 2, &format!(" {} ", s.message))
     }
     h.0
+}
+/// The valve panel.
+fn valves(h: &mut Hud, s: &Sim) {
+    use nominal::life::{Supply, LOW, PAGE, TOP};
+    h.screen(4, 0, 3, " 05   LIFE SUPPORT");
+    let fuel = s.ship.fuel() / s.ship.tankage().max(0.001) * 100.;
+    match s.alarm() {
+        Some(why) => h.screen(4, 2, 5, &format!(" DOWN  /  {why}")),
+        None => h.screen(4, 2, 1, &format!(" RUNNING        FUEL {fuel:3.0} %")),
+    }
+    let all = s.valves();
+    let bad = all.iter().filter(|v| v.air < LOW).count();
+    if bad > 0 {
+        h.screen(
+            4,
+            3,
+            5,
+            &format!(" O2 FAULT  /  {bad} OF {} ROOMS", all.len()),
+        );
+    }
+    let (page, pages) = s.valve_page();
+    for (n, v) in all.iter().skip(page * PAGE).take(PAGE).enumerate() {
+        let style = match v.supply {
+            Supply::Good | Supply::Filling if v.open => 4,
+            Supply::Good | Supply::Filling => 1,
+            _ => 5,
+        };
+        let valve = if v.open { "OPEN" } else { "SHUT" };
+        let name = s.ship.pods[v.pod].spec.name;
+        let text = format!(" {valve}  {name:12.12} {:.2} {}", v.air, v.supply.label());
+        h.screen(4, TOP + n, style, &text);
+    }
+    if pages > 1 {
+        let text = format!(" PAGE {} OF {pages}    TOUCH FOR NEXT", page + 1);
+        h.screen(4, 23, 3, &text);
+    } else {
+        h.screen(4, 23, 3, " TOUCH ROOM TO TURN VALVE");
+    }
 }
 /// Mark the other ship in view, and say what still works aboard.
 fn track(h: &mut Hud, s: &Sim) {

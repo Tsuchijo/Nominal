@@ -156,6 +156,8 @@ impl Game {
         let mut a = [[0.; 4]; LEAK_ROWS];
         let s = &self.sim;
         a[0][1] = time;
+        let alarm = s.alarm().is_some() && s.bay().is_some() && self.yard.is_none();
+        a[0][2] = alarm as u8 as f32;
         if let Some(p) = s.weld.arc.filter(|_| self.yard.is_none()) {
             a[LEAK_ROWS - 1] = p.extend(1.).into();
         }
@@ -164,7 +166,7 @@ impl Game {
             return a;
         }
         let marks = s.leaks();
-        a[0] = [marks.len().min(LEAKS) as f32, time, 0., 0.];
+        a[0][0] = marks.len().min(LEAKS) as f32;
         for (i, m) in marks.iter().take(LEAKS).enumerate() {
             a[1 + 2 * i] = m.at.extend(m.radius).into();
             a[2 + 2 * i] = [m.size as u8 as f32 / 3., m.clear as u8 as f32, 0., 0.];
@@ -618,6 +620,30 @@ fn custom_view(
             let to = (c + Vec3::new(26., 0., 0.) - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-to.x).atan2(-to.z))
                 * glam::Quat::from_rotation_x(to.y.asin());
+        }
+        // In front of the valve panel, with trouble next door.
+        "life" => {
+            let k = s
+                .ship
+                .pods
+                .iter()
+                .position(|p| p.system == System::LifeSupport);
+            let k = k.expect("no life support");
+            let p = s.ship.pods[k].mount.panel.unwrap();
+            let to = p.corner + p.across * 16. + p.down * 12.;
+            for h in &mut s.hatches {
+                h.closing = true;
+            }
+            let c = s.ship.pods[0].center + 0.5;
+            s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 5.);
+            s.fracture();
+            for _ in 0..500 {
+                s.pos = to + p.normal() * 24.;
+                s.velocity = Vec3::ZERO;
+                s.step(Default::default());
+            }
+            let d = (to - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
         }
         // Partway through rebuilding a foamed hole beside the helm.
         "weld" => {

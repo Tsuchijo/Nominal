@@ -371,7 +371,7 @@ impl Sim {
             return None;
         }
         let m = self.hull.get(hit.floor().as_ivec3());
-        if !(15..=18).contains(&m) {
+        if !crate::ship::screen(m) {
             return Some((m, hit));
         }
         let panel = self.panel_at(m, hit)?;
@@ -441,6 +441,13 @@ impl Sim {
                 }
                 self.ship.solve(0.);
                 self.sync_breaker();
+            }
+            26 => {
+                let row = self.panel_at(m, p).and_then(|q| q.locate(p));
+                let whole = self.facing().is_some_and(|i| self.ship.pods[i].terminal);
+                if let Some((_, v)) = row.filter(|_| whole) {
+                    self.touch_valve(v.max(0.) as usize);
+                }
             }
             16 | 17 => {
                 let role = if m == 16 {

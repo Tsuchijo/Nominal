@@ -115,7 +115,7 @@ impl Sim {
             // Keep screens and grips clear.
             && !SIDES
                 .iter()
-                .any(|d| matches!(self.hull.get(c + *d), 15..=21))
+                .any(|d| matches!(self.hull.get(c + *d), 15..=21 | 26))
     }
     fn supported(&self, c: IVec3) -> bool {
         SIDES.iter().any(|d| self.hull.get(c + *d) != 0)

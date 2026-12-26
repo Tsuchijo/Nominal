@@ -108,6 +108,15 @@ pub struct Cabin {
     gone: Vec<bool>,
     /// Largest breach already announced for each pod.
     told: Vec<Option<Breach>>,
+    pub(crate) joints: Vec<crate::life::Joint>,
+    /// Life support valve of each pod, true when open.
+    pub valves: Vec<bool>,
+    /// Pods with a whole line to a working plant.
+    pub(crate) fed: Vec<bool>,
+    /// Why life support is down.
+    pub(crate) alarm: Option<&'static str>,
+    /// Page of the valve panel.
+    pub(crate) page: usize,
 }
 impl Cabin {
     /// `plan` is the undamaged hull, with airlocks shut.
@@ -199,6 +208,11 @@ impl Cabin {
             built,
             gone: vec![false; GRID.element_product() as usize],
             told: vec![None; pods],
+            joints: crate::life::joints(design, plan),
+            valves: vec![true; pods],
+            fed: vec![false; pods],
+            alarm: None,
+            page: 0,
         }
     }
     fn pod(&self, p: IVec3) -> Option<usize> {
@@ -435,14 +449,15 @@ impl Cabin {
         }
         self.air.step(DT, &areas, &links)
     }
+    /// Whether a pod has lost so much wall that it cannot hold any air.
+    pub(crate) fn open(&self, pod: usize) -> bool {
+        let holes = self.holes.iter().filter(|h| h.pod == pod);
+        let area = holes.map(|h| h.area).sum();
+        self.air.settings.classify(area) == Some(Breach::Wall)
+    }
     /// Kicks on the ship from the air that left in the last step: where, in cells,
     /// and how hard, in tonne metres per second.
     fn recoil(&self) -> Vec<(Vec3, Vec3)> {
-        let empty = |pod: usize| {
-            let holes = self.holes.iter().filter(|h| h.pod == pod);
-            let area = holes.map(|h| h.area).sum();
-            self.air.settings.classify(area) == Some(Breach::Wall)
-        };
         let mut kicks = Vec::new();
         for (pod, &air) in self.air.vented.iter().enumerate() {
             if air <= 0. {
@@ -458,8 +473,8 @@ impl Cabin {
                 match d.outer {
                     None if d.inner == pod => exits.push((d.at, d.out, d.area)),
                     // Out through what used to be the next room.
-                    Some(q) if d.inner == pod && empty(q) => exits.push((d.at, d.out, d.area)),
-                    Some(q) if q == pod && empty(d.inner) => exits.push((d.at, -d.out, d.area)),
+                    Some(q) if d.inner == pod && self.open(q) => exits.push((d.at, d.out, d.area)),
+                    Some(q) if q == pod && self.open(d.inner) => exits.push((d.at, -d.out, d.area)),
                     _ => {}
                 }
             }
@@ -643,6 +658,7 @@ impl Sim {
         let damaged = std::mem::take(&mut self.damaged) || first;
         if damaged {
             cabin.scan(&self.hull, plan);
+            cabin.check_lines(&self.hull);
         }
         cabin.check_doors(&self.hull, plan, hatches, damaged);
         let bursts = cabin.step();
@@ -677,6 +693,7 @@ impl Sim {
         for g in self.foam.globs.iter_mut().filter(|g| !g.missed) {
             push(g.pos, &mut g.velocity);
         }
+        self.replenish(&mut cabin);
         if damaged {
             if let Some(text) = cabin.news(&self.ship) {
                 self.notify(text);

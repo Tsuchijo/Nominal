@@ -50,6 +50,8 @@ fracture.rs looks for loose pieces with bit masks, one brick at a time. That tak
 
 On the GPU each ship keeps its own cell buffer, numbered by Sim::slot, so boarding uploads nothing. The shader traces the other hull in its own axes and shades it there, with `deck` choosing which cells, sun direction and lights apply. The two ships do not cast shadows on each other.
 
+life.rs runs the life support plants each tick from Sim::breathe. Every docked joint gets up to four air lines, one on each diagonal just outside the doorway, listed from the blueprint and checked after damage. They are ordinary frame cells, not a separate material. A plant reaches every pod joined by at least one whole line. Air::fill shares its output, and the fuel comes from Ship::drink. Valves live in Cabin and are touched through panel material 26.
+
 ## Fracture and sealing
 
 Subtractive actions run a six-neighbor connectivity pass. The group containing the bridge anchor stays in the parent frame, falling back to the largest group if that cell is lost. Other groups of at least 32 cells enter a bounded dense atlas. Linear velocity includes the parent angular contribution at the bounding-box center plus a small separation impulse. Spin inherits parent angular velocity plus a tumble. The GPU transforms rays into each moving grid and compares nearest hits for primary, shadow and indirect rays. Suit collision uses the same transforms. Large cuts can stall a frame. When the atlas is full, a larger piece replaces the smallest one.

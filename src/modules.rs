@@ -119,6 +119,7 @@ pub enum System {
     Solar,
     PointDefense,
     Floodlight,
+    LifeSupport,
 }
 impl System {
     /// Screens, guns and lamps have a fixed amount of room in the shader.
@@ -424,7 +425,7 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 10] = [
+pub const FIXTURES: [&str; 11] = [
     "helm",
     "railgun",
     "tubes",
@@ -435,6 +436,7 @@ pub const FIXTURES: [&str; 10] = [
     "cupola",
     "airlock",
     "cargo door",
+    "scrubber",
 ];
 fn side(name: &str) -> Result<IVec3, String> {
     Ok(match name {
