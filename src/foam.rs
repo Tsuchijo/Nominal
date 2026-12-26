@@ -192,7 +192,8 @@ impl Sim {
         self.foam.swells = swells;
         let bodies = self.debris.bodies.len();
         if bodies > 0 {
-            self.debris.tack(&mut self.hull, &self.flight, &fresh);
+            self.debris
+                .tack(&mut self.hull, &self.flight, &fresh, self.slot);
         }
         let caught = self.debris.bodies.len() < bodies;
         // Leaks are measured every tick. Wiring and mass can wait for the end.

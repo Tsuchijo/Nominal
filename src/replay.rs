@@ -24,7 +24,7 @@ pub fn run(folder: &str, width: u32) {
                 .save(&format!("{folder}/{:04}.png", t / 4));
         }
     }
-    assert_eq!(app.world().resource::<Game>().sim.flight.passed, 1);
+    assert!(app.world().resource::<Game>().sim.flight.pos.z < -90.);
 }
 
 fn input(s: &mut Sim, t: i32) {
@@ -65,5 +65,5 @@ fn flight_script() {
     for t in 0..1260 {
         input(&mut s, t);
     }
-    assert_eq!(s.flight.passed, 1);
+    assert!(s.flight.pos.z < -90.);
 }

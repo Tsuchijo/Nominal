@@ -3,9 +3,9 @@ struct View {
     eye: vec4f, forward: vec4f, right: vec4f, up: vec4f,
     sun: vec4f, // direction and manual exposure
     basis_x:vec4f, basis_y:vec4f, basis_z:vec4f,
-    ship:vec4f, // position in metres, gate index
+    ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
-    gates:array<vec4f,4>,
+    link:array<vec4f,4>,
     frame: vec4f, // dimensions, history length, lamps
 }
 @group(0) @binding(0) var<uniform> cam: View;

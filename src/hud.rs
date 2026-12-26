@@ -238,6 +238,17 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
             format!(" {:9} {v:5.digits$} {:4}{delta:>4}", info.label, info.unit),
         );
     }
+    if let Some(p) = e.magazine() {
+        side(h, 1, " KEYS CHANGE STOCK".into());
+        for (k, (n, name)) in p
+            .cases()
+            .iter()
+            .zip(["SLUG", "SHELL", "TORPEDO"])
+            .enumerate()
+        {
+            side(h, 3, format!(" {}  {name:8} CASES {n:3}", k + 1));
+        }
+    }
     // What the part under the mouse adds, placed or not.
     let parts = e.draft().parts.len();
     let pod = match (e.ghost, e.hover) {
@@ -345,7 +356,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         4,
         2,
         &format!(
-            " DRIVE  {:8}    GATE  {}/4",
+            " DRIVE  {:8} {}",
             if !grid.live(Device::Propulsion) {
                 "OFF"
             } else if grid.live(Device::Boost) {
@@ -353,7 +364,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             } else {
                 "ONLINE"
             },
-            f.passed
+            s.contact()
+                .map_or(String::new(), |c| format!("{} {:.0} M", c.name, c.range))
         ),
     );
     h.screen(0, 6, 1, &power);
@@ -438,37 +450,35 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
             ),
         );
     }
-    h.screen(
-        3,
-        0,
-        3,
-        if s.design.is_some() {
-            " 04   RAILGUN"
+    h.screen(3, 0, 3, " 04   WEAPONS       /  TOUCH TO AIM");
+    let shot = s.guns.iter().find(|g| g.kind == System::Railgun).map(|g| {
+        let v = grid.pods[g.pod].stats.get(Stat::Shot);
+        if v > 0. {
+            v
         } else {
-            " 04   RAILGUN      /  STARBOARD"
-        },
-    );
-    let shot = s
+            16.
+        }
+    });
+    let left: f32 = s
         .guns
-        .first()
-        .map(|g| grid.pods[g.pod].stats.get(Stat::Shot))
-        .filter(|v| *v > 0.)
-        .unwrap_or(16.);
-    h.screen(
-        3,
-        2,
-        1,
-        &format!(
-            " TARGETS  {}/5       SHOT  {shot:.0} MW",
-            s.hits.count_ones()
-        ),
-    );
+        .iter()
+        .filter(|g| g.tube())
+        .map(|g| grid.pods[g.pod].rounds)
+        .sum();
+    let mut stock = String::new();
+    if let Some(shot) = shot {
+        stock += &format!(" SHOT {shot:.0} MW ");
+    }
+    if s.guns.iter().any(|g| g.tube()) {
+        stock += &format!(" TORPEDOES {left:.0}");
+    }
+    h.screen(3, 2, 1, &stock);
     h.screen(3, 4, 2, &power);
     h.screen(
         3,
         6,
         1,
-        if grid.live(Device::Rail) {
+        if s.guns.iter().any(|g| grid.live(g.device())) {
             " GIMBAL ONLINE"
         } else {
             " CHECK FEED AT POWER"
@@ -483,7 +493,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         return h.0;
     }
     let gun = s.gunner().map(|k| &s.guns[k]);
-    let fed = gun.is_some_and(|g| grid.live_at(Device::Rail, grid.pods[g.pod].spec.id));
+    let fed = gun.is_some_and(|g| grid.live_at(g.device(), grid.pods[g.pod].spec.id));
     if s.help || s.paused {
         h.center(25, 3, " NOMINAL    /    FLIGHT 04 ");
         h.center(29, 1, " CLICK TO TAKE CONTROL ");
@@ -523,6 +533,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 } else {
                     s.bay().map_or("EVA", |i| grid.pods[i].spec.name)
                 };
+            if s.other.is_some() {
+                h.line(2, 49, if s.mine { 4 } else { 2 }, &format!(" {} ", s.name));
+            }
             h.line(2, 53, 3, &format!(" {zone}  /  {tool} "));
             if s.tool != Tool::Hands {
                 if s.tool == Tool::Foam {
@@ -553,12 +566,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 h.center(
                     51,
                     3,
-                    match offer {
-                        Offer::Stow(_) => " SECURE HERE ",
-                        Offer::Load(_) => " LOAD POINT DEFENSE ",
-                        Offer::Refill => " REFILL SPRAYER ",
-                        Offer::Restock => " RESTOCK WELDER ",
-                        Offer::LetGo => " LET GO ",
+                    &match offer {
+                        Offer::Stow(_) => " SECURE HERE ".to_owned(),
+                        Offer::Load(i) => format!(" LOAD {} ", grid.pods[i].spec.name),
+                        Offer::LetGo => " LET GO ".to_owned(),
+                        Offer::Refill => " REFILL SPRAYER ".to_owned(),
+                        Offer::Restock => " RESTOCK WELDER ".to_owned(),
                     },
                 );
             } else if let Some(i) = s.aimed_item() {
@@ -598,29 +611,105 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                     },
                 );
             }
-            if s.near_hatch().is_some() {
-                h.center(49, 4, " G   HATCH ")
+            if let Some(i) = s.near_hatch() {
+                let hatch = &s.hatches[i];
+                let act = if hatch.closing { "OPEN" } else { "CLOSE" };
+                if hatch.outer {
+                    h.center(49, 2, &format!(" G   {act} OUTER HATCH "))
+                } else {
+                    h.center(49, 4, &format!(" G   {act} HATCH "))
+                }
             }
         }
-        Mode::Console(Role::Weapons) => {
+        Mode::Console(Role::Weapons) if s.guiding().is_some() => {
+            use nominal::torpedo::{ARM, MOTOR};
+            let t = s.guiding().unwrap();
+            h.center(2, 3, " TV LINK ");
+            let range = s.other.as_ref().map_or(String::new(), |o| {
+                format!("{} {:.0} M    ", o.name, o.flight.pos.distance(t.pos))
+            });
+            let state = if t.age < ARM {
+                "ARMING"
+            } else if t.age > MOTOR {
+                "MOTOR OUT"
+            } else {
+                "ARMED"
+            };
+            let motor = (MOTOR - t.age).max(0.);
+            h.center(
+                51,
+                if t.age < ARM { 2 } else { 3 },
+                &format!(" {range}{state}    MOTOR {motor:4.1} S "),
+            );
+            h.center(
+                53,
+                4,
+                " MOUSE STEERS    CLICK DETONATES    RIGHT CLICK LETS GO    F LEAVES ",
+            );
+        }
+        Mode::Console(Role::Weapons) if gun.is_some_and(|g| g.tube()) => {
+            let g = gun.unwrap();
+            let left = grid.pods[g.pod].rounds;
+            let more = s.reserve(g.pod).count();
             h.center(
                 53,
                 3,
-                &format!(
-                    " RAIL    {} / 5    {:04.1} S    BUS {:02.0} MW    F RELEASE ",
-                    s.hits.count_ones(),
-                    gun.map_or(0., |g| g.cooldown),
-                    grid.load
-                ),
+                &format!(" TORPEDOES  {left:.0} + {more}    CLICK LAUNCHES    F RELEASE "),
             );
             h.center(
                 31,
                 2,
                 if !fed {
                     " OFFLINE "
-                } else if gun.is_some_and(|g| g.pulse > 0.) {
+                } else if left < 1. {
+                    " EMPTY "
+                } else if g.cooldown > 0. {
+                    " NEXT TUBE "
+                } else {
+                    " READY "
+                },
+            );
+        }
+        Mode::Console(Role::Weapons) => {
+            let Some(g) = gun else { return h.0 };
+            let pod = &grid.pods[g.pod];
+            let left = pod.rounds;
+            let more = s.reserve(g.pod).count();
+            let (hot, bus) = (pod.temp, grid.load);
+            let line = match g.kind {
+                System::Beam => {
+                    let packs: f32 = grid.pods.iter().map(|p| p.charge).sum();
+                    format!(" BEAM  30 M    {hot:.0} C    BUS {bus:02.0} MW    PACKS {packs:.0} MJ    HOLD TO CUT    F RELEASE ")
+                }
+                System::Chaingun => {
+                    format!(" SHELLS {left:3.0}    CASES {more}    {hot:.0} C    HOLD TO FIRE    F RELEASE ")
+                }
+                _ => format!(
+                    " SLUGS {left:.0}    CASES {more}    {:04.1} S    BUS {bus:02.0} MW    F RELEASE ",
+                    g.cooldown
+                ),
+            };
+            h.center(53, 3, &line);
+            h.center(
+                31,
+                2,
+                if !fed {
+                    " OFFLINE "
+                } else if g.kind != System::Beam && left < 1. {
+                    if pod.loading > 0. {
+                        " LOADING "
+                    } else {
+                        " EMPTY "
+                    }
+                } else if g.automatic() {
+                    if g.pulse > 0. {
+                        " FIRING "
+                    } else {
+                        " READY "
+                    }
+                } else if g.pulse > 0. {
                     " DISCHARGE "
-                } else if gun.is_some_and(|g| g.cooldown > 0.) {
+                } else if g.cooldown > 0. {
                     " CYCLING "
                 } else {
                     " READY "
@@ -638,25 +727,58 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 ),
             );
             if grid.live(Device::Guidance) {
-                if let Some(g) = f.goal() {
-                    let goal = f.attitude.inverse() * (g - f.pos);
+                if let Some(c) = s.contact() {
+                    let (x, y, z) = (c.way.x, c.way.y, c.way.z);
                     h.center(
                         2,
                         1,
                         &format!(
-                            " GATE {}   {:.0} M   AZ {:+.0}   EL {:+.0} ",
-                            f.passed + 1,
-                            goal.length(),
-                            goal.x.atan2(-goal.z).to_degrees(),
-                            goal.y.atan2(goal.x.hypot(goal.z)).to_degrees()
+                            " {}   {:.0} M   AZ {:+.0}   EL {:+.0}   CLOSING {:+.1} M/S ",
+                            c.name,
+                            c.range,
+                            x.atan2(-z).to_degrees(),
+                            y.atan2(x.hypot(z)).to_degrees(),
+                            c.closing
                         ),
                     );
                 }
             }
         }
     }
+    track(&mut h, s);
     if s.remaining > 0. {
         h.center(46, 2, &format!(" {} ", s.message))
     }
     h.0
+}
+/// Mark the other ship in view, and say what still works aboard.
+fn track(h: &mut Hud, s: &Sim) {
+    let Some(o) = &s.other else { return };
+    if s.mode == Mode::Suit && s.bay().is_some() {
+        return;
+    }
+    let (eye, head) = s.eye();
+    let to = head.inverse() * (s.local(o.flight.pos) - eye);
+    let range = to.length() * 0.05;
+    if to.z < 0. {
+        let (x, y) = (to.x / -to.z / 0.72 * 28., to.y / -to.z / 0.72 * 28.);
+        // Above the hull rather than on top of it.
+        let lift = (11. / range.max(1.) / 0.72 * 28.).clamp(2., 22.);
+        let (col, row) = (50. + x, 28. - y - lift);
+        let text = format!("{} {range:.0} M", o.name);
+        let left = col - text.len() as f32 / 2.;
+        if left >= 0. && left + text.len() as f32 <= 100. && (5. ..44.).contains(&row) {
+            h.line(left as usize, row as usize, 2, &text);
+        }
+    }
+    if s.mode == Mode::Console(Role::Weapons) {
+        let mut x = 2;
+        h.line(2, 7, 4, &format!(" {} ", o.name));
+        x += o.name.len() + 3;
+        for (name, up) in o.vital() {
+            let text = format!(" {name} {} ", if up { "UP" } else { "DOWN" });
+            h.line(x, 7, if up { 2 } else { 3 }, &text);
+            x += text.len() + 1;
+        }
+    }
 }

@@ -87,14 +87,63 @@ stats = { mass = 9, battery = 180, discharge = 6, heat = 0.6 }
 id = "RAILGUN"
 name = "RAILGUN"
 group = "SYSTEMS"
-note = "CREWED GUN. NEEDS OPEN SKY AHEAD"
+note = "PUNCHES A NARROW HOLE THROUGH SEVERAL WALLS"
 system = "railgun"
 shape = "room"
 ports = ["aft", "port", "starboard"]
 clear = ["fore"]
 fixtures = ["railgun"]
 pack = [-19, 19]
-stats = { mass = 7, toughness = 1.2, shot = 16, battery = 42, discharge = 4, heat = 12 }
+stats = { mass = 7, toughness = 1.2, shot = 16, rounds = 6, battery = 42, discharge = 4, heat = 12 }
+spread = { rounds = 0 }
+
+[[module]]
+id = "CHAINGUN"
+name = "CHAIN GUN"
+group = "SYSTEMS"
+note = "HOLD TO FIRE. SHREDS EQUIPMENT AND TORPEDOES"
+system = "chaingun"
+shape = "room"
+ports = ["aft", "port", "starboard"]
+clear = ["fore"]
+fixtures = ["railgun"]
+pack = [-19, 19]
+stats = { mass = 5, toughness = 1.2, draw = 0.6, rounds = 240, battery = 24, discharge = 2, heat = 5 }
+spread = { rounds = 0 }
+
+[[module]]
+id = "BEAM_CUTTER"
+name = "BEAM CUTTER"
+group = "SYSTEMS"
+note = "CUTS ANYTHING WITHIN 30 M. HUGE DRAW, VERY HOT"
+system = "beam"
+shape = "room"
+ports = ["aft", "port", "starboard"]
+clear = ["fore"]
+fixtures = ["railgun"]
+pack = [-19, 19]
+stats = { mass = 8, toughness = 1.2, shot = 22, battery = 60, discharge = 6, heat = 26 }
+
+[[module]]
+id = "TORPEDO_ROOM"
+name = "TORPEDO ROOM"
+group = "SYSTEMS"
+note = "TV GUIDED. SHRAPNEL AGAINST LIGHT HULLS"
+system = "torpedo"
+shape = "room"
+ports = ["aft", "port", "starboard"]
+clear = ["fore"]
+fixtures = ["tubes"]
+pack = [-19, 19]
+stats = { mass = 6, toughness = 1.2, draw = 0.5, rounds = 4, battery = 24, discharge = 2, heat = 0.3 }
+spread = { rounds = 0 }
+draw = [
+  { drum = [15, -20, -52, 26], axis = "z", r = [6, 6], m = "white", mirror = "x" },
+  { drum = [15, -20, -52, 3], axis = "z", r = [6.6, 6.6], m = "orange", mirror = "x", repeat = [2, 0, 0, 16] },
+  { drum = [15, -20, -52, 6], axis = "z", r = [4, 4], m = "none", mirror = "x" },
+  { drum = [15, -20, -46, 1], axis = "z", r = [4, 4], m = "black", mirror = "x" },
+  { box = [-9, -22, -44, 9, -19, -29], m = "dark" },
+]
 
 [[module]]
 id = "FUEL_TANK"

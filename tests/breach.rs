@@ -45,6 +45,12 @@ fn cut(s: &mut Sim, pod: usize, radius: f32) {
     s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., radius);
     s.fracture();
 }
+fn open(s: &mut Sim) {
+    for h in s.hatches.iter_mut().filter(|h| !h.outer) {
+        h.closing = false;
+    }
+    step(s, 60);
+}
 fn shut(s: &mut Sim) {
     for h in &mut s.hatches {
         h.closing = true;
@@ -70,11 +76,9 @@ fn preset_ships_hold_air_with_hatches_moving() {
         let rooms: Vec<usize> = (0..s.design.as_ref().unwrap().parts.len())
             .filter(|&i| s.design.as_ref().unwrap().parts[i].module.walkable)
             .collect();
-        let locks: Vec<bool> = s.hatches.iter().map(|h| h.closing).collect();
+        open(&mut s);
         shut(&mut s);
-        for (h, lock) in s.hatches.iter_mut().zip(locks) {
-            h.closing = lock;
-        }
+        open(&mut s);
         s.survey();
         step(&mut s, 60);
         for i in rooms {
@@ -133,6 +137,7 @@ fn shut_hatches_keep_the_leak_in_one_pod() {
 fn open_hatches_share_the_leak() {
     let mut s = ship(PLAIN);
     sit(&mut s);
+    open(&mut s);
     cut(&mut s, 2, 4.);
     step(&mut s, 60 * 20);
     for i in 0..4 {
@@ -143,6 +148,7 @@ fn open_hatches_share_the_leak() {
 fn losing_a_section_empties_it_and_drains_the_next() {
     let mut s = ship(PLAIN);
     sit(&mut s);
+    open(&mut s);
     // The seam between the hallway and the reactor.
     let seam = s.ship.seams[1];
     s.hull.rect(seam.cut.0.into(), seam.cut.1.into(), 0);

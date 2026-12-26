@@ -92,6 +92,9 @@ pub enum Device {
     Propulsion,
     Boost,
     Rail,
+    Chain,
+    Beam,
+    Tube,
     Rcs,
     Radiator,
     Evaporator,
@@ -180,6 +183,8 @@ pub struct Pod {
     pub fault: Option<Fault>,
     pub rounds: f32,
     pub timer: f32,
+    /// Seconds spent bringing up the next case of ammunition.
+    pub loading: f32,
     /// Hull module this equipment is mounted on.
     pub host: Option<usize>,
     /// Away from the hull, for equipment.
@@ -297,6 +302,7 @@ impl Pod {
             fault: None,
             rounds: 0.,
             timer: 0.,
+            loading: 0.,
             host: None,
             normal: IVec3::ZERO,
             facing: IVec3::ZERO,
@@ -654,7 +660,7 @@ impl Ship {
             for c in self.circuits.iter_mut().filter(|c| c.pod == p.spec.id) {
                 let allowed = match c.device {
                     Device::Propulsion => p.terminal,
-                    Device::Rail => p.terminal && !local,
+                    Device::Rail | Device::Beam => p.terminal && !local,
                     Device::Boost => p.terminal && drive_live,
                     Device::Light(_) | Device::Guidance => true,
                     _ => p.terminal,

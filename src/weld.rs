@@ -192,7 +192,7 @@ impl Sim {
         }
     }
     /// Wiring, mass and loose parts can wait until the arc is out.
-    fn inspect_weld(&mut self) {
+    pub(crate) fn inspect_weld(&mut self) {
         if !std::mem::take(&mut self.weld.worked) {
             return;
         }

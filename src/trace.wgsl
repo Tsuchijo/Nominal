@@ -4,20 +4,25 @@ struct View {
     eye: vec4f, forward: vec4f, right: vec4f, up: vec4f,
     sun: vec4f, // direction and manual exposure
     basis_x:vec4f, basis_y:vec4f, basis_z:vec4f,
-    ship:vec4f, // position in metres, gate index
+    ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
-    gates:array<vec4f,4>,
-    frame: vec4f, marks:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,32>, // dimensions, history length, lamps
+    // The other ship: its pivot seen from here and whether it exists, turn from
+    // here to there, sun in its axes, own pivot there and slot of this ship.
+    link:array<vec4f,4>,
+    frame: vec4f, far:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,36>, // dimensions, history length, lamps; cfg and sys of the other ship
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
-    num:vec4f, // panels, guns, placement frame
+    num:vec4f, // panels, guns, placement frame, camera in a torpedo
     lit:array<vec4f,7>, // one bit per tile
     box_lo:vec4f, box_hi:vec4f,
     panels:array<vec4f,48>, // corner and material, column direction, row direction
-    guns:array<vec4f,12>, // pivot and intact, orientation, pulse
+    guns:array<vec4f,24>, // pivot and intact, orientation, pulse
     sys:vec4f, // radiator glow, loose items, floodlights
     items:array<vec4f,144>, // center and half width, rotation, color
     lamps:array<vec4f,8>, // position, direction
+    far_lit:array<vec4f,7>,
+    glow:vec4f, // sparks
+    sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
 }
 const DIM=vec3u(448,448,512);
 @group(0) @binding(0) var<uniform> cam: View;
@@ -26,12 +31,23 @@ const DIM=vec3u(448,448,512);
 @group(0) @binding(3) var<storage,read_write> history: array<vec4f>;
 @group(0) @binding(4) var<storage,read> ui:array<u32>;
 @group(0) @binding(5) var<storage,read> pieces:array<u32>;
+@group(0) @binding(6) var<storage,read> cells_b:array<u32>;
+// Ship whose cells and lights are being looked at. 0 is the crew's, 1 the other.
+var<private> deck:u32=0u;
+// Distance to what this pixel shows.
+var<private> depth:f32=1e6;
+const BRICKS=200704u;
+fn slot()->u32{let s=u32(cam.link[3].w);return select(s,1u-s,deck==1u);}
+fn sunlight()->vec3f{return select(cam.sun.xyz,cam.link[2].xyz,deck==1u);}
+fn fit()->vec4f{return select(cam.cfg,cam.far[0],deck==1u);}
+fn plant()->vec4f{return select(cam.sys,cam.far[1],deck==1u);}
 var<private> guide:f32;
 
 struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32 }
 fn brick(c:vec3u)->u32 {return c.x/8u + 56u*(c.y/8u + 56u*(c.z/8u));}
 fn material(c:vec3u,b:u32)->u32{
     let i=b*512u + c.x%8u+8u*(c.y%8u+8u*(c.z%8u));
+    if(slot()==1u){return (cells_b[i/4u]>>((i%4u)*8u))&255u;}
     return (cells[i/4u]>>((i%4u)*8u))&255u;
 }
 fn axis(v:vec3f,k:f32)->vec3f{
@@ -41,7 +57,15 @@ fn axis(v:vec3f,k:f32)->vec3f{
 }
 // Skip empty 8^3 bricks, otherwise step to the nearest cell face.
 // Recompute t from the original ray to avoid accumulating roundoff.
-fn mainHull(o:vec3f,dir:vec3f,limit:f32)->Hit{
+fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
+    // Begin at the box. Far away, single cells are lost to rounding.
+    let e=select(dir,vec3f(0.0000001),abs(dir)<vec3f(1e-7));
+    let c0=-start/e;let c1=(vec3f(DIM)-start)/e;
+    let c2=min(c0,c1);
+    let skip=max(0.,max(c2.x,max(c2.y,c2.z))-2.);
+    if(skip>=most){return Hit(start,vec3f(0),0u,most);}
+    let o=start+e*skip;let limit=most-skip;
+    let store=slot()*BRICKS;
     let d=select(dir,vec3f(0.0000001),abs(dir)<vec3f(1e-7));
     let inv=1.0/d;
     let a=-o*inv;
@@ -58,10 +82,10 @@ fn mainHull(o:vec3f,dir:vec3f,limit:f32)->Hit{
         let c=vec3u(p);
         if(any(c>=DIM)||any(p<vec3f(0))){break;}
         let id=brick(c);
-        let empty=counts[id]==0u;
+        let empty=counts[id+store]==0u;
         if(!empty){
             let m=material(c,id);
-            if(m!=0u && m!=10u){return Hit(o+d*t,n,m,t);}
+            if(m!=0u && m!=10u){return Hit(o+d*t,n,m,t+skip);}
         }
         let size=select(1.,8.,empty);
         let face=(floor(p/size)+positive)*size;
@@ -69,7 +93,7 @@ fn mainHull(o:vec3f,dir:vec3f,limit:f32)->Hit{
         t=min(next.x,min(next.y,next.z));
         n=-sign(d)*axis(next,t);
     }
-    return Hit(o,vec3f(0),0u,limit);
+    return Hit(o,vec3f(0),0u,most);
 }
 // Two physical rails on a common yaw/elevation pivot, in ship coordinates.
 // They share the sight's basis; camera and shadow rays see the same carriage.
@@ -128,20 +152,24 @@ fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
 // Compact rigid bodies share a byte atlas. Transform rays into each local
 // volume so spin does not resample or erode the surviving cell geometry.
 fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
+    if(deck==1u){return mainHull(o,d,limit);}
     var h=loose(o,d,carriage(o,d,mainHull(o,d,limit)));
     for(var j=0u;j<u32(cam.gun.w);j++){
         let item=cam.parts[j];
         let rot=mat3x3f(item.x.xyz,item.y.xyz,item.z.xyz);
-        let local=transpose(rot)*(o-item.center.xyz)+item.size.xyz*.5;
         let ray=transpose(rot)*d;
         let dir=select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+        // As above, start close by.
+        let skip=max(0.,dot(item.center.xyz-o,d)-length(item.size.xyz)*.5-2.);
+        if(skip>=h.t){continue;}
+        let local=transpose(rot)*(o-item.center.xyz)+item.size.xyz*.5+dir*skip;
         let inv=1./dir;
         let a=-local*inv;
         let b=(item.size.xyz-local)*inv;
         let lo=min(a,b);let hi=max(a,b);
         let near=max(lo.x,max(lo.y,lo.z));
         var t=max(0.,near);
-        let far=min(h.t,min(hi.x,min(hi.y,hi.z)));
+        let far=min(h.t-skip,min(hi.x,min(hi.y,hi.z)));
         if(t>=far){continue;}
         var n=-sign(dir)*axis(lo,near);
         for(var k=0;k<1200;k++){
@@ -153,7 +181,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
             let q=c.x+sz.x*(c.y+sz.y*c.z);
             let m=(pieces[u32(item.center.w)+q/4u]>>((q%4u)*8u))&255u;
             if(m!=0u && m!=10u){
-                h=Hit(o+t*d,rot*n,select(m,4u,m>=15u),t);break;
+                h=Hit(o+(t+skip)*d,rot*n,select(m,4u,m>=15u),t+skip);break;
             }
             let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
             t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
@@ -162,6 +190,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
     return h;
 }
 fn panel(h:Hit)->vec3f{
+    if(deck==1u){return vec3f(.01,.05,.06);}
     var uv=vec2f(0);
     for(var i=0u;i<u32(cam.num.x);i++){
         let c=cam.panels[3u*i];let across=cam.panels[3u*i+1u].xyz;let down=cam.panels[3u*i+2u].xyz;
@@ -219,7 +248,7 @@ fn albedo(h:Hit)->vec3f{
         }
         case 22u:{return vec3f(.2,.09,.04);}
         case 19u,20u,21u:{return vec3f(.94,.09,.008);}
-        case 11u:{return select(vec3f(.8),vec3f(.03,.42,.27),cam.cfg.x>0.);}
+        case 11u:{return select(vec3f(.8),vec3f(.03,.42,.27),fit().x>0.);}
         case 1u:{return vec3f(.75,.735,.69)*grain;}
         case 2u:{return vec3f(.39,.41,.43)*grain;}
         case 3u:{return vec3f(.105,.126,.15)*grain;}
@@ -232,11 +261,11 @@ fn albedo(h:Hit)->vec3f{
     }
 }
 fn zone(p:vec3f)->vec4f{
-    if(cam.cfg.x>0.){
+    if(fit().x>0.){
         let t=vec3i(floor(p/64.));
         if(any(t<vec3i(0))||any(t>=vec3i(7,7,8))){return vec4f(0);}
         let i=u32(t.x+7*(t.y+7*t.z));
-        let bits=u32(cam.lit[i/64u][(i/16u)%4u]);
+        let bits=u32(select(cam.lit[i/64u][(i/16u)%4u],cam.far_lit[i/64u][(i/16u)%4u],deck==1u));
         return vec4f(0,f32((bits>>(i%16u))&1u),0,0);
     }
     for(var i=0u;i<4u;i++){if(p.z<cam.pod[i].x){return cam.pod[i];}}
@@ -245,10 +274,10 @@ fn zone(p:vec3f)->vec4f{
 fn emission(h:Hit)->vec3f{
     let m=h.m;
     if(m>=32u||m==25u){return vec3f(0);}
-    if(m==24u){return vec3f(1.5,.26,.03)*cam.sys.x;}
-    if(m==23u){return vec3f(6.,5.8,5.2)*cam.sys.z;}
+    if(m==24u){return vec3f(1.5,.26,.03)*plant().x;}
+    if(m==23u){return vec3f(6.,5.8,5.2)*plant().z;}
     if(m==14u){return vec3f(.012,.21,.095);}
-    if(m==22u){return vec3f(5.,1.9,.5)*cam.cfg.z;}
+    if(m==22u){return vec3f(5.,1.9,.5)*fit().z;}
     if(m>=19u){return vec3f(.64,.055,.004);}
     if(m==11u){return vec3f(.32,.83,.54)*select(1.,2.2,cam.cfg.y>1.);}
     if(m==13u){return vec3f(.8,.19,.018);}
@@ -269,7 +298,7 @@ fn spec(h:Hit,v:vec3f,l:vec3f)->vec3f{
     return a*a*f/(4.*denom*denom*mix(nv,1.,k)*mix(nl,1.,k));
 }
 fn solar(h:Hit,v:vec3f,gloss:bool)->vec3f{
-    let l=cam.sun.xyz;
+    let l=sunlight();
     let nl=dot(l,h.n);
     if(nl<=0.){return vec3f(0);}
     if(trace(h.p+.012*h.n,l,900.).m!=0u){return vec3f(0);}
@@ -280,7 +309,7 @@ fn solar(h:Hit,v:vec3f,gloss:bool)->vec3f{
 // Two nearby fixture samples. Verify that the emitter still exists and is visible.
 fn cabin(h:Hit,v:vec3f)->vec3f{
     var sum=vec3f(0);
-    if(cam.cfg.x>0.){
+    if(fit().x>0.){
         // Light from this tile and the neighbor on the nearest side, so
         // brightness carries through an open hatch.
         let tile=floor(h.p/64.)*64.+32.;
@@ -326,6 +355,7 @@ fn cabin(h:Hit,v:vec3f)->vec3f{
 }
 fn flood(h:Hit)->vec3f{
     var sum=vec3f(0);
+    if(deck==1u){return sum;}
     for(var i=0u;i<4u;i++){
         let lamp=cam.lamps[2u*i];
         if(lamp.w<.5){continue;}
@@ -359,43 +389,25 @@ fn sky(local:vec3f)->vec3f{
         let edge=pow(1.-max(dot(n,-d),0.),4.);
         col=(mix(vec3f(.016,.05,.105),vec3f(.39,.63,.85),band*band)+edge*vec3f(.2,.54,.87))*(.055+1.5*max(dot(n,sun),0.));
     }
-    var best=10000.;
-    if(abs(d.z)>.0001){
-        for(var i=0u;i<4u;i++){
-            let g=cam.gates[i];
-            let dist=(g.z-o.z)/d.z;
-            if(dist<0.||dist>best){continue;}
-            let q=o.xy+d.xy*dist-g.xy;
-            let r=length(q);let a=atan2(q.y,q.x);
-            let k=abs(fract(a*1.9098593+.5)-.5);
-            let tint=select(vec3f(.13,.35,.54),vec3f(1.,.28,.055),i==u32(cam.ship.w));
-            if(r>g.w && r<g.w+1.45){
-                col=select(vec3f(.08,.11,.13),tint*1.32,r<g.w+.34||k<.055);
-                best=dist;
-            }else if(k<.045 && r>g.w+1.4 && r<g.w+2.7){col=tint*3.;best=dist;}
-        }
-    }
-    for(var j=0u;j<5u;j++){
-        let mark=cam.marks[j];let rel=mark.xyz-o;
-        let t0=dot(rel,d);let perp=t0*d-rel;
-        let r=length(perp);
-        if(mark.w>0. && t0>0. && t0<best && r<mark.w){
-            let n=(perp-d*sqrt(max(0.,mark.w*mark.w-r*r)))/mark.w;
-            let stripe=abs(n.y)<.13||abs(n.z)<.095||r>mark.w*.91;
-            col=select(vec3f(.21,.075,.034)*(.24+max(0.,dot(n,sun))*3.),vec3f(2.3,.33,.045),stripe);
-            best=t0;
-        }
-    }
     return col;
 }
-fn render(eye:vec3f,d:vec3f)->vec3f{
-    var o=eye;
+fn render(eye:vec3f,way:vec3f)->vec3f{
+    var o=eye;var d=way;
     let above=cam.cfg.w>0.&&eye.y>cam.cfg.w;
     if(above){
         if(d.y>=-.0001){return sky(d);}
         o+=d*((cam.cfg.w-eye.y)/d.y);
     }
-    var h=trace(o,d,1600.);
+    var h=trace(o,d,1e5);
+    if(cam.link[0].w>0.){
+        // The other hull, in its own axes. Lighting there works the same way.
+        let there=cam.link[3].xyz+turn(cam.link[1],o-cam.link[0].xyz);
+        let ray=turn(cam.link[1],d);
+        deck=1u;
+        let h2=mainHull(there,ray,h.t);
+        if(h2.m!=0u){h=h2;o=there;d=ray;}else{deck=0u;}
+    }
+    depth=select(h.t,1e6,h.m==0u);
     // Material sliced by the cutaway reads as a flat plan.
     if(above&&h.m!=0u&&h.t<.01){guide=730.;return albedo(h)*1.1+vec3f(.05,.02,.01);}
     if(h.m==0u){return sky(d);}
@@ -406,7 +418,7 @@ fn render(eye:vec3f,d:vec3f)->vec3f{
     if(direct.r>0.){guide+=256.;}
     var color=direct+cabin(h,-d)+flood(h)+emission(h);
     if(cam.frame.w>0.){
-        let aim=max(0.,dot(d,cam.forward.xyz));
+        let aim=max(0.,dot(way,cam.forward.xyz));
         color+=base*pow(aim,22.)*max(0.,dot(-d,h.n))*1100./(350.+h.t*h.t);
     }
     // INDIRECT START
@@ -452,6 +464,26 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let uv=(2.*(vec2f(id.xy)+select(vec2f(.5),vec2f(rand(),rand()),cam.frame.z>0.))-cam.frame.xy)/cam.frame.y;
     let d=normalize(cam.forward.xyz+cam.forward.w*(uv.x*cam.right.xyz-uv.y*cam.up.xyz));
     var sample_color=render(cam.eye.xyz,d);
+    deck=0u;
+    // Fire and tracers are drawn as soft lines in front of whatever is behind.
+    for(var k=0u;k<u32(cam.glow.x);k++){
+        let a=cam.sparks[2u*k];let b=cam.sparks[2u*k+1u];
+        let u=b.xyz-a.xyz;let w=cam.eye.xyz-a.xyz;
+        let uu=dot(u,u);let ud=dot(u,d);let uw=dot(u,w);let dw=dot(d,w);
+        let flat=uu-ud*ud;
+        var s=0.;
+        if(flat>1e-3*uu&&uu>0.){s=clamp((uw-ud*dw)/flat,0.,1.);}
+        let q=a.xyz+u*s-cam.eye.xyz;
+        let t=dot(q,d);
+        if(t<=0.||t>depth+a.w){continue;}
+        let off=q-d*t;
+        // Never thinner than a pixel or so.
+        let wide=max(a.w,t*.0022);
+        let g=exp(-dot(off,off)/(wide*wide))*abs(b.w)*min(1.,a.w*a.w/(wide*wide)+.25);
+        if(g<.004){continue;}
+        guide=700.;
+        sample_color+=g*select(vec3f(.35,.75,1.2),mix(vec3f(1.4,.42,.06),vec3f(1.5,1.2,.8),clamp(g*.25,0.,1.)),b.w>0.);
+    }
     if(placement(cam.eye.xyz,d)){
         guide=720.;sample_color=select(vec3f(5.,.35,.05),vec3f(.2,3.4,2.2),cam.num.z==1.);
     }
@@ -461,6 +493,13 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     }
     if(cam.tool.x>0. && uv.y>0. && uv.y<.98 && abs(uv.x-uv.y*.78)<.005){
         guide=710.;sample_color=select(vec3f(5.,.2,.012),vec3f(.01,1.9,.83),cam.tool.y>0.);
+    }
+    if(cam.num.w>0.){
+        // Television picture from a torpedo.
+        let line=.86+.14*f32((id.y*448u/u32(cam.frame.y))%2u);
+        let level=dot(sample_color,vec3f(.3,.6,.1))*1.6+.012+.03*rand();
+        sample_color=vec3f(.78,1.,.84)*level*line*(1.-.22*dot(uv,uv)*.4);
+        guide=690.;
     }
     let linear=mix(history[i].rgb,sample_color,1./(1.+cam.frame.z));
     history[i]=vec4f(linear,guide);

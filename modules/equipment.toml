@@ -125,10 +125,10 @@ draw = [
 id = "POINT_DEFENSE"
 name = "POINT DEFENSE"
 group = "DEFENSE"
-note = "FIRES BY ITSELF. RELOADED BY HAND FROM THE ROOM BELOW"
+note = "SHOOTS DOWN TORPEDOES BY ITSELF. FED FROM A MAGAZINE"
 system = "pointdefense"
 mount = "medium"
-stats = { mass = 1.4, toughness = 1.4, draw = 0.6, heat = 0.8, rounds = 6 }
+stats = { mass = 1.4, toughness = 1.4, draw = 0.6, heat = 0.8, rounds = 180 }
 draw = [
   { drum = [0, 0, 0, 3], axis = "y", r = [11, 11], m = "dark" },
   { drum = [0, 3, 0, 9], axis = "y", r = [9, 7], m = "white" },

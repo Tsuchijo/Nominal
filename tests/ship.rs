@@ -1,6 +1,6 @@
 use glam::{IVec3, Quat, Vec3};
 use nominal::{
-    flight::{Flight, Input, GATES},
+    flight::{Flight, Input},
     ship::{Device, Role},
     sim::{Mode, Sim, DT},
 };
@@ -133,19 +133,7 @@ fn board_fly_coast() {
     assert!(s.flight.velocity.z < -17.);
     s.use_station();
     step(&mut s, 180, Vec3::ZERO);
-    assert_eq!(s.flight.passed, 1);
     assert!(s.flight.pos.z < -90.);
-}
-#[test]
-fn off_axis_crossing_misses() {
-    let mut f = Flight::default();
-    f.pos.x = 22.;
-    f.velocity.z = -100.;
-    f.advance(Input::default(), false, false, 1.);
-    assert_eq!(f.passed, 0);
-    f.pos = GATES[0] + Vec3::Z;
-    f.advance(Input::default(), false, false, 1.);
-    assert_eq!(f.passed, 1);
 }
 #[test]
 fn hatch_reverses_when_blocked() {
@@ -194,7 +182,7 @@ fn actual_grips_and_touch() {
 }
 #[test]
 fn turret_walk_fire_cycle() {
-    let mut s = Sim::default();
+    let mut s = Sim::default().with_raider();
     step(&mut s, 76, Vec3::Z);
     step(&mut s, 50, Vec3::ZERO);
     step(&mut s, 133, Vec3::X);
@@ -203,9 +191,20 @@ fn turret_walk_fire_cycle() {
     look(&mut s, Vec3::new(227., 51., 150.));
     s.click();
     assert_eq!(s.mode, Mode::Console(Role::Weapons));
+    // Aim at the raider's middle.
+    let o = s.other.as_ref().unwrap();
+    let (goal, cells) = (o.flight.pos, o.hull.counts.iter().sum::<u32>());
+    // The gun is on the starboard side, so turn that way.
+    s.flight.attitude = Quat::from_rotation_arc(Vec3::X, goal.normalize());
+    let at = s.local(goal);
+    look(&mut s, at);
     s.click();
     assert_eq!(s.ship.load, 26.);
-    assert_eq!(s.hits, 1);
+    // The slug needs a moment to get there.
+    step(&mut s, 20, Vec3::ZERO);
+    assert!(s.message.starts_with("HIT"), "{}", s.message);
+    let after = s.other.as_ref().unwrap().hull.counts.iter().sum::<u32>();
+    assert!(after < cells);
     step(&mut s, 60, Vec3::ZERO);
     assert_eq!(s.ship.load, 10.);
     assert!(s.ship.pod(Role::Bridge).charge < 72.);

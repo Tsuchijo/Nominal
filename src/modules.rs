@@ -108,6 +108,10 @@ pub enum System {
     Engine,
     Battery,
     Railgun,
+    Chaingun,
+    Beam,
+    Torpedo,
+    Magazine,
     Tank,
     Rcs,
     Radiator,
@@ -124,6 +128,9 @@ impl System {
             System::Reactor => 3,
             System::Engine => 8,
             System::Railgun | System::Floodlight => 4,
+            // Shares its console screen with the guns.
+            System::Torpedo | System::Beam => 2,
+            System::Chaingun => 4,
             _ => usize::MAX,
         }
     }
@@ -216,6 +223,11 @@ pub struct Store {
     /// Items here at launch.
     #[serde(default)]
     pub holds: Vec<String>,
+}
+impl Store {
+    pub fn places(&self) -> i32 {
+        self.count.iter().product()
+    }
 }
 fn one() -> [i32; 3] {
     [1; 3]
@@ -328,9 +340,11 @@ pub struct ItemSpec {
     pub width: i32,
     pub mass: f32,
     pub color: [f32; 3],
-    /// Reloads point defense when brought to its room.
+    /// Weapons it reloads.
     #[serde(default)]
-    pub ammo: bool,
+    pub feeds: Vec<System>,
+    /// Rounds inside. Without a number it fills the weapon.
+    pub rounds: Option<f32>,
     /// Refills the foam sprayer.
     #[serde(default)]
     pub foam: bool,
@@ -338,6 +352,8 @@ pub struct ItemSpec {
     #[serde(default)]
     pub plate: bool,
 }
+/// What a magazine can be stocked with, by item id.
+pub const CASES: [&str; 3] = ["SLUGS", "SHELLS", "TORPEDO"];
 pub struct Catalog {
     pub specs: Vec<Spec>,
     pub items: Vec<ItemSpec>,
@@ -408,9 +424,10 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 9] = [
+pub const FIXTURES: [&str; 10] = [
     "helm",
     "railgun",
+    "tubes",
     "reactor",
     "drive",
     "bank",

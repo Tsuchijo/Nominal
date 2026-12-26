@@ -1,0 +1,448 @@
+//! A second ship in the same space. Both are complete ships. Sim holds the one
+//! the crew is on, and the other waits in `other`. Going aboard trades places,
+//! so everything that works on one ship works on both.
+use crate::{
+    brick_origin,
+    flight::{Flight, Input},
+    parts::Design,
+    ship::Role,
+    sim::{Mode, Sim, DT, RADIUS},
+    Volume, BRICKS, CELLS, DIM,
+};
+use glam::{IVec3, Mat3, Quat, Vec3};
+/// Where the raider waits, in metres. In view from the bridge, a little to
+/// starboard.
+pub const POST: Vec3 = Vec3::new(38., 5., -100.);
+/// How far ship sensors track another ship when braking, in metres.
+const NEARBY: f32 = 300.;
+macro_rules! vessel {
+    ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
+        /// Everything that belongs to a ship rather than to the crew.
+        pub struct Vessel { $($(#[$doc])* pub $field: $kind,)* }
+        impl From<Sim> for Vessel {
+            fn from(s: Sim) -> Self { Self { $($field: s.$field,)* } }
+        }
+        impl Sim {
+            fn trade(&mut self, v: &mut Vessel) {
+                $(std::mem::swap(&mut self.$field, &mut v.$field);)*
+            }
+        }
+    };
+}
+vessel! {
+    name: &'static str,
+    mine: bool,
+    slot: usize,
+    autopilot: bool,
+    shell: Vec<IVec3>,
+    cracked: f32,
+    guns: Vec<crate::gunnery::Turret>,
+    design: Option<Design>,
+    mass: f32,
+    bulk: crate::systems::Bulk,
+    rig: crate::thrust::Rig,
+    coolant: f32,
+    rejecting: f32,
+    items: Vec<crate::items::Item>,
+    slots: Vec<crate::items::Slot>,
+    foam: crate::foam::Foam,
+    cabin: Option<crate::breach::Cabin>,
+    damaged: bool,
+    breaker_up: bool,
+    buffered: bool,
+    hatches: Vec<crate::hatch::Hatch>,
+    hull: Volume,
+    blueprint: Vec<u8>,
+    ship: crate::ship::Ship,
+    flight: Flight,
+}
+/// Turns places in one ship's cells into places in another's.
+#[derive(Clone, Copy)]
+pub struct Link {
+    pub turn: Quat,
+    from: Vec3,
+    to: Vec3,
+}
+impl Link {
+    pub fn new(from: &Flight, to: &Flight) -> Self {
+        let back = to.attitude.inverse();
+        Self {
+            turn: (back * from.attitude).normalize(),
+            from: from.pivot,
+            to: to.pivot + back * (from.pos - to.pos) * 20.,
+        }
+    }
+    pub fn point(&self, p: Vec3) -> Vec3 {
+        self.to + self.turn * (p - self.from)
+    }
+}
+/// What the other ship looks like from here.
+#[derive(Clone, Copy, Debug)]
+pub struct Contact {
+    pub name: &'static str,
+    /// Direction in ship axes.
+    pub way: Vec3,
+    pub range: f32,
+    /// Metres per second, positive when the gap shrinks.
+    pub closing: f32,
+}
+/// Something solid in the way of a ray.
+#[derive(Clone, Copy, Debug)]
+pub struct Strike {
+    pub other: bool,
+    /// Cells of the ship that was hit, and the direction in its axes.
+    pub at: Vec3,
+    pub dir: Vec3,
+    pub range: f32,
+}
+/// Bricks with anything in them.
+pub(crate) fn shell(v: &Volume) -> Vec<IVec3> {
+    (0..BRICKS)
+        .filter(|b| v.counts[*b] > 0)
+        .map(brick_origin)
+        .collect()
+}
+impl Sim {
+    /// Your ship, with a powered raider holding position nearby.
+    pub fn with_raider(mut self) -> Self {
+        let text = include_str!("../ships/raider.txt");
+        let mut s = Sim::from_design(&Design::from_text(text).expect("raider"));
+        s.name = "RAIDER";
+        s.mine = false;
+        s.slot = 1;
+        s.autopilot = true;
+        s.flight.pos = POST;
+        s.flight.attitude = Quat::from_rotation_y(2.3);
+        self.other = Some(Box::new(s.into()));
+        self
+    }
+    /// The design to go back to, even while aboard another ship.
+    pub fn home(&self) -> (Option<&Design>, bool) {
+        match &self.other {
+            Some(o) if !self.mine && o.mine => (o.design.as_ref(), o.buffered),
+            _ => (self.design.as_ref(), self.buffered),
+        }
+    }
+    pub fn link(&self) -> Option<Link> {
+        let o = self.other.as_ref()?;
+        Some(Link::new(&self.flight, &o.flight))
+    }
+    pub fn contact(&self) -> Option<Contact> {
+        let o = self.other.as_ref()?;
+        let to = o.flight.pos - self.flight.pos;
+        let d = to.normalize_or_zero();
+        Some(Contact {
+            name: o.name,
+            way: self.flight.attitude.inverse() * d,
+            range: to.length(),
+            closing: (self.flight.velocity - o.flight.velocity).dot(d),
+        })
+    }
+    /// Put the other ship in the foreground. The crew stays where it is in space.
+    fn exchange(&mut self) {
+        let Some(mut o) = self.other.take() else {
+            return;
+        };
+        let link = Link::new(&self.flight, &o.flight);
+        let arm = self.pos - self.flight.pivot;
+        let drift = self.velocity + self.flight.spin().cross(arm);
+        let lead = (self.flight.velocity - o.flight.velocity) * 20.;
+        self.pos = link.point(self.pos);
+        self.velocity = o.flight.attitude.inverse() * lead + link.turn * drift
+            - o.flight.spin().cross(self.pos - o.flight.pivot);
+        self.head = (link.turn * self.head).normalize();
+        self.trade(&mut o);
+        // Foam in the air or on the hull stays, but the crew keeps its sprayer.
+        std::mem::swap(&mut self.foam.left, &mut o.foam.left);
+        self.other = Some(o);
+    }
+    /// Do something to the other ship, then come back.
+    pub fn visit<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        self.other.as_ref()?;
+        let kept = (self.pos, self.velocity, self.head, self.footing, self.mode);
+        let carry = self.carry.take();
+        let (message, remaining) = (std::mem::take(&mut self.message), self.remaining);
+        self.exchange();
+        self.mode = Mode::Suit;
+        let out = f(self);
+        self.exchange();
+        (self.pos, self.velocity, self.head, self.footing, self.mode) = kept;
+        self.carry = carry;
+        self.message = message;
+        self.remaining = remaining;
+        Some(out)
+    }
+    /// Do something to one ship or the other.
+    pub(crate) fn aboard<R>(&mut self, other: bool, f: impl FnOnce(&mut Self) -> R) -> R {
+        if other {
+            self.visit(f).expect("another ship")
+        } else {
+            f(self)
+        }
+    }
+    /// Move over to the other ship for good, with whatever is in hand.
+    pub(crate) fn board(&mut self) {
+        // Finish checking the ship being left.
+        self.inspect_weld();
+        let Some(link) = self.link() else { return };
+        let held = self.carry.take().map(|i| {
+            let mut item = self.items.swap_remove(i);
+            item.pos = link.point(item.pos);
+            item.velocity = Vec3::ZERO;
+            item.rotation = (link.turn * item.rotation).normalize();
+            item
+        });
+        self.exchange();
+        if let Some(item) = held {
+            self.items.push(item);
+            self.carry = Some(self.items.len() - 1);
+        }
+        self.footing.reset();
+        self.notify(format!("NOW ABOARD   /   {}", self.name));
+    }
+    /// The crew belongs to the ship it is inside, or else to the nearer one.
+    pub(crate) fn choose_ship(&mut self) {
+        let Some(link) = self.link() else { return };
+        if self.bay().is_some() {
+            return;
+        }
+        let o = self.other.as_ref().unwrap();
+        let p = link.point(self.pos);
+        let inside = crate::sim::bay(&o.ship, o.design.is_some(), p).is_some();
+        let gap = |shell: &[IVec3], p: Vec3| {
+            shell
+                .iter()
+                .map(|b| p.distance_squared(p.clamp(b.as_vec3(), b.as_vec3() + 8.)))
+                .fold(f32::INFINITY, f32::min)
+                .sqrt()
+        };
+        // Both may be close. A margin keeps the choice from flickering.
+        if inside || gap(&o.shell, p) + 16. < gap(&self.shell, self.pos) {
+            self.board();
+        }
+    }
+    /// Whether the other ship is in the way at `p`.
+    pub(crate) fn other_blocks(&self, link: Option<Link>, p: Vec3) -> bool {
+        match (link, &self.other) {
+            (Some(l), Some(o)) => o.hull.solid_at(l.point(p), RADIUS),
+            _ => false,
+        }
+    }
+    /// First thing hit within `far` cells of `o`, on either ship.
+    pub fn strike(&self, o: Vec3, d: Vec3, far: f32) -> Option<Strike> {
+        let hit = |other, v: &Volume, o: Vec3, dir: Vec3, far| {
+            v.pick_within(o, dir, far).map(|at| Strike {
+                other,
+                at,
+                dir,
+                range: at.distance(o),
+            })
+        };
+        let near = hit(false, &self.hull, o, d, far);
+        let far = near.map_or(far, |n| n.range);
+        self.link()
+            .zip(self.other.as_ref())
+            .and_then(|(l, v)| hit(true, &v.hull, l.point(o), l.turn * d, far))
+            .or(near)
+    }
+    /// Mass in tonnes and inverse inertia in ship axes.
+    fn heft(&self) -> (f32, Mat3) {
+        if self.mass > 0. {
+            return (self.mass, self.flight.inertia.inverse());
+        }
+        // The stock ship is not weighed. Treat it as a long box.
+        let cells: u32 = self.hull.counts.iter().sum();
+        let m = cells as f32 / crate::systems::DENSITY + 20.;
+        let across = 1. / (m * 22.);
+        (
+            m,
+            Mat3::from_diagonal(Vec3::new(across, across, 1. / (m * 6.))),
+        )
+    }
+    /// Hit this ship with an impulse, in kN s, at a point in space. Whatever
+    /// floats aboard does not feel it.
+    pub(crate) fn shove(&mut self, at: Vec3, kick: Vec3) {
+        let (mass, inverse) = self.heft();
+        let f = &mut self.flight;
+        let old = (f.attitude, f.velocity, f.omega);
+        f.velocity += kick / mass;
+        let torque = f.attitude.inverse() * (at - f.pos).cross(kick);
+        f.omega += f.attitude * (inverse * torque);
+        let jolt = f.since(old.0, old.1, old.2);
+        for i in self.items.iter_mut().filter(|i| i.slot.is_none()) {
+            i.velocity = jolt.carry(i.pos - f.pivot, i.velocity, 0.).1;
+        }
+        if self.mode == Mode::Suit {
+            self.velocity = jolt.carry(self.pos - f.pivot, self.velocity, 0.).1;
+        }
+    }
+    /// Run the ship the crew is not on.
+    pub(crate) fn step_other(&mut self) {
+        self.visit(|s| {
+            s.step_vessel(Input::default());
+        });
+        if let Some(n) = self.news.take() {
+            self.notify(n);
+        }
+        self.collide();
+    }
+    /// Speed that braking works toward.
+    pub(crate) fn traffic(&self) -> Vec3 {
+        self.other
+            .as_ref()
+            .filter(|o| o.flight.pos.distance(self.flight.pos) < NEARBY)
+            .map_or(Vec3::ZERO, |o| o.flight.velocity)
+    }
+    /// Keep the two hulls from passing through each other.
+    fn collide(&mut self) {
+        let Some(link) = self.link() else { return };
+        let o = self.other.as_ref().unwrap();
+        // Corner to corner a build volume is about 41 m.
+        if o.flight.pos.distance(self.flight.pos) > 42. {
+            return;
+        }
+        let full = |b: IVec3| {
+            let g = DIM / 8;
+            b.cmpge(IVec3::ZERO).all()
+                && b.cmplt(g).all()
+                && o.hull.counts[(b.x + g.x * (b.y + g.y * b.z)) as usize] > 0
+        };
+        let steps = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| link.turn * a);
+        let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
+        let (mut sum, mut n) = (Vec3::ZERO, 0);
+        'all: for &b in &self.shell {
+            let p = link.point(b.as_vec3() + 4.);
+            if p.cmplt(Vec3::splat(-7.)).any() || p.cmpgt(DIM.as_vec3() + 7.).any() {
+                continue;
+            }
+            let (a, z) = (
+                ((p - 7.) / 8.).floor().as_ivec3(),
+                ((p + 7.) / 8.).floor().as_ivec3(),
+            );
+            let close = (a.z..=z.z)
+                .any(|z1| (a.y..=z.y).any(|y| (a.x..=z.x).any(|x| full(IVec3::new(x, y, z1)))));
+            if !close {
+                continue;
+            }
+            let start = link.point(b.as_vec3() + 0.5);
+            let base = crate::index(b);
+            for k in (0..CELLS).filter(|k| self.hull.cells[base + k] != 0) {
+                let q = start
+                    + steps[0] * (k % 8) as f32
+                    + steps[1] * (k / 8 % 8) as f32
+                    + steps[2] * (k / 64) as f32;
+                if o.hull.get(q.floor().as_ivec3()) != 0 {
+                    lo = lo.min(q);
+                    hi = hi.max(q);
+                    sum += q;
+                    n += 1;
+                    if n > 3000 {
+                        break 'all;
+                    }
+                }
+            }
+        }
+        if n == 0 {
+            return;
+        }
+        // Hulls are flat plates, so the overlap is thinnest along the normal.
+        let spot = sum / n as f32;
+        let size = hi - lo + 1.;
+        let axis = (0..3).min_by(|a, b| size[*a].total_cmp(&size[*b])).unwrap();
+        let mut normal = Vec3::ZERO;
+        normal[axis] = 1.;
+        let of = o.flight.attitude;
+        let at = o.flight.pos + of * ((spot - o.flight.pivot) * 0.05);
+        let speed = |f: &Flight| f.velocity + f.omega.cross(at - f.pos);
+        let rush = speed(&self.flight) - speed(&o.flight);
+        let mut out = of * normal;
+        let lean = if rush.dot(out).abs() > 0.05 {
+            -rush.dot(out)
+        } else {
+            (self.flight.pos - at).dot(out)
+        };
+        out *= lean.signum();
+        let depth = size[axis].min(12.) * 0.05;
+        let give = |f: &Flight, (m, i): (f32, Mat3), d: Vec3| {
+            let t = f.attitude.inverse() * (at - f.pos).cross(d);
+            1. / m + (f.attitude * (i * t)).cross(at - f.pos).dot(d)
+        };
+        let ours = self.heft();
+        let theirs = self.visit(|s| s.heft()).unwrap();
+        let o = self.other.as_mut().unwrap();
+        let share = theirs.0 / (ours.0 + theirs.0);
+        self.flight.pos += out * depth * 0.4 * share;
+        o.flight.pos -= out * depth * 0.4 * (1. - share);
+        let hit = -rush.dot(out);
+        if hit <= 0. {
+            return;
+        }
+        let ease = give(&self.flight, ours, out) + give(&o.flight, theirs, out);
+        let slide = rush + out * hit;
+        let push = 1.1 * hit / ease;
+        let kick = out * push - slide.clamp_length_max(1.) * push * 0.2;
+        self.shove(at, kick);
+        self.visit(|s| s.shove(at, -kick));
+        if hit > 0.5 {
+            self.notify(format!("COLLISION   {hit:.1} M/S"));
+        }
+    }
+    /// Wait a moment before looking for loose pieces, so that a burst of hits
+    /// costs one search.
+    pub(crate) fn crack(&mut self) {
+        if self.cracked <= 0. {
+            self.cracked = 0.12;
+        }
+    }
+    pub(crate) fn settle(&mut self) {
+        if self.cracked <= 0. {
+            return;
+        }
+        self.cracked -= DT;
+        if self.cracked > 0. {
+            return;
+        }
+        let works = |s: &Sim| -> Vec<bool> {
+            let p = s.ship.pods.iter();
+            p.map(|p| p.running() && p.connected).collect()
+        };
+        let before = works(self);
+        self.hull.discard_undo();
+        self.fracture();
+        let after = works(self);
+        let mut lost: Vec<&str> = before
+            .iter()
+            .zip(&after)
+            .zip(&self.ship.pods)
+            .filter(|((b, a), p)| **b && !**a && p.system != crate::modules::System::None)
+            .map(|(_, p)| p.spec.name)
+            .collect();
+        lost.dedup();
+        if !lost.is_empty() {
+            let more = lost.len().saturating_sub(2);
+            lost.truncate(2);
+            let tail = if more > 0 {
+                format!(" AND {more} MORE")
+            } else {
+                String::new()
+            };
+            self.news = Some(format!("{} LOST {}{tail}", self.name, lost.join(", ")));
+        }
+    }
+}
+impl Vessel {
+    /// Whether the ship can still act: power, drive and helm.
+    pub fn vital(&self) -> [(&'static str, bool); 3] {
+        use crate::ship::Device;
+        let helm = self
+            .ship
+            .pods
+            .iter()
+            .any(|p| p.spec.role == Role::Bridge && p.terminal);
+        [
+            ("POWER", self.ship.supply && !self.ship.tripped),
+            ("DRIVE", self.ship.live(Device::Propulsion)),
+            ("HELM", helm && self.ship.live(Device::Guidance)),
+        ]
+    }
+}

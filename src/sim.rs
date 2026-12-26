@@ -1,6 +1,7 @@
 //! Runs without winit, Bevy, or a GPU. Simulation time advances only via step().
 use super::{
     flight::{Flight, Input},
+    modules::System,
     ship::{Device, Role, Ship, MANIFEST},
     Volume,
 };
@@ -24,8 +25,22 @@ pub enum Tool {
 pub struct Sim {
     pub tool: Tool,
     pub guns: Vec<crate::gunnery::Turret>,
-    /// Range targets destroyed, one bit each.
-    pub hits: u32,
+    pub name: &'static str,
+    /// The ship the crew came on.
+    pub mine: bool,
+    /// Which of the two hulls on the GPU this is.
+    pub slot: usize,
+    /// Holds still by itself. Ends when someone takes the helm.
+    pub autopilot: bool,
+    /// Bricks of the hull that are not empty.
+    pub shell: Vec<IVec3>,
+    /// Seconds until damaged parts are checked for loose pieces.
+    pub(crate) cracked: f32,
+    /// The ship the crew is not on.
+    pub other: Option<Box<crate::encounter::Vessel>>,
+    pub ordnance: crate::torpedo::Ordnance,
+    /// Damage report waiting to be shown.
+    pub(crate) news: Option<String>,
     /// Pod whose console is in use, while in Mode::Console.
     pub station: usize,
     /// Set for ships assembled in the yard.
@@ -51,7 +66,7 @@ pub struct Sim {
     pub foam: crate::foam::Foam,
     pub weld: crate::weld::Weld,
     pub beam: f32,
-    breaker_up: bool,
+    pub(crate) breaker_up: bool,
     pub buffered: bool,
     pub hatches: Vec<crate::hatch::Hatch>,
     pub hull: Volume,
@@ -79,11 +94,16 @@ impl Default for Sim {
 }
 impl Sim {
     pub fn build(buffered: bool) -> Self {
-        let (ship, hull) = Ship::assemble(if buffered {
+        let (mut ship, hull) = Ship::assemble(if buffered {
             &crate::ship::BUFFERED
         } else {
             &MANIFEST
         });
+        for p in &mut ship.pods {
+            if p.spec.role == Role::Weapons {
+                p.rounds = 24.;
+            }
+        }
         let hatches = ship
             .pods
             .iter()
@@ -108,11 +128,11 @@ impl Sim {
         s.survey();
         s
     }
-    /// A fresh copy of the current ship.
+    /// A fresh copy of the ship the crew came on.
     pub fn rebuild(&self) -> Self {
-        match &self.design {
-            Some(d) => Self::from_design(d),
-            None => Self::build(self.buffered),
+        match self.home() {
+            (Some(d), _) => Self::from_design(d),
+            (None, buffered) => Self::build(buffered),
         }
     }
     fn assemble(ship: Ship, mut hull: Volume, hatches: Vec<crate::hatch::Hatch>) -> Self {
@@ -122,11 +142,26 @@ impl Sim {
             .iter()
             .enumerate()
             .filter(|(_, p)| p.spec.role == Role::Weapons)
-            .map(|(i, p)| crate::gunnery::Turret::new(i, p.mount.seat, p.mount.facing))
+            .map(|(i, p)| {
+                let kind = match p.system {
+                    // The stock ship does not name its systems.
+                    System::None => System::Railgun,
+                    s => s,
+                };
+                crate::gunnery::Turret::new(i, p.mount.seat, p.mount.facing, kind)
+            })
             .collect();
         Self {
             guns,
-            hits: 0,
+            name: "YOUR SHIP",
+            mine: true,
+            slot: 0,
+            autopilot: false,
+            shell: crate::encounter::shell(&hull),
+            cracked: 0.,
+            other: None,
+            ordnance: Default::default(),
+            news: None,
             station: 0,
             design: None,
             mass: 0.,
@@ -166,6 +201,21 @@ impl Sim {
             paused: false,
         }
     }
+}
+/// Room of a ship that contains `p`.
+pub(crate) fn bay(ship: &Ship, tiled: bool, p: Vec3) -> Option<usize> {
+    if tiled {
+        return ship.tile_pod(p);
+    }
+    if (134.0..241.).contains(&p.x) && (119.0..182.).contains(&p.z) && (36.0..93.).contains(&p.y) {
+        return Some(ship.pods.len() - 1);
+    }
+    if (p.x - 96.).abs() > 44. || (p.y - 64.).abs() > 38. || p.z < 21. || p.z >= 298. {
+        return None;
+    }
+    ship.pods
+        .iter()
+        .position(|q| p.z >= q.spec.start as f32 && p.z < q.spec.end as f32)
 }
 impl Sim {
     pub fn near_hatch(&self) -> Option<usize> {
@@ -209,26 +259,7 @@ impl Sim {
         self.remaining = 3.;
     }
     pub fn bay(&self) -> Option<usize> {
-        if self.design.is_some() {
-            return self.ship.tile_pod(self.pos);
-        }
-        if (134.0..241.).contains(&self.pos.x)
-            && (119.0..182.).contains(&self.pos.z)
-            && (36.0..93.).contains(&self.pos.y)
-        {
-            return Some(self.ship.pods.len() - 1);
-        }
-        if (self.pos.x - 96.).abs() > 44.
-            || (self.pos.y - 64.).abs() > 38.
-            || self.pos.z < 21.
-            || self.pos.z >= 298.
-        {
-            return None;
-        }
-        self.ship
-            .pods
-            .iter()
-            .position(|p| self.pos.z >= p.spec.start as f32 && self.pos.z < p.spec.end as f32)
+        bay(&self.ship, self.design.is_some(), self.pos)
     }
     /// Pod whose console is in use. Falls back to the first with the right role.
     pub fn active(&self) -> Option<usize> {
@@ -249,6 +280,7 @@ impl Sim {
     /// Recheck wiring and mass after the hull changes.
     pub fn survey(&mut self) {
         self.damaged = true;
+        self.shell = crate::encounter::shell(&self.hull);
         self.ship.inspect(&self.hull);
         if self.design.is_some() {
             self.ship.generate(self.sun());
@@ -306,6 +338,9 @@ impl Sim {
                 .find(|g| g.pod == i)
                 .map_or(Quat::IDENTITY, |g| g.orientation());
             self.grab(i, true);
+            if r == Role::Bridge && self.autopilot {
+                self.autopilot = false;
+            }
         }
         self.carry = None;
         self.station = i;
@@ -444,7 +479,7 @@ impl Sim {
     }
     pub fn fracture(&mut self) {
         self.debris
-            .split(&mut self.hull, &self.flight, self.ship.anchor);
+            .split(&mut self.hull, &self.flight, self.ship.anchor, self.slot);
         self.survey();
     }
     /// Cut with the laser.
@@ -454,6 +489,15 @@ impl Sim {
         }
         let d = self.basis()[0];
         self.beam = 0.16;
+        // Across a gap the cutter reaches the other ship.
+        if self.strike(self.pos, d, 108.).is_some_and(|h| h.other) {
+            self.visit(|s| s.edit());
+            self.notify(format!(
+                "CUTTING   /   {}",
+                self.other.as_ref().unwrap().name
+            ));
+            return;
+        }
         let Some(hit) = self.hull.pick(self.pos, d) else {
             return;
         };
@@ -476,6 +520,28 @@ impl Sim {
         if self.paused || self.help {
             return;
         }
+        self.timer += DT;
+        self.remaining -= DT;
+        self.beam = (self.beam - DT).max(0.);
+        self.debris.step(DT);
+        if self.mode == Mode::Suit {
+            self.choose_ship();
+        }
+        self.step_ordnance();
+        let motion = self.step_vessel(i);
+        self.step_weld(i);
+        self.sense();
+        if self.mode == Mode::Suit {
+            self.step_suit(i, &motion);
+        }
+        if let Some(n) = self.news.take() {
+            self.notify(n);
+        }
+        self.step_other();
+    }
+    /// One tick of the ship itself and of everything aboard but the crew.
+    pub(crate) fn step_vessel(&mut self, i: Input) -> crate::flight::Motion {
+        self.settle();
         let mut jam = false;
         for h in &mut self.hatches {
             jam |= h.advance(&mut self.hull, &mut self.blueprint, self.pos);
@@ -483,16 +549,13 @@ impl Sim {
         if jam {
             self.notify("HATCH OBSTRUCTED / REVERSING")
         }
-        self.timer += DT;
-        self.remaining -= DT;
-        self.beam = (self.beam - DT).max(0.);
         for g in &mut self.guns {
             g.cooldown = (g.cooldown - DT).max(0.);
             if g.pulse > 0. {
                 g.pulse = (g.pulse - DT).max(0.);
-                if g.pulse == 0. {
+                if g.pulse == 0. && g.kind != System::Chaingun {
                     let id = self.ship.pods[g.pod].spec.id;
-                    self.ship.set_load(Device::Rail, id, 0.);
+                    self.ship.set_load(g.device(), id, 0.);
                 }
             }
         }
@@ -512,51 +575,58 @@ impl Sim {
                 self.mode = Mode::Suit;
             } else if r == Role::Weapons {
                 if let Some(k) = self.gunner() {
+                    if self.guiding().is_some() {
+                        self.steer(i.turn);
+                    }
+                    let still = self.guiding().is_some();
                     let g = &mut self.guns[k];
-                    if self
-                        .ship
-                        .live_at(Device::Rail, self.ship.pods[g.pod].spec.id)
-                    {
+                    if !still && self.ship.live_at(g.device(), self.ship.pods[g.pod].spec.id) {
                         g.yaw = (g.yaw - i.turn[0]).clamp(-0.70, 0.70);
                         g.pitch = (g.pitch - i.turn[1]).clamp(-0.51, 0.60);
                         self.head = g.orientation();
                     }
+                    if i.trigger {
+                        self.hold();
+                    }
                 }
             }
         }
-        self.debris.step(DT);
         let pilot = self.mode == Mode::Console(Role::Bridge);
-        let flight_input = if pilot { i } else { Input::default() };
+        self.flight.reference = if pilot { self.traffic() } else { Vec3::ZERO };
+        let flight_input = if pilot {
+            i
+        } else {
+            let f = &self.flight;
+            let moving = f.velocity.length() > 0.03 || f.omega.length() > 0.004;
+            Input {
+                brake: self.autopilot && moving,
+                ..Default::default()
+            }
+        };
         if custom {
             self.muster();
         }
         let f = &self.flight;
         let before = (f.attitude, f.velocity, f.omega);
-        let cleared = if custom {
+        if custom {
             self.flight.drive(flight_input, &mut self.rig, DT);
             self.run_systems();
             self.defend();
-            self.flight.coast(DT)
+            self.supply();
+            self.flight.coast(DT);
         } else {
             self.flight.advance(
                 flight_input,
                 self.ship.live(Device::Propulsion),
                 self.ship.live(Device::Boost),
                 DT,
-            )
-        };
-        if cleared {
-            self.notify("BEACON CLEARED")
+            );
         }
         // Leaks push the ship too, so this comes before measuring its motion.
         self.breathe();
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);
         self.step_foam(i, &motion);
-        self.step_weld(i);
-        self.sense();
-        if self.mode == Mode::Suit {
-            self.step_suit(i, &motion);
-        }
+        motion
     }
 }

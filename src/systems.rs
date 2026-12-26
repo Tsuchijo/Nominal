@@ -1,6 +1,7 @@
 //! Fuel, heat and maneuvering for yard-built ships. Everything here is driven
 //! by module stats, so new modules rarely need changes in this file.
 use crate::{
+    gunnery::{Shot, SHELL},
     modules::{Stat, System},
     ship::{Device, Ship},
     sim::{Sim, DT},
@@ -122,7 +123,7 @@ impl Ship {
             out.0 += match p.system {
                 System::Reactor => h * (0.15 + 0.85 * busy),
                 // Guns only heat up while firing.
-                System::Railgun => 0.,
+                System::Railgun | System::Chaingun | System::Beam => 0.,
                 System::Engine => {
                     let k = (0..3).find(|&k| p.facing[k] != 0).unwrap_or(2);
                     ways[2 * k + (p.facing[k] > 0) as usize] += h;
@@ -138,6 +139,11 @@ impl Ship {
         out
     }
 }
+/// Point defense: seconds to bear on a target, between shots, and how far off
+/// a shot may go, in radians.
+const SPIN_UP: f32 = 0.4;
+const GUARD_CYCLE: f32 = 0.05;
+const GUARD_SPREAD: f32 = 0.012;
 impl Sim {
     /// Direction of the sun in ship axes.
     pub fn sun(&self) -> Vec3 {
@@ -265,12 +271,13 @@ impl Sim {
                     reject += p.stats.get(Stat::Cooling) * (self.coolant / 80.).clamp(0., 1.6);
                     0.
                 }
-                System::Railgun => {
+                System::Railgun | System::Chaingun | System::Beam => {
                     (self.guns.iter().any(|g| g.pod == i && g.pulse > 0.)) as u8 as f32
                 }
                 System::Battery => (-p.net).max(0.) / p.stats.get(Stat::Discharge).max(0.1),
                 System::Helm if live(ship, Device::Guidance, i) => 1.,
                 System::PointDefense if live(ship, Device::PointDefense, i) => 1.,
+                System::Torpedo if live(ship, Device::Tube, i) => 1.,
                 _ => 0.,
             };
             let idle = if p.system == System::Reactor && p.running() {
@@ -310,7 +317,7 @@ impl Sim {
             };
             if next != p.fault {
                 // Storage and hallways have nothing to shut down.
-                if p.system != System::None && p.system != System::Tank {
+                if !matches!(p.system, System::None | System::Tank | System::Magazine) {
                     news = Some(match next {
                         Some(Fault::Hot) => format!("{} TOO HOT / SHUT DOWN", p.spec.name),
                         Some(Fault::Dry) => format!("{} OUT OF FUEL", p.spec.name),
@@ -324,38 +331,51 @@ impl Sim {
             self.notify(n);
         }
     }
-    /// Point defense picks its own targets while its circuit is on.
+    /// Point defense fires at torpedoes from other ships while its circuit is
+    /// on. It aims ahead of them, and they can still dodge.
     pub fn defend(&mut self) {
         for i in 0..self.ship.pods.len() {
-            let p = &mut self.ship.pods[i];
-            p.timer = (p.timer - DT).max(0.);
-            if p.system != System::PointDefense || p.timer > 0. {
+            let p = &self.ship.pods[i];
+            if p.system != System::PointDefense {
                 continue;
             }
             let (id, normal, center) = (p.spec.id, p.normal.as_vec3(), p.center);
-            if !self.ship.live_at(Device::PointDefense, id) || self.ship.pods[i].rounds < 1. {
+            let muzzle = center + normal * 14.;
+            let target = (!self.ordnance.torpedoes.is_empty()
+                && p.rounds >= 1.
+                && self.ship.live_at(Device::PointDefense, id))
+            .then(|| self.threat(muzzle, normal))
+            .flatten();
+            let Some(j) = target else {
+                self.ship.pods[i].timer = SPIN_UP;
+                continue;
+            };
+            let p = &mut self.ship.pods[i];
+            p.timer -= DT;
+            if p.timer > 0. {
                 continue;
             }
-            let f = &self.flight;
-            let origin = f.pos + f.attitude * ((center - f.pivot) * 0.05);
-            let muzzle = center + normal * 14.;
-            let target = (0..crate::gunnery::TARGETS.len())
-                .filter(|j| self.hits & (1 << j) == 0)
-                .map(|j| (j, crate::gunnery::TARGETS[j] - origin))
-                .filter(|(_, to)| to.length() < 160.)
-                .map(|(j, to)| (j, to.length(), f.attitude.inverse() * to.normalize()))
-                .filter(|(_, _, d)| d.dot(normal) > 0.1 && self.hull.pick(muzzle, *d).is_none())
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            let Some((j, ..)) = target else { continue };
-            self.hits |= 1 << j;
-            let p = &mut self.ship.pods[i];
+            p.timer += GUARD_CYCLE;
             p.rounds -= 1.;
-            p.timer = 1.5;
-            let left = p.rounds;
-            self.notify(if left < 1. {
-                "POINT DEFENSE EMPTY / BRING AMMO".to_owned()
+            let dry = p.rounds < 1.;
+            let from = self.global(muzzle);
+            let own = self.drift(from);
+            let t = &self.ordnance.torpedoes[j];
+            let (to, rush) = (t.pos - from, t.velocity - own);
+            let mut lead = to;
+            for _ in 0..2 {
+                lead = to + rush * (lead.length() / SHELL);
+            }
+            let aim = self.scatter(lead.normalize_or_zero(), GUARD_SPREAD);
+            let mut shot = Shot::shell(from, own + aim * SHELL, self.slot);
+            shot.quiet = true;
+            // Shells burst just past the target, so strays do not travel on.
+            shot.life = lead.length() / SHELL * 1.1 + 2. * DT;
+            self.ordnance.shots.push(shot);
+            self.notify(if dry {
+                "POINT DEFENSE EMPTY"
             } else {
-                format!("POINT DEFENSE HIT / {left:.0} ROUNDS LEFT")
+                "POINT DEFENSE FIRING"
             });
         }
     }

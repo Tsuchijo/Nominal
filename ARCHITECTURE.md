@@ -6,7 +6,7 @@ The library runs without a window or GPU. Sim owns the fixed 60 Hz clock, ship, 
 
 The primary hull occupies a 448 × 448 × 512 grid of 5 cm cells. Each byte stores a material. Bricks contain 8³ contiguous bytes. The CPU retains a design mask to locate an opening for spraying foam. No tool copies original materials from the mask. The retractable hatch stores its own cells, including cuts, between moves.
 
-Flight holds world position in metres, orientation, velocity and world angular velocity. Body commands produce bounded angular acceleration with greater authority about the roll axis. A scaled-axis quaternion integrates spin even with the drive off. This is an approximate axis response with fixed coefficients. That describes the stock ship. Yard ships use a live inertia tensor, described below. The brake applies bounded opposing acceleration. The gate test sweeps the segment between physics ticks.
+Flight holds world position in metres, orientation, velocity and world angular velocity. Body commands produce bounded angular acceleration with greater authority about the roll axis. A scaled-axis quaternion integrates spin even with the drive off. This is an approximate axis response with fixed coefficients. That describes the stock ship. Yard ships use a live inertia tensor, described below. The brake applies bounded opposing acceleration.
 
 ## Components and controls
 
@@ -14,7 +14,7 @@ The inline manifest owns the axial collars. A starboard port on the distribution
 
 Material IDs 15 through 18 carry four 32-column character surfaces. The CPU builds a glyph atlas and screen state in hud.rs. The trace shader samples the exact ray hit inside each voxel face at eight glyph pixels per cell axis. The visor pass is independent. Sim::point intersects the same planes and Sim::click maps local coordinates to circuit rows. Material IDs 19 through 21 are physical grip voxels. The breaker and station latches rotate between two discrete positions. Station actions stay in first person.
 
-The gun uses clamped yaw and elevation. The exterior rail pair uses oriented box intersections in the traversal shader, sharing the same pivot as the sight. A shot checks barrel clearance, tests the nearest range sphere, applies recoil and requests a temporary bus load. The power solver distributes surplus and deficit among connected packs, then evaluates isolated loads. Sustained unmet demand trips the master. A weapon requires a main feed.
+The gun uses clamped yaw and elevation. The exterior rail pair uses oriented box intersections in the traversal shader, sharing the same pivot as the sight. A shot checks barrel clearance, applies recoil and requests a temporary bus load. The power solver distributes surplus and deficit among connected packs, then evaluates isolated loads. Sustained unmet demand trips the master. A weapon requires a main feed.
 
 ## Yard-built ships
 
@@ -34,9 +34,25 @@ items.rs has loose objects in the ship frame. They sweep one axis at a time as u
 
 editor.rs has the camera, picking and edits, without window types. Picking tests boxes so the previewed part cannot get under the mouse. Each change assembles a whole new ship, and Volume::succeed uploads only the bricks that differ. To add a module, see modules/README.md. To add a behavior, extend System, give it a circuit in yard.rs and act on its stats in systems.rs.
 
+## Two ships
+
+encounter.rs holds the second ship. A Vessel is every field of Sim that belongs to a ship rather than to the crew, listed once in the vessel! macro. The crew is always on the ship in Sim's own fields, and the other waits in Sim::other. Boarding swaps the two sets of fields and moves the crew's position, velocity and view into the new axes, so walking, tools, hatches, consoles and spin gravity need no special cases. Sim::choose_ship does it when the crew is inside the other ship, or outside and nearer to it.
+
+Sim::visit swaps, runs a closure and swaps back. It steps the other ship and applies damage to it. Add new ship state to the vessel! list, or it will stay behind with the crew. Link converts places between the two sets of axes, and Sim::strike finds the first thing a ray hits on either hull.
+
+Hulls collide by testing cells of one against the other where their bricks touch, and trade one impulse along the thinnest side of the overlap. Autopilot is just the brake held down.
+
+torpedo.rs keeps torpedoes, fragments and flashes in world space. Torpedoes are drawn from a small model at the start of the debris atlas. Sim::eye is the camera, which is in the nose while someone steers. Many hits land within a few ticks, so Sim::crack puts off the search for loose pieces until they are over. The volley costs one search per ship.
+
+gunnery.rs keeps slugs and shells in the same list, and moves each along a segment per tick. A shot has a budget of hull cells. Every solid cell costs its toughness and every new layer costs a little more, so a slug stops after a few walls and a shell after one. Point defense fires ordinary shells with lead and scatter, so torpedoes can dodge it, but its shells do no harm to a hull. The beam cutter is a short ray that cuts ten times a second.
+
+fracture.rs looks for loose pieces with bit masks, one brick at a time. That takes about 2 ms, which matters because the chain gun and beam need it several times a second.
+
+On the GPU each ship keeps its own cell buffer, numbered by Sim::slot, so boarding uploads nothing. The shader traces the other hull in its own axes and shades it there, with `deck` choosing which cells, sun direction and lights apply. The two ships do not cast shadows on each other.
+
 ## Fracture and sealing
 
-Subtractive actions run a six-neighbor connectivity pass. The group containing the bridge anchor stays in the parent frame, falling back to the largest group if that cell is lost. Other groups of at least 32 cells enter a bounded dense atlas. Linear velocity includes the parent angular contribution at the bounding-box center plus a small separation impulse. Spin inherits parent angular velocity plus a tumble. The GPU transforms rays into each moving grid and compares nearest hits for primary, shadow and indirect rays. Suit collision uses the same transforms. Large cuts can stall a frame. Atlas ranges are reclaimed on reset.
+Subtractive actions run a six-neighbor connectivity pass. The group containing the bridge anchor stays in the parent frame, falling back to the largest group if that cell is lost. Other groups of at least 32 cells enter a bounded dense atlas. Linear velocity includes the parent angular contribution at the bounding-box center plus a small separation impulse. Spin inherits parent angular velocity plus a tumble. The GPU transforms rays into each moving grid and compares nearest hits for primary, shadow and indirect rays. Suit collision uses the same transforms. Large cuts can stall a frame. When the atlas is full, a larger piece replaces the smallest one.
 
 A collar saw removes a predefined slice at a joint. The same connectivity code handles freeform laser cuts. foam.rs moves globs of foam with Motion::carry, like loose items. A glob that lands within reach of missing blueprint cells becomes a swell, which adds a rough lump of solid material 14 a few cells at a time. Lumps ignore the blueprint apart from a slight preference for gaps. New cells need something solid beside them, which may be more foam. Globs that land away from damage are removed. If foam overlaps surviving material in the original mount of a nearby aligned body, the body snaps back using only its actual surviving cells. The approach approximates adhesive capture. It does not solve rigid-body constraints. Foam is permanent until cut. It cannot substitute for copper, power packs or console cores.
 
