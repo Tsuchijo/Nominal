@@ -19,6 +19,7 @@ pub enum Tool {
     Laser,
     Foam,
     Saw,
+    Weld,
 }
 pub struct Sim {
     pub tool: Tool,
@@ -48,6 +49,7 @@ pub struct Sim {
     pub(crate) damaged: bool,
     pub debris: crate::fracture::Debris,
     pub foam: crate::foam::Foam,
+    pub weld: crate::weld::Weld,
     pub beam: f32,
     breaker_up: bool,
     pub buffered: bool,
@@ -140,6 +142,7 @@ impl Sim {
             tool: Tool::Hands,
             debris: Default::default(),
             foam: Default::default(),
+            weld: Default::default(),
             beam: 0.,
             breaker_up: true,
             buffered: false,
@@ -385,8 +388,8 @@ impl Sim {
         }
         match self.tool {
             Tool::Hands => {}
-            // Foam runs for as long as the trigger is held.
-            Tool::Foam => return,
+            // These run for as long as the trigger is held.
+            Tool::Foam | Tool::Weld => return,
             _ => return self.edit(),
         }
         if self.handle() {
@@ -550,6 +553,7 @@ impl Sim {
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);
         self.step_foam(i, &motion);
+        self.step_weld(i);
         self.sense();
         if self.mode == Mode::Suit {
             self.step_suit(i, &motion);

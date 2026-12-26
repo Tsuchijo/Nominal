@@ -40,6 +40,8 @@ Subtractive actions run a six-neighbor connectivity pass. The group containing t
 
 A collar saw removes a predefined slice at a joint. The same connectivity code handles freeform laser cuts. foam.rs moves globs of foam with Motion::carry, like loose items. A glob that lands within reach of missing blueprint cells becomes a swell, which adds a rough lump of solid material 14 a few cells at a time. Lumps ignore the blueprint apart from a slight preference for gaps. New cells need something solid beside them, which may be more foam. Globs that land away from damage are removed. If foam overlaps surviving material in the original mount of a nearby aligned body, the body snaps back using only its actual surviving cells. The approach approximates adhesive capture. It does not solve rigid-body constraints. Foam is permanent until cut. It cannot substitute for copper, power packs or console cores.
 
+weld.rs copies blueprint cells back into the hull, nearest to the aim first and only beside solid material that is not foam. It skips copper and grips. Once nothing is left to rebuild nearby, it strips foam that covers no gap. Leaks are measured on every pass. Wiring, mass and loose parts are checked when the arc goes out.
+
 pressure.rs holds the rules for cabin air and every balance number. breach.rs remembers which cells were open air in each pod, and after damage groups missing wall cells into holes that join that air to space.
 
 ## Rendering

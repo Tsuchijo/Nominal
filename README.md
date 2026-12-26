@@ -63,6 +63,8 @@ Holes in the hull let the air out, and pull you and anything loose toward them. 
 
 Press 3 and hold the mouse button to spray foam. It sticks to the edge of a hole and swells into lumps that pile up over the gap and the wall around it. A patch stays until you cut it out. Work around the rim of a large hole, since there is nothing to catch foam in the middle. Any hole can be closed, but wide ones take far more foam. Escaping air drags the spray along, and foam that misses shrivels up. A full sprayer holds 120 globs. To refill it, take a foam canister from an airlock or storage room and click again.
 
+Foam only keeps the air in. To rebuild what was there, press 5, stay within 2.5 m and hold the mouse button on the damage. The welder works inward from sound metal, replaces foam as it goes and brings back consoles and machinery, but not cut wiring. The hole from a fresh laser cutter takes about 30 seconds and half the plate in a full welder. Hull plates from small and large storage rooms refill it.
+
 ### Loose objects
 
 Ammo boxes, supplies, crates and containers are real objects. With hands selected, click one to take it. Aim at a free slot of its size or larger and click to secure it there, or click elsewhere to let go. Loose objects drift when the ship accelerates.
@@ -80,8 +82,8 @@ Point defense starts switched off. Once on, it fires at range targets within 160
 | Q / E | Roll |
 | X | Brake, hold on, or climb with WASD in spin gravity. At the helm this requires a powered drive |
 | Shift, Z | Faster suit movement, toggle suit stabilization |
-| 1 / 2 / 3 / 4 | Hands / laser cutter / sealing foam / collar saw |
-| Left click | Touch, cut, saw or shoot. Hold to spray foam |
+| 1 / 2 / 3 / 4 / 5 | Hands / laser cutter / sealing foam / collar saw / welder |
+| Left click | Touch, cut, saw or shoot. Hold to spray foam or weld |
 | Wheel | Tool diameter, 20 cm to 1.7 m |
 | Right click | Put tool away or leave a station |
 | F | Use equipped action or release station |
@@ -91,7 +93,7 @@ Point defense starts switched off. Once on, it fires at range targets within 160
 | Esc, F1 or Enter | Pause or resume |
 | F2 or B | Open the shipyard |
 | F5 / F6 | Reset this ship / switch between the two stock layouts |
-| F9 | Debug: refill the foam sprayer |
+| F9 | Debug: refill the foam sprayer and welder |
 | F10 | Quit |
 
 On a Mac keyboard you may need Fn with the function keys. The optional first command-line argument selects internal render width, default 800 on Mac and 1120 elsewhere. Try `cargo run --release --locked -- 800` for lower GPU cost.
@@ -102,7 +104,7 @@ The inventory is a fixed set of tools. Suits carry one object at a time. The rai
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, helm, power, engine, rail, hull, hot, carry, foam, leak, leak-behind, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are yard, cutaway, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

@@ -1,0 +1,197 @@
+//! Rebuilding damage with the welder.
+use glam::{Quat, Vec3};
+use nominal::{
+    flight::Input,
+    items::Offer,
+    modules::item,
+    parts::Design,
+    sim::{Sim, Tool},
+    weld::FULL,
+};
+const PLAIN: &str = "BRIDGE 0 0 0 0\nHALLWAY 0 0 1 0\nREACTOR 0 0 2 0\nENGINE 0 0 3 0\n";
+const ROOM: usize = 2;
+fn step(s: &mut Sim, n: usize, trigger: bool) {
+    for _ in 0..n {
+        s.step(Input {
+            trigger,
+            brake: true,
+            ..Default::default()
+        })
+    }
+}
+fn look(s: &mut Sim, p: Vec3) {
+    s.head = Quat::from_rotation_arc(Vec3::NEG_Z, (p - s.pos).normalize());
+}
+/// In the reactor room facing the right wall, with a hole in it.
+fn ready(radius: f32) -> (Sim, Vec<u8>, Vec3) {
+    let mut s = Sim::from_design(&Design::from_text(PLAIN).unwrap());
+    for h in &mut s.hatches {
+        h.closing = true;
+    }
+    step(&mut s, 60, false);
+    let whole = s.hull.cells.clone();
+    let c = s.ship.pods[ROOM].center + 0.5;
+    s.pos = c - Vec3::X * 14.;
+    s.velocity = Vec3::ZERO;
+    s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., radius);
+    s.fracture();
+    look(&mut s, c + Vec3::X * 26.);
+    s.tool = Tool::Weld;
+    (s, whole, c)
+}
+fn area(s: &Sim) -> u32 {
+    s.cabin.as_ref().unwrap().holes.iter().map(|h| h.area).sum()
+}
+fn air(s: &Sim) -> f32 {
+    s.cabin.as_ref().unwrap().air.pressure(ROOM)
+}
+/// Cells that differ from the ship as built, without the wiring.
+fn wrong(s: &Sim, whole: &[u8]) -> usize {
+    let pairs = s.hull.cells.iter().zip(whole);
+    pairs
+        .filter(|(a, b)| a != b && !matches!(b, 9 | 13))
+        .count()
+}
+/// Hold the trigger without moving until nothing is left. Seconds taken.
+fn weld(s: &mut Sim) -> f32 {
+    let place = s.pos;
+    for t in 0..60 * 240 {
+        s.pos = place;
+        s.velocity = Vec3::ZERO;
+        step(s, 1, true);
+        if t > 10 && s.weld.arc.is_none() {
+            return t as f32 / 60.;
+        }
+    }
+    panic!("still welding, {} cells to go", s.weld.todo);
+}
+#[test]
+fn a_default_cut_takes_half_a_minute() {
+    let (mut s, whole, _) = ready(9.);
+    let n = wrong(&s, &whole);
+    let t = weld(&mut s);
+    println!("{n} cells, {t:.1} s, {} left", s.weld.left);
+    assert_eq!(wrong(&s, &whole), 0);
+    assert_eq!(area(&s), 0);
+    assert!((20. ..45.).contains(&t), "{t}");
+    assert_eq!(FULL - s.weld.left, n as u32);
+}
+#[test]
+fn welding_replaces_foam_without_letting_the_air_out() {
+    let (mut s, whole, c) = ready(5.);
+    s.tool = Tool::Foam;
+    let place = s.pos;
+    for t in 0..600 {
+        if t > 0 && area(&s) == 0 {
+            break;
+        }
+        let a = t as f32 * 0.12;
+        s.pos = place;
+        s.velocity = Vec3::ZERO;
+        look(&mut s, c + Vec3::new(26., a.cos() * 4., a.sin() * 4.));
+        step(&mut s, 1, true);
+    }
+    step(&mut s, 60, false);
+    assert_eq!(area(&s), 0);
+    let before = air(&s);
+    assert!(before > 0.1);
+    s.tool = Tool::Weld;
+    look(&mut s, c + Vec3::X * 26.);
+    s.pos = place;
+    for _ in 0..60 * 60 {
+        s.pos = place;
+        s.velocity = Vec3::ZERO;
+        step(&mut s, 1, true);
+        assert_eq!(area(&s), 0);
+    }
+    assert!(!s.hull.cells.contains(&14), "foam left over");
+    assert_eq!(wrong(&s, &whole), 0);
+    assert!((air(&s) - before).abs() < 1e-4);
+}
+#[test]
+fn the_welder_runs_out_and_plates_restock_it() {
+    let (mut s, whole, _) = ready(5.);
+    let n = wrong(&s, &whole);
+    s.weld.left = 100;
+    step(&mut s, 60 * 10, true);
+    assert_eq!(s.weld.left, 0);
+    assert_eq!(wrong(&s, &whole), n - 100);
+    let i = s.items.len();
+    s.items.push(nominal::items::Item {
+        kind: item("PLATES").expect("hull plates"),
+        pos: s.pos + Vec3::X * 15.,
+        velocity: Vec3::ZERO,
+        rotation: Quat::IDENTITY,
+        spin: Vec3::ZERO,
+        slot: None,
+    });
+    s.tool = Tool::Hands;
+    s.carry = Some(i);
+    assert_eq!(s.offer(), Some(Offer::Restock));
+    assert!(s.handle());
+    assert_eq!((s.weld.left, s.items.len()), (FULL, i));
+}
+#[test]
+fn a_wide_hole_is_worked_from_the_edge() {
+    let (mut s, whole, c) = ready(17.);
+    s.weld.left = 100_000;
+    let place = s.pos;
+    for t in 0..60 * 240 {
+        let a = t as f32 * 0.01;
+        s.pos = place;
+        s.velocity = Vec3::ZERO;
+        look(&mut s, c + Vec3::new(26., a.cos() * 10., a.sin() * 10.));
+        step(&mut s, 1, true);
+        if t % 60 == 0 && wrong(&s, &whole) == 0 {
+            println!("wide hole {} s", t / 60);
+            break;
+        }
+    }
+    assert_eq!(wrong(&s, &whole), 0);
+}
+#[test]
+fn a_console_works_again_but_cut_wiring_does_not() {
+    let mut s = Sim::from_design(&Design::from_text(PLAIN).unwrap());
+    step(&mut s, 5, false);
+    let whole = s.hull.cells.clone();
+    let console = s.ship.pods[0].mount.console.unwrap().as_vec3() + 0.5;
+    s.pos = s.ship.pods[0].center + Vec3::new(0.5, 4., 8.);
+    s.velocity = Vec3::ZERO;
+    s.hull.cut(console, console + Vec3::Y * 0.1, 4.);
+    s.fracture();
+    assert!(!s.ship.pods[0].terminal);
+    s.tool = Tool::Weld;
+    look(&mut s, console);
+    weld(&mut s);
+    assert!(s.ship.pods[0].terminal);
+    assert_eq!(wrong(&s, &whole), 0);
+    // Cut the trunk in the reactor room.
+    let live = s.ship.pods[0].connected;
+    assert!(live);
+    let wire = whole.iter().filter(|m| matches!(m, 9 | 13)).count();
+    let (mut s, ..) = ready(3.);
+    let feed = s.ship.pods[1].mount.feed.0.as_vec3() + 0.5;
+    s.hull.cut(feed - Vec3::X * 3., feed + Vec3::X * 3., 5.);
+    s.fracture();
+    s.pos = s.ship.pods[1].center + Vec3::new(0.5, 4., 0.5);
+    s.weld.left = 100_000;
+    look(&mut s, feed);
+    weld(&mut s);
+    let now = s.hull.cells.iter().filter(|m| matches!(m, 9 | 13)).count();
+    assert!(now < wire, "{now} {wire}");
+}
+#[test]
+fn nobody_gets_welded_into_a_wall() {
+    let (mut s, whole, c) = ready(9.);
+    // Floating in the hole itself.
+    s.pos = c + Vec3::X * 25.;
+    let place = s.pos;
+    look(&mut s, c + Vec3::new(25., 12., 0.));
+    for _ in 0..60 * 60 {
+        s.pos = place;
+        s.velocity = Vec3::ZERO;
+        step(&mut s, 1, true);
+    }
+    assert!(!s.hull.solid_at(place, 5.));
+    assert!(wrong(&s, &whole) > 0);
+}

@@ -44,6 +44,7 @@ pub enum Offer {
     Stow(usize),
     Load(usize),
     Refill,
+    Restock,
     LetGo,
 }
 /// Whether the leading face of a box at `p` would touch the hull.
@@ -128,6 +129,9 @@ impl Sim {
         if item.spec().foam && self.foam.left < crate::foam::FULL {
             return Some(Offer::Refill);
         }
+        if item.spec().plate && self.weld.left < crate::weld::FULL {
+            return Some(Offer::Restock);
+        }
         Some(Offer::LetGo)
     }
     /// Take, stow, load or let go. False when there is nothing to handle.
@@ -168,6 +172,11 @@ impl Sim {
                 self.items.swap_remove(i);
                 self.foam.left = crate::foam::FULL;
                 self.notify("SPRAYER REFILLED");
+            }
+            Offer::Restock => {
+                self.items.swap_remove(i);
+                self.weld.left = crate::weld::FULL;
+                self.notify("WELDER RESTOCKED");
             }
             Offer::LetGo => {
                 let push = self.basis()[0] * 8.;

@@ -15,7 +15,7 @@ stats = { mass = 2 }
 id = "STORAGE_SMALL"
 name = "SMALL STORAGE"
 group = "STORAGE"
-note = "18 SMALL SLOTS. AMMO AND SUPPLIES"
+note = "18 SMALL SLOTS. AMMO, FOAM AND HULL PLATES"
 shape = "room"
 ports = ["cargo:fore", "aft"]
 stats = { mass = 1 }
@@ -25,7 +25,7 @@ size = "small"
 at = [-18, -12, -12]
 count = [2, 3, 3]
 step = [36, 12, 12]
-holds = ["AMMO", "AMMO", "SUPPLIES", "SUPPLIES", "AMMO", "SUPPLIES", "FOAM", "FOAM"]
+holds = ["AMMO", "AMMO", "SUPPLIES", "PLATES", "AMMO", "PLATES", "FOAM", "FOAM"]
 
 [[module]]
 id = "STORAGE_MEDIUM"
@@ -81,4 +81,4 @@ size = "small"
 at = [20, 16, -4]
 count = [3, 1, 5]
 step = [12, 0, 18]
-holds = ["SUPPLIES", "AMMO", "SUPPLIES", "SUPPLIES", "FOAM", "FOAM"]
+holds = ["SUPPLIES", "AMMO", "PLATES", "PLATES", "FOAM", "FOAM"]

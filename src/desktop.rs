@@ -404,6 +404,7 @@ impl ApplicationHandler for Client {
                             K::Digit1 => s.tool = nominal::sim::Tool::Hands,
                             K::Digit2 => s.tool = nominal::sim::Tool::Laser,
                             K::Digit4 => s.tool = nominal::sim::Tool::Saw,
+                            K::Digit5 => s.tool = nominal::sim::Tool::Weld,
                             K::Digit3 => s.tool = nominal::sim::Tool::Foam,
                             _ => {}
                         }

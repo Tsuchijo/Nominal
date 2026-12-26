@@ -490,7 +490,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
         h.center(
             32,
             4,
-            " WASD   SPACE / C   Q / E    |    1 HANDS   2 LASER   3 FOAM   4 SAW ",
+            " WASD   SPACE / C   Q / E    |    1 HANDS   2 LASER   3 FOAM   4 SAW   5 WELD ",
         );
         h.center(
             35,
@@ -515,6 +515,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                 Tool::Laser => "2 LASER",
                 Tool::Foam => "3 FOAM",
                 Tool::Saw => "4 COLLAR SAW",
+                Tool::Weld => "5 WELDER",
             };
             let zone =
                 if s.design.is_none() && s.pos.x >= 134. && s.pos.x < 184. && s.bay().is_some() {
@@ -531,6 +532,18 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                     if n > 0 {
                         h.center(51, 3, " HOLD TO SPRAY THE EDGE OF A HOLE ");
                     }
+                } else if s.tool == Tool::Weld {
+                    let n = s.weld.percent();
+                    let style = if n < 20 { 2 } else { 4 };
+                    h.line(78, 53, style, &format!(" PLATE {n} % "));
+                    if s.weld.arc.is_some() && s.weld.todo > 0 {
+                        let t = s.weld.seconds();
+                        h.center(51, 3, &format!(" WELDING   {t} S LEFT "));
+                    } else if s.weld.arc.is_some() {
+                        h.center(51, 3, " CLEARING FOAM ");
+                    } else if n > 0 {
+                        h.center(51, 3, " HOLD TO REBUILD DAMAGE ");
+                    }
                 } else if s.tool != Tool::Saw {
                     h.line(78, 53, 2, &format!(" DIA {:.2} M ", s.radius * 0.1));
                 } else {
@@ -544,6 +557,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>) -> Vec<u32> {
                         Offer::Stow(_) => " SECURE HERE ",
                         Offer::Load(_) => " LOAD POINT DEFENSE ",
                         Offer::Refill => " REFILL SPRAYER ",
+                        Offer::Restock => " RESTOCK WELDER ",
                         Offer::LetGo => " LET GO ",
                     },
                 );

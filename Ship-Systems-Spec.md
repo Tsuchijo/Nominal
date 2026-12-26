@@ -83,11 +83,17 @@ Airflow:
 
 ## Heavy repairs
 
-Not started. Foam is a quick patch that keeps the air in. It does not bring back what was there. Restoring the original structure should be harder: the player stays at the damage with a welder for about 30 seconds.
+Built, in `src/weld.rs`. Foam only keeps the air in. The welder rebuilds what was there.
 
-- Does it use up material, such as hull plates carried from storage?
-- Does it also reconnect cut power and data lines?
-- Can it be done in stages, or does leaving early lose the progress?
+- The player holds the welder on the damage from within 2.5 m. It works inward from sound metal at 40 cells per second, so a hole from the default cutter takes about 30 seconds.
+- It replaces foam as it goes, without letting air out, and clears the extra foam afterward.
+- It uses plate, one unit per cell. A full welder holds 2,500, about two such holes.
+- Progress stays when the player stops.
+- Consoles and machinery come back. Cut copper does not, since that belongs with the wiring work.
+
+Still open:
+
+- Is fetching hull plates from storage fun? For now the welder carries its own supply and one set of plates refills it. Other options are plate that slowly comes back at a workbench, or salvage from debris.
 
 ## External devices
 

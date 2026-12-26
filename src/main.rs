@@ -38,7 +38,8 @@ const ITEMS: usize = 48;
 const LAMPS: usize = 4;
 /// Leaks the visor can mark at once, and rows of the buffer that lists them.
 const LEAKS: usize = 8;
-const LEAK_ROWS: usize = 1 + 2 * LEAKS;
+/// The last row is the welding arc.
+const LEAK_ROWS: usize = 2 + 2 * LEAKS;
 impl Game {
     /// Swap ships, queueing only the bricks that differ for upload.
     fn replace(&mut self, mut next: Sim) {
@@ -66,6 +67,10 @@ impl Game {
     fn leak_params(&self, time: f32) -> [[f32; 4]; LEAK_ROWS] {
         let mut a = [[0.; 4]; LEAK_ROWS];
         let s = &self.sim;
+        a[0][1] = time;
+        if let Some(p) = s.weld.arc.filter(|_| self.yard.is_none()) {
+            a[LEAK_ROWS - 1] = p.extend(1.).into();
+        }
         let aiming = s.mode == Mode::Console(Role::Weapons);
         if !self.leak_vision || !self.overlay || self.yard.is_some() || s.help || aiming {
             return a;
@@ -344,6 +349,19 @@ fn custom_view(
             let to = (c + Vec3::new(26., 0., 0.) - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-to.x).atan2(-to.z))
                 * glam::Quat::from_rotation_x(to.y.asin());
+        }
+        // Partway through rebuilding a foamed hole beside the helm.
+        "weld" => {
+            custom_view(game, design, "foam", part, near);
+            let s = &mut game.sim;
+            s.tool = nominal::sim::Tool::Weld;
+            for _ in 0..500 {
+                s.step(nominal::flight::Input {
+                    trigger: true,
+                    brake: true,
+                    ..Default::default()
+                });
+            }
         }
         // Halfway through sealing a hole beside the helm.
         "foam" => {

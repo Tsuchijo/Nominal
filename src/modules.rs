@@ -334,6 +334,9 @@ pub struct ItemSpec {
     /// Refills the foam sprayer.
     #[serde(default)]
     pub foam: bool,
+    /// Refills the welder.
+    #[serde(default)]
+    pub plate: bool,
 }
 pub struct Catalog {
     pub specs: Vec<Spec>,
