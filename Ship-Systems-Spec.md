@@ -1,0 +1,112 @@
+# Ship systems spec: power, data and life support
+
+Draft for review. Nothing here is implemented yet. Items marked **Proposed** are suggestions that still need a yes.
+
+## Doors
+
+Every mated door carries the same services, laid out so that either pod can face either way.
+
+| Service | Position in the collar | Joined by |
+| --- | --- | --- |
+| Power | Bottom center | Docking, automatic |
+| Air | Top center | Docking, automatic |
+| Diagnostics | Alongside power (**Proposed**) | Docking, automatic |
+| Data passthrough | Left and right, as a matched pair | Player |
+
+Facing doors mirror each other, so the left port of one pod meets the right port of the next. Both data ports must therefore be equivalent.
+
+Deck hatches can meet at any quarter turn. **Proposed:** keep using one fixed ship-relative corner for services, as the copper riser does now.
+
+## Diagnostics chain
+
+- Pods pass their status from door to door with no player wiring.
+- The bridge lists every pod with the state of its power, air and data.
+- A pod is reachable if any unbroken route of joined doors leads to the bridge. A straight ship loses everything past a cut. A ring survives one cut.
+- **Proposed:** an unreachable pod shows NO SIGNAL with its last known state. That is different from OFFLINE, which means the pod reported a fault.
+- **Proposed:** diagnostics only report. They never carry commands.
+
+## Data wiring
+
+- Players wire subsystems themselves. A terminal and device in the same pod connect directly. In different pods, the cable uses the passthrough ports of each door between them.
+- Each cable has an ID, two ends and a list of the cells it occupies. It works while all of its cells survive. Touching cables stay separate.
+- Cutting a cable stops remote control. Controls on the device itself keep working.
+- Foam does not repair a cable. This matches how copper behaves.
+- Wireless control is a possible endgame upgrade.
+- Bandwidth is not planned for the first version. Add it only if playtests need a reason to limit how much shares one link.
+
+## Pairing
+
+- A controller lists the devices on its network and the player picks one.
+- Each device gets a random RRGGBB value. Screens show the hex code as text on top of that color. The text switches between black and white for contrast.
+- The value must be unique on the ship and is saved with it. **Proposed:** reroll values that look too close to one already in use.
+- A device is locked to one controller. A basic controller runs one device. Higher tiers may run several.
+- **Proposed:** a pairing survives a cut cable and resumes after repair. The device's own controls can clear the lock, so losing a controller never strands a device.
+
+## Pressure
+
+Goals: a small leak is slow and survivable. A large one throws the player and loose objects out. Depressurizing never damages the hull.
+
+- Pods hold pure oxygen at 0.2 atm. That is about as much oxygen as normal air, with a fifth of the force on a breach. Fires burn faster in it than in normal air.
+- Each pod stores one pressure value. Truss has none.
+- A closed, undamaged hatch is airtight, so shutting it isolates a leak.
+- Foam counts as airtight until it expires.
+
+Leaks use fixed times instead of real flow rates. Pressure falls in a straight line from full to empty over the time shown.
+
+| Breach | Time to empty a full pod | Proposed size, in 5 cm cells of open area |
+| --- | --- | --- |
+| Small | 60 s | Up to 16, about a 20 cm round hole |
+| Medium | 10 s | 17 to 80, up to about 50 cm round |
+| Large | 5 s | 81 to 1,149, big enough to fit through |
+| Missing wall | Instant | 1,150 or more, about half of one wall |
+
+Under these sizes the smallest cutter setting makes a small breach. A clean railgun hole and the largest cutter setting are both large.
+
+All times, size limits and push strengths live together in one settings block, so they can be balanced without touching the rest of the code.
+
+**Proposed** rules for combinations:
+
+- Holes in the same pod add up, and the total picks the row.
+- Pods joined by open hatches share air. The leak time is multiplied by the number of pods sharing, so closing hatches saves the rest of the ship but empties the leaking pod sooner.
+- A missing wall empties only its own pod instantly. Pods open to it lose air as if they had a large breach.
+
+Airflow:
+
+- Air pushes the player toward the hole. The push grows with breach size and pressure, and weakens with distance.
+- The suit is about 52 cm across, so small and medium holes pull and pin but cannot eject. A large one can.
+- **Proposed:** a player holding a station stays put. Letting go exposes them to the flow.
+- Loose objects inside pods do not exist yet. They should use the same push once they do.
+
+## External devices
+
+Out of scope here. Exterior mounting points are being added on a separate branch. What this system needs from a mount:
+
+- A power port and a data port on the inside of the hull
+- A stable device ID that wiring and pairing can refer to
+- A way to tell when the mount has been cut off
+
+Radiators do nothing until heat exists.
+
+## Code changes this implies
+
+- **Power (`ship.rs`):** `Ship::inspect` picks one copper island as the bus. It needs to become one network per island, each with its own reactors, batteries, load and breaker.
+- **Helm (`sim.rs`):** engines currently respond to the helm with no link between them. They will need one.
+- **Screens (`hud.rs`, `trace.wgsl`):** there are four screens, one per console type, and every console of a type shows the same content. Pairing needs a screen per console, and a way to draw any RGB color.
+- **Leaks:** finding a breach means checking whether air can get from a pod to space through the voxels. Do this only after the hull changes, near the change, not every tick. Counting can stop at the missing wall limit.
+- **Saves (`parts.rs`):** add lines for wires, device values and pairings. Older builds will reject files that contain them.
+
+## Build order
+
+1. Separate power networks
+2. Diagnostics chain and the bridge status screen
+3. Screens per console, with color
+4. Data cables, passthroughs and pairing
+5. Pressure, leaks and airflow
+6. Heat and radiators
+
+## Open questions
+
+1. Is wiring done in the shipyard, in flight, or both? **Proposed:** both, starting in the shipyard.
+2. Does a new ship work without any wiring? **Proposed:** yes. The helm and engines start wired, and the player can change it.
+3. What does an airless pod do to the player? The suit could have limited oxygen, or be unlimited for now.
+4. Do the two stock ships get these systems, or only yard-built ships? **Proposed:** yard-built only at first.
