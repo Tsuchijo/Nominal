@@ -1,7 +1,4 @@
-use crate::{
-    ship::{Device, Role},
-    sim::{Mode, Sim, MID},
-};
+use crate::{ship::Device, sim::Sim};
 use glam::{Quat, Vec3};
 pub const SEAT: Vec3 = Vec3::new(213., 66., 150.);
 pub const TARGETS: [Vec3; 5] = [
@@ -12,38 +9,56 @@ pub const TARGETS: [Vec3; 5] = [
     Vec3::new(120., -19., 53.),
 ];
 pub const RADIUS: f32 = 3.;
-#[derive(Default)]
 pub struct Turret {
+    pub pod: usize,
+    pub pivot: Vec3,
+    /// Yaw of the mount in the hull.
+    pub base: f32,
     pub yaw: f32,
     pub pitch: f32,
     pub cooldown: f32,
     pub pulse: f32,
-    pub hits: u32,
 }
 impl Turret {
+    pub fn new(pod: usize, pivot: Vec3, base: f32) -> Self {
+        Self {
+            pod,
+            pivot,
+            base,
+            yaw: 0.,
+            pitch: 0.,
+            cooldown: 0.,
+            pulse: 0.,
+        }
+    }
     pub fn orientation(&self) -> Quat {
-        Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2 + self.yaw)
-            * Quat::from_rotation_x(self.pitch)
+        Quat::from_rotation_y(self.base + self.yaw) * Quat::from_rotation_x(self.pitch)
     }
 }
 impl Sim {
     pub fn fire(&mut self) {
-        if self.mode != Mode::Console(Role::Weapons) || self.gun.cooldown > 0. {
+        let Some(k) = self.gunner().filter(|&k| self.guns[k].cooldown <= 0.) else {
             return;
-        }
-        if !self.ship.live(Device::Rail)
+        };
+        let pod = &self.ship.pods[self.guns[k].pod];
+        let id = pod.spec.id;
+        if !self.ship.live_at(Device::Rail, id)
             || self.ship.tripped
             || !self.ship.supply
-            || !self.ship.pod(Role::Weapons).connected
+            || !pod.connected
         {
             self.notify("RAIL  /  CHECK FEED AND BREAKER");
             return;
         }
         let dir = self.basis()[0];
         // Check the whole barrel path up to the outer glass.
+        let seat = self.guns[k].pivot;
+        let out = Quat::from_rotation_y(self.guns[k].base) * Vec3::NEG_Z;
+        let mut muzzle = self.pos;
         for i in 0..100 {
             let p = self.pos + dir * (i as f32 * 0.45);
-            if p.x > 245. {
+            muzzle = p;
+            if (p - seat).dot(out) > 32. {
                 break;
             }
             if !matches!(self.hull.get(p.floor().as_ivec3()), 0 | 10) {
@@ -51,33 +66,36 @@ impl Sim {
                 return;
             }
         }
-        self.gun.cooldown = 1.8;
-        self.gun.pulse = 0.65;
-        self.ship
-            .circuits
-            .iter_mut()
-            .find(|c| c.device == Device::Rail)
-            .unwrap()
-            .mw = 16.;
+        self.guns[k].cooldown = 1.8;
+        self.guns[k].pulse = 0.65;
+        self.ship.set_load(Device::Rail, id, 16.);
         self.ship.solve(0.);
-        let arm = self.flight.attitude * ((self.pos - MID) * 0.05);
+        let arm = self.flight.attitude * ((self.pos - self.flight.pivot) * 0.05);
         let o = self.flight.pos + arm;
         let d = self.flight.attitude * dir;
         self.flight.velocity -= d * 0.16;
         self.flight.omega -= arm.cross(d) * 0.006;
+        // Nothing stops a gun from pointing at its own ship.
+        if let Some(hit) = self.hull.pick(muzzle, dir) {
+            self.hull.cut(hit, hit + dir * 70., 6.);
+            self.hull.discard_undo();
+            self.fracture();
+            self.notify("YOU HIT YOUR OWN SHIP");
+            return;
+        }
         let mut nearest = None;
         let mut t = f32::INFINITY;
         for (j, p) in TARGETS.iter().enumerate() {
             let v = *p - o;
             let u = v.dot(d);
-            if self.gun.hits & (1 << j) == 0 && u > 0. && u < t && (v - u * d).length() < RADIUS {
+            if self.hits & (1 << j) == 0 && u > 0. && u < t && (v - u * d).length() < RADIUS {
                 nearest = Some(j);
                 t = u
             }
         }
         if let Some(j) = nearest {
-            self.gun.hits |= 1 << j;
-            self.notify(format!("IMPACT   /   {} OF 5", self.gun.hits.count_ones()));
+            self.hits |= 1 << j;
+            self.notify(format!("IMPACT   /   {} OF 5", self.hits.count_ones()));
         } else {
             self.notify("MISS  /  CYCLING")
         }

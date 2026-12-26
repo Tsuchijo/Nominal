@@ -212,7 +212,7 @@ fn tracer_source(compact: bool) -> String {
         .expect("lighting marker");
     let (_, end) = rest.split_once("// INDIRECT END").expect("lighting marker");
     let start = start.replace("trace(h.p", "mainHull(h.p");
-    format!("{start}return color+base*vec3f(.024,.038,.06);\n{end}")
+    format!("{start}return color+base*vec3f(.024,.038,.06)*cam.cfg.y;\n{end}")
 }
 async fn make_tracer(device: &w::Device, compact: bool) -> Result<w::ComputePipeline, String> {
     let label = if compact {
@@ -267,12 +267,13 @@ impl Gpu {
     }
 }
 pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
+    game.show_yard();
     let mut params = game.params(gpu.width, gpu.height);
     if params != gpu.last {
         gpu.frame = 0;
         gpu.last = params;
     }
-    let hud = hud::draw(&game.sim, game.overlay);
+    let hud = hud::draw(&game.sim, game.overlay, game.yard.as_ref());
     if gpu.screens != hud[5856..] {
         gpu.frame = 0;
         gpu.screens = hud[5856..].to_vec();
@@ -287,12 +288,11 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         .write_buffer(&gpu.hud, 0, bytemuck::cast_slice(&hud));
     let lab = &mut game.sim;
     if !lab.hull.dirty.is_empty() {
-        for &b in &lab.hull.dirty {
-            gpu.queue.write_buffer(
-                &gpu.cells,
-                (b * CELLS) as u64,
-                &lab.hull.cells[b * CELLS..(b + 1) * CELLS],
-            );
+        let bricks = lab.hull.dirty.sorted();
+        for run in bricks.chunk_by(|a, b| a + 1 == *b) {
+            let span = run[0] * CELLS..(run[run.len() - 1] + 1) * CELLS;
+            gpu.queue
+                .write_buffer(&gpu.cells, span.start as u64, &lab.hull.cells[span]);
         }
         gpu.queue
             .write_buffer(&gpu.counts, 0, bytemuck::cast_slice(&lab.hull.counts));
@@ -404,7 +404,7 @@ fn display(
 #[ignore = "requires compute-capable adapter"]
 fn gameplay_render() {
     use nominal::flight::Input;
-    let mut app = setup(None, 320);
+    let mut app = setup(None, 320, Sim::default());
     let gpu = app.world().resource::<Gpu>();
     for format in [
         w::TextureFormat::Bgra8UnormSrgb,

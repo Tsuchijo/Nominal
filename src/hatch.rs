@@ -8,13 +8,15 @@ struct LeafCell {
     actual: u8,
 }
 pub struct Hatch {
-    pub z: i32,
+    /// Center cell of the leaf, and the axis (0, 1, 2) it closes across.
+    pub center: IVec3,
+    pub axis: usize,
     pub travel: i32,
     pub closing: bool,
     cells: Vec<LeafCell>,
 }
 impl Hatch {
-    pub fn new(z: i32) -> Self {
+    pub fn new(center: IVec3, axis: usize) -> Self {
         let mut cells = Vec::new();
         for y in -19i32..=19 {
             for x in -19i32..=19 {
@@ -33,25 +35,47 @@ impl Hatch {
                     2
                 };
                 cells.push(LeafCell {
-                    offset: IVec3::new(x, y, 0),
+                    offset: Self::map(axis, x, y),
                     design,
                     actual: design,
                 });
             }
         }
         Self {
-            z,
+            center,
+            axis,
             travel: 0,
             closing: false,
             cells,
         }
     }
     fn anchor(&self) -> IVec3 {
-        IVec3::new(96, 64 + 39 - self.travel, self.z)
+        self.center + Self::map(self.axis, 0, 39 - self.travel)
     }
-    fn visible(p: IVec3) -> bool {
-        let x = (p.x - 96).abs();
-        let y = (p.y - 64).abs();
+    /// Leaf (across, along travel) to hull axes. Deck hatches slide fore and aft.
+    fn map(axis: usize, x: i32, y: i32) -> IVec3 {
+        match axis {
+            0 => IVec3::new(0, y, x),
+            1 => IVec3::new(x, 0, y),
+            _ => IVec3::new(x, y, 0),
+        }
+    }
+    /// Start shut, writing the leaf into a hull that is still being built.
+    pub fn shut(mut self, hull: &mut Volume) -> Self {
+        self.travel = 39;
+        self.closing = true;
+        for c in &self.cells {
+            hull.set(self.center + c.offset, c.design);
+        }
+        self
+    }
+    fn visible(center: IVec3, axis: usize, p: IVec3) -> bool {
+        let d = (p - center).abs();
+        let (x, y) = match axis {
+            0 => (d.z, d.y),
+            1 => (d.x, d.z),
+            _ => (d.x, d.y),
+        };
         x <= 19 && y <= 19 && x + y <= 28
     }
     pub fn advance(&mut self, hull: &mut Volume, original: &mut [u8], eye: Vec3) -> bool {
@@ -60,9 +84,14 @@ impl Hatch {
             return false;
         }
         if self.closing
-            && (eye.z - self.z as f32 - 0.5).abs() < 6.
-            && (eye.x - 96.).abs() < 26.
-            && (eye.y - 64.).abs() < 26.
+            && (0..3).all(|k| {
+                let d = eye[k] - self.center[k] as f32;
+                if k == self.axis {
+                    (d - 0.5).abs() < 6.
+                } else {
+                    d.abs() < 26.
+                }
+            })
         {
             self.closing = false;
             return true;
@@ -70,7 +99,7 @@ impl Hatch {
         let old = self.anchor();
         for c in &mut self.cells {
             let p = old + c.offset;
-            if Self::visible(p) {
+            if Self::visible(self.center, self.axis, p) {
                 c.actual = hull.get(p);
                 hull.set(p, 0);
                 original[index(p)] = 0;
@@ -80,7 +109,7 @@ impl Hatch {
         let new = self.anchor();
         for c in &self.cells {
             let p = new + c.offset;
-            if Self::visible(p) {
+            if Self::visible(self.center, self.axis, p) {
                 hull.set(p, c.actual);
                 original[index(p)] = c.design;
             }

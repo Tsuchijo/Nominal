@@ -191,13 +191,13 @@ fn turret_walk_fire_cycle() {
     assert_eq!(s.mode, Mode::Console(Role::Weapons));
     s.click();
     assert_eq!(s.ship.load, 26.);
-    assert_eq!(s.gun.hits, 1);
+    assert_eq!(s.hits, 1);
     step(&mut s, 60, Vec3::ZERO);
     assert_eq!(s.ship.load, 10.);
     assert!(s.ship.pod(Role::Bridge).charge < 72.);
     assert!(!s.ship.tripped);
     assert!(s.flight.velocity.x < 0.);
-    assert!(s.gun.cooldown > 0.);
+    assert!(s.guns[0].cooldown > 0.);
 }
 #[test]
 fn no_spurious_breaks() {

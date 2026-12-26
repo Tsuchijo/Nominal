@@ -2,6 +2,7 @@ use bevy_app::{App, Update};
 use bevy_ecs::prelude::*;
 use glam::Vec3;
 use nominal::{
+    editor::{self, Editor},
     flight::{APERTURE, GATES},
     ship::{Device, Role},
     sim::{Mode, Sim},
@@ -18,9 +19,78 @@ use renderer::Gpu;
 struct Game {
     sim: Sim,
     overlay: bool,
+    /// Present while the shipyard is open. `sim` then holds the preview.
+    yard: Option<Editor>,
 }
-const ROWS: usize = 25 + 5 * nominal::fracture::LIMIT;
+const BODIES: usize = 25 + 5 * nominal::fracture::LIMIT;
+const PANELS: usize = 12;
+const GUNS: usize = 4;
+/// Rows of the View uniform in trace.wgsl.
+const ROWS: usize = BODIES + 8 + 2 * PANELS + 2 * GUNS;
 impl Game {
+    /// Swap ships, queueing only the bricks that differ for upload.
+    fn replace(&mut self, mut next: Sim) {
+        next.hull.succeed(&self.sim.hull);
+        self.sim = next;
+    }
+    /// Bring the preview and camera up to date with the editor.
+    fn show_yard(&mut self) {
+        let Some(e) = &mut self.yard else { return };
+        e.glide();
+        let next = std::mem::take(&mut e.stale).then(|| e.preview());
+        let (pos, head) = e.pose();
+        if let Some(next) = next {
+            self.replace(next);
+        }
+        let s = &mut self.sim;
+        s.pos = pos;
+        s.head = head;
+        s.remaining = 0.;
+        // Park well away from the course markers.
+        s.flight.pos = Vec3::new(0., 5000., 0.);
+    }
+    fn yard_params(&self, a: &mut [[f32; 4]]) {
+        let s = &self.sim;
+        let live = s.ship.live(Device::Propulsion) as u8 as f32;
+        let edit = self.yard.as_ref();
+        a[0] = [
+            s.design.is_some() as u8 as f32,
+            if edit.is_some() { 5. } else { 1. },
+            live,
+            edit.and_then(Editor::clip).unwrap_or(0.),
+        ];
+        a[1] = s.flight.pivot.extend(0.).into();
+        let frame = edit.and_then(Editor::frame);
+        let panels: Vec<_> = s.ship.pods.iter().filter_map(|p| p.mount.panel).collect();
+        a[2] = [
+            panels.len().min(PANELS) as f32,
+            s.guns.len().min(GUNS) as f32,
+            frame.map_or(0., |f| if f.2 { 1. } else { 2. }),
+            0.,
+        ];
+        // Sixteen tiles to a float, which holds that many bits exactly.
+        for (i, &pod) in s.ship.tiles.iter().enumerate() {
+            if pod != u8::MAX && s.ship.live(Device::Light(pod as u16)) {
+                a[3 + i / 64][i / 16 % 4] += (1 << (i % 16)) as f32;
+            }
+        }
+        if let Some((lo, hi, _)) = frame {
+            a[6] = lo.extend(0.).into();
+            a[7] = hi.extend(0.).into();
+        }
+        for (i, p) in panels.iter().take(PANELS).enumerate() {
+            a[8 + 2 * i] = p.corner.extend(p.material as f32).into();
+            a[9 + 2 * i] = p.across.extend(0.).into();
+        }
+        for (i, g) in s.guns.iter().take(GUNS).enumerate() {
+            let j = 8 + 2 * PANELS + 2 * i;
+            let intact = s.ship.pods[g.pod].terminal as u8 as f32;
+            a[j] = g.pivot.extend(intact).into();
+            // The shader measures yaw from +X, where the stock gun points.
+            let yaw = g.base + g.yaw + std::f32::consts::FRAC_PI_2;
+            a[j + 1] = [yaw, g.pitch, g.pulse, 0.];
+        }
+    }
     fn params(&self, width: u32, height: u32) -> [[f32; 4]; ROWS] {
         let s = &self.sim;
         let [d, r, u] = s.basis();
@@ -31,7 +101,11 @@ impl Game {
         a[2] = r.extend(0.).into();
         a[3] = u.extend(0.).into();
         a[4] = (q.inverse() * Vec3::new(1., 0.95, 0.35).normalize())
-            .extend(if s.bay().is_some() { 1. } else { 0.36 })
+            .extend(if s.bay().is_some() && self.yard.is_none() {
+                1.
+            } else {
+                0.36
+            })
             .into();
         a[5] = (q * Vec3::X).extend(0.).into();
         a[6] = (q * Vec3::Y).extend(0.).into();
@@ -41,7 +115,7 @@ impl Game {
             .ship
             .pods
             .iter()
-            .filter(|p| p.spec.role != Role::Weapons)
+            .filter(|p| s.design.is_none() && p.spec.role != Role::Weapons)
             .enumerate()
         {
             a[9 + i] = [
@@ -57,24 +131,25 @@ impl Game {
         a[17] = [width as f32, height as f32, 0., s.flash as u8 as f32];
         for (i, p) in nominal::gunnery::TARGETS.iter().enumerate() {
             a[18 + i] = p
-                .extend(if s.gun.hits & (1 << i) == 0 {
+                .extend(if s.hits & (1 << i) == 0 {
                     nominal::gunnery::RADIUS
                 } else {
                     0.
                 })
                 .into()
         }
+        let gun = s.gunner().map(|k| &s.guns[k]);
         a[23] = [
-            s.gun.yaw,
-            s.gun.pitch,
-            s.gun.pulse,
+            0.,
+            0.,
+            gun.map_or(0., |g| g.pulse),
             s.debris.bodies.len() as f32,
         ];
         a[24] = [
             s.beam,
             (s.tool == nominal::sim::Tool::Foam) as u8 as f32,
             (s.mode == Mode::Console(Role::Weapons)) as u8 as f32,
-            s.ship.pod(Role::Weapons).terminal as u8 as f32,
+            gun.is_some_and(|g| s.ship.pods[g.pod].terminal) as u8 as f32,
         ];
         for (i, b) in s.debris.bodies.iter().enumerate() {
             let (center, rot) = b.relative(&s.flight);
@@ -85,19 +160,89 @@ impl Game {
                 a[j + 2 + k] = (rot * axis).extend(0.).into()
             }
         }
+        self.yard_params(&mut a[BODIES..]);
         a
     }
 }
-fn setup(win: Option<Arc<Window>>, width: u32) -> App {
-    diagnostics::note("Building ship");
-    let sim = Sim::default();
+fn setup(win: Option<Arc<Window>>, width: u32, sim: Sim) -> App {
     let gpu = pollster::block_on(Gpu::new(win, width, width * 9 / 16, &sim.hull));
     diagnostics::note("Starting simulation");
     let mut app = App::new();
-    app.insert_resource(Game { sim, overlay: true })
-        .insert_resource(gpu)
-        .add_systems(Update, renderer::draw);
+    app.insert_resource(Game {
+        sim,
+        overlay: true,
+        yard: None,
+    })
+    .insert_resource(gpu)
+    .add_systems(Update, renderer::draw);
     app
+}
+/// Offscreen poses for ships built in the yard.
+fn custom_view(
+    game: &mut Game,
+    design: nominal::parts::Design,
+    view: &str,
+    near: &dyn Fn(&mut Sim, Role),
+) {
+    let s = &mut game.sim;
+    match view {
+        "yard" | "cutaway" => {
+            let mut e = Editor::new(design);
+            if view == "cutaway" {
+                e.act(editor::Act::Cut);
+            }
+            // Offer the first part that fits near the middle of the view.
+            'find: for pick in [5, 7, 12] {
+                e.select(pick);
+                for n in 0..1600 {
+                    let (x, y) = (n % 40 - 20, n / 40 - 20);
+                    e.aim(Some([x as f32 / 20., y as f32 / 20.]));
+                    if matches!(e.ghost, Some(Ok(_))) {
+                        break 'find;
+                    }
+                }
+            }
+            game.yard = Some(e);
+            game.show_yard();
+        }
+        "helm" => {
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+        }
+        "power" => near(s, Role::Distribution),
+        "engine" => near(s, Role::Engine),
+        "rail" => {
+            s.pos = s.guns[0].pivot;
+            s.head = s.guns[0].orientation();
+            s.station = s.guns[0].pod;
+            s.mode = Mode::Console(Role::Weapons);
+        }
+        "hull" | "split" => {
+            if view == "split" {
+                let cut = s.ship.seams[s.ship.seams.len() / 2].cut;
+                s.hull.rect(cut.0.into(), cut.1.into(), 0);
+                s.fracture();
+                for _ in 0..240 {
+                    s.step(Default::default());
+                }
+            }
+            s.pos = s.flight.pivot + Vec3::new(260., 150., 300.);
+            s.head = glam::Quat::from_rotation_y(0.71) * glam::Quat::from_rotation_x(-0.36);
+        }
+        // Stand in the numbered part, looking forward or aft.
+        _ => {
+            let (n, aft) = match view.strip_suffix("-aft") {
+                Some(n) => (n, true),
+                None => (view, false),
+            };
+            let n: usize = n.parse().expect("unknown view");
+            let tile = design.parts[n].at + design.offset();
+            s.pos = (tile * 64).as_vec3() + 32.5 + Vec3::Z * if aft { -12. } else { 12. };
+            if aft {
+                s.head = glam::Quat::from_rotation_y(std::f32::consts::PI);
+            }
+        }
+    }
 }
 fn main() {
     diagnostics::start();
@@ -111,12 +256,35 @@ fn main() {
         return;
     }
     if a.get(1).map(String::as_str) == Some("--render") {
-        let mut app = setup(None, arg(3, 960).clamp(160, 3840));
+        // --ship takes a design file or the number of a built-in example.
+        let design = a.iter().position(|s| s == "--ship").map(|i| {
+            let name = a.get(i + 1).expect("--ship needs a file or example number");
+            let text = match name.parse::<usize>() {
+                Ok(n) => nominal::parts::PRESETS[n].1.to_owned(),
+                Err(_) => std::fs::read_to_string(name).expect("cannot read ship"),
+            };
+            nominal::parts::Design::from_text(&text).expect("not a valid ship")
+        });
+        let sim = design.as_ref().map_or_else(Sim::default, Sim::from_design);
+        let mut app = setup(None, arg(3, 960).clamp(160, 3840), sim);
         {
             let mut game = app.world_mut().resource_mut::<Game>();
             game.overlay = !a.iter().any(|s| s == "--clean");
+            let view = a.get(5).map(String::as_str);
+            let near = |s: &mut Sim, role| {
+                let pod = s.ship.pods.iter().find(|p| p.spec.role == role);
+                let p = pod.and_then(|p| p.mount.panel).expect("no such station");
+                let to = p.corner + p.across * 16. - Vec3::Y * 10.;
+                s.pos = to + p.normal() * 27. + Vec3::Y * 4.;
+                let d = (to - s.pos).normalize();
+                s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                    * glam::Quat::from_rotation_x(d.y.asin());
+            };
+            if let (Some(d), Some(view)) = (design, view) {
+                custom_view(&mut game, d, view, &near);
+            }
             let s = &mut game.sim;
-            match a.get(5).map(String::as_str) {
+            match view.filter(|_| s.design.is_none()) {
                 Some("helm") => {
                     s.pos = Vec3::new(96., 66., 54.);
                     s.mode = Mode::Console(Role::Bridge)
@@ -127,9 +295,9 @@ fn main() {
                 }
                 Some("rail") | Some("shot") => {
                     s.pos = nominal::gunnery::SEAT;
-                    s.head = s.gun.orientation();
+                    s.head = s.guns[0].orientation();
                     s.mode = Mode::Console(Role::Weapons);
-                    if a[5] == "shot" {
+                    if view == Some("shot") {
                         s.fire()
                     }
                 }
@@ -162,7 +330,7 @@ fn main() {
                 }
                 Some("cut") | Some("cabin") => {
                     s.pos = Vec3::new(96., 65., 192.);
-                    if a[5] == "cut" {
+                    if view == Some("cut") {
                         s.hull.breach();
                         s.ship.inspect(&s.hull);
                     }

@@ -15,7 +15,6 @@ pub struct Input {
     pub brake: bool,
     pub fast: bool,
 }
-#[derive(Default)]
 pub struct Flight {
     pub pos: Vec3,
     pub velocity: Vec3,
@@ -23,6 +22,25 @@ pub struct Flight {
     /// Inertial angular velocity in world radians/second.
     pub omega: Vec3,
     pub passed: usize,
+    /// Point in cell space that sits at `pos`.
+    pub pivot: Vec3,
+    /// Linear and angular authority relative to the stock ship.
+    pub thrust: f32,
+    pub agility: f32,
+}
+impl Default for Flight {
+    fn default() -> Self {
+        Self {
+            pos: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            attitude: Quat::IDENTITY,
+            omega: Vec3::ZERO,
+            passed: 0,
+            pivot: crate::sim::MID,
+            thrust: 1.,
+            agility: 1.,
+        }
+    }
 }
 impl Flight {
     pub fn goal(&self) -> Option<Vec3> {
@@ -32,13 +50,14 @@ impl Flight {
         if engine {
             // Body-axis torque. The long hull rolls faster than it pitches or yaws.
             let torque = Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt).clamp_length_max(2. * dt)
-                * Vec3::new(1.05, 0.95, 1.65);
+                * Vec3::new(1.05, 0.95, 1.65)
+                * self.agility;
             if i.brake {
-                self.omega -= self.omega.clamp_length_max(1.45 * dt);
+                self.omega -= self.omega.clamp_length_max(1.45 * dt * self.agility);
             } else {
                 self.omega += self.attitude * torque;
             }
-            let accel = if boost { 9. } else { 3.6 };
+            let accel = if boost { 9. } else { 3.6 } * self.thrust;
             if i.brake {
                 self.velocity -= self.velocity.clamp_length_max(accel * dt * 1.6);
             } else {

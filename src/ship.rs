@@ -2,6 +2,7 @@
 use crate::{scene, Volume};
 
 use glam::{IVec3, Vec3};
+use std::{collections::HashSet, f32::consts::FRAC_PI_2};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {
     Bridge,
@@ -9,6 +10,8 @@ pub enum Role {
     Engine,
     Storage,
     Weapons,
+    /// Hallways and other parts without a station of their own.
+    Link,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct PodSpec {
@@ -88,12 +91,64 @@ pub struct Circuit {
     pub device: Device,
     pub pod: u16,
     pub label: &'static str,
+    /// Circuits sharing a row switch together on the breaker panel.
+    pub row: usize,
     pub mw: f32,
     pub requested: bool,
     pub live: bool,
 }
+/// A 32 column display. `corner` is the top left as seen by the crew.
+#[derive(Clone, Copy, Debug)]
+pub struct Panel {
+    pub material: u8,
+    pub corner: Vec3,
+    pub across: Vec3,
+}
+impl Panel {
+    /// Columns right and rows down from the corner, when `p` is on the glass.
+    pub fn locate(&self, p: Vec3) -> Option<(f32, f32)> {
+        let q = p - self.corner;
+        let (u, v) = (q.dot(self.across), -q.y);
+        (q.dot(self.normal()).abs() < 1.6 && (-1. ..33.).contains(&u) && (-1. ..25.).contains(&v))
+            .then_some((u, v))
+    }
+    pub fn normal(&self) -> Vec3 {
+        self.across.cross(Vec3::Y)
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Lever {
+    pub base: IVec3,
+    pub out: IVec3,
+    pub right: IVec3,
+    pub material: u8,
+}
+/// Where a pod's working pieces ended up in hull cells.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Mount {
+    pub console: Option<IVec3>,
+    pub battery: Option<IVec3>,
+    /// Generator cell. Losing it takes the pod's output off the bus.
+    pub core: Option<IVec3>,
+    /// Box of cells holding the pod's connection to the trunk.
+    pub feed: (IVec3, IVec3),
+    /// Half extents around the console that count as looking at it.
+    pub reach: Vec3,
+    pub panel: Option<Panel>,
+    pub lever: Option<Lever>,
+    pub seat: Vec3,
+    /// Yaw of the seat. Zero looks along -Z.
+    pub yaw: f32,
+}
+/// What the collar saw can part. Aim within `aim` to remove `cut`.
+#[derive(Clone, Copy, Debug)]
+pub struct Seam {
+    pub aim: (Vec3, Vec3),
+    pub cut: (IVec3, IVec3),
+}
 #[derive(Debug)]
 pub struct Pod {
+    pub mount: Mount,
     pub spec: PodSpec,
     pub charge: f32,
     pub connected: bool,
@@ -102,6 +157,11 @@ pub struct Pod {
     pub net: f32,
 }
 pub struct Ship {
+    /// Pod index for each 64 cell tile of a yard-built ship. Empty for stock.
+    pub tiles: Vec<u8>,
+    pub seams: Vec<Seam>,
+    /// Cell that decides which fragment keeps the crew's reference frame.
+    pub anchor: IVec3,
     pub pods: Vec<Pod>,
     pub circuits: Vec<Circuit>,
     pub capacity: f32,
@@ -123,30 +183,119 @@ impl PodSpec {
     pub fn console(self) -> IVec3 {
         match self.role {
             Role::Bridge => IVec3::new(96, 54, 33),
-            Role::Storage => self.battery(),
+            Role::Storage | Role::Link => self.battery(),
             Role::Weapons => IVec3::new(232, 51, 150),
             Role::Distribution => IVec3::new(72, 64, self.socket),
             Role::Engine => IVec3::new(96, 64, 282),
         }
     }
-    pub fn panel_contains(self, p: Vec3) -> bool {
-        if self.role == Role::Storage {
-            return false;
+    /// Fixture positions of the stock hull.
+    fn mount(self) -> Mount {
+        let socket = IVec3::new(BUS_X, BUS_Y, self.socket);
+        let mut m = Mount {
+            console: Some(self.console()),
+            battery: Some(self.battery()),
+            feed: (socket - IVec3::new(1, 1, 0), socket + IVec3::new(1, 1, 0)),
+            reach: Vec3::new(21., 13., 14.),
+            ..Default::default()
+        };
+        let panel = |material, corner, across| {
+            Some(Panel {
+                material,
+                corner,
+                across,
+            })
+        };
+        let lever = |base, out, right, material| {
+            Some(Lever {
+                base,
+                out,
+                right,
+                material,
+            })
+        };
+        match self.role {
+            Role::Bridge => {
+                m.panel = panel(15, Vec3::new(80., 56., 38.), Vec3::X);
+                m.lever = lever(IVec3::new(115, 51, 37), IVec3::Z, IVec3::X, 19);
+                m.seat = Vec3::new(96., 66., 54.);
+            }
+            Role::Distribution => {
+                m.core = Some(IVec3::new(70, 64, self.socket));
+                m.reach = Vec3::new(16., 13., 24.);
+                m.panel = panel(16, Vec3::new(76., 76., 162.), Vec3::NEG_Z);
+                m.lever = lever(IVec3::new(75, 64, 167), IVec3::X, IVec3::Z, 20);
+            }
+            Role::Engine => {
+                m.panel = panel(17, Vec3::new(112., 75., 279.), Vec3::NEG_X);
+            }
+            Role::Weapons => {
+                m.feed = (IVec3::new(205, 40, 150), IVec3::new(205, 40, 150));
+                m.reach = Vec3::new(16., 13., 24.);
+                m.panel = panel(18, Vec3::new(227., 56., 134.), Vec3::Z);
+                m.lever = lever(IVec3::new(227, 51, 130), IVec3::NEG_X, IVec3::Z, 21);
+                m.seat = crate::gunnery::SEAT;
+                m.yaw = -FRAC_PI_2;
+            }
+            Role::Storage | Role::Link => m.reach = Vec3::ZERO,
         }
-        let d = (p - self.console().as_vec3()).abs();
-        (if matches!(self.role, Role::Distribution | Role::Weapons) {
-            d.x <= 16. && d.z <= 24.
-        } else {
-            d.x <= 21. && d.z <= 14.
-        }) && d.y <= 13.
+        m
     }
+}
+impl Pod {
+    pub fn new(spec: PodSpec, mount: Mount) -> Self {
+        Self {
+            mount,
+            spec,
+            charge: spec.capacity,
+            connected: true,
+            pack: true,
+            terminal: true,
+            net: 0.,
+        }
+    }
+    pub fn faces(&self, p: Vec3) -> bool {
+        self.mount.panel.is_some()
+            && self
+                .mount
+                .console
+                .is_some_and(|c| (p - c.as_vec3()).abs().cmple(self.mount.reach).all())
+    }
+}
+/// One switch on the breaker panel.
+pub struct Row {
+    pub label: &'static str,
+    pub mw: f32,
+    pub live: bool,
+    pub requested: bool,
+    pub drive: bool,
+}
+/// Conductor cells reachable through copper from `feed`.
+fn energize(v: &Volume, feed: (IVec3, IVec3)) -> HashSet<IVec3> {
+    let copper = |p: &IVec3| matches!(v.get(*p), 9 | 13);
+    let mut stack: Vec<IVec3> = cells(feed).filter(copper).collect();
+    let mut seen: HashSet<IVec3> = stack.iter().copied().collect();
+    while let Some(p) = stack.pop() {
+        for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
+            let q = p + d;
+            if copper(&q) && seen.insert(q) {
+                stack.push(q);
+            }
+        }
+    }
+    seen
+}
+fn cells((lo, hi): (IVec3, IVec3)) -> impl Iterator<Item = IVec3> {
+    (lo.z..=hi.z).flat_map(move |z| {
+        (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z)))
+    })
 }
 impl Ship {
     pub fn assemble(specs: &[PodSpec]) -> (Self, Volume) {
         assert!(
             specs.len() <= 4
                 && specs.first().map(|s| s.start) == Some(0)
-                && specs.last().map(|s| s.end) == Some(crate::DIM.z)
+                && specs.last().map(|s| s.end) == Some(320)
         );
         for r in [Role::Bridge, Role::Distribution, Role::Engine] {
             assert_eq!(specs.iter().filter(|s| s.role == r).count(), 1);
@@ -156,6 +305,7 @@ impl Ship {
         let mut circuits = Vec::new();
         let mut add = |device, pod, label, mw, requested| {
             circuits.push(Circuit {
+                row: circuits.len(),
                 device,
                 pod,
                 label,
@@ -169,14 +319,7 @@ impl Ship {
             assert!(specs[..i]
                 .iter()
                 .all(|s| s.id != spec.id && s.end <= spec.start));
-            pods.push(Pod {
-                spec,
-                charge: spec.capacity,
-                connected: true,
-                pack: true,
-                terminal: true,
-                net: 0.,
-            });
+            pods.push(Pod::new(spec, spec.mount()));
             add(
                 Device::Light(spec.id),
                 spec.id,
@@ -191,7 +334,7 @@ impl Ship {
                     add(Device::Boost, spec.id, "OVERDRIVE", 3., false)
                 }
                 Role::Distribution | Role::Storage => {}
-                Role::Weapons => unreachable!("branch mounted"),
+                Role::Weapons | Role::Link => unreachable!("branch mounted"),
             }
             outfit(&mut v, spec);
             if i != 0 {
@@ -211,17 +354,33 @@ impl Ship {
             capacity: 42.,
             discharge: 4.,
         };
-        pods.push(Pod {
-            spec,
-            charge: 42.,
-            connected: true,
-            pack: true,
-            terminal: true,
-            net: 0.,
-        });
+        pods.push(Pod::new(spec, spec.mount()));
         add(Device::Rail, 51, "RAILGUN", 0., true);
-        branch(&mut v);
-        let mut ship = Self {
+        branch(&mut v, spec);
+        let mut seams = vec![Seam {
+            aim: (Vec3::new(148., -1e4, 125.), Vec3::new(156., 1e4, 175.)),
+            cut: (IVec3::new(150, 0, 0), IVec3::new(154, 127, 319)),
+        }];
+        for s in &specs[1..] {
+            let z = s.start;
+            seams.push(Seam {
+                aim: (
+                    Vec3::new(-1e4, -1e4, z as f32 - 4.),
+                    Vec3::new(140., 1e4, z as f32 + 4.),
+                ),
+                cut: (IVec3::new(0, 0, z + 3), IVec3::new(147, 127, z + 6)),
+            });
+        }
+        let mut ship = Self::wire(pods, circuits, seams, specs[0].console());
+        ship.inspect(&v);
+        ship.solve(0.);
+        (ship, v)
+    }
+    pub fn wire(pods: Vec<Pod>, circuits: Vec<Circuit>, seams: Vec<Seam>, anchor: IVec3) -> Self {
+        Self {
+            tiles: Vec::new(),
+            seams,
+            anchor,
             pods,
             circuits,
             capacity: 10.,
@@ -229,10 +388,62 @@ impl Ship {
             supply: true,
             tripped: false,
             overload: 0.,
-        };
-        ship.inspect(&v);
-        ship.solve(0.);
-        (ship, v)
+        }
+    }
+    pub fn rows(&self) -> Vec<Row> {
+        let mut out: Vec<Row> = Vec::new();
+        for c in &self.circuits {
+            if c.row == out.len() {
+                out.push(Row {
+                    label: c.label,
+                    mw: 0.,
+                    live: false,
+                    requested: false,
+                    drive: matches!(c.device, Device::Propulsion | Device::Boost),
+                });
+            }
+            let r = &mut out[c.row];
+            r.mw += c.mw;
+            r.live |= c.live;
+            r.requested |= c.requested;
+        }
+        out
+    }
+    /// Screen rows between switches. Large ships need single spacing.
+    pub fn pitch(&self) -> usize {
+        if self.circuits.iter().any(|c| c.row >= 8) {
+            1
+        } else {
+            2
+        }
+    }
+    pub fn switch(&mut self, row: usize) {
+        let on = self.circuits.iter().any(|c| c.row == row && c.requested);
+        for c in self.circuits.iter_mut().filter(|c| c.row == row) {
+            c.requested = !on;
+        }
+    }
+    pub fn live_at(&self, dev: Device, pod: u16) -> bool {
+        self.circuits
+            .iter()
+            .any(|c| c.device == dev && c.pod == pod && c.live)
+    }
+    pub fn set_load(&mut self, dev: Device, pod: u16, mw: f32) {
+        for c in &mut self.circuits {
+            if c.device == dev && c.pod == pod {
+                c.mw = mw;
+            }
+        }
+    }
+    /// Pod whose tile contains `p`, on a yard-built ship.
+    pub fn tile_pod(&self, p: Vec3) -> Option<usize> {
+        let t = (p / crate::parts::TILE as f32).floor().as_ivec3();
+        let g = crate::parts::GRID;
+        if self.tiles.is_empty() || t.cmplt(IVec3::ZERO).any() || t.cmpge(g).any() {
+            return None;
+        }
+        let i = self.tiles[(t.x + g.x * (t.y + g.y * t.z)) as usize];
+        (i != u8::MAX).then_some(i as usize)
     }
     pub fn pod(&self, role: Role) -> &Pod {
         self.pods
@@ -244,23 +455,48 @@ impl Ship {
         self.circuits.iter().any(|c| c.device == dev && c.live)
     }
     pub fn inspect(&mut self, v: &Volume) {
-        let source = self.pod(Role::Distribution).spec.socket;
-        self.supply = v.get(IVec3::new(70, 64, source)) == 3;
-        for pod in &mut self.pods {
-            let s = pod.spec;
-            let z = s.socket;
-            pod.connected = (z.min(source)..=z.max(source)).all(|k| {
-                (66..=68).any(|x| (48..=50).any(|y| matches!(v.get(IVec3::new(x, y, k)), 9 | 13)))
-            });
-            if s.role == Role::Weapons {
-                pod.connected &= (69..=205).all(|x| v.get(IVec3::new(x, 40, 150)) == 9)
-                    && (40..=47).all(|y| v.get(IVec3::new(67, y, 150)) == 9);
+        let intact = |p: Option<IVec3>| p.is_some_and(|p| !matches!(v.get(p), 0 | 14));
+        // The bus is whichever copper island holds the most working reactors.
+        let sources: Vec<_> = self
+            .pods
+            .iter()
+            .filter(|p| p.mount.core.is_some())
+            .map(|p| (intact(p.mount.core), p.mount.feed))
+            .collect();
+        let touches =
+            |net: &HashSet<IVec3>, feed: (IVec3, IVec3)| cells(feed).any(|p| net.contains(&p));
+        let mut bus = HashSet::new();
+        let mut best = None;
+        for &(alive, feed) in &sources {
+            if best.is_some() && touches(&bus, feed) {
+                continue;
             }
-            pod.pack = !matches!(v.get(s.battery()), 0 | 14);
+            let net = energize(v, feed);
+            let mut n = sources.iter().filter(|s| s.0 && touches(&net, s.1)).count();
+            // Even with its feed severed, a reactor still counts for itself.
+            n = n.max(alive as usize);
+            let reach = self
+                .pods
+                .iter()
+                .filter(|p| touches(&net, p.mount.feed))
+                .count();
+            if best.is_none_or(|b| (n, reach) > b) {
+                best = Some((n, reach));
+                bus = net;
+            }
+        }
+        let running = best.map_or(0, |b| b.0);
+        self.supply = running > 0;
+        if self.supply {
+            self.capacity = 10. * running as f32;
+        }
+        for pod in &mut self.pods {
+            pod.connected = touches(&bus, pod.mount.feed);
+            pod.pack = intact(pod.mount.battery);
             if !pod.pack {
                 pod.charge = 0.;
             }
-            pod.terminal = !matches!(v.get(s.console()), 0 | 14);
+            pod.terminal = intact(pod.mount.console);
         }
     }
     pub fn reset(&mut self) {
@@ -271,12 +507,12 @@ impl Ship {
         let wants = |c: &Circuit| {
             c.requested
                 && (!matches!(c.device, Device::Propulsion | Device::Boost)
-                    || self.pod(Role::Engine).terminal)
+                    || self.pods.iter().any(|p| p.spec.id == c.pod && p.terminal))
                 && (c.device != Device::Boost
                     || self
                         .circuits
                         .iter()
-                        .any(|p| p.device == Device::Propulsion && p.requested))
+                        .any(|p| p.pod == c.pod && p.device == Device::Propulsion && p.requested))
         };
         self.load = self
             .pods
@@ -397,7 +633,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
     }
     let z = s.socket;
     match s.role {
-        Role::Weapons => unreachable!(),
+        Role::Weapons | Role::Link => unreachable!(),
         Role::Storage => {
             v.rect([117, 43, z - 17], [130, 80, z + 17], 3);
             for y in [48, 56, 64, 72] {
@@ -415,13 +651,13 @@ fn outfit(v: &mut Volume, s: PodSpec) {
             v.rect([73, 36, 27], [119, 55, 35], 3);
             v.rect([76, 46, 35], [116, 55, 36], 4);
             v.rect([80, 46, 37], [111, 55, 37], 15);
-            lever(v, Role::Bridge, false);
+            pull(v, s, false);
         }
         Role::Distribution => {
             v.rect([61, 50, z - 23], [73, 78, z + 23], 3);
             v.rect([74, 51, 128], [74, 77, 172], 4);
             v.rect([75, 52, 130], [75, 75, 161], 16);
-            lever(v, Role::Distribution, true);
+            pull(v, s, true);
         }
         Role::Engine => {
             v.rect([73, 37, 281], [119, 86, 294], 3);
@@ -434,7 +670,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
     }
 }
 /// Starboard T adapter and a separate, glazed gun blister. Clear the old skin last.
-fn branch(v: &mut Volume) {
+fn branch(v: &mut Volume, s: PodSpec) {
     v.rect([128, 41, 127], [190, 87, 173], 3);
     v.rect([178, 31, 114], [244, 97, 186], 1);
     v.rect([183, 36, 119], [239, 92, 181], 0);
@@ -451,18 +687,23 @@ fn branch(v: &mut Volume) {
     v.rect([241, 47, 122], [241, 88, 178], 10);
     v.rect([228, 36, 128], [240, 55, 172], 3);
     v.rect([227, 46, 134], [227, 55, 165], 18);
-    lever(v, Role::Weapons, false);
+    pull(v, s, false);
     v.rect([67, 40, 150], [205, 40, 150], 9);
     v.rect([67, 40, 150], [67, 47, 150], 9);
 }
+fn pull(v: &mut Volume, s: PodSpec, up: bool) {
+    if let Some(l) = s.mount().lever {
+        lever(v, l, up)
+    }
+}
 /// Sweep the grip in the free space just in front of each panel.
-pub fn lever(v: &mut Volume, r: Role, up: bool) {
-    let (base, out, right, m) = match r {
-        Role::Bridge => (IVec3::new(115, 51, 37), IVec3::Z, IVec3::X, 19),
-        Role::Distribution => (IVec3::new(75, 64, 167), IVec3::X, IVec3::Z, 20),
-        Role::Weapons => (IVec3::new(227, 51, 130), -IVec3::X, IVec3::Z, 21),
-        _ => return,
-    };
+pub fn lever(v: &mut Volume, l: Lever, up: bool) {
+    let Lever {
+        base,
+        out,
+        right,
+        material: m,
+    } = l;
     if v.get(base - out) != 3 && v.get(base - out) != 4 {
         return;
     }

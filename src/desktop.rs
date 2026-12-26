@@ -1,6 +1,10 @@
 //! Window events translate to pilot inputs. No game rules in the window loop.
 use super::*;
-use nominal::{flight::Input, sim::DT};
+use nominal::{
+    editor::{Act, Hit},
+    flight::Input,
+    sim::DT,
+};
 use std::{collections::HashSet, time::Instant};
 use winit::{
     application::ApplicationHandler,
@@ -20,6 +24,8 @@ pub fn launch(width: u32) {
         last: Instant::now(),
         accum: 0.,
         grab: false,
+        mouse: [0.; 2],
+        drag: None,
     };
     diagnostics::note("Starting window loop");
     EventLoop::new().unwrap().run_app(&mut client).unwrap();
@@ -34,6 +40,153 @@ struct Client {
     last: Instant,
     accum: f32,
     grab: bool,
+    /// Pointer in window pixels, and how far a held button has dragged it.
+    mouse: [f32; 2],
+    drag: Option<f32>,
+}
+/// Position in the letterboxed 16:9 image, 0 to 1 each way.
+fn place(w: &Window, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
+    let size = w.inner_size();
+    let (sw, sh) = (size.width as f32, size.height as f32);
+    let scale = (sw / 16.).min(sh / 9.);
+    let p = [
+        (x - (sw - 16. * scale) * 0.5) / (16. * scale),
+        (y - (sh - 9. * scale) * 0.5) / (9. * scale),
+    ];
+    p.iter().all(|v| (0. ..1.).contains(v)).then_some(p)
+}
+fn glyph([x, y]: [f32; 2]) -> (usize, usize) {
+    ((x * 100.) as usize, (y * 56.) as usize)
+}
+enum After {
+    Stay,
+    Fly,
+    Stock,
+}
+fn act(e: &mut Editor, a: Act) -> After {
+    match a {
+        Act::Launch => match e.design.ready() {
+            Ok(()) => return After::Fly,
+            Err(why) => e.message = why.into(),
+        },
+        Act::Leave => return After::Stock,
+        _ => e.act(a),
+    }
+    After::Stay
+}
+impl Client {
+    fn open_yard(&mut self) {
+        let Some((window, app)) = &mut self.session else {
+            return;
+        };
+        let mut game = app.world_mut().resource_mut::<Game>();
+        let design = game.sim.design.clone().unwrap_or_else(editor::load);
+        game.yard = Some(Editor::new(design));
+        game.sim.help = false;
+        game.sim.paused = false;
+        self.grab = false;
+        self.drag = None;
+        self.keys.clear();
+        cursor(window, false);
+        window.request_redraw();
+    }
+    /// Shipyard input. The simulation is not stepped while it is open.
+    fn yard_event(&mut self, event: &WindowEvent) {
+        let Some((window, app)) = &mut self.session else {
+            return;
+        };
+        let mut game = app.world_mut().resource_mut::<Game>();
+        let Some(e) = &mut game.yard else { return };
+        let mut after = After::Stay;
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let now = [position.x as f32, position.y as f32];
+                let d = [now[0] - self.mouse[0], now[1] - self.mouse[1]];
+                self.mouse = now;
+                if let Some(moved) = &mut self.drag {
+                    *moved += d[0].abs() + d[1].abs();
+                    if *moved > 8. {
+                        let k = 5. / window.inner_size().height.max(1) as f32;
+                        e.orbit(d[0] * k, d[1] * k);
+                    }
+                } else {
+                    let spot = place(window, now);
+                    let over = spot.is_some_and(|p| {
+                        let (x, y) = glyph(p);
+                        Editor::control(x, y).is_some()
+                    });
+                    e.aim(
+                        spot.filter(|_| !over)
+                            .map(|[x, y]| [(2. * x - 1.) * 16. / 9., 2. * y - 1.]),
+                    );
+                }
+            }
+            WindowEvent::CursorLeft { .. } if self.drag.is_none() => e.aim(None),
+            WindowEvent::MouseInput { state, button, .. } => {
+                if state.is_pressed() {
+                    if self.drag.is_none() {
+                        self.drag = Some(0.);
+                    }
+                } else if let Some(moved) = self.drag.take() {
+                    let control = place(window, self.mouse).and_then(|p| {
+                        let (x, y) = glyph(p);
+                        Editor::control(x, y)
+                    });
+                    match (button, control) {
+                        _ if moved > 8. => {}
+                        (MouseButton::Left, Some(Hit::Part(i))) => e.select(i),
+                        (MouseButton::Left, Some(Hit::Act(a))) => after = act(e, a),
+                        (MouseButton::Left, None) => e.place(),
+                        (MouseButton::Right, None) => e.remove(),
+                        _ => {}
+                    }
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => e.zoom(match delta {
+                MouseScrollDelta::LineDelta(_, y) => *y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.,
+            }),
+            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                let PhysicalKey::Code(k) = event.physical_key else {
+                    return;
+                };
+                let n = nominal::parts::CATALOG.len();
+                match k {
+                    K::ArrowDown => e.select(e.pick + 1),
+                    K::ArrowUp => e.select(e.pick + n - 1),
+                    K::ArrowLeft => e.orbit(-0.12, 0.),
+                    K::ArrowRight => e.orbit(0.12, 0.),
+                    K::KeyR => e.act(Act::Turn),
+                    K::KeyZ => e.act(Act::Undo),
+                    K::KeyV => e.act(Act::Cut),
+                    _ if event.repeat => {}
+                    K::KeyN => e.act(Act::Preset),
+                    K::Backspace => e.act(Act::Clear),
+                    K::Delete | K::KeyX => e.remove(),
+                    K::Enter | K::NumpadEnter | K::F2 => after = act(e, Act::Launch),
+                    K::Escape => after = act(e, Act::Leave),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        let next = match after {
+            After::Stay => return,
+            After::Fly => Sim::from_design(&e.design),
+            After::Stock => Sim::default(),
+        };
+        if let Err(why) = editor::save(&e.design) {
+            diagnostics::note(&format!("Could not save the ship: {why}"));
+        }
+        game.yard = None;
+        game.replace(next);
+        self.last = Instant::now();
+        self.accum = 0.;
+        self.turn = [0.; 2];
+        self.keys.clear();
+        self.grab = true;
+        cursor(window, true);
+    }
 }
 fn cursor(w: &Window, grab: bool) {
     if grab {
@@ -79,7 +232,7 @@ impl ApplicationHandler for Client {
         if self.pending.is_some() && !self.failed && matches!(event, WindowEvent::RedrawRequested) {
             let w = self.pending.as_ref().unwrap().clone();
             let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut app = setup(Some(w.clone()), self.width);
+                let mut app = setup(Some(w.clone()), self.width, Sim::default());
                 app.world_mut().resource_mut::<Game>().sim.help = true;
                 diagnostics::note("Submitting first frame");
                 app.update();
@@ -106,6 +259,38 @@ impl ApplicationHandler for Client {
             return;
         };
         let mut game = app.world_mut().resource_mut::<Game>();
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+            let pressed = key.state.is_pressed() && !key.repeat;
+            if pressed && key.physical_key == PhysicalKey::Code(K::F10) {
+                e.exit();
+                return;
+            }
+            if pressed
+                && game.yard.is_none()
+                && matches!(key.physical_key, PhysicalKey::Code(K::F2 | K::KeyB))
+            {
+                drop(game);
+                self.open_yard();
+                return;
+            }
+        }
+        if game.yard.is_some() {
+            match event {
+                WindowEvent::RedrawRequested => {
+                    drop(game);
+                    app.update();
+                    window.request_redraw();
+                    return;
+                }
+                // Resizing is shared with flight, below.
+                WindowEvent::Resized(_) => {}
+                _ => {
+                    drop(game);
+                    self.yard_event(&event);
+                    return;
+                }
+            }
+        }
         let s = &mut game.sim;
         match event {
             WindowEvent::CloseRequested => e.exit(),
@@ -135,10 +320,6 @@ impl ApplicationHandler for Client {
                     if event.repeat {
                         return;
                     }
-                    if k == K::F10 {
-                        e.exit();
-                        return;
-                    }
                     if matches!(k, K::F1 | K::Escape | K::Enter) {
                         game.overlay = true;
                         let s = &mut game.sim;
@@ -157,8 +338,12 @@ impl ApplicationHandler for Client {
                             K::KeyZ => s.assist = !s.assist,
                             K::KeyL => s.flash = !s.flash,
                             K::F5 | K::F6 => {
-                                *s = Sim::build(s.buffered ^ (k == K::F6));
-                                s.hull.dirty.extend(0..nominal::BRICKS);
+                                let next = if k == K::F5 {
+                                    s.rebuild()
+                                } else {
+                                    Sim::build(s.design.is_none() && !s.buffered)
+                                };
+                                game.replace(next);
                             }
                             K::KeyP => {
                                 drop(game);

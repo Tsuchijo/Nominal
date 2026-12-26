@@ -1,20 +1,63 @@
 //! Coordinates are in 5 cm cells. Bricks are contiguous for partial GPU writes.
 use glam::{IVec3, Vec3};
-use std::collections::BTreeSet;
-pub const DIM: IVec3 = IVec3::new(256, 128, 320);
-pub const BRICKS: usize = 32 * 16 * 40;
+/// Matches parts::GRID and the constants in trace.wgsl.
+pub const DIM: IVec3 = IVec3::new(448, 192, 512);
+pub const GRID: [usize; 3] = [56, 24, 64];
+pub const BRICKS: usize = GRID[0] * GRID[1] * GRID[2];
 pub const CELLS: usize = 512;
 pub fn index(p: IVec3) -> usize {
     let [x, y, z] = p.to_array().map(|n| n as usize);
-    ((x / 8) + 32 * (y / 8 + 16 * (z / 8))) * CELLS + x % 8 + 8 * (y % 8 + 8 * (z % 8))
+    ((x / 8) + GRID[0] * (y / 8 + GRID[1] * (z / 8))) * CELLS + x % 8 + 8 * (y % 8 + 8 * (z % 8))
 }
 pub fn inside(p: IVec3) -> bool {
     p.cmpge(IVec3::ZERO).all() && p.cmplt(DIM).all()
 }
+/// Lowest cell of a brick.
+pub fn brick_origin(b: usize) -> IVec3 {
+    IVec3::new(
+        (b % GRID[0]) as i32,
+        (b / GRID[0] % GRID[1]) as i32,
+        (b / (GRID[0] * GRID[1])) as i32,
+    ) * 8
+}
+/// Bricks awaiting upload. Constant-time insertion, since building a ship
+/// touches millions of cells.
+pub struct Dirty {
+    marked: Vec<bool>,
+    list: Vec<usize>,
+}
+impl Dirty {
+    fn new() -> Self {
+        Self {
+            marked: vec![false; BRICKS],
+            list: Vec::new(),
+        }
+    }
+    pub fn insert(&mut self, b: usize) {
+        if !self.marked[b] {
+            self.marked[b] = true;
+            self.list.push(b);
+        }
+    }
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+    pub fn clear(&mut self) {
+        for b in self.list.drain(..) {
+            self.marked[b] = false;
+        }
+    }
+    /// Sorted, so neighbors can be uploaded together.
+    pub fn sorted(&self) -> Vec<usize> {
+        let mut v = self.list.clone();
+        v.sort_unstable();
+        v
+    }
+}
 pub struct Volume {
     pub cells: Vec<u8>,
     pub counts: Vec<u32>,
-    pub dirty: BTreeSet<usize>,
+    pub dirty: Dirty,
     history: Vec<Vec<(usize, u8)>>,
 }
 impl Volume {
@@ -22,7 +65,7 @@ impl Volume {
         Self {
             cells: vec![0; BRICKS * CELLS],
             counts: vec![0; BRICKS],
-            dirty: BTreeSet::new(),
+            dirty: Dirty::new(),
             history: Vec::new(),
         }
     }
@@ -106,7 +149,7 @@ impl Volume {
         let b = (DIM.as_vec3() - o) * Vec3::from(inv);
         let mut t = a.min(b).max_element().max(0.);
         let far = a.max(b).min_element();
-        for _ in 0..740 {
+        for _ in 0..1200 {
             if t > far {
                 break;
             }
@@ -189,10 +232,28 @@ impl Volume {
         }
         false
     }
+    /// Replace the contents of the GPU copy of `old` with this volume.
+    /// Marks only bricks that differ, plus any `old` had not uploaded yet.
+    pub fn succeed(&mut self, old: &Volume) {
+        self.dirty.clear();
+        for b in 0..BRICKS {
+            let span = b * CELLS..(b + 1) * CELLS;
+            if (self.counts[b] | old.counts[b]) != 0 && self.cells[span.clone()] != old.cells[span]
+            {
+                self.dirty.insert(b);
+            }
+        }
+        for &b in &old.dirty.list {
+            self.dirty.insert(b);
+        }
+    }
     pub fn discard_undo(&mut self) {
         self.history.clear()
     }
 }
+pub mod editor;
 pub mod fracture;
 pub mod gunnery;
 pub mod hatch;
+pub mod parts;
+pub mod yard;

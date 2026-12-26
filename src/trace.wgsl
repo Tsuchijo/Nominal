@@ -8,7 +8,15 @@ struct View {
     pod:array<vec4f,4>, // end Z, light, pack, connection
     gates:array<vec4f,4>,
     frame: vec4f, marks:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,32>, // dimensions, history length, lamps
+    cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
+    mid:vec4f, // cell at the ship's position
+    num:vec4f, // panels, guns, placement frame
+    lit:array<vec4f,3>, // one bit per tile
+    box_lo:vec4f, box_hi:vec4f,
+    panels:array<vec4f,24>, // corner and material, column direction
+    guns:array<vec4f,8>, // pivot and intact, yaw pitch pulse
 }
+const DIM=vec3u(448,192,512);
 @group(0) @binding(0) var<uniform> cam: View;
 @group(0) @binding(1) var<storage,read> cells: array<u32>;
 @group(0) @binding(2) var<storage,read> counts: array<u32>;
@@ -18,7 +26,7 @@ struct View {
 var<private> guide:f32;
 
 struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32 }
-fn brick(c:vec3u)->u32 {return c.x/8u + 32u*(c.y/8u + 16u*(c.z/8u));}
+fn brick(c:vec3u)->u32 {return c.x/8u + 56u*(c.y/8u + 24u*(c.z/8u));}
 fn material(c:vec3u,b:u32)->u32{
     let i=b*512u + c.x%8u+8u*(c.y%8u+8u*(c.z%8u));
     return (cells[i/4u]>>((i%4u)*8u))&255u;
@@ -34,18 +42,18 @@ fn mainHull(o:vec3f,dir:vec3f,limit:f32)->Hit{
     let d=select(dir,vec3f(0.0000001),abs(dir)<vec3f(1e-7));
     let inv=1.0/d;
     let a=-o*inv;
-    let b=(vec3f(256,128,320)-o)*inv;
+    let b=(vec3f(DIM)-o)*inv;
     let lo=min(a,b);let hi=max(a,b);
     let near=max(lo.x,max(lo.y,lo.z));
     var t=max(0.,near);
     let far=min(limit,min(hi.x,min(hi.y,hi.z)));
     var n=-sign(d)*axis(lo,near);
     let positive=step(vec3f(0),d);
-    for(var j=0;j<740;j++){
+    for(var j=0;j<1200;j++){
         if(t>=far){break;}
         let p=o+d*t+sign(d)*0.00006103515625;
         let c=vec3u(p);
-        if(any(c>=vec3u(256,128,320))||any(p<vec3f(0))){break;}
+        if(any(c>=DIM)||any(p<vec3f(0))){break;}
         let id=brick(c);
         let empty=counts[id]==0u;
         if(!empty){
@@ -63,18 +71,20 @@ fn mainHull(o:vec3f,dir:vec3f,limit:f32)->Hit{
 // Two physical rails on a common yaw/elevation pivot, in ship coordinates.
 // They share the sight's basis; camera and shadow rays see the same carriage.
 fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
-    if(cam.tool.w<.5){return nearest;}
-    let yaw=cam.gun.x;
-    let pitch=cam.gun.y;
+    var h=nearest;
+    for(var g=0u;g<u32(cam.num.y);g++){
+    let pivot=cam.guns[2u*g];let state=cam.guns[2u*g+1u];
+    if(pivot.w<.5){continue;}
+    let yaw=state.x;
+    let pitch=state.y;
     let forward=vec3f(cos(yaw)*cos(pitch),sin(pitch),-sin(yaw)*cos(pitch));
     let right=vec3f(sin(yaw),0,cos(yaw));
     let up=cross(right,forward);
     let basis=mat3x3f(right,up,forward);
     let ray=transpose(basis)*d;
     let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
-    let eye=transpose(basis)*(o-vec3f(213,66,150));
-    var h=nearest;
-    let slide=max(0.,cam.gun.z-.38)*28.;
+    let eye=transpose(basis)*(o-pivot.xyz);
+    let slide=max(0.,state.z-.38)*28.;
     for(var k=0;k<2;k++){
         let side=select(-1.,1.,k==1);
         let local=eye-vec3f(side*7.,-4.,0.);
@@ -89,6 +99,7 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
             if(fract((p.z+slide)*.12)<.09){m=11u;}
             h=Hit(o+d*t,n,m,t);
         }
+    }
     }
     return h;
 }
@@ -112,7 +123,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
         let far=min(h.t,min(hi.x,min(hi.y,hi.z)));
         if(t>=far){continue;}
         var n=-sign(dir)*axis(lo,near);
-        for(var k=0;k<740;k++){
+        for(var k=0;k<1200;k++){
             if(t>=far){break;}
             let p=local+dir*t+sign(dir)*.00015;
             let c=vec3u(p);
@@ -130,10 +141,14 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
     return h;
 }
 fn panel(h:Hit)->vec3f{
-    var uv=vec2f(h.p.x-80.,56.-h.p.y);
-    if(h.m==16u){uv=vec2f(162.-h.p.z,76.-h.p.y);}
-    if(h.m==17u){uv=vec2f(112.-h.p.x,75.-h.p.y);}
-    if(h.m==18u){uv=vec2f(h.p.z-134.,56.-h.p.y);}
+    var uv=vec2f(0);
+    for(var i=0u;i<u32(cam.num.x);i++){
+        let c=cam.panels[2u*i];let across=cam.panels[2u*i+1u].xyz;
+        if(u32(c.w)!=h.m){continue;}
+        let d=h.p-c.xyz;let v=vec2f(dot(d,across),-d.y);
+        let deep=abs(dot(d,cross(across,vec3f(0,1,0))));
+        if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;break;}
+    }
     let q=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*8.);
     let cell=ui[5856u+(h.m-15u)*768u+q.x/8u+32u*(q.y/8u)];
     let bits=ui[(cell&127u)*2u+(q.y%8u)/4u];
@@ -164,7 +179,9 @@ fn albedo(h:Hit)->vec3f{
     let grain=0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.;
     switch h.m{
         case 14u:{return vec3f(.04,.78,.53)*grain;}
+        case 22u:{return vec3f(.2,.09,.04);}
         case 19u,20u,21u:{return vec3f(.94,.09,.008);}
+        case 11u:{return select(vec3f(.8),vec3f(.03,.42,.27),cam.cfg.x>0.);}
         case 1u:{return vec3f(.75,.735,.69)*grain;}
         case 2u:{return vec3f(.39,.41,.43)*grain;}
         case 3u:{return vec3f(.105,.126,.15)*grain;}
@@ -176,17 +193,25 @@ fn albedo(h:Hit)->vec3f{
         default:{return vec3f(.8);}
     }
 }
-fn zone(z:f32)->vec4f{
-    for(var i=0u;i<4u;i++){if(z<cam.pod[i].x){return cam.pod[i];}}
+fn zone(p:vec3f)->vec4f{
+    if(cam.cfg.x>0.){
+        let t=vec3i(floor(p/64.));
+        if(any(t<vec3i(0))||any(t>=vec3i(7,3,8))){return vec4f(0);}
+        let i=u32(t.x+7*(t.y+3*t.z));
+        let bits=u32(cam.lit[i/64u][(i/16u)%4u]);
+        return vec4f(0,f32((bits>>(i%16u))&1u),0,0);
+    }
+    for(var i=0u;i<4u;i++){if(p.z<cam.pod[i].x){return cam.pod[i];}}
     return vec4f(0);
 }
 fn emission(h:Hit)->vec3f{
     let m=h.m;
     if(m==14u){return vec3f(.012,.21,.095);}
+    if(m==22u){return vec3f(5.,1.9,.5)*cam.cfg.z;}
     if(m>=19u){return vec3f(.64,.055,.004);}
-    if(m==11u){return vec3f(.32,.83,.54);}
+    if(m==11u){return vec3f(.32,.83,.54)*select(1.,2.2,cam.cfg.y>1.);}
     if(m==13u){return vec3f(.8,.19,.018);}
-    let light=zone(h.p.z).y;
+    let light=zone(h.p).y;
     if(m==6u){return vec3f(4.,3.85,3.6)*light;}
     if(m==7u){return vec3f(.45,1.8,2.4)*light;}
     return vec3f(0);
@@ -206,7 +231,7 @@ fn solar(h:Hit,v:vec3f,gloss:bool)->vec3f{
     let l=cam.sun.xyz;
     let nl=dot(l,h.n);
     if(nl<=0.){return vec3f(0);}
-    if(trace(h.p+.012*h.n,l,550.).m!=0u){return vec3f(0);}
+    if(trace(h.p+.012*h.n,l,900.).m!=0u){return vec3f(0);}
     var brdf=albedo(h);
     if(gloss){brdf+=spec(h,v,l);}
     return vec3f(7.4,7.08,6.63)*nl*brdf;
@@ -214,15 +239,34 @@ fn solar(h:Hit,v:vec3f,gloss:bool)->vec3f{
 // Two nearby fixture samples. Verify that the emitter still exists and is visible.
 fn cabin(h:Hit,v:vec3f)->vec3f{
     var sum=vec3f(0);
+    if(cam.cfg.x>0.){
+        // Light from this tile and the neighbor on the nearest side, so
+        // brightness carries through an open hatch.
+        let tile=floor(h.p/64.)*64.+32.;
+        let off=h.p-tile;let mag=abs(off);
+        var side=vec3f(0,0,sign(off.z));
+        if(mag.x>mag.z){side=vec3f(sign(off.x),0,0);}
+        for(var i=0;i<2;i++){
+            let lamp=tile+side*f32(i)*64.+vec3f(.5,11.5,.5);
+            let on=zone(lamp).y;
+            let delta=lamp-h.p;let l=normalize(delta);
+            let nl=dot(h.n,l);
+            if(on==0.||nl<=0.){continue;}
+            if(trace(h.p+h.n*.012,l,length(delta)-.1).m==0u){
+                sum+=vec3f(.95,.93,.88)*albedo(h)*nl*330./(230.+dot(delta,delta));
+            }
+        }
+        return sum;
+    }
     if(h.p.x>135. && h.p.x<241. && h.p.z>118. && h.p.z<182.){
         let lamp=vec3f(clamp(h.p.x,160.,218.),select(80.,89.,h.p.x>183.),150.);
         let delta=lamp-h.p;
         if(trace(h.p+h.n*.012,normalize(delta),length(delta)-.1).m==0u){
-            sum+=vec3f(.68,.86,1.)*albedo(h)*max(0.,dot(h.n,normalize(delta)))*290./(200.+dot(delta,delta))*zone(150.).y;
+            sum+=vec3f(.68,.86,1.)*albedo(h)*max(0.,dot(h.n,normalize(delta)))*290./(200.+dot(delta,delta))*zone(vec3f(96,64,150)).y;
         }
         return sum;
     }
-    if(zone(h.p.z).y==0.||h.p.y>=89.||abs(h.p.x-96.)>39.){return sum;}
+    if(zone(h.p).y==0.||h.p.y>=89.||abs(h.p.x-96.)>39.){return sum;}
     for(var i=0;i<2;i++){
         let j=clamp(floor((h.p.z-22.)/32.),0.,7.);
         let jitter=select(.16,1.,cam.frame.z>0.);
@@ -231,7 +275,7 @@ fn cabin(h:Hit,v:vec3f)->vec3f{
         let nl=max(dot(l,h.n),0.);
         if(nl<=0.){continue;}
         let oc=trace(h.p+h.n*.012,l,length(dl)+.1);
-        if(oc.m==6u && zone(oc.p.z).y>0.){
+        if(oc.m==6u && zone(oc.p).y>0.){
             let f=nl*max(l.y,0.)*185./(120.+dot(dl,dl));
             sum+=vec3f(1.,.95,.87)*f*(albedo(h)+min(spec(h,v,l),vec3f(.8)));
         }
@@ -241,7 +285,7 @@ fn cabin(h:Hit,v:vec3f)->vec3f{
 fn world(v:vec3f)->vec3f{return mat3x3f(cam.basis_x.xyz,cam.basis_y.xyz,cam.basis_z.xyz)*v;}
 fn sky(local:vec3f)->vec3f{
     let d=world(local);
-    let o=cam.ship.xyz+world((cam.eye.xyz-vec3f(96,64,160))*.05);
+    let o=cam.ship.xyz+world((cam.eye.xyz-cam.mid.xyz)*.05);
     let c=vec3i(floor(d*620.));
     let star=hash(u32(c.x*151+c.y*17581+c.z*777731));
     let t=f32(star&65535u)/65535.;
@@ -288,8 +332,16 @@ fn sky(local:vec3f)->vec3f{
     }
     return col;
 }
-fn render(o:vec3f,d:vec3f)->vec3f{
-    let h=trace(o,d,1600.);
+fn render(eye:vec3f,d:vec3f)->vec3f{
+    var o=eye;
+    let above=cam.cfg.w>0.&&eye.y>cam.cfg.w;
+    if(above){
+        if(d.y>=-.0001){return sky(d);}
+        o+=d*((cam.cfg.w-eye.y)/d.y);
+    }
+    var h=trace(o,d,1600.);
+    // Material sliced by the cutaway reads as a flat plan.
+    if(above&&h.m!=0u&&h.t<.01){guide=730.;return albedo(h)*1.1+vec3f(.05,.02,.01);}
     if(h.m==0u){return sky(d);}
     if(h.m>=15u&&h.m<=18u){guide=600.;return panel(h);}
     let base=albedo(h);
@@ -302,7 +354,7 @@ fn render(o:vec3f,d:vec3f)->vec3f{
         color+=base*pow(aim,22.)*max(0.,dot(-d,h.n))*1100./(350.+h.t*h.t);
     }
     // INDIRECT START
-    if(cam.frame.z<.5){return color+base*vec3f(.024,.038,.06);}
+    if(cam.frame.z<.5){return color+base*vec3f(.024,.038,.06)*cam.cfg.y;}
     let bounce=hemisphere(h.n);
     let second=trace(h.p+h.n*.012,bounce,500.);
     // One cosine-weighted diffuse bounce of sunlight. A faint cool environment
@@ -312,13 +364,29 @@ fn render(o:vec3f,d:vec3f)->vec3f{
         fill*=.13+.87*smoothstep(0.,40.,second.t);
         fill+=.5*solar(second,-bounce,false)+.018*emission(second);
     }
-    color+=base*fill;
+    color+=base*fill*cam.cfg.y;
     if(h.m==8u||h.m==9u){
         let r=reflect(d,h.n);let refl=trace(h.p+.012*h.n,r,500.);
         if(refl.m!=0u){color+=.24*(solar(refl,-r,false)+emission(refl)+.08*albedo(refl));}
     }
     return color;
     // INDIRECT END
+}
+// Glowing edges around the tiles a new part would fill.
+fn placement(o:vec3f,d:vec3f)->bool{
+    if(cam.num.z==0.){return false;}
+    let inv=1./select(d,vec3f(1e-7),abs(d)<vec3f(1e-7));
+    let a=(cam.box_lo.xyz-o)*inv;let b=(cam.box_hi.xyz-o)*inv;
+    let lo=min(a,b);let hi=max(a,b);
+    let near=max(lo.x,max(lo.y,lo.z));let far=min(hi.x,min(hi.y,hi.z));
+    if(near>far||far<0.){return false;}
+    for(var i=0;i<2;i++){
+        let t=select(near,far,i==1);
+        let p=o+d*t;let w=vec3f(.0022*t);
+        let edge=(abs(p-cam.box_lo.xyz)<w)|(abs(p-cam.box_hi.xyz)<w);
+        if(u32(edge.x)+u32(edge.y)+u32(edge.z)>=2u){return true;}
+    }
+    return false;
 }
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id:vec3u){
@@ -328,6 +396,9 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let uv=(2.*(vec2f(id.xy)+select(vec2f(.5),vec2f(rand(),rand()),cam.frame.z>0.))-cam.frame.xy)/cam.frame.y;
     let d=normalize(cam.forward.xyz+cam.forward.w*(uv.x*cam.right.xyz-uv.y*cam.up.xyz));
     var sample_color=render(cam.eye.xyz,d);
+    if(placement(cam.eye.xyz,d)){
+        guide=720.;sample_color=select(vec3f(5.,.35,.05),vec3f(.2,3.4,2.2),cam.num.z==1.);
+    }
     // Sight rails are fixed to the rotating carriage and recoil on discharge.
     if(cam.tool.z>0. && cam.tool.w>0.){
         sample_color+=vec3f(.32,.8,1.)*max(0.,cam.gun.z-.48)*8./(.02+dot(uv,uv)*8.);

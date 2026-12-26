@@ -1,9 +1,9 @@
 //! Split face-connected components after subtractive edits. The bridge owns the
 //! parent reference frame. Debris is packed once and transformed in world space.
-use crate::{flight::Flight, index, sim::MID, Volume, CELLS};
+use crate::{brick_origin, flight::Flight, index, Volume, CELLS};
 use glam::{IVec3, Quat, Vec3};
 pub const LIMIT: usize = 32;
-pub const BUDGET: usize = 24 * 1024 * 1024;
+pub const BUDGET: usize = 64 * 1024 * 1024;
 pub struct Body {
     pub pos: Vec3,
     pub velocity: Vec3,
@@ -16,7 +16,7 @@ pub struct Body {
 impl Body {
     pub fn relative(&self, f: &Flight) -> (Vec3, Quat) {
         (
-            MID + f.attitude.inverse() * (self.pos - f.pos) * 20.,
+            f.pivot + f.attitude.inverse() * (self.pos - f.pos) * 20.,
             f.attitude.inverse() * self.rotation,
         )
     }
@@ -88,14 +88,14 @@ impl Debris {
             false
         })
     }
-    pub fn split(&mut self, v: &mut Volume, f: &Flight) {
+    pub fn split(&mut self, v: &mut Volume, f: &Flight, anchor: IVec3) {
         let mut seen = vec![false; v.cells.len()];
         let mut groups = Vec::new();
         for (b, count) in v.counts.iter().enumerate() {
             if *count == 0 {
                 continue;
             }
-            let origin = IVec3::new((b % 32) as i32, (b / 32 % 16) as i32, (b / 512) as i32) * 8;
+            let origin = brick_origin(b);
             for k in 0..CELLS {
                 let idx = b * CELLS + k;
                 if seen[idx] || v.cells[idx] == 0 {
@@ -132,10 +132,7 @@ impl Debris {
             }
         }
         groups.sort_by_key(|g| std::cmp::Reverse(g.len()));
-        let root = groups
-            .iter()
-            .position(|g| g.contains(&IVec3::new(96, 54, 33)))
-            .unwrap_or(0);
+        let root = groups.iter().position(|g| g.contains(&anchor)).unwrap_or(0);
         if groups.len() < 2 {
             return;
         }
@@ -154,7 +151,7 @@ impl Debris {
                     let a = p - lo;
                     self.packed[offset + (a.x + size.x * (a.y + a.z * size.y)) as usize] = v.get(p);
                 }
-                let arm = f.attitude * ((lo.as_vec3() + size.as_vec3() * 0.5 - MID) * 0.05);
+                let arm = f.attitude * ((lo.as_vec3() + size.as_vec3() * 0.5 - f.pivot) * 0.05);
                 let kick = arm.normalize_or_zero() * (0.24 + 3. / (g.len() as f32).sqrt());
                 self.bodies.push(Body {
                     origin: lo,
