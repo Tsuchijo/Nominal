@@ -1,7 +1,6 @@
 //! Runs without winit, Bevy, or a GPU. Simulation time advances only via step().
 use super::{
     flight::{Flight, Input},
-    index,
     ship::{Device, Role, Ship, MANIFEST},
     Volume,
 };
@@ -48,7 +47,7 @@ pub struct Sim {
     /// The hull changed since the last look for leaks.
     pub(crate) damaged: bool,
     pub debris: crate::fracture::Debris,
-    pub foam: Vec<(f32, Vec<IVec3>)>,
+    pub foam: crate::foam::Foam,
     pub beam: f32,
     breaker_up: bool,
     pub buffered: bool,
@@ -140,7 +139,7 @@ impl Sim {
             damaged: false,
             tool: Tool::Hands,
             debris: Default::default(),
-            foam: Vec::new(),
+            foam: Default::default(),
             beam: 0.,
             breaker_up: true,
             buffered: false,
@@ -381,12 +380,14 @@ impl Sim {
             };
             self.hull.rect(seam.cut.0.into(), seam.cut.1.into(), 0);
             self.fracture();
-            self.notify("SEAM CUT   /   FOAM NOW TO TACK");
+            self.notify("SEAM CUT   /   HOLD FOAM ON IT TO TACK");
             return;
         }
-        if self.tool != Tool::Hands {
-            self.edit(self.tool == Tool::Foam);
-            return;
+        match self.tool {
+            Tool::Hands => {}
+            // Foam runs for as long as the trigger is held.
+            Tool::Foam => return,
+            _ => return self.edit(),
         }
         if self.handle() {
             return;
@@ -443,91 +444,30 @@ impl Sim {
             .split(&mut self.hull, &self.flight, self.ship.anchor);
         self.survey();
     }
-    pub fn edit(&mut self, restore: bool) {
+    /// Cut with the laser.
+    pub fn edit(&mut self) {
         if self.mode != Mode::Suit {
             return;
         }
         let d = self.basis()[0];
         self.beam = 0.16;
-        let n = if restore {
-            // Pick the first missing blueprint cell, even if the hole now faces vacuum.
-            let mut origin = None;
-            for i in 0..240 {
-                let p = self.pos + d * (i as f32 * 0.45);
-                let c = p.floor().as_ivec3();
-                if !super::inside(c) {
-                    continue;
-                }
-                if self.hull.get(c) != 0 {
-                    origin = Some(p - d * 2.);
-                    break;
-                }
-                if self.blueprint[index(c)] != 0 {
-                    origin = Some(p);
-                    break;
-                }
-            }
-            let Some(p) = origin else {
-                self.notify("AIM THROUGH A CUT AT THE MISSING SURFACE");
-                return;
-            };
-            self.patch(p, d)
-        } else {
-            let Some(hit) = self.hull.pick(self.pos, d) else {
-                return;
-            };
-            if self.pos.distance(hit) > 108. {
-                self.notify("CUTTER RANGE 5.4 M");
-                return;
-            }
-            let tough = self.ship.toughness(hit);
-            self.hull
-                .cut(hit, hit + d * (17. / tough), self.radius / tough.sqrt())
+        let Some(hit) = self.hull.pick(self.pos, d) else {
+            return;
         };
-        if !restore && n > 0 {
+        if self.pos.distance(hit) > 108. {
+            self.notify("CUTTER RANGE 5.4 M");
+            return;
+        }
+        let tough = self.ship.toughness(hit);
+        let n = self
+            .hull
+            .cut(hit, hit + d * (17. / tough), self.radius / tough.sqrt());
+        if n > 0 {
             self.fracture();
-            for (_, cells) in &mut self.foam {
-                cells.retain(|p| self.hull.get(*p) == 14);
-            }
         }
         self.hull.discard_undo();
         self.survey();
-        self.notify(format!(
-            "{}  /  {} CELLS",
-            if restore { "FOAM 45 SEC" } else { "CUT" },
-            n
-        ));
-    }
-    fn patch(&mut self, o: Vec3, d: Vec3) -> usize {
-        let r = self.radius + 1.;
-        let end = o + 4. * d;
-        let min = (o.min(end) - r).floor().as_ivec3().max(IVec3::ZERO);
-        let max = (o.max(end) + r).ceil().as_ivec3().min(super::DIM - 1);
-        let mut placed = Vec::new();
-        for z in min.z..=max.z {
-            for y in min.y..=max.y {
-                for x in min.x..=max.x {
-                    let c = IVec3::new(x, y, z);
-                    let q = c.as_vec3() + 0.5;
-                    if self.hull.get(c) != 0 || q.distance(self.pos) < RADIUS + 1. {
-                        continue;
-                    }
-                    if (q - o - d * (q - o).dot(d).clamp(0., 4.)).length_squared() <= r * r {
-                        self.hull.set(c, 14);
-                        placed.push(c);
-                    }
-                }
-            }
-        }
-        let n = placed.len();
-        if n > 0 {
-            self.debris.tack(&mut self.hull, &self.flight, &placed);
-            for (_, older) in &mut self.foam {
-                older.retain(|p| self.hull.get(*p) == 14);
-            }
-            self.foam.push((self.timer + 45., placed));
-        }
-        n
+        self.notify(format!("CUT  /  {n} CELLS"));
     }
     pub fn step(&mut self, i: Input) {
         if self.paused || self.help {
@@ -552,16 +492,6 @@ impl Sim {
                     self.ship.set_load(Device::Rail, id, 0.);
                 }
             }
-        }
-        if self.foam.first().is_some_and(|p| p.0 <= self.timer) {
-            let (_, cells) = self.foam.remove(0);
-            for p in cells {
-                if self.hull.get(p) == 14 {
-                    self.hull.set(p, 0)
-                }
-            }
-            self.fracture();
-            self.notify("SEAL EXPIRED");
         }
         let custom = self.design.is_some();
         if custom {
@@ -618,6 +548,7 @@ impl Sim {
         let motion = self.flight.since(before.0, before.1, before.2);
         self.breathe();
         self.step_items(&motion);
+        self.step_foam(i, &motion);
         self.sense();
         if self.mode == Mode::Suit {
             self.step_suit(i, &motion);

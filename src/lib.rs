@@ -262,6 +262,7 @@ impl Volume {
 }
 pub mod breach;
 pub mod editor;
+pub mod foam;
 pub mod fracture;
 pub mod gunnery;
 pub mod hatch;

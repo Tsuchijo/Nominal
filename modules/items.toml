@@ -17,6 +17,15 @@ mass = 0.08
 color = [0.62, 0.62, 0.58]
 
 [[item]]
+id = "FOAM"
+name = "FOAM CANISTER"
+size = "small"
+width = 8
+mass = 0.06
+color = [0.16, 0.6, 0.47]
+foam = true
+
+[[item]]
 id = "CRATE"
 name = "CARGO CRATE"
 size = "medium"

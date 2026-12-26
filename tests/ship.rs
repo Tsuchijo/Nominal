@@ -40,7 +40,7 @@ fn window_is_solid_until_cut() {
     let mut s = Sim::default();
     step(&mut s, 120, Vec3::NEG_Z);
     assert!(s.pos.z >= 30. && s.pos.z < 31.);
-    s.edit(false);
+    s.edit();
     step(&mut s, 45, Vec3::NEG_Z);
     assert!(s.pos.z < 10.);
 }
@@ -53,7 +53,7 @@ fn hatch_blocks_and_retains_damage() {
     step(&mut s, 16, Vec3::Z);
     assert!(s.pos.z < 97.);
     s.head = Quat::from_rotation_y(std::f32::consts::PI);
-    s.edit(false);
+    s.edit();
     // Jets take a moment to reverse, and the hatch will not close on anyone.
     step(&mut s, 24, Vec3::Z);
     step(&mut s, 30, Vec3::ZERO);
@@ -66,18 +66,31 @@ fn hatch_blocks_and_retains_damage() {
     step(&mut s, 45, Vec3::NEG_Z);
     assert!(s.pos.z > 110.);
 }
+/// Hold down the foam sprayer.
+fn spray(s: &mut Sim, n: usize) {
+    s.tool = nominal::sim::Tool::Foam;
+    for _ in 0..n {
+        s.step(Input {
+            trigger: true,
+            ..Default::default()
+        })
+    }
+    step(s, 60, Vec3::ZERO);
+}
 #[test]
 fn foam_does_not_rewire_trunk() {
     let mut s = Sim::default();
     s.pos = Vec3::new(96., 60., 218.);
     s.head = Quat::from_rotation_arc(Vec3::NEG_Z, (Vec3::new(67., 49., 218.) - s.pos).normalize());
-    s.edit(false);
+    s.edit();
     assert!(!s.ship.pod(Role::Engine).connected);
     assert!(s.ship.pod(Role::Bridge).connected);
     assert!(s.ship.live(Device::Propulsion));
     step(&mut s, 990, Vec3::ZERO);
     assert!(!s.ship.live(Device::Propulsion));
-    s.edit(true);
+    // Foam needs an edge to stick to, so aim beside the middle of the cut.
+    look(&mut s, Vec3::new(67., 49., 227.));
+    spray(&mut s, 60);
     assert!(!s.ship.pod(Role::Engine).connected);
     assert!(!s.ship.live(Device::Propulsion));
     assert!(s.hull.cells.contains(&14));
@@ -248,18 +261,22 @@ fn angular_coast() {
     assert_eq!(f.omega, Vec3::ZERO);
 }
 #[test]
-fn temporary_load_bearing_patch() {
+fn load_bearing_patch() {
     let mut s = Sim::default();
     s.hull.rect([150, 0, 0], [155, 127, 319], 0);
     s.pos = Vec3::new(145., 63., 150.);
     look(&mut s, Vec3::new(153., 44., 150.));
-    s.edit(true);
+    spray(&mut s, 60);
     s.fracture();
     assert!(s.ship.pod(Role::Weapons).terminal);
     assert!(!s.ship.pod(Role::Weapons).connected);
     step(&mut s, 2710, Vec3::ZERO);
+    s.fracture();
+    assert!(s.ship.pod(Role::Weapons).terminal, "foam holds for good");
+    // Cutting the foam lets the section go again.
+    s.hull.rect([150, 0, 0], [155, 127, 319], 0);
+    s.fracture();
     assert!(!s.ship.pod(Role::Weapons).terminal);
-    assert!(!s.hull.cells.contains(&14));
     let b = s.debris.bodies.iter().find(|b| b.size.y > 50).unwrap();
     let p = b.pos;
     step(&mut s, 120, Vec3::ZERO);
@@ -278,11 +295,11 @@ fn saw_and_tack() {
     s.click();
     assert!(!s.ship.pod(Role::Weapons).terminal);
     step(&mut s, 60, Vec3::ZERO);
-    s.tool = nominal::sim::Tool::Foam;
-    s.click();
+    spray(&mut s, 60);
     assert!(s.ship.pod(Role::Weapons).terminal);
     assert!(!s.ship.pod(Role::Weapons).connected);
     assert!(s.debris.bodies.is_empty());
+    s.fracture();
     step(&mut s, 2710, Vec3::ZERO);
-    assert!(!s.ship.pod(Role::Weapons).terminal);
+    assert!(s.ship.pod(Role::Weapons).terminal);
 }

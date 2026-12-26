@@ -474,6 +474,9 @@ impl Sim {
                 push(item.pos, &mut item.velocity);
             }
         }
+        for g in self.foam.globs.iter_mut().filter(|g| !g.missed) {
+            push(g.pos, &mut g.velocity);
+        }
         if damaged {
             if let Some(text) = cabin.news(&self.ship) {
                 self.notify(text);
@@ -483,9 +486,11 @@ impl Sim {
     }
 }
 impl Cabin {
-    /// Announce the worst pod that just started leaking faster.
+    /// Announce the worst pod that just started leaking faster, or one that
+    /// has stopped.
     fn news(&mut self, ship: &crate::ship::Ship) -> Option<String> {
         let mut worst = None;
+        let mut sealed = None;
         for pod in 0..self.told.len() {
             let area = self
                 .holes
@@ -497,16 +502,21 @@ impl Cabin {
             if size > self.told[pod] && size > worst.map(|w: (Breach, usize)| w.0) {
                 worst = size.map(|s| (s, pod));
             }
+            if size.is_none() && self.told[pod].is_some() {
+                sealed = Some(format!("SEALED   /   {}", ship.pods[pod].spec.name));
+            }
             self.told[pod] = size;
         }
-        worst.map(|(size, pod)| {
-            let how = match size {
-                Breach::Small => "SMALL LEAK",
-                Breach::Medium => "LEAK",
-                Breach::Large => "LARGE BREACH",
-                Breach::Wall => "OPEN TO SPACE",
-            };
-            format!("{how}   /   {}", ship.pods[pod].spec.name)
-        })
+        worst
+            .map(|(size, pod)| {
+                let how = match size {
+                    Breach::Small => "SMALL LEAK",
+                    Breach::Medium => "LEAK",
+                    Breach::Large => "LARGE BREACH",
+                    Breach::Wall => "OPEN TO SPACE",
+                };
+                format!("{how}   /   {}", ship.pods[pod].spec.name)
+            })
+            .or(sealed)
     }
 }

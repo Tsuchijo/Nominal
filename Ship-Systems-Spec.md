@@ -49,7 +49,7 @@ Goals: a small leak is slow and survivable. A large one throws the player and lo
 - Pods hold pure oxygen at 0.2 atm. That is about as much oxygen as normal air, with a fifth of the force on a breach. Fires burn faster in it than in normal air.
 - Each pod stores one pressure value. Truss has none.
 - A closed, undamaged hatch is airtight, so shutting it isolates a leak.
-- Foam counts as airtight until it expires.
+- Foam is airtight and permanent. It has to be sprayed around the edge of a hole, swells to fill it, and runs out. Canisters refill it. Escaping air drags the spray along.
 
 Leaks use fixed times instead of real flow rates. Pressure falls in a straight line from full to empty over the time shown.
 

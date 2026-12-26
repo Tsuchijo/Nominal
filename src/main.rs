@@ -107,28 +107,35 @@ impl Game {
             a[j + 1] = g.orientation().into();
             a[j + 2] = [g.pulse, 0., 0., 0.];
         }
-        if s.design.is_none() {
-            return;
-        }
         let a = &mut a[SYSTEMS - BODIES..];
         let mut near: Vec<_> = s.items.iter().collect();
         near.sort_by(|a, b| {
             let d = |i: &nominal::items::Item| i.pos.distance_squared(s.pos);
             d(a).total_cmp(&d(b))
         });
+        // Foam in flight borrows places from the farthest items.
+        let globs = s.foam.globs.len().min(ITEMS / 2);
+        let room = ITEMS - globs;
         let lit = s.ship.live(Device::Floodlight) as u8 as f32;
         // Steps of a few percent, so slow warming does not restart the image.
         let glow = ((s.coolant - 35.) / 85.).clamp(0., 1.2);
         a[0] = [
             (glow * glow * 40.).round() / 40.,
-            near.len().min(ITEMS) as f32,
+            (near.len().min(room) + globs) as f32,
             lit,
             0.,
         ];
-        for (i, item) in near.iter().take(ITEMS).enumerate() {
+        for (i, item) in near.iter().take(room).enumerate() {
             a[1 + 3 * i] = item.pos.extend(item.half()).into();
             a[2 + 3 * i] = item.rotation.into();
             a[3 + 3 * i] = Vec3::from(item.spec().color).extend(0.).into();
+        }
+        for (i, g) in s.foam.globs.iter().rev().take(globs).enumerate() {
+            let j = 1 + 3 * (near.len().min(room) + i);
+            a[j] = g.pos.extend(g.half()).into();
+            a[j + 1] = glam::Quat::IDENTITY.into();
+            // One in the last place means no crate markings.
+            a[j + 2] = [0.06, 0.62, 0.45, 1.];
         }
         let lamps = s.ship.pods.iter().filter(|p| {
             p.system == System::Floodlight && s.ship.live_at(Device::Floodlight, p.spec.id)
@@ -199,7 +206,7 @@ impl Game {
         ];
         a[24] = [
             s.beam,
-            (s.tool == nominal::sim::Tool::Foam) as u8 as f32,
+            0.,
             (s.mode == Mode::Console(Role::Weapons)) as u8 as f32,
             gun.is_some_and(|g| s.ship.pods[g.pod].terminal) as u8 as f32,
         ];
@@ -296,6 +303,29 @@ fn custom_view(
             s.carry = Some(i);
             for _ in 0..60 {
                 s.step(Default::default());
+            }
+        }
+        // Halfway through sealing a hole beside the helm.
+        "foam" => {
+            let c = s.ship.pods[0].center + 0.5;
+            s.pos = c + Vec3::new(-12., 2., 8.);
+            s.tool = nominal::sim::Tool::Foam;
+            s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 8.);
+            s.fracture();
+            for t in 0..45 {
+                let a = t as f32 * 0.08;
+                let to = c + Vec3::new(26., a.cos() * 8., a.sin() * 8.) - s.pos;
+                s.head = glam::Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2)
+                    * glam::Quat::from_rotation_arc(
+                        Vec3::NEG_Z,
+                        glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)
+                            * to.normalize(),
+                    );
+                s.step(nominal::flight::Input {
+                    trigger: true,
+                    brake: true,
+                    ..Default::default()
+                });
             }
         }
         "hull" | "split" | "hot" => {

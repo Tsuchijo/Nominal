@@ -331,6 +331,9 @@ pub struct ItemSpec {
     /// Reloads point defense when brought to its room.
     #[serde(default)]
     pub ammo: bool,
+    /// Refills the foam sprayer.
+    #[serde(default)]
+    pub foam: bool,
 }
 pub struct Catalog {
     pub specs: Vec<Spec>,

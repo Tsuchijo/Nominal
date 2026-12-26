@@ -1,12 +1,12 @@
 //! Leaks measured from the damaged hull of real ships.
-use glam::{Quat, Vec3};
+use glam::Vec3;
 use nominal::{
     flight::Input,
     modules::{all, System},
     parts::{Design, Part, PRESETS},
     pressure::Breach,
     ship::Role,
-    sim::{Mode, Sim, Tool},
+    sim::{Mode, Sim},
 };
 const PLAIN: &str = "BRIDGE 0 0 0 0\nHALLWAY 0 0 1 0\nREACTOR 0 0 2 0\nENGINE 0 0 3 0\n";
 fn ship(text: &str) -> Sim {
@@ -138,28 +138,6 @@ fn open_hatches_share_the_leak() {
     for i in 0..4 {
         assert!((air(&s, i) - 0.1).abs() < 0.02, "pod {i} {}", air(&s, i));
     }
-}
-#[test]
-fn foam_seals_until_it_expires() {
-    let mut s = ship(PLAIN);
-    let c = s.ship.pods[2].center + 0.5;
-    s.pos = c - Vec3::X * 8.;
-    s.head = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::X);
-    s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 2.);
-    s.fracture();
-    step(&mut s, 1);
-    assert_eq!(size(&s, 2), Some(Breach::Small));
-    s.tool = Tool::Foam;
-    s.radius = 6.;
-    s.edit(true);
-    sit(&mut s);
-    step(&mut s, 1);
-    assert_eq!(area(&s, 2), 0);
-    let left = air(&s, 2);
-    step(&mut s, 600);
-    assert!((air(&s, 2) - left).abs() < 0.001);
-    step(&mut s, 60 * 45);
-    assert!(area(&s, 2) > 0 && air(&s, 2) < left - 0.001);
 }
 #[test]
 fn losing_a_section_empties_it_and_drains_the_next() {
