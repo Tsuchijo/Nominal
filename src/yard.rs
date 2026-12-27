@@ -311,7 +311,7 @@ pub fn assemble(design: &Design) -> Built {
         for &(at, n) in &part.module.piles {
             stacks.push((pen.cell(at), pen.basis.0, n, false));
         }
-        if part.module.shape == Shape::Hangar {
+        if part.module.shape == Shape::Hangar && !buyer(part.module) {
             let z = (part.module.size.z - 1) * TILE;
             let at = pen.cell(IVec3::new(-21, 9, z + 10));
             stacks.push((at, pen.basis.0, IVec3::new(3, 2, 1), true));
@@ -1113,6 +1113,10 @@ fn pack(p: &mut Pen, x: i32, z: i32) -> Option<IVec3> {
     p.rect([x - 2, -10, z - 2], [x + 2, 10, z + 2], 5);
     Some(p.cell(IVec3::new(x, 0, z)))
 }
+/// The bay of the scrap buyer has a desk instead of a compactor.
+fn buyer(module: Module) -> bool {
+    module.fixtures.iter().any(|f| f == "buyer")
+}
 fn fit(p: &mut Pen, module: Module) -> Mount {
     let mut m = Mount {
         facing: p.basis.quat(),
@@ -1121,7 +1125,7 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     for f in &module.fixtures {
         fixture(p, f, &mut m);
     }
-    if module.shape == Shape::Hangar {
+    if module.shape == Shape::Hangar && !buyer(module) {
         // The compactor against the back wall, for whatever has been cut small.
         // Its cubes come out on top.
         let z = (module.size.z - 1) * TILE;
@@ -1380,6 +1384,52 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             }
             m.battery = Some(p.cell(IVec3::new(20, 0, 0)));
             m.console = m.battery;
+        }
+        "concourse" => {
+            // In from the aft end, looking down the hall.
+            m.spawn = Some(p.point(Vec3::new(32.5, 2.5, 172.5)));
+        }
+        "contract board" => {
+            // The whole wall is the board, over a counter.
+            p.rect([-21, -12, -23], [21, 17, -23], 4);
+            p.rect([-19, -11, -22], [18, 15, -22], 3);
+            p.rect([-16, -10, -21], [15, 13, -21], 17);
+            m.panel = display(p, 17, [-16., 14., -20.], Vec3::X);
+            m.console = Some(p.cell(IVec3::new(0, 0, -23)));
+            p.rect([-21, -23, -23], [21, -16, -17], 3);
+            p.rect([-21, -15, -23], [21, -15, -16], 11);
+        }
+        "shipyard desk" => {
+            // A wide window on the berth, over a console.
+            for x in -20..=20 {
+                for y in -3..=19 {
+                    let post = x == -7 || x == 7;
+                    for z in -31..=-24 {
+                        let m = if post {
+                            4
+                        } else {
+                            [0, 10][(z == -27) as usize]
+                        };
+                        p.dot(x, y, z, m);
+                    }
+                }
+            }
+            p.rect([-22, -23, -23], [22, -10, -14], 3);
+            p.rect([-20, -20, -13], [20, -7, -13], 4);
+            p.rect([-16, -18, -12], [15, -9, -12], 15);
+            p.rect([-22, -9, -23], [22, -9, -14], 11);
+            m.panel = display(p, 15, [-16., -8., -11.], Vec3::X);
+            m.console = Some(p.cell(IVec3::new(0, -13, -18)));
+        }
+        "buyer" => {
+            // The buyer's terminal, under the door to the station.
+            let x = TILE;
+            p.rect([x - 21, -23, 78], [x + 21, 18, 90], 3);
+            p.rect([x - 19, -13, 77], [x + 19, 16, 77], 4);
+            p.rect([x - 16, -10, 76], [x + 15, 13, 76], 18);
+            p.rect([x - 21, 19, 78], [x + 21, 19, 90], 11);
+            m.panel = display(p, 18, [x as f32 + 16., 14., 76.], Vec3::NEG_X);
+            m.console = Some(p.cell(IVec3::new(x, 0, 80)));
         }
         "windows" => {
             for s in [-1, 1] {

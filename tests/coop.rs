@@ -302,7 +302,7 @@ fn begin(host: &mut Net, guest: &mut Net) -> [Sim; 2] {
             for e in n.poll() {
                 match e {
                     Event::Begin(d, seed) => {
-                        let mut s = Sim::salvage(&d, seed, 1, true);
+                        let mut s = Sim::station(&d, seed, true);
                         if k == 1 {
                             s.swap_crew();
                         }
@@ -337,11 +337,12 @@ fn two_games_over_a_connection() {
         let mut sims = begin(&mut host, &mut guest);
         assert_eq!((sims[0].id, sims[1].id), (0, 1));
         for s in &sims {
-            assert_eq!(s.design.as_ref().unwrap().to_text(), one.to_text());
-            assert!(s.mine && s.mate.is_some());
+            assert_eq!(s.home().0.unwrap().to_text(), one.to_text());
+            assert!(s.on_station_deck() && s.mate.is_some());
         }
         let seeds = [0, 1].map(|k: usize| sims[k].job.as_ref().unwrap().seed);
         assert_eq!(seeds[0], seeds[1]);
+        let start = [sims[0].pos, sims[1].pos];
         let mut ticks = [0u32; 2];
         let mut asked = [0u32; 2];
         let mut over = Vec::new();
@@ -373,7 +374,7 @@ fn two_games_over_a_connection() {
         sims[1].swap_crew();
         let [a, b] = &mut sims;
         assert_eq!(a.digest(), b.digest(), "round {round}");
-        assert_ne!(a.flight.pos, Vec3::ZERO);
+        assert_ne!(a.pos, start[0], "nobody moved");
         // Either one can go back to the shipyard, and both do.
         let mut ended = false;
         if round == 0 {
@@ -413,7 +414,7 @@ fn disagreement_ends_the_shift() {
     host.set_ready(Some(&d));
     guest.set_ready(Some(&d));
     let mut sims = begin(&mut host, &mut guest);
-    sims[1].flight.pos.x += 1e-3;
+    sims[1].pos.x += 1e-3;
     let mut seen = false;
     until(&mut host, &mut guest, |a, b| {
         for (n, s) in [a, b].into_iter().zip(&mut sims) {

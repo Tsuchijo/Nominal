@@ -245,6 +245,10 @@ impl Sim {
             self.notify("NOTHING WITHIN 2 M OF THE GRIPPER");
             return;
         };
+        if what == Held::Ship && self.at_station() {
+            self.notify("THE STATION STAYS WHERE IT IS");
+            return;
+        }
         let place = match what {
             Held::Piece(id) => {
                 self.free_piece(id);

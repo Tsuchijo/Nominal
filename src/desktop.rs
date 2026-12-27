@@ -1,7 +1,7 @@
 //! Window events translate to pilot inputs. No game rules in the window loop.
 use super::*;
 use nominal::{
-    coop::{Action, Frame},
+    coop::{Action, Frame, BUSY},
     editor::{Act, Hit, Line, PALETTE_WIDTH, PALETTE_X},
     flight::Input,
     net::{Event, Net, PORT},
@@ -34,6 +34,7 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
         wheel: 0.,
         net: None,
         actions: Vec::new(),
+        shelf: None,
         leaving: None,
         lobby,
         eager: ready,
@@ -49,11 +50,19 @@ fn tug() -> nominal::parts::Design {
     let design = text.and_then(|p| nominal::parts::Design::from_text(p.1));
     design.expect("the tug")
 }
-/// A first job alone.
-fn work(design: &nominal::parts::Design) -> Sim {
+/// At the station alone.
+fn arrive(design: &nominal::parts::Design) -> Sim {
     let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     let seed = clock.map_or(1, |t| t.as_millis() as u32);
-    Sim::salvage(design, seed, 1, false)
+    Sim::station(design, seed, false)
+}
+/// The ship from last time, if it flies.
+fn last() -> nominal::parts::Design {
+    let saved = editor::load();
+    match saved.ready() {
+        Ok(()) => saved,
+        Err(_) => tug(),
+    }
 }
 struct Client {
     width: u32,
@@ -76,7 +85,9 @@ struct Client {
     net: Option<Net>,
     /// Pressed since the last tick with a friend.
     actions: Vec<Action>,
-    /// When F2 was pressed on a job with a friend. A second press means it.
+    /// The game itself, while the shipyard's plans are on the screen.
+    shelf: Option<Sim>,
+    /// When F2 was pressed. A second press means it.
     leaving: Option<Instant>,
     /// What the command line asked for.
     lobby: Option<Option<String>>,
@@ -130,15 +141,37 @@ impl Client {
         };
         let mut game = app.world_mut().resource_mut::<Game>();
         let design = game.sim.home().0.cloned().unwrap_or_else(editor::load);
-        game.yard = Some(Editor::new(design));
+        let e = Editor::new(design);
         game.sim.help = false;
         game.sim.paused = false;
+        game.sim.desk = false;
+        // Whoever has just lost a friend starts over from here.
+        let go_on = game.sim.mate.is_none() || self.net.as_ref().is_some_and(Net::playing);
+        let sim = game.replace(e.preview());
+        self.shelf = go_on.then_some(sim);
+        game.yard = Some(e);
         self.grab = false;
         self.held = false;
         self.drag = None;
         self.keys.clear();
         cursor(window, false);
         window.request_redraw();
+    }
+    /// Back to the game from the shipyard.
+    fn close_yard(&mut self, sim: Sim) {
+        let Some((window, app)) = &mut self.session else {
+            return;
+        };
+        let mut game = app.world_mut().resource_mut::<Game>();
+        game.yard = None;
+        game.replace(sim);
+        self.last = Instant::now();
+        self.accum = 0.;
+        self.turn = [0.; 2];
+        self.keys.clear();
+        self.held = false;
+        self.grab = true;
+        cursor(window, true);
     }
     /// Put a line at the bottom of the shipyard.
     fn say(&mut self, text: impl Into<String>) {
@@ -186,18 +219,19 @@ impl Client {
         for e in events {
             match e {
                 Event::Begin(design, seed) => {
-                    diagnostics::note("Job begins");
+                    diagnostics::note("Shift begins");
                     // Only the host's own ship is worth keeping.
                     if net.me() == 0 {
                         if let Err(why) = editor::save(&design) {
                             diagnostics::note(&format!("Could not save the ship: {why}"));
                         }
                     }
-                    let mut sim = Sim::salvage(&design, seed, 1, true);
+                    let mut sim = Sim::station(&design, seed, true);
                     if net.me() == 1 {
                         sim.swap_crew();
                     }
                     game.yard = None;
+                    self.shelf = None;
                     game.replace(sim);
                     self.actions.clear();
                     self.leaving = None;
@@ -215,7 +249,11 @@ impl Client {
                 }
             }
         }
-        if let Some(e) = game.yard.as_ref().filter(|_| net.linked()) {
+        if let Some(e) = game
+            .yard
+            .as_ref()
+            .filter(|_| net.linked() && !net.playing())
+        {
             if net.me() == 1 {
                 // A guest comes along on whatever the host flies.
                 if !net.is_ready() {
@@ -229,7 +267,7 @@ impl Client {
                 net.set_ready(None);
             }
         }
-        game.notes = if game.yard.is_some() {
+        game.notes = if game.yard.is_some() && !net.playing() {
             net.status()
         } else if net.stalled() > 0.5 {
             vec![(2, "WAITING FOR YOUR FRIEND'S COMPUTER".into())]
@@ -243,8 +281,14 @@ impl Client {
         }
         let together = game.sim.mate.is_some() && game.yard.is_none();
         if let Some(why) = back {
+            // The shift cannot go on alone.
+            if self.shelf.as_ref().is_some_and(|s| s.mate.is_some()) {
+                self.shelf = None;
+            }
+            self.actions.clear();
             if together {
                 self.open_yard();
+                self.shelf = None;
             }
             self.say(why);
         }
@@ -385,17 +429,37 @@ impl Client {
         }
         let next = match after {
             After::Stay => return,
+            After::Host | After::Join if self.net.as_ref().is_some_and(Net::playing) => {
+                e.message = "YOU ARE IN A CREW ALREADY".into();
+                return;
+            }
             After::Host | After::Join => {
                 let host = matches!(after, After::Host);
                 drop(game);
                 self.open_lobby(host);
                 return;
             }
+            // During a shift the order goes to both computers, a bit at a time.
+            After::Fly | After::Stock if self.net.as_ref().is_some_and(Net::playing) => {
+                let Some(sim) = self.shelf.take() else { return };
+                if matches!(after, After::Fly) {
+                    save(&e.design);
+                    let text = e.design.to_text();
+                    self.actions.extend(text.as_bytes().chunks(4).map(|c| {
+                        let mut four = [0; 4];
+                        four[..c.len()].copy_from_slice(c);
+                        Action::Paper(four)
+                    }));
+                    self.actions.push(Action::Order);
+                }
+                self.close_yard(sim);
+                return;
+            }
             // With a friend connected, both go.
             After::Fly if self.net.as_ref().is_some_and(Net::linked) => {
                 let net = self.net.as_mut().unwrap();
                 if net.me() == 1 {
-                    e.message = "THE HOST LAUNCHES   /   YOU GO ALONG".into();
+                    e.message = "THE HOST BEGINS THE SHIFT   /   YOU GO ALONG".into();
                     return;
                 }
                 let offer = (!net.is_ready()).then_some(&e.design);
@@ -404,24 +468,72 @@ impl Client {
             }
             After::Fly | After::Stock if self.net.is_some() => {
                 self.net = None;
-                e.message = "LEFT THE CREW   /   AGAIN TO FLY ALONE".into();
+                e.message = "LEFT THE CREW   /   AGAIN TO GO ON ALONE".into();
                 return;
             }
-            After::Fly => work(&e.design),
-            After::Stock => work(&tug()),
+            After::Fly => match self.shelf.take() {
+                Some(mut sim) => match sim.refit(&e.design) {
+                    Ok(()) => sim,
+                    Err(why) => {
+                        e.message = why.into();
+                        self.shelf = Some(sim);
+                        return;
+                    }
+                },
+                None => arrive(&e.design),
+            },
+            After::Stock => match self.shelf.take() {
+                Some(sim) => sim,
+                None => arrive(&last()),
+            },
         };
-        if let Err(why) = editor::save(&e.design) {
-            diagnostics::note(&format!("Could not save the ship: {why}"));
+        if matches!(after, After::Fly) {
+            save(&e.design);
         }
-        game.yard = None;
-        game.replace(next);
-        self.last = Instant::now();
-        self.accum = 0.;
-        self.turn = [0.; 2];
-        self.keys.clear();
-        self.held = false;
-        self.grab = true;
-        cursor(window, true);
+        self.close_yard(next);
+    }
+}
+/// Catch up with the clock. With a friend, both computers run the game in step.
+/// `turn` is how far the mouse has moved, and `input` makes controls of that.
+fn run(
+    net: &mut Option<Net>,
+    accum: &mut f32,
+    actions: &mut Vec<Action>,
+    s: &mut Sim,
+    turn: &mut [f32; 2],
+    input: impl Fn(&Sim, [f32; 2]) -> Input,
+) {
+    while *accum >= DT {
+        *accum -= DT;
+        let now = input(s, *turn);
+        let Some(net) = net.as_mut().filter(|n| n.playing()) else {
+            *turn = [0.; 2];
+            s.step(now);
+            continue;
+        };
+        // Asked for only once per tick, however long that takes.
+        let moved = net.advance(s, || {
+            *turn = [0.; 2];
+            let n = actions.len().min(BUSY);
+            Frame {
+                input: now,
+                actions: actions.drain(..n).collect(),
+            }
+        });
+        let (tick, delay) = net.clock();
+        if moved && tick % 600 == 0 {
+            diagnostics::note(&format!("Tick {tick}, delay {delay}"));
+        }
+        if !moved {
+            // Nothing to catch up on once their controls arrive.
+            *accum = 0.;
+            break;
+        }
+    }
+}
+fn save(design: &nominal::parts::Design) {
+    if let Err(why) = editor::save(design) {
+        diagnostics::note(&format!("Could not save the ship: {why}"));
     }
 }
 fn cursor(w: &Window, grab: bool) {
@@ -468,7 +580,7 @@ impl ApplicationHandler for Client {
         if self.pending.is_some() && !self.failed && matches!(event, WindowEvent::RedrawRequested) {
             let w = self.pending.as_ref().unwrap().clone();
             let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut app = setup(Some(w.clone()), self.width, work(&tug()));
+                let mut app = setup(Some(w.clone()), self.width, arrive(&last()));
                 app.world_mut().resource_mut::<Game>().sim.help = true;
                 diagnostics::note("Submitting first frame");
                 app.update();
@@ -512,33 +624,61 @@ impl ApplicationHandler for Client {
                 e.exit();
                 return;
             }
-            if pressed
-                && game.yard.is_none()
-                && matches!(key.physical_key, PhysicalKey::Code(K::F2 | K::KeyB))
-            {
-                if together {
-                    // B is too close to the other keys to leave with.
-                    if key.physical_key != PhysicalKey::Code(K::F2) {
+            if pressed && game.yard.is_none() {
+                match key.physical_key {
+                    // The desk itself is on the station. This saves the walk.
+                    PhysicalKey::Code(K::KeyB) => {
+                        if let Err(why) = game.sim.berthed() {
+                            game.sim.notify(why);
+                            return;
+                        }
+                        drop(game);
+                        self.open_yard();
                         return;
                     }
-                    let sure = self.leaving.is_some_and(|t| t.elapsed().as_secs() < 3);
-                    if !sure {
-                        self.leaving = Some(Instant::now());
-                        game.sim.notify("PRESS F2 AGAIN TO END THE JOB FOR BOTH");
+                    PhysicalKey::Code(K::F2) => {
+                        let sure = self.leaving.is_some_and(|t| t.elapsed().as_secs() < 3);
+                        if !sure {
+                            self.leaving = Some(Instant::now());
+                            game.sim.notify(if together {
+                                "PRESS F2 AGAIN TO END THE SHIFT FOR BOTH"
+                            } else {
+                                "PRESS F2 AGAIN TO START OVER AT THE STATION"
+                            });
+                            return;
+                        }
+                        self.leaving = None;
+                        if together {
+                            self.net.as_mut().unwrap().leave();
+                            return;
+                        }
+                        let design = game.sim.home().0.cloned();
+                        game.replace(arrive(&design.unwrap_or_else(last)));
                         return;
                     }
-                    self.net.as_mut().unwrap().leave();
-                    return;
+                    _ => {}
                 }
-                drop(game);
-                self.open_yard();
-                return;
             }
         }
         if game.yard.is_some() {
             match event {
                 WindowEvent::RedrawRequested => {
                     drop(game);
+                    // The other player does not wait.
+                    let now = Instant::now();
+                    if let Some(s) = self.shelf.as_mut().filter(|_| together) {
+                        let pace = self.net.as_ref().map_or(1., Net::pace);
+                        self.accum += (now - self.last).as_secs_f32().min(0.15) * pace;
+                        run(
+                            &mut self.net,
+                            &mut self.accum,
+                            &mut self.actions,
+                            s,
+                            &mut [0.; 2],
+                            |_, _| Input::default(),
+                        );
+                    }
+                    self.last = now;
                     app.update();
                     window.request_redraw();
                     return;
@@ -601,7 +741,7 @@ impl ApplicationHandler for Client {
                             }
                             K::F5 if !together => {
                                 let design = s.home().0.cloned();
-                                game.replace(work(&design.unwrap_or_else(tug)));
+                                game.replace(arrive(&design.unwrap_or_else(last)));
                             }
                             K::KeyP => {
                                 drop(game);
@@ -627,7 +767,7 @@ impl ApplicationHandler for Client {
                                     K::KeyT => Action::Lock,
                                     K::KeyH => Action::Follow,
                                     K::KeyL => Action::Lamp,
-                                    K::KeyJ => Action::Jump,
+                                    K::KeyJ => Action::Exit,
                                     K::F9 => Action::Refill,
                                     K::Digit1 => Action::Draw(1),
                                     K::Digit2 => Action::Draw(2),
@@ -695,51 +835,41 @@ impl ApplicationHandler for Client {
                 self.accum += (now - self.last).as_secs_f32().min(0.15) * pace;
                 self.last = now;
                 let key = |k| self.keys.contains(&k) as i32 as f32;
-                while self.accum >= DT {
-                    self.accum -= DT;
-                    let a = self.turn;
-                    let turn = [
+                let trigger = self.grab && (self.held || key(K::KeyF) > 0.);
+                let button = self.grab && self.held;
+                let controls = |s: &Sim, a: [f32; 2]| Input {
+                    axes: Vec3::new(
+                        key(K::KeyD) - key(K::KeyA),
+                        key(K::Space) - key(K::KeyC),
+                        key(K::KeyS) - key(K::KeyW),
+                    ),
+                    roll: key(K::KeyQ) - key(K::KeyE),
+                    brake: key(K::KeyX) > 0.,
+                    fast: key(K::ShiftLeft) > 0.,
+                    look: key(K::AltLeft) + key(K::AltRight) > 0.,
+                    // F also takes a gun, so it only works tools on foot.
+                    trigger: if s.mode == Mode::Suit {
+                        trigger
+                    } else {
+                        button
+                    },
+                    turn: [
                         a[0] + (key(K::ArrowRight) - key(K::ArrowLeft)) * DT * 1.3,
                         a[1] + (key(K::ArrowDown) - key(K::ArrowUp)) * DT * 1.3,
-                    ];
-                    let input = Input {
-                        axes: Vec3::new(
-                            key(K::KeyD) - key(K::KeyA),
-                            key(K::Space) - key(K::KeyC),
-                            key(K::KeyS) - key(K::KeyW),
-                        ),
-                        roll: key(K::KeyQ) - key(K::KeyE),
-                        brake: key(K::KeyX) > 0.,
-                        fast: key(K::ShiftLeft) > 0.,
-                        look: key(K::AltLeft) + key(K::AltRight) > 0.,
-                        // F also takes a gun, so it only works tools on foot.
-                        trigger: self.grab
-                            && (self.held || s.mode == Mode::Suit && key(K::KeyF) > 0.),
-                        turn,
-                    };
-                    let Some(net) = self.net.as_mut().filter(|n| n.playing()) else {
-                        self.turn = [0.; 2];
-                        s.step(input);
-                        continue;
-                    };
-                    // Asked for only once per tick, however long that takes.
-                    let (turn, actions) = (&mut self.turn, &mut self.actions);
-                    let moved = net.advance(s, || {
-                        *turn = [0.; 2];
-                        Frame {
-                            input,
-                            actions: std::mem::take(actions),
-                        }
-                    });
-                    let (tick, delay) = net.clock();
-                    if moved && tick % 600 == 0 {
-                        diagnostics::note(&format!("Tick {tick}, delay {delay}"));
-                    }
-                    if !moved {
-                        // Nothing to catch up on once their controls arrive.
-                        self.accum = 0.;
-                        break;
-                    }
+                    ],
+                };
+                run(
+                    &mut self.net,
+                    &mut self.accum,
+                    &mut self.actions,
+                    s,
+                    &mut self.turn,
+                    controls,
+                );
+                if std::mem::take(&mut s.desk) {
+                    drop(game);
+                    self.open_yard();
+                    return;
                 }
                 drop(game);
                 app.update();

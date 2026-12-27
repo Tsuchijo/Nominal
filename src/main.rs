@@ -124,10 +124,71 @@ impl Game {
                 5. * f.life.min(0.4),
             );
         }
+        // Dust going by, in a tube around the ship. Slower than it would be, so
+        // that it does not flicker.
+        let speed = s.trip_speed();
+        if speed > 4. {
+            let way = s.trip_way();
+            let (side, up) = way.any_orthonormal_pair();
+            let roll = |k: u32| nominal::torpedo::noise(k.wrapping_mul(7919) + 13);
+            let long = speed * 0.12;
+            for k in 0..44 {
+                let turn = roll(3 * k) * std::f32::consts::TAU;
+                let out = 16. + 40. * roll(3 * k + 1);
+                let far = 180.;
+                let along = far * roll(3 * k + 2) - s.timer * speed.min(120.) * 1.7;
+                let along = along.rem_euclid(far) - far * 0.5;
+                let at = s.global(s.pos) + way * along;
+                let at = at + (side * turn.cos() + up * turn.sin()) * out;
+                add(at, at + way * long, 0.05, -1.4 * (speed / 120.).min(1.));
+            }
+        }
+        // The ring that leads away from here. Dim until there is somewhere to go.
+        if let Some(j) = s.job.as_ref().filter(|_| !s.under_way()) {
+            use nominal::station::{Place, RING};
+            const PARTS: usize = 20;
+            let ready = j.place == Place::Wreck || j.chosen.is_some();
+            let way = match j.place {
+                Place::Station => Vec3::NEG_Z,
+                Place::Wreck => j.gate.normalize(),
+            };
+            let (side, up) = way.any_orthonormal_pair();
+            let spot = |k: usize| {
+                let a = k as f32 / PARTS as f32 * std::f32::consts::TAU;
+                j.gate + (side * a.cos() + up * a.sin()) * RING
+            };
+            for k in 0..PARTS {
+                let tint = if ready { -2.5 } else { 0.5 };
+                add(spot(k), spot(k + 1), 0.3, tint);
+            }
+        }
         a[0][0] = n as f32;
     }
+    /// Every wreck drifts somewhere else, under other stars.
+    fn sky(&self) -> glam::Quat {
+        use nominal::station::Place;
+        let job = self.sim.job.as_ref();
+        let Some(j) = job.filter(|j| j.place == Place::Wreck) else {
+            return glam::Quat::IDENTITY;
+        };
+        let roll = |k: u32| nominal::torpedo::noise(j.seed ^ (j.number * 97 + k));
+        let turn = 0.8 + 4.6 * roll(1);
+        glam::Quat::from_rotation_y(turn) * glam::Quat::from_rotation_z(0.8 * roll(2) - 0.4)
+    }
+    /// How far the ride throws people about, in cells.
+    fn shake(&self) -> Vec3 {
+        use nominal::station::Leg;
+        let s = &self.sim;
+        let hard = match s.trip() {
+            Some(t) if t.leg == Leg::Burn => 0.35,
+            Some(t) if t.leg == Leg::Brake => 0.35 * (s.trip_speed() / 200.).min(1.),
+            _ => return Vec3::ZERO,
+        };
+        let t = s.timer;
+        Vec3::new((t * 71.).sin(), (t * 97.).sin(), (t * 53.).sin()) * hard
+    }
     /// Swap ships, queueing only the bricks that differ for upload.
-    fn replace(&mut self, mut next: Sim) {
+    fn replace(&mut self, mut next: Sim) -> Sim {
         // Each hull takes over from whichever ship was in its place on the GPU.
         let old = &self.sim;
         let hulls = [
@@ -150,7 +211,9 @@ impl Game {
         if let Some(o) = &mut next.other {
             renew(o.slot, &mut o.hull);
         }
-        self.sim = next;
+        // Its loose pieces are not there either.
+        next.debris.dirty = true;
+        std::mem::replace(&mut self.sim, next)
     }
     /// Bring the preview and camera up to date with the editor.
     fn show_yard(&mut self) {
@@ -159,7 +222,7 @@ impl Game {
         let next = std::mem::take(&mut e.stale).then(|| e.preview());
         let (pos, head) = e.pose();
         if let Some(next) = next {
-            self.replace(next);
+            let _ = self.replace(next);
         }
         let s = &mut self.sim;
         s.pos = pos;
@@ -351,6 +414,7 @@ impl Game {
     fn params(&self, width: u32, height: u32) -> [[f32; 4]; ROWS] {
         let s = &self.sim;
         let (eye, head) = s.eye();
+        let eye = eye + self.shake();
         let [d, r, u] = [Vec3::NEG_Z, Vec3::X, Vec3::Y].map(|v| head * v);
         let q = s.flight.attitude;
         let mut a = [[0.; 4]; ROWS];
@@ -370,10 +434,12 @@ impl Game {
                 },
             )
             .into();
-        a[5] = (q * Vec3::X).extend(0.).into();
-        a[6] = (q * Vec3::Y).extend(0.).into();
-        a[7] = (q * Vec3::Z).extend(0.).into();
-        a[8] = s.flight.pos.extend(0.).into();
+        // These are only used for the stars.
+        let sky = self.sky();
+        a[5] = (sky * q * Vec3::X).extend(0.).into();
+        a[6] = (sky * q * Vec3::Y).extend(0.).into();
+        a[7] = (sky * q * Vec3::Z).extend(0.).into();
+        a[8] = (sky * s.flight.pos).extend(0.).into();
         // Only the stock ship is lit by zones. It may be either of the two.
         let other = s.other.as_deref();
         let stock = match other {
@@ -518,8 +584,8 @@ fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
     app
 }
 /// Offscreen poses on a salvage job: the start, a friend on the deck, the arm at
-/// work with its desk, the hangar empty and in use, a piece in hand, the ship from
-/// outside, and the payout.
+/// work with its desk, the hangar empty and in use, a piece in hand, and the ship
+/// from outside.
 fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     *s = Sim::salvage(design, 7, 1, view == "mate");
     s.hull.refresh();
@@ -539,7 +605,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
     let floor = bay.0.y as f32;
     let middle = (bay.0 + bay.1).as_vec3() * 0.5;
-    if matches!(view, "arm" | "bay-work" | "grab" | "report") {
+    if matches!(view, "arm" | "bay-work" | "grab") {
         // The engines come off, and one of them is parked in the bay.
         let o = s.other.as_mut().unwrap();
         o.hull.rect([0, 0, 440], [447, 447, 442], 0);
@@ -650,12 +716,6 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.mode = Mode::Console(Role::Arm);
             s.act(nominal::coop::Action::Draw(2));
         }
-        "report" => {
-            s.pos = s.ship.pods[0].mount.seat;
-            s.mode = Mode::Console(Role::Bridge);
-            s.act(nominal::coop::Action::Jump);
-            s.act(nominal::coop::Action::Jump);
-        }
         _ => {
             let c = s.flight.pivot;
             look(
@@ -665,9 +725,108 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             );
         }
     }
-    if view != "report" {
-        step(s, 2);
+    step(s, 2);
+}
+/// Offscreen poses at the station and on the way: the hall, the rooms, the bay of
+/// the buyer, both from outside, and each part of a trip.
+fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
+    use nominal::{coop::Action, station::Leg};
+    *s = Sim::station(design, 7, false);
+    s.hull.refresh();
+    s.other.as_mut().unwrap().hull.refresh();
+    let room = |s: &Sim, name: &str| {
+        let mut pods = s.ship.pods.iter();
+        pods.find(|p| p.spec.name == name).expect("a room").center + 0.5
+    };
+    let look = |s: &mut Sim, at: Vec3, to: Vec3| {
+        s.pos = at;
+        let d = (to - at).normalize();
+        s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+            * glam::Quat::from_rotation_x(d.y.asin());
+    };
+    let step = |s: &mut Sim, n: usize| {
+        for _ in 0..n {
+            s.step(Default::default());
+        }
+    };
+    match view {
+        "hall" => {}
+        "board" => {
+            let c = room(s, "CONTRACTS");
+            look(s, c + Vec3::new(14., 3., 4.), c + Vec3::new(-20., 1., 0.));
+            s.choose(1);
+        }
+        "desk" => {
+            let c = room(s, "SHIPYARD");
+            look(s, c + Vec3::new(-6., 4., 2.), c + Vec3::new(20., 0., 0.));
+        }
+        "buyer" | "buyer-desk" => {
+            s.crew.suited = true;
+            for i in 0..13 {
+                let w = nominal::salvage::Worth {
+                    tonnes: 1.,
+                    parts: Vec::new(),
+                };
+                if s.piles[0].next(i) == Some(i) {
+                    let c = nominal::press::cube(w, Vec3::ZERO).expect("a cube");
+                    s.place_item(0, i, c);
+                }
+            }
+            let c = room(s, "SCRAP BUYER");
+            if view == "buyer" {
+                look(s, c + Vec3::new(110., 40., 30.), c);
+            } else {
+                look(
+                    s,
+                    c + Vec3::new(-6., -28., 0.),
+                    c + Vec3::new(-50., -32., 0.),
+                );
+            }
+        }
+        "berth" | "berth-aft" => {
+            s.crew.suited = true;
+            let c = s.flight.pivot;
+            let from = match view {
+                "berth" => Vec3::new(420., 260., -700.),
+                _ => Vec3::new(560., 160., 640.),
+            };
+            look(s, c + from, c + Vec3::new(170., -20., 0.));
+        }
+        "outside" => {
+            s.crew.suited = true;
+            let c = room(s, "AIRLOCK");
+            look(s, c + Vec3::new(44., 2., 0.), c + Vec3::new(100., 0., -60.));
+        }
+        _ => {
+            s.board();
+            s.choose(1);
+            s.pos = s.ship.pods[0].mount.seat;
+            s.head = glam::Quat::IDENTITY;
+            s.mode = Mode::Console(Role::Bridge);
+            if view == "exit" {
+                s.flight.pos += Vec3::new(0., 0., -70.);
+                s.job.as_mut().unwrap().dock = nominal::station::Dock::Away;
+                s.act(Action::Exit);
+                step(s, 2);
+                return;
+            }
+            let gate = s.job.as_ref().unwrap().gate;
+            s.job.as_mut().unwrap().dock = nominal::station::Dock::Away;
+            s.flight.pos = gate + Vec3::Z * 8.;
+            let (leg, t) = match view {
+                "spool" => (Leg::Spool, 2.),
+                "burn" => (Leg::Burn, 2.),
+                "transit" => (Leg::Transit, 1.),
+                _ => (Leg::Brake, 2.),
+            };
+            while s.trip().is_none_or(|n| n.leg != leg || n.t < t) {
+                step(s, 1);
+                assert!(s.timer < 60., "{}", s.message);
+            }
+            return;
+        }
     }
+    step(s, 2);
 }
 /// Offscreen poses for ships built in the yard.
 fn custom_view(
@@ -727,12 +886,14 @@ fn custom_view(
         }
         // On the job. See the function for what each shows.
         "job" | "mate" | "arm" | "arm-desk" | "bay" | "bay-work" | "grab" | "wreck-tug"
-        | "tools" | "bay-camera" | "cubes" | "button" | "report" => job_view(s, &design, view),
+        | "tools" | "bay-camera" | "cubes" | "button" => job_view(s, &design, view),
+        "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
+        | "exit" | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         // The shipyard while a friend is connected.
         "lobby" => {
             game.notes = vec![
                 (3, "YOUR FRIEND IS HERE    PING 4 MS".into()),
-                (4, "YOU BOTH FLY THIS SHIP. PRESS ENTER TO LAUNCH".into()),
+                (4, "YOU BOTH FLY THIS SHIP. PRESS ENTER TO BEGIN".into()),
             ];
             game.yard = Some(Editor::new(design));
             game.show_yard();
@@ -829,7 +990,7 @@ fn custom_view(
         }
         // Looking at the raider from the bridge or from just outside its airlock,
         // or halfway through a torpedo run.
-        "raider" | "board" | "tv" | "blast" | "wreck" | "torpedo" => {
+        "raider" | "raider-door" | "tv" | "blast" | "wreck" | "torpedo" => {
             let mut next = Sim::from_design(&design).with_raider();
             std::mem::swap(s, &mut next);
             s.hull.refresh();
@@ -837,8 +998,8 @@ fn custom_view(
                 o.hull.refresh();
             }
             let o = s.other.as_ref().unwrap().flight.pos;
-            if matches!(view, "raider" | "board") {
-                if view == "board" {
+            if matches!(view, "raider" | "raider-door") {
+                if view == "raider-door" {
                     s.flight.pos = o + Vec3::new(-6., 14., 32.);
                     s.pos = s.flight.pivot + Vec3::new(0., -100., -320.);
                 } else {

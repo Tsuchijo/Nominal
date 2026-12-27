@@ -80,6 +80,10 @@ pub struct Sim {
     pub power: f32,
     /// Where the crew was looking from. Going elsewhere resets the zoom.
     pub(crate) outlook: (Mode, bool),
+    /// Set when this crew member asks for the shipyard's plans. The window takes
+    /// it from there, and nothing here depends on it.
+    pub desk: bool,
+    pub(crate) order: Vec<u8>,
     pub guns: Vec<crate::gunnery::Turret>,
     pub name: &'static str,
     /// The ship the crew came on.
@@ -189,7 +193,7 @@ impl Sim {
         s.piles = b.piles;
         s.outfit();
         s.design = Some(design.clone());
-        s.message = "CLICK HELM GRIP TO FLY   /   F2 RETURNS TO THE SHIPYARD".into();
+        s.message = "CLICK HELM GRIP TO FLY".into();
         s.ship.generate(s.sun());
         s.survey();
         s.fit_arm();
@@ -270,6 +274,8 @@ impl Sim {
             zoom: 1.,
             power: 1.,
             outlook: (Mode::Suit, false),
+            desk: false,
+            order: Vec::new(),
             debris: Default::default(),
             foam: Default::default(),
             weld: Default::default(),
@@ -584,7 +590,7 @@ impl Sim {
         }
         Some((m, p))
     }
-    fn panel_at(&self, material: u8, p: Vec3) -> Option<crate::ship::Panel> {
+    pub(crate) fn panel_at(&self, material: u8, p: Vec3) -> Option<crate::ship::Panel> {
         self.ship
             .pods
             .iter()
@@ -641,6 +647,10 @@ impl Sim {
             return self.touch_switch(pod);
         }
         let Some((m, p)) = self.point() else { return };
+        // Large buttons, made for gloves.
+        if self.on_station_deck() && (crate::ship::screen(m) || m == 20) {
+            return self.touch_station(m, p);
+        }
         if (crate::ship::screen(m) || (19..=21).contains(&m)) && self.clumsy() {
             return;
         }
@@ -902,7 +912,16 @@ impl Sim {
     pub(crate) fn tick(&mut self) {
         self.timer += DT;
         self.debris.step(DT);
+        let moving = self.trip().is_some();
         self.each_crew(|s| {
+            if moving {
+                // All there is to do is look around.
+                s.input = Input {
+                    turn: s.input.turn,
+                    look: true,
+                    ..Default::default()
+                };
+            }
             s.focus_view();
             s.remaining -= DT;
             s.beam = (s.beam - DT).max(0.);
@@ -931,6 +950,7 @@ impl Sim {
         self.collide();
         self.step_haul();
         self.step_job();
+        self.step_voyage();
     }
     /// One tick of a ship with people on it.
     fn step_crewed(&mut self) {
@@ -1094,6 +1114,14 @@ impl Sim {
         }
         let f = &self.flight;
         let before = (f.attitude, f.velocity, f.omega);
+        // The autopilot would push against the clamps to get back on its heading.
+        let fixed = self.fixed();
+        let flight_input = if fixed {
+            self.flight.goal = None;
+            Input::default()
+        } else {
+            flight_input
+        };
         if custom {
             self.flight.drive(flight_input, &mut self.rig, DT);
             self.run_systems();
@@ -1110,6 +1138,9 @@ impl Sim {
         }
         // Leaks push the ship too, so this comes before measuring its motion.
         self.breathe();
+        if fixed {
+            (self.flight.velocity, self.flight.omega) = (before.1, before.2);
+        }
         self.carry_pieces();
         self.step_arm();
         let motion = self.flight.since(before.0, before.1, before.2);

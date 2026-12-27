@@ -114,6 +114,9 @@ crew! {
     zoom: f32,
     power: f32,
     outlook: (Mode, bool),
+    /// They asked to see the shipyard's plans, and what they are sending it.
+    desk: bool,
+    order: Vec<u8>,
     flash: bool,
     message: String,
     remaining: f32,
@@ -187,7 +190,7 @@ impl Sim {
         Some(Link::new(&self.flight, &o.flight))
     }
     /// Put the other ship in the foreground. The crew stays where it is in space.
-    fn exchange(&mut self) {
+    pub(crate) fn exchange(&mut self) {
         let Some(mut o) = self.other.take() else {
             return;
         };
@@ -397,6 +400,9 @@ impl Sim {
     /// Hit this ship with an impulse, in kN s, at a point in space. Whatever
     /// floats aboard does not feel it.
     pub(crate) fn shove(&mut self, at: Vec3, kick: Vec3) {
+        if self.fixed() {
+            return;
+        }
         let (mass, inverse) = self.heft();
         let f = &mut self.flight;
         let old = (f.attitude, f.velocity, f.omega);
@@ -419,6 +425,9 @@ impl Sim {
     }
     /// Keep the two hulls from passing through each other.
     pub(crate) fn collide(&mut self) {
+        if self.guided() {
+            return;
+        }
         let Some(link) = self.link() else { return };
         let o = self.other.as_ref().unwrap();
         // Corner to corner a build volume is about 41 m.

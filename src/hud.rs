@@ -542,6 +542,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     );
     h.screen(3, 8, 3, " <<    ENGAGE FIRE CONTROL");
     valves(&mut h, s);
+    station(&mut h, s);
     if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
         crate::radar::draw(&mut h, s);
     }
@@ -587,14 +588,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if s.mate.is_some() {
                 " THE GAME GOES ON WHILE THIS IS OPEN    /    F2 TWICE LEAVES "
             } else {
-                " F2 OR B    SHIPYARD  /  BUILD A SHIP, OR PLAY WITH A FRIEND "
+                " SHIPS, AND PLAYING WITH A FRIEND: SHIPYARD DESK ON THE STATION, OR B    F2 TWICE STARTS OVER "
             },
         );
         if s.job.is_some() {
             for (k, line) in [
-                " CUT THE WRECK UP WITH THE BEAM, AND BRING THE CHUNKS IN WITH THE ROBOT ARM ",
-                " BREAK THEM DOWN IN THE HANGAR WITH TORCH AND SAW. THRUSTERS AND SUCH PAY BEST WHOLE ",
-                " J AT THE HELM SELLS WHATEVER THE SHIP IS HOLDING ",
+                " PICK A CONTRACT, BOARD YOUR SHIP, AND FLY HER INTO THE EXIT RING WITH EVERYONE SEATED ",
+                " CUT THE WRECK UP, BRING THE CHUNKS IN WITH THE ARM, AND BREAK THEM DOWN IN THE HANGAR ",
+                " FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER ",
             ]
             .into_iter()
             .enumerate()
@@ -606,7 +607,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     }
 
     h.0[256] = 1;
-    if s.design.is_some() {
+    if s.design.is_some() && !s.on_station_deck() {
         h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
         if let Some((name, t)) = grid.hottest().filter(|p| p.1 > 85.) {
             h.line(2, 5, 2, &format!(" {name}  {t:.0} C "));
@@ -777,7 +778,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     },
                 );
             } else if let Some((m, _)) = s.point() {
+                let deck = s.on_station_deck();
                 let label = match m {
+                    17 if deck => " TAKE A CONTRACT ",
+                    15 if deck => " OPEN THE SHIPYARD'S PLANS ",
+                    18 if deck => " SELL WHAT IS IN THE BAY ",
+                    16 | 20 | 27 if deck => " STATION STAFF ONLY ",
                     15 | 19 => " TAKE HELM ",
                     26 if s.radar_aim().is_some() => " LOCK ON ",
                     16 | 17 => " TOUCH CIRCUIT ",
@@ -1059,35 +1065,120 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     }
     h.0
 }
-/// What the job has brought in so far. True while the payout covers everything.
+/// What the job has brought in so far, and the way to and from it. True on the
+/// way, when there is nothing else to do.
 fn job(h: &mut Hud, s: &Sim) -> bool {
+    use nominal::station::{Dock, Leg, Place};
     let Some(j) = &s.job else { return false };
-    if let Some(r) = &j.report {
-        payout(h, s, j, r);
-        return true;
-    }
     if s.help || s.paused {
         return false;
     }
+    if let Some(t) = s.trip() {
+        let to_wreck = (j.place == Place::Station) != t.arrived;
+        let kind = match j.chosen.and_then(|k| j.offers.get(k)) {
+            Some(c) => c.name,
+            None => j.name,
+        };
+        let to = match to_wreck {
+            true => format!("THE WRECK OF A {kind}"),
+            false => "THE STATION".to_owned(),
+        };
+        match t.leg {
+            Leg::Spool => {
+                let left = (nominal::station::SPOOL - t.t).ceil().max(1.);
+                h.center(22, 3, &format!(" LEAVING FOR {to} IN {left:.0} "));
+                h.center(24, 4, " STAY IN YOUR SEATS   /   F CALLS IT OFF ");
+            }
+            Leg::Burn => {
+                let speed = s.trip_speed();
+                h.center(22, 3, &format!(" MAIN BURN   /   {speed:.0} M/S "));
+            }
+            Leg::Transit => {
+                // One dark card over everything.
+                for y in 0..56 {
+                    h.line(0, y, 7, &" ".repeat(100));
+                }
+                h.center(24, 3, " IN TRANSIT ");
+                h.center(27, 1, &format!(" TO {to} "));
+                let n = (t.t * 8.) as usize % 24;
+                let bar: String = (0..24).map(|k| if k == n { '>' } else { '-' }).collect();
+                h.center(30, 4, &format!(" {bar} "));
+            }
+            Leg::Brake => {
+                let (speed, left) = (s.trip_speed(), s.trip_left());
+                h.center(22, 2, &format!(" BRAKING   /   {speed:.0} M/S "));
+                h.center(24, 4, &format!(" {to}   {left:.0} M AHEAD "));
+            }
+        }
+        return true;
+    }
+    let bank = format!(" BANK {:.0} CR ", j.bank);
+    h.line(98 - bank.len(), 8, 4, &bank);
+    if let Some(task) = s.task() {
+        h.line(2, 8, 3, &format!(" {task} "));
+    }
+    for (name, at) in s.signs() {
+        let range = at.distance(s.pos) * 0.05;
+        if let Some((p, _)) = crate::radar::spot(s, at) {
+            let text = format!(" {name} {range:.0} M ");
+            let left = 50. + p.x * 28. - text.len() as f32 / 2.;
+            let row = 28. + p.y * 28.;
+            if left >= 0. && left + text.len() as f32 <= 100. && (10. ..40.).contains(&row) {
+                h.line(left as usize, row as usize, 4, &text);
+            }
+        }
+    }
+    // The ring, for the pilot and for anyone outside.
+    let looking =
+        s.mode == Mode::Console(Role::Bridge) || s.mode == Mode::Suit && s.bay().is_none();
+    if looking {
+        for b in s.contacts() {
+            use nominal::track::Target;
+            if matches!(b.target, Target::Gate | Target::Berth) {
+                mark(h, s, b.name, b.pos, s.lock == Some(b.target));
+            }
+        }
+    }
+    if s.slot == 0 && s.bay().is_some() {
+        let far = s.flight.pos.distance(j.gate);
+        if far < 45. {
+            match s.departure() {
+                Err(why) => h.center(20, 2, &format!(" EXIT   /   {why} ")),
+                Ok(()) => h.center(20, 3, " EXIT   /   FLY INTO THE RING "),
+            }
+        } else if j.place == Place::Station && j.chosen.is_none() {
+            let far = s.flight.pos.distance(j.berth.0);
+            if s.mode == Mode::Console(Role::Bridge) && far < 120. {
+                h.center(20, 4, " THE CLAMPS TAKE OVER CLOSE TO YOUR BERTH ");
+            }
+        } else if j.dock == Dock::Held && j.place == Place::Station {
+            if s.mode == Mode::Console(Role::Bridge) {
+                h.center(20, 4, " DOCKED   /   FLY FORWARD TO LEAVE ");
+            }
+        }
+    }
     let (tonnes, value) = s.takings();
     let share = tonnes / j.tonnes.max(0.1) * 100.;
-    let text = format!(" ABOARD {tonnes:.1} T   {share:.0} %   {value:.0} CR ");
+    let text = match j.place {
+        Place::Wreck => format!(" ABOARD {tonnes:.1} T   {share:.0} %   {value:.0} CR "),
+        Place::Station => format!(" ABOARD {tonnes:.1} T   {value:.0} CR "),
+    };
     h.line(98 - text.len(), 6, 3, &text);
     if s.mode == Mode::Suit {
         let (now, most) = s.hoppers();
         if most > 0. && s.in_hangar() {
             let text = format!(" COMPACTOR {now:.1} OF {most:.0} T ");
-            h.line(98 - text.len(), 8, 4, &text);
+            h.line(98 - text.len(), 10, 4, &text);
             let (n, room) = s.penned();
             let text = format!(" STACKED {n} OF {room} ");
-            h.line(98 - text.len(), 10, 4, &text);
+            h.line(98 - text.len(), 12, 4, &text);
         }
         // Clamped or not, only so many pieces can be about.
         let n = s.debris.bodies.len();
         let most = nominal::fracture::LIMIT;
         if n + 6 > most {
             let text = format!(" {n} OF {most} PIECES   /   STOW SOME ");
-            h.line(98 - text.len(), 12, 2, &text);
+            h.line(98 - text.len(), 14, 2, &text);
         }
     }
     if let Some((f, works)) = s.aimed_find() {
@@ -1100,71 +1191,101 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         h.center(row, if works { 3 } else { 5 }, &text);
     }
     if s.mode == Mode::Console(Role::Bridge) {
-        h.line(2, 6, 4, " J   SELL THE LOAD ");
+        h.line(2, 6, 4, " J   LOCK ONTO THE EXIT ");
     }
     false
 }
-fn payout(h: &mut Hud, s: &Sim, j: &nominal::salvage::Job, r: &nominal::salvage::Report) {
-    let lines = 2
-        + r.parts.len().min(10)
-        + (r.fees > 0.) as usize
-        + (j.number > 1) as usize
-        + (r.buried > 0) as usize;
-    for y in 8..14 + 2 * lines {
-        h.center(y, 1, &" ".repeat(64));
-    }
-    h.center(
-        9,
-        3,
-        &format!(" JOB {}   /   {}   /   SOLD ", j.number, j.name),
-    );
-    let mut row = 13;
-    let mut line = |h: &mut Hud, style, a: String, b: f32| {
-        h.center(row, style, &format!(" {a:<44}{b:>10.0} CR "));
-        row += 2;
+/// The screens of the station, in place of those of a ship.
+fn station(h: &mut Hud, s: &Sim) {
+    use nominal::station::BOARD;
+    let Some(j) = s.job.as_ref().filter(|_| s.on_station_deck()) else {
+        return;
     };
-    let share = r.share * 100.;
-    line(
-        h,
-        1,
-        format!("{:.1} T OF SCRAP, {share:.0} % OF THE WRECK", r.tonnes),
-        r.scrap,
-    );
-    for (name, n, paid) in r.parts.iter().take(9) {
-        line(h, 1, format!("{n} X {name}"), *paid);
+    for id in [0, 2, 3] {
+        for row in 0..24 {
+            h.screen(id, row, 1, "");
+        }
     }
-    if r.parts.len() > 9 {
-        let rest = r.parts[9..].iter().map(|p| p.2).sum();
-        line(h, 1, "OTHER WORKING PARTS".into(), rest);
+    h.screen(2, 0, 3, " CONTRACTS       /   SALVAGE");
+    for (k, c) in j.offers.iter().enumerate() {
+        let row = BOARD.0 + k * BOARD.1;
+        let mine = j.chosen == Some(k);
+        let style = if mine { 3 } else { 4 };
+        h.screen(2, row, style, &format!(" WRECK OF A {}", c.name));
+        h.screen(
+            2,
+            row + 1,
+            1,
+            &format!("  PARTS THAT MAY WORK  {:7}", c.parts),
+        );
+        h.screen(
+            2,
+            row + 2,
+            1,
+            &format!("  IF ALL OF THEM DO {:7.0} CR", c.value),
+        );
+        let (style, text) = match mine {
+            true => (2, "  >> YOURS. FLY TO THE EXIT"),
+            false => (5, "  TOUCH TO TAKE IT"),
+        };
+        h.screen(2, row + 3, style, text);
+    }
+    h.screen(2, 22, 1, " PLAIN SCRAP PAYS THE SAME");
+    h.screen(2, 23, 1, " EVERYWHERE. ONE AT A TIME.");
+    h.screen(0, 0, 3, " SHIPYARD      /    BERTH 1");
+    let (parts, mass) = s.other.as_ref().map_or((0, 0.), |o| {
+        let n = o.design.as_ref().map_or(0, |d| d.modules().count());
+        (n, o.mass)
+    });
+    h.screen(0, 2, 1, &format!(" YOUR SHIP  {parts} PARTS  {mass:.0} T"));
+    match s.berthed() {
+        Ok(()) => {
+            h.screen(0, 4, 4, " TOUCH TO CHOOSE A SHIP");
+            h.screen(0, 5, 4, " OR REBUILD THIS ONE");
+        }
+        Err(why) => h.screen(0, 4, 5, &format!(" {why}")),
+    }
+    h.screen(0, 7, 1, " A REFIT ALSO REPAIRS AND");
+    h.screen(0, 8, 1, " RESTOCKS HER. NO CHARGE.");
+    h.screen(3, 0, 3, " SCRAP BUYER");
+    let (tonnes, value) = s.on_offer();
+    h.screen(3, 2, 1, &format!(" IN THE BAY  {tonnes:15.1} T"));
+    h.screen(3, 3, 1, &format!(" WE PAY      {value:14.0} CR"));
+    let (style, text) = match tonnes > 0. {
+        true => (3, " TOUCH TO SELL IT ALL"),
+        false => (5, " STACK SCRAP IN THE PENS"),
+    };
+    h.screen(3, 5, style, text);
+    h.screen(3, 7, 1, &format!(" YOUR ACCOUNT{:14.0} CR", j.bank));
+    let Some(r) = &j.report else {
+        h.screen(3, 10, 1, " CUBES AND CRATES GO IN THE");
+        h.screen(3, 11, 1, " PENS. LARGE PIECES CAN JUST");
+        h.screen(3, 12, 1, " BE PUT DOWN ON THE DECK.");
+        return;
+    };
+    h.screen(3, 9, 4, " LAST SALE");
+    let mut row = 10;
+    let mut line = |h: &mut Hud, style, name: &str, cr: f32| {
+        if row < 23 {
+            h.screen(3, row, style, &format!(" {name:19.19}{cr:8.0} CR"));
+            row += 1;
+        }
+    };
+    line(h, 1, &format!("{:.1} T SCRAP", r.tonnes), r.scrap);
+    for (name, n, paid) in r.parts.iter().take(7) {
+        line(h, 1, &format!("{n} X {name}"), *paid);
+    }
+    if r.parts.len() > 7 {
+        let rest = r.parts[7..].iter().map(|p| p.2).sum();
+        line(h, 1, "OTHER PARTS", rest);
     }
     if r.fees > 0. {
-        line(h, 5, "RESCUES".into(), -r.fees);
+        line(h, 5, "RESCUES", -r.fees);
     }
-    line(h, 3, "TOTAL".into(), r.total);
-    if j.number > 1 {
-        line(h, 4, "EARNED THIS SESSION".into(), j.bank);
-    }
+    line(h, 3, "TOTAL", r.total);
     if r.buried > 0 {
-        let n = r.buried;
-        h.center(
-            row + 1,
-            2,
-            &if n == 1 {
-                " ONE PART WAS STILL BURIED IN WRECK, AND PAID A THIRD ".into()
-            } else {
-                format!(" {n} PARTS WERE STILL BURIED IN WRECK, AND PAID A THIRD ")
-            },
-        );
+        h.screen(3, 23, 5, &format!(" {} PAID A THIRD. CUT CLOSER", r.buried));
     }
-    h.center(
-        51,
-        4,
-        if s.mode == Mode::Console(Role::Bridge) {
-            " J   ON TO THE NEXT WRECK "
-        } else {
-            " THE PILOT PRESSES J FOR THE NEXT WRECK "
-        },
-    );
 }
 /// The valve panel.
 fn valves(h: &mut Hud, s: &Sim) {

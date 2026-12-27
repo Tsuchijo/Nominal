@@ -113,7 +113,7 @@ impl Ordnance {
     }
 }
 /// Repeatable noise, 0 to 1.
-pub(crate) fn noise(n: u32) -> f32 {
+pub fn noise(n: u32) -> f32 {
     let mut x = n.wrapping_mul(0x9e3779b9);
     x = (x ^ (x >> 16)).wrapping_mul(0x7feb352d);
     x = (x ^ (x >> 15)).wrapping_mul(0x846ca68b);

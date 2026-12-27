@@ -778,31 +778,6 @@ fn pieces_are_solid_to_people() {
         assert_eq!(s.debris.cell(b, p), 0);
     }
 }
-#[test]
-fn selling_up_and_moving_on() {
-    let mut s = job();
-    let id = engine(&mut s);
-    let full = worth(&s);
-    let (middle, _, _) = bay(&s);
-    put(&mut s, id, middle);
-    rest(&mut s, 1.5);
-    s.act(Action::Jump);
-    assert!(s.message.contains("HELM"));
-    sit(&mut s, Role::Bridge);
-    let (t, cr) = s.takings();
-    s.act(Action::Jump);
-    assert!(s.job.as_ref().unwrap().report.is_none(), "asks first");
-    s.act(Action::Jump);
-    let j = s.job.as_ref().unwrap();
-    let r = j.report.as_ref().unwrap();
-    assert_eq!((r.tonnes, r.total, j.bank), (t, cr, cr));
-    assert_eq!(r.parts, [("MAIN ENGINE", 1, full)]);
-    s.act(Action::Jump);
-    s.step(Input::default());
-    let j = s.job.as_ref().unwrap();
-    assert_eq!((j.number, j.name, j.bank), (2, "RING RUNNER", cr));
-    assert!(j.report.is_none() && s.takings() == (0., 0.));
-}
 /// Down to the last bit, a wreck can be brought in whole.
 #[test]
 fn the_last_of_a_wreck_comes_loose() {
@@ -818,14 +793,11 @@ fn the_last_of_a_wreck_comes_loose() {
     assert!(s.other.is_none() && s.mine, "{}", s.message);
     assert_eq!(s.wreck_left(), 0.);
     assert!(s.debris.bodies.iter().any(|b| b.owner == 1));
-    rest(&mut s, 1.);
+    // The way home does not need it.
     sit(&mut s, Role::Bridge);
-    for _ in 0..3 {
-        s.act(Action::Jump);
-    }
-    s.step(Input::default());
-    assert_eq!(s.job.as_ref().unwrap().number, 2);
-    assert!(s.other.is_some());
+    s.flight.pos = s.job.as_ref().unwrap().gate;
+    rest(&mut s, 30.);
+    assert!(s.at_station() && s.other.is_some(), "{}", s.message);
 }
 #[test]
 fn blacking_out_costs_a_fee() {

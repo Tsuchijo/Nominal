@@ -380,7 +380,7 @@ impl Net {
     /// Leave the shift, but stay connected.
     pub fn leave(&mut self) {
         if self.playing() {
-            self.finish("BACK IN THE SHIPYARD   /   THE HOST PRESSES ENTER TO GO AGAIN".into());
+            self.finish("THE SHIFT IS OVER   /   THE HOST PRESSES ENTER TO GO AGAIN".into());
         }
     }
     fn lose(&mut self, why: String) {
@@ -536,7 +536,7 @@ impl Net {
                 self.begin(delay, seed);
             }
             Kind::End if self.shift.is_some() => {
-                self.wrap_up("YOUR FRIEND WENT BACK TO THE SHIPYARD".into());
+                self.wrap_up("YOUR FRIEND ENDED THE SHIFT".into());
             }
             Kind::Frame => {
                 let m = self.shift.as_mut()?;
@@ -671,8 +671,8 @@ impl Net {
                 });
                 let go = match (self.host, self.is_ready()) {
                     (true, true) => "WAITING FOR YOUR FRIEND",
-                    (true, false) => "YOU BOTH FLY THIS SHIP. PRESS ENTER TO LAUNCH",
-                    _ => "YOUR FRIEND PICKS THE SHIP AND LAUNCHES",
+                    (true, false) => "YOU BOTH FLY THIS SHIP. PRESS ENTER TO BEGIN",
+                    _ => "YOUR FRIEND PICKS THE SHIP AND BEGINS",
                 };
                 out.push((4, go.into()));
             }

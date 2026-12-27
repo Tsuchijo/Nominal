@@ -32,9 +32,16 @@ pub enum Action {
     /// Zoom, or the width of the cut.
     Wheel(f32),
     Refill,
-    /// J: sell the load and go home.
-    Jump,
+    /// J: lock onto the ring that leads away from here.
+    Exit,
+    /// Four bytes of a design for the shipyard, and the end of it.
+    Paper([u8; 4]),
+    Order,
 }
+/// Marks the action that carries raw bytes.
+const PAPER: u8 = 16;
+/// The most actions that fit in one tick.
+pub const BUSY: usize = 32;
 /// What one person did during one tick.
 #[derive(Clone, Default)]
 pub struct Frame {
@@ -52,7 +59,12 @@ impl Frame {
         for t in i.turn {
             out.extend(t.to_le_bytes());
         }
-        for a in self.actions.iter().take(32) {
+        for a in self.actions.iter().take(BUSY) {
+            if let Action::Paper(bytes) = *a {
+                out.push(PAPER);
+                out.extend(bytes);
+                continue;
+            }
             let (tag, value) = match *a {
                 Action::Primary => (0, 0.),
                 Action::Secondary => (1, 0.),
@@ -68,7 +80,9 @@ impl Frame {
                 Action::Cycle(n) => (11, n as f32),
                 Action::Wheel(n) => (12, n),
                 Action::Refill => (13, 0.),
-                Action::Jump => (14, 0.),
+                Action::Exit => (14, 0.),
+                Action::Order => (15, 0.),
+                Action::Paper(_) => unreachable!(),
             };
             out.push(tag);
             out.extend(f32::to_le_bytes(value));
@@ -93,10 +107,13 @@ impl Frame {
             look: flag(2),
             trigger: flag(3),
         };
-        if rest.len() % 5 != 0 || rest.len() > 32 * 5 {
+        if rest.len() % 5 != 0 || rest.len() > BUSY * 5 {
             return None;
         }
         let actions = rest.chunks(5).map(|c| {
+            if c[0] == PAPER {
+                return Some(Action::Paper(c[1..].try_into().ok()?));
+            }
             let v = real(&c[1..], 1e3)?;
             Some(match c[0] {
                 0 => Action::Primary,
@@ -113,7 +130,8 @@ impl Frame {
                 11 => Action::Cycle(v as i8),
                 12 => Action::Wheel(v),
                 13 => Action::Refill,
-                14 => Action::Jump,
+                14 => Action::Exit,
+                15 => Action::Order,
                 _ => return None,
             })
         });
@@ -155,6 +173,9 @@ impl Sim {
         self.tick();
     }
     pub fn act(&mut self, a: Action) {
+        if self.under_way() {
+            return;
+        }
         let on_foot = self.mode == Mode::Suit;
         let helm = self.mode == Mode::Console(Role::Bridge);
         let nav = self.mode == Mode::Console(Role::Nav);
@@ -202,7 +223,10 @@ impl Sim {
             // A debug shortcut, with no place on the job.
             Action::Refill if self.job.is_none() => self.refill(),
             Action::Refill => {}
-            Action::Jump => self.jump(),
+            Action::Exit if self.job.is_some() && !on_foot => self.set_lock(Some(Target::Gate)),
+            Action::Exit => {}
+            Action::Paper(bytes) => self.order_part(bytes),
+            Action::Order => self.order_done(),
         }
         // The press that takes a gun must be let go before it can fire.
         if on_foot && self.mode != Mode::Suit {
@@ -222,7 +246,12 @@ impl Sim {
             add(&[b.cells as f32, b.rest.is_some() as u8 as f32]);
         }
         if let Some(j) = &self.job {
-            add(&[j.number as f32, j.bank, j.fees]);
+            add(&[j.number as f32, j.bank, j.fees, j.finds.len() as f32]);
+            let chosen = j.chosen.map_or(-1., |k| k as f32);
+            add(&[j.place as u8 as f32, chosen, j.hush]);
+            if let Some(t) = &j.trip {
+                add(&[t.leg as u8 as f32, t.t]);
+            }
         }
         for t in &self.ordnance.torpedoes {
             add(&t.pos.to_array());

@@ -317,6 +317,7 @@ pub mod parts;
 pub mod press;
 pub mod pressure;
 pub mod salvage;
+pub mod station;
 pub mod suit;
 pub mod systems;
 pub mod thrust;

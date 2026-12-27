@@ -7,6 +7,7 @@ use crate::{
     parts::{Design, PRESETS},
     ship::{Role, Ship},
     sim::{Mode, Sim, DT},
+    station::{Contract, Dock, Place, Trip},
     systems::DENSITY,
     torpedo::noise,
     Volume,
@@ -24,13 +25,11 @@ const DISCOUNT: f32 = 0.35;
 const POST: Vec3 = Vec3::new(9., -6., -95.);
 /// What is left of a wreck turns into one last loose piece below this many cells.
 const HUSK: u32 = 220_000;
-/// Seconds to confirm leaving, and to get somebody back aboard who blacked out,
-/// and what that costs.
-const SURE: f32 = 5.;
+/// Seconds to get somebody back aboard who blacked out, and what that costs.
 const RESCUE: f32 = 4.;
 const FEE: f32 = 1500.;
 /// Wrecks in the order they come up, smallest first.
-const WRECKS: [&str; 6] = [
+pub(crate) const WRECKS: [&str; 6] = [
     "SCOUT",
     "RING RUNNER",
     "RAIDER",
@@ -47,6 +46,8 @@ pub struct Find {
     hi: IVec3,
     /// Cells it had in working order.
     whole: u32,
+    /// Matches the owner of the pieces of its wreck. The wreck nearby is 1.
+    lot: usize,
 }
 /// Something bolted to the outside of the wreck, in its cells, and the way off.
 #[derive(Clone, Debug)]
@@ -68,12 +69,10 @@ impl Worth {
         !self.parts.is_empty()
     }
 }
-/// How a job went.
+/// What was sold.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub tonnes: f32,
-    /// Part of the wreck that was brought home, 0 to 1.
-    pub share: f32,
     pub scrap: f32,
     /// Name, how many, and what they fetched together.
     pub parts: Vec<(&'static str, u32, f32)>,
@@ -82,27 +81,67 @@ pub struct Report {
     pub total: f32,
 }
 pub struct Job {
-    /// Counts up from 1.
+    /// The wreck, or the last one. Different numbers are different wrecks.
     pub number: u32,
     pub seed: u32,
     /// The kind of ship it was.
     pub name: &'static str,
+    /// Of every wreck so far, since pieces of old ones may still be aboard.
     pub finds: Vec<Find>,
     /// Equipment on the outside of the wreck.
     pub mounts: Vec<Fitting>,
     /// What the wreck weighed when it was found.
     pub tonnes: f32,
-    /// Credits earned on earlier jobs.
+    /// Credits earned so far, and rescues still to be paid for.
     pub bank: f32,
     pub fees: f32,
+    /// The last sale.
     pub report: Option<Report>,
-    /// Seconds left to confirm leaving.
-    sure: f32,
-    /// On to the next wreck at the end of this tick.
-    leaving: bool,
+    pub place: Place,
+    /// The board at the station, and which one was taken.
+    pub offers: Vec<Contract>,
+    pub chosen: Option<usize>,
+    /// Wrecks left behind.
+    pub round: u32,
+    pub dock: Dock,
+    /// Where the ship lies at the station.
+    pub berth: (Vec3, Quat),
+    /// Middle of the ring that leads away from here.
+    pub gate: Vec3,
+    pub(crate) trip: Option<Trip>,
+    /// Seconds until a trip that was called off can start again.
+    pub(crate) hush: f32,
+    /// What lies about on the station while nobody is there.
+    pub(crate) locker: Option<Vec<crate::items::Item>>,
     /// The hull of a wreck that fell apart. The renderer needs to know what was
     /// in its place.
     pub husk: Option<Box<Volume>>,
+}
+impl Job {
+    pub(crate) fn new(seed: u32) -> Self {
+        Self {
+            number: 0,
+            seed,
+            name: "",
+            finds: Vec::new(),
+            mounts: Vec::new(),
+            tonnes: 0.,
+            bank: 0.,
+            fees: 0.,
+            report: None,
+            place: Place::Station,
+            offers: Vec::new(),
+            chosen: None,
+            round: 0,
+            dock: Dock::Away,
+            berth: (Vec3::ZERO, Quat::IDENTITY),
+            gate: Vec3::ZERO,
+            trip: None,
+            hush: 0.,
+            locker: None,
+            husk: None,
+        }
+    }
 }
 fn weight(v: &Volume) -> f32 {
     v.counts.iter().sum::<u32>() as f32 / DENSITY
@@ -119,6 +158,7 @@ fn finds(ship: &Ship, hull: &Volume) -> Vec<Find> {
             lo,
             hi,
             whole: whole.max(1),
+            lot: 1,
         })
     })
     .collect()
@@ -177,24 +217,10 @@ fn derelict(number: u32, seed: u32) -> (Sim, Vec<Find>, &'static str) {
     (s, finds, kind)
 }
 impl Sim {
-    /// A ship and crew beside a wreck. With `two` a second person is aboard. They
-    /// are in front between ticks, first the one and then the other.
-    pub fn salvage(design: &Design, seed: u32, number: u32, two: bool) -> Self {
+    /// A ship with its crew. With `two` a second person is aboard. They are in
+    /// front between ticks, first the one and then the other.
+    pub(crate) fn with_crew(design: &Design, two: bool) -> Self {
         let mut a = Self::from_design(design);
-        let (b, finds, name) = derelict(number, seed);
-        let tonnes = weight(&b.hull);
-        let gear = b.ship.pods.iter().filter(|p| !p.inside);
-        let mounts = gear
-            .filter_map(|p| {
-                let (lo, hi) = p.bounds?;
-                Some(Fitting {
-                    name: p.spec.name,
-                    lo,
-                    hi,
-                    out: p.normal,
-                })
-            })
-            .collect();
         if two {
             let mut m = crate::encounter::Crew::from(&a);
             m.id = 1;
@@ -206,24 +232,13 @@ impl Sim {
             a.mate = Some(Box::new(m));
         }
         a.autopilot = true;
-        a.other = Some(Box::new(Vessel::from(b)));
-        // The holes may have left something hanging by nothing.
-        a.visit(|s| s.fracture());
-        a.job = Some(Job {
-            number: number.max(1),
-            seed,
-            name,
-            finds,
-            mounts,
-            tonnes,
-            bank: 0.,
-            fees: 0.,
-            report: None,
-            sure: 0.,
-            leaving: false,
-            husk: None,
-        });
-        a.appraise();
+        a
+    }
+    /// A ship and crew already beside a wreck.
+    pub fn salvage(design: &Design, seed: u32, number: u32, two: bool) -> Self {
+        let mut a = Self::with_crew(design, two);
+        a.job = Some(Job::new(seed));
+        a.find_wreck(number.max(1));
         a.message = "WRECK AHEAD   /   TAKE THE HELM AND BRING HER IN CLOSE".into();
         a.remaining = 9.;
         if let Some(m) = &mut a.mate {
@@ -231,6 +246,46 @@ impl Sim {
             m.remaining = 9.;
         }
         a
+    }
+    /// Swap whatever is nearby for a wreck.
+    pub(crate) fn find_wreck(&mut self, number: u32) {
+        let job = self.job.as_mut().expect("a job");
+        let (b, finds, name) = derelict(number, job.seed);
+        let gear = b.ship.pods.iter().filter(|p| !p.inside);
+        job.mounts = gear
+            .filter_map(|p| {
+                let (lo, hi) = p.bounds?;
+                Some(Fitting {
+                    name: p.spec.name,
+                    lo,
+                    hi,
+                    out: p.normal,
+                })
+            })
+            .collect();
+        job.finds.extend(finds);
+        job.tonnes = weight(&b.hull);
+        job.number = number;
+        job.name = name;
+        job.place = Place::Wreck;
+        job.gate = Self::way_home();
+        self.meet(Vessel::from(b));
+        // The holes may have left something hanging by nothing.
+        self.visit(|s| s.fracture());
+        self.appraise();
+    }
+    /// The wreck is given up. Pieces of it that are aboard get a number of their
+    /// own, so that they are not taken for pieces of the next one.
+    pub(crate) fn leave_wreck(&mut self) {
+        let Some(job) = &mut self.job else { return };
+        job.round += 1;
+        let lot = job.round as usize + 1;
+        for f in job.finds.iter_mut().filter(|f| f.lot == 1) {
+            f.lot = lot;
+        }
+        for b in self.debris.bodies.iter_mut().filter(|b| b.owner == 1) {
+            b.owner = lot;
+        }
     }
     /// Work out what every changed piece is worth.
     pub(crate) fn appraise(&mut self) {
@@ -242,11 +297,12 @@ impl Sim {
             }
             let mut w = Worth::default();
             // Nobody pays for bits of their own ship.
-            if b.owner == 1 {
+            if b.owner != 0 {
                 w.tonnes = b.mass();
                 let end = b.origin + b.size - 1;
                 let mut inside = 0;
-                for (k, f) in job.finds.iter().enumerate() {
+                let lot = job.finds.iter().enumerate();
+                for (k, f) in lot.filter(|f| f.1.lot == b.owner) {
                     let (lo, hi) = (f.lo.max(b.origin), f.hi.min(end));
                     if lo.cmpgt(hi).any() {
                         continue;
@@ -284,7 +340,7 @@ impl Sim {
     }
     pub fn describe(&self, b: &Body) -> String {
         match &b.worth {
-            Some(w) if b.owner == 1 && self.job.is_some() => self.price_tag(w),
+            Some(w) if b.owner != 0 && self.job.is_some() => self.price_tag(w),
             _ => format!("LOOSE PIECE   {:.1} T", b.mass()),
         }
     }
@@ -305,7 +361,7 @@ impl Sim {
         let body = hit.body.and_then(|id| self.debris.find(id));
         let body = body.map(|i| &self.debris.bodies[i]);
         let hull = match (hit.other, body) {
-            (_, Some(b)) if b.owner != 1 => return None,
+            (_, Some(b)) if b.owner == 0 => return None,
             (_, Some(_)) => None,
             (true, _) if self.mine => Some(&self.other.as_ref()?.hull),
             (false, _) if !self.mine => Some(&self.hull),
@@ -314,6 +370,7 @@ impl Sim {
         let f = job
             .finds
             .iter()
+            .filter(|f| f.lot == body.map_or(1, |b| b.owner))
             .find(|f| c.cmpge(f.lo).all() && c.cmple(f.hi).all())?;
         let left = count(f.lo, f.hi, |c| match (hull, body) {
             (Some(v), _) => v.get(c) != 0,
@@ -352,13 +409,14 @@ impl Sim {
             all.iter().map(|w| self.price(w)).fold(0., |a, b| a + b),
         )
     }
-    fn settle_up(&self) -> Option<Report> {
+    /// What a load would fetch, less what is owed for rescues.
+    pub(crate) fn tally(&self, load: &[Worth]) -> Option<Report> {
         let job = self.job.as_ref()?;
         let mut r = Report {
             fees: job.fees,
             ..Default::default()
         };
-        for w in &self.secured() {
+        for w in load {
             r.tonnes += w.tonnes;
             for &(k, free) in &w.parts {
                 let f = &job.finds[k];
@@ -375,50 +433,12 @@ impl Sim {
         }
         r.parts.sort_by(|a, b| b.2.total_cmp(&a.2));
         r.scrap = r.tonnes * SCRAP;
-        r.share = (r.tonnes / job.tonnes.max(0.1)).min(1.);
         r.total = r.scrap + r.parts.iter().map(|p| p.2).sum::<f32>() - r.fees;
         Some(r)
     }
-    /// Take the load home, or go on to the next wreck after that.
-    pub(crate) fn jump(&mut self) {
-        let Some(job) = &self.job else { return };
-        if self.mode != Mode::Console(Role::Bridge) || !self.mine {
-            self.notify("JUMP HOME FROM THE HELM");
-            return;
-        }
-        if job.report.is_some() {
-            self.job.as_mut().unwrap().leaving = true;
-            return;
-        }
-        let slot = self.slot;
-        let aboard = self.mate.as_ref().is_none_or(|m| {
-            m.slot == slot && crate::sim::bay(&self.ship, self.design.is_some(), m.pos).is_some()
-        });
-        if !aboard {
-            self.notify("YOUR FRIEND IS STILL OUTSIDE");
-            return;
-        }
-        if job.sure <= 0. {
-            let (t, cr) = self.takings();
-            self.job.as_mut().unwrap().sure = SURE;
-            self.notify(format!(
-                "SELL {t:.1} T FOR {cr:.0} CR AND LEAVE THE REST?   /   J AGAIN"
-            ));
-            self.remaining = SURE;
-            return;
-        }
-        let r = self.settle_up();
-        let job = self.job.as_mut().unwrap();
-        job.bank += r.as_ref().map_or(0., |r| r.total);
-        job.report = r;
-        self.each_crew(|s| s.remaining = 0.);
-    }
     /// One tick of the job itself. The first crew member has to be in front.
     pub(crate) fn step_job(&mut self) {
-        let Some(job) = &mut self.job else { return };
-        job.sure = (job.sure - DT).max(0.);
-        if job.leaving {
-            self.next_wreck();
+        if self.job.is_none() {
             return;
         }
         self.each_crew(|s| {
@@ -497,33 +517,6 @@ impl Sim {
             j.husk = Some(Box::new(std::mem::replace(&mut o.hull, Volume::empty())));
         }
         self.each_crew(|s| s.notify("THE LAST OF THE WRECK IS ADRIFT"));
-    }
-    fn next_wreck(&mut self) {
-        let job = self.job.take().expect("a job");
-        let Some(design) = self.home().0.cloned() else {
-            return;
-        };
-        let two = self.mate.is_some();
-        let mut next = Self::salvage(&design, job.seed, job.number + 1, two);
-        next.job.as_mut().unwrap().bank = job.bank;
-        next.help = self.help;
-        next.paused = self.paused;
-        // The renderer only sends what differs from the hulls before.
-        let olds = [
-            Some((self.slot, &self.hull)),
-            self.other.as_ref().map(|o| (o.slot, &o.hull)),
-            job.husk.as_ref().map(|h| (1, &**h)),
-        ];
-        let renew = |slot: usize, v: &mut Volume| match olds.iter().flatten().find(|o| o.0 == slot)
-        {
-            Some((_, old)) => v.succeed(old),
-            None => v.refresh(),
-        };
-        renew(next.slot, &mut next.hull);
-        if let Some(o) = &mut next.other {
-            renew(o.slot, &mut o.hull);
-        }
-        *self = next;
     }
     /// Cells of the wreck that still hang together, in tonnes.
     pub fn wreck_left(&self) -> f32 {

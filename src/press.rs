@@ -292,17 +292,22 @@ impl Sim {
         let Some((pile, i)) = self.aimed_stored() else {
             return false;
         };
-        let (lo, hi) = self.piles[pile].place(i);
-        let Some(Stored { mut item, .. }) = self.piles[pile].cubes[i].take() else {
+        let Some(item) = self.take_stored(pile, i) else {
             return false;
         };
-        self.hull.rect(lo.into(), hi.into(), 0);
         self.survey();
-        item.pos = (lo + hi + 1).as_vec3() * 0.5;
         self.notify(self.item_tag(&item));
         self.items.push(item);
         self.carry = Some(self.items.len() - 1);
         true
+    }
+    /// Take an item out of a pile and the hull. Survey the ship afterwards.
+    pub(crate) fn take_stored(&mut self, pile: usize, i: usize) -> Option<Item> {
+        let (lo, hi) = self.piles[pile].place(i);
+        let Stored { mut item, .. } = self.piles[pile].cubes[i].take()?;
+        self.hull.rect(lo.into(), hi.into(), 0);
+        item.pos = (lo + hi + 1).as_vec3() * 0.5;
+        Some(item)
     }
     /// Name of an item and what it weighs, or what it sells for.
     pub fn item_tag(&self, i: &Item) -> String {

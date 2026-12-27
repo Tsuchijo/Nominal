@@ -26,6 +26,9 @@ pub enum Target {
     Torpedo(u32),
     Wreck(u32),
     Item(u32),
+    /// The ring that leads away from here, and the ship's place at the station.
+    Gate,
+    Berth,
 }
 /// Something the sensors see.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +67,17 @@ impl Sim {
         };
         if let Some(o) = &self.other {
             add(Target::Ship, o.name, o.flight.pos, o.flight.velocity, 11.);
+        }
+        if let Some(j) = &self.job {
+            use crate::station::{Dock, Place, RING};
+            let (name, away) = match j.place {
+                Place::Station => ("EXIT", j.dock != Dock::Held),
+                Place::Wreck => ("WAY HOME", false),
+            };
+            add(Target::Gate, name, j.gate, Vec3::ZERO, RING);
+            if away {
+                add(Target::Berth, "BERTH", j.berth.0, Vec3::ZERO, 11.);
+            }
         }
         for t in &self.ordnance.torpedoes {
             add(Target::Torpedo(t.id), "TORPEDO", t.pos, t.velocity, 1.);

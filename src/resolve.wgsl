@@ -162,6 +162,8 @@ fn overlay(p:vec2u,rgb:vec3f)->vec3f{
     if(cell/256u==2u){col=vec3f(1.,.51,.22);}
     if(cell/256u==3u){col=vec3f(.42,1.,.82);}
     if(cell/256u==4u){col=vec3f(.58,.73,.86);}
+    // The card that covers a trip.
+    if(cell/256u==7u){return vec3f(.006,.014,.022);}
     return select(mix(rgb,vec3f(.02,.047,.07),.82),col,ink);
 }
 // Bilateral reconstruction restricted to equal material, face and solar visibility.

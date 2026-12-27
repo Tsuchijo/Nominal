@@ -29,7 +29,7 @@ pub enum Act {
 }
 /// Text buttons as (column, row, label), on the 100 x 56 glyph screen.
 pub const BUTTONS: [(usize, usize, &str, Act); 12] = [
-    (73, 39, " ENTER   LAUNCH          ", Act::Launch),
+    (73, 39, " ENTER   ORDER THIS SHIP ", Act::Launch),
     (73, 40, " R       TURN PART       ", Act::Turn),
     (73, 41, " T       ROLL PART       ", Act::Tip),
     (73, 42, " G       NEW RUN STATS   ", Act::Run),
@@ -38,7 +38,7 @@ pub const BUTTONS: [(usize, usize, &str, Act); 12] = [
     (73, 45, " V       CUTAWAY         ", Act::Cut),
     (73, 46, " N       NEXT EXAMPLE    ", Act::Preset),
     (73, 47, " BKSP    START OVER      ", Act::Clear),
-    (73, 48, " ESC     FLY SALVAGE TUG ", Act::Leave),
+    (73, 48, " ESC     KEEP THE OLD ONE", Act::Leave),
     (32, 2, " H  HOST A CREW ", Act::Host),
     (51, 2, " J  JOIN A CREW ", Act::Join),
 ];

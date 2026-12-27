@@ -76,6 +76,18 @@ haul.rs moves pieces. Everything that pulls uses the same `pull`, a spring with 
 
 arm.rs is the robot arm. The operator moves the gripper, and the two booms are worked out from there, for looks. They pass through things, but the gripper does not. What it pulls on pulls back on the ship.
 
+## The station and trips
+
+station.rs has what lies between jobs. The station is the second ship while the crew is there, exactly as a wreck is on the job, so walking, air, hatches and stacking work on it without any code of their own. It is an ordinary design, ships/station.txt, made of parts from modules/station.toml that the yard does not offer, and it runs on an oversized reactor. Sim::step_voyage puts it back at the origin at the end of every tick. Sim::station starts a game there, and Sim::salvage starts one at a wreck, for tests and renders.
+
+The crew's own ship is the same Vessel for the whole game, with its damage and cargo. Only the other one is traded: Sim::arrive drops everything that is not aboard, and calls find_wreck or moor, which hand the new hull to Sim::meet. That compares it with the hull it replaces, so that only the difference goes to the GPU. Loose items on the station wait in Job::locker. Pieces of the wreck being left get an owner number of their own, as do its Finds, so that a piece in the hold is still judged by the wreck it came from. Job::finds only ever grows, since cubes and crates refer to it by index.
+
+Dock says whether the clamps have the ship. The berth is worked out from the two hulls: the ship is turned so that its airlock faces the station's, level with it, and kept a little clear. While the ship is held, pulled in or on a Trip, place_ship moves it along with the pieces in it, and its velocity stays zero, so nothing aboard is thrown about.
+
+Job::gate is the middle of the ring. When the ship is in it and Sim::departure finds everyone seated, a Trip begins: Spool, Burn, Transit, during which the places are traded behind a dark screen, and Brake. From Burn on, Sim::act ignores everything. The speeds on the display and the dust going by are only for show. Game::sky turns the stars for every wreck, again only to look at.
+
+The screens on the station reuse the pages of the helm, drive and weapons consoles, filled in by hud::station, and clicks on them go to Sim::touch_station. The shipyard's desk only sets Sim::desk. The window then puts the running Sim on a shelf and opens the editor, and a finished design comes back through Sim::refit. With a friend, the shelved game keeps running and the design goes to both computers as Action::Paper, four bytes at a time.
+
 ## Two players
 
 coop.rs has what two people do on one ship and net.rs the connection. Both computers run the whole simulation and send only controls, since the hulls are far too large to send. The host sends its ship and the seed of the job at the start. A Frame is one player's Input for a tick plus the Actions they pressed. Neither side runs a tick until it has both frames for it. Frames are sent two or more ticks ahead, from the ping measured in the shipyard, so controls act about 33 ms late. The side that runs ahead slows by 3 percent.

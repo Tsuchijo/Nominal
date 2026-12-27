@@ -12,16 +12,20 @@ If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and l
 
 ## Try this first
 
-You start on the command deck of a salvage tug, with a dead ship drifting about 100 m ahead. Take it apart, bring home as much as you can and sell it. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
+You start in the hall of a space station, with your ship in the berth outside. Pick a wreck, fly out to it, take it apart, bring home as much as you can and sell it. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
 
-1. **Fly in.** Click the captain's chair to take the helm. The bridge has no windows. You fly by six cameras on the hull: press 1 to 6 to put one on the large screen. Point with the mouse and the ship turns to face the mint ring, then stops. WASD, Space and C push it, and it keeps drifting until you push back. Center the wreck and press T to lock on. X then matches its speed and H keeps the nose on it. Stop about 20 m away. When you leave the helm the ship holds its position. See [Flying](#flying).
-2. **Slice.** The WEAPONS STATION is through the hatch in front of the bridge, and it aims the BEAM CUTTER on the bow. Hatches start shut, so press G at each one. Hold the button and sweep across the wreck to cut off a chunk. The cut trails a fast sweep, so hold the button until it catches up. It reaches 30 m. Point at something to see its name and price if it is worth saving, and cut around it.
-3. **Bring it in.** The ARM STATION is next door, to starboard. It looks through a camera on the robot arm. WASD, Space and C move the gripper the way the picture faces, the mouse and Q and E turn it, and a click grabs whatever is within 2 m or lets it go. Heavy chunks move more slowly. It reaches about 16 m, and tells you when it is at full stretch. Carry the chunk into the hangar under the bridge and let go, and magnets in the floor take hold. The hangar mouth is 8 m wide and 5 m high, so cut to fit. The arm can also hold the wreck itself steady, or pull the ship along it.
-4. **Break it down.** Put on a suit at a white locker, then go down through the BAY LOCK under the bridge. It works like an airlock, with buttons on both sides. Tools are not on you: take a LASER CUTTER and a MOUNT SAW from the TOOL RACK on the starboard wall of the hangar, which has two of each. The saw takes thrusters, radiators, cameras and other equipment off the outside of a wreck, or off a chunk of it, in one piece: aim at one and hold the button for a second. The laser slices up the rest. Hold and sweep. It only cuts scrap, never your own ship. See [Tools](#tools). Aim at a part to see whether it still works. One that has lost more than a tenth of itself is ruined.
-5. **Put it away.** With hands out (1), click a loose piece to take hold and click again to let go. This works anywhere, indoors or out. Heavy pieces are slow to get moving and slow to stop. Pieces up to 2.8 m go into the COMPACTOR at the back of the hangar: face it and click. It presses scrap into cubes of 1 t, which come out on its tray, and packs each working part into a green crate that keeps its price. Click a cube to pick it up, then click in one of the two pens beside the hangar walls to stack it. Things go on top of each other, five high, and you always take the top one. When the tray is full the compactor waits. Cubes and crates are items like any other, so they go in every medium slot too, such as those of a CARGO RACK. SCRAP RACKS and the CARGO CAGE from the yard stack 27 each. Big pieces can stay on the hangar floor or on the SCRAP RACKS on the outside.
+1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with three wrecks on the board. Click one. You can change your mind until you leave.
+2. **Choose a ship.** The SHIPYARD is across the hall, with a window on the berth. Click its desk to see the plans, and order another ship or rebuild yours. You can keep the salvage tug for now. See [Shipyard](#shipyard).
+3. **Go aboard.** Hatches start shut, so press G at each one. Put on a suit at a white locker by the AIRLOCK, pump the air out with the button there, open the outer hatch and cross over to your ship. Its airlock faces the station's.
+4. **Fly to the exit.** Click the captain's chair to take the helm and push forward. The clamps let go. J locks onto the EXIT, a ring of light 150 m out. Fly into it, and once everybody is seated at a console, with one of you at the helm, a countdown starts. Then the ship burns for the wreck and brakes hard at the other end. Standing up during the countdown calls it off.
+5. **Come in close.** The bridge has no windows. You fly by six cameras on the hull: press 1 to 6 to put one on the large screen. Point with the mouse and the ship turns to face the mint ring, then stops. WASD, Space and C push it, and it keeps drifting until you push back. Center the wreck and press T to lock on. X then matches its speed and H keeps the nose on it. Stop about 20 m away. When you leave the helm the ship holds its position. See [Flying](#flying).
+6. **Slice.** The WEAPONS STATION is through the hatch in front of the bridge, and it aims the BEAM CUTTER on the bow. Hold the button and sweep across the wreck to cut off a chunk. The cut trails a fast sweep, so hold the button until it catches up. It reaches 30 m. Point at something to see its name and price if it is worth saving, and cut around it.
+7. **Bring it in.** The ARM STATION is next door, to starboard. It looks through a camera on the robot arm. WASD, Space and C move the gripper the way the picture faces, the mouse and Q and E turn it, and a click grabs whatever is within 2 m or lets it go. Heavy chunks move more slowly. It reaches about 16 m, and tells you when it is at full stretch. Carry the chunk into the hangar under the bridge and let go, and magnets in the floor take hold. The hangar mouth is 8 m wide and 5 m high, so cut to fit. The arm can also hold the wreck itself steady, or pull the ship along it.
+8. **Break it down.** Put on a suit at a white locker, then go down through the BAY LOCK under the bridge. It works like an airlock, with buttons on both sides. Tools are not on you: take a LASER CUTTER and a MOUNT SAW from the TOOL RACK on the starboard wall of the hangar, which has two of each. The saw takes thrusters, radiators, cameras and other equipment off the outside of a wreck, or off a chunk of it, in one piece: aim at one and hold the button for a second. The laser slices up the rest. Hold and sweep. It only cuts scrap, never your own ship. See [Tools](#tools). Aim at a part to see whether it still works. One that has lost more than a tenth of itself is ruined.
+9. **Put it away.** With hands out (1), click a loose piece to take hold and click again to let go. This works anywhere, indoors or out. Heavy pieces are slow to get moving and slow to stop. Pieces up to 2.8 m go into the COMPACTOR at the back of the hangar: face it and click. It presses scrap into cubes of 1 t, which come out on its tray, and packs each working part into a green crate that keeps its price. Click a cube to pick it up, then click in one of the two pens beside the hangar walls to stack it. Things go on top of each other, five high, and you always take the top one. When the tray is full the compactor waits. Cubes and crates are items like any other, so they go in every medium slot too, such as those of a CARGO RACK. SCRAP RACKS and the CARGO CAGE from the yard stack 27 each. Big pieces can stay on the hangar floor or on the SCRAP RACKS on the outside.
 
    An OXYGEN STATION, with two mint lamps, is on the back wall of the hangar under the upper door. Stay within 3 m of it and your suit fills up in a few seconds.
-6. **Sell.** The top right shows what is secured so far. At the helm press **J** twice to go home with it. Whatever is not in the compactor, stacked, on the magnets or in the arm's grip stays behind. After the bill, J again goes on to the next wreck. They get bigger. Your ship is repaired and refuelled in between.
+10. **Go home and sell.** The top right shows what is secured so far. The ring marked WAY HOME takes you back to the station the same way. What the ship holds comes along, and the rest of the wreck is given up. Fly in beside the station, close to your BERTH, and the clamps do the rest. They also refuel and recharge the ship. Then carry your scrap over to the open bay of the SCRAP BUYER, which is right by the mouth of your hangar. Stack cubes and crates in the pens there, or push large pieces in and leave them on the deck. Click SELL at the terminal on the back wall. An indoor lock leads from there back to the hall, where new contracts are up.
 
 | What it pays | |
 | --- | --- |
@@ -32,21 +36,21 @@ You start on the command deck of a salvage tug, with a dead ship drifting about 
 
 There can be 40 loose pieces at once. The visor warns you when it gets close to that. Then the smallest scraps are lost first, so compact them. Cubes do not count.
 
-Money lasts until you close the game. There is nothing to spend it on yet.
+Money lasts until you close the game. There is nothing to spend it on yet, and the yard does not charge.
 
 ## Shipyard
 
-Press **F2** or **B** at any time to open the shipyard and build your own ship. You start with a command deck, or with the last ship you flew.
+Click the desk in the station's SHIPYARD to see the plans of your ship and change them, or press **B** anywhere on the station to save the walk. Your ship has to be in its berth, with nobody in it and no scrap left aboard. You start the game with the last ship you ordered, or with the salvage tug.
 
 1. Pick a part from the list with the mouse or the up and down arrows. Click a heading to open it, or press **/** and type to search by name, group, size or description.
 2. Hull modules dock at mint rings. Orange and mint striped rings are wide cargo ports, which only fit each other. Equipment goes on hardpoints, marked by corner brackets on the hull. Small ones come in fours, medium in pairs on rooms and large singly. The part appears in place with a mint frame. An orange frame means it cannot go there, and the reason is shown at the bottom.
 3. Click to place it. T rolls it about the port it docks with and R picks another of its ports, so any module can stand on end or lie on its side. Dock to a port on top of something to build upward. Right-click removes what is under the mouse. Z undoes.
 4. Drag to orbit, use the wheel to zoom, and press V to slice the decks away and look inside.
-5. Press Enter to fly it. You need a command deck, a reactor, an engine and a camera, all connected. The panel on the right lists how hard the ship can push and turn each way, and marks the ways it cannot move.
+5. Press Enter to order it. It is waiting in the berth at once, repaired, fuelled and stocked. Escape keeps the ship you had. You need a command deck, a reactor, an engine and a camera, all connected. The panel on the right lists how hard the ship can push and turn each way, and marks the ways it cannot move.
 
 A hangar has places inside as well, marked by orange brackets on its walls and ceiling. TOOL RACKS, CARGO RACKS, OUTSIDE LOCKERS, FLOODLIGHTS and cameras fit there. Point through the open front, or press V to cut the decks above away and point at the wall.
 
-Press N to step through seven example ships. A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The current ship is saved when you leave the yard, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
+Press N to step through seven example ships. A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The ship is saved when you order it, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
 
 Every module has stats, shown on the right. Press G to give the ship and the whole parts list stats from a new production run. Each number shows how far it is from the factory value, green for better and orange for worse. F goes back to factory stats. The run is saved with the ship.
 
@@ -58,18 +62,18 @@ Modules are plain data files. See [modules/README.md](modules/README.md) to add 
 
 Two people on the same Wi-Fi or Ethernet network can crew one ship. Both need the same build of the game and the same kind of Mac, so the easiest way is to build the app once and give your friend a copy.
 
-1. Both open the shipyard with F2. One presses **H** to host, the other **J** to join. The guest finds the host by itself. If that fails, type the address shown on the host's screen and press Enter. The same key again gives up.
-2. You both fly the host's ship, which starts as the salvage tug. The host can change it or build another, and presses Enter to launch.
-3. You start side by side on the command deck. Anyone can do anything, one person to a seat. A good split is one at the helm and then the beam, and the other on the arm, with both in suits once there is something in the hangar.
+1. Both open the shipyard with B. One presses **H** to host, the other **J** to join. The guest finds the host by itself. If that fails, type the address shown on the host's screen and press Enter. The same key again gives up.
+2. You both fly the host's ship, which starts as the salvage tug. The host can change it or build another, and presses Enter to begin.
+3. You start side by side on the station. Either of you can pick the contract, and order another ship at the desk while the other goes on with something else. Anyone can do anything, one person to a seat. A good split is one at the helm and then the beam, and the other on the arm, with both in suits once there is something in the hangar.
 4. A piece is held by one person at a time. Taking hold of it takes it from the other, or from the arm.
-5. The ship only goes home when both of you are aboard.
-6. Press F2 to go back to the shipyard. During a job it takes two presses, and it brings your friend back too.
+5. The ship only leaves through a ring when both of you are aboard and seated.
+6. Press F2 twice to end the shift. That goes for both of you.
 
 The game does not pause. Escape frees the mouse while everything goes on.
 
 The first time, macOS may ask whether Nominal may find devices on your local network and accept incoming connections. Allow both, or change it later in System Settings under Privacy & Security, Local Network, and under Network, Firewall. Guest networks often keep computers apart. Nothing goes beyond your own network: only the ship design and the controls are sent, on TCP port 47610, and the host announces itself on UDP port 47611.
 
-`--host` or `--join [ADDRESS]` opens the shipyard already doing that, and `--ready` launches as soon as the other side is there.
+`--host` or `--join [ADDRESS]` opens the shipyard already doing that, and `--ready` begins as soon as the other side is there.
 
 ### Keeping it flying
 
@@ -150,7 +154,7 @@ You start with nothing on you. Every tool is an object that lies in a storage sl
 - A sprayer or welder keeps what is left in it, so the one you put away half empty is still half empty.
 - You need empty hands to carry boxes, move scrap or load a gun. Taking a tool in hand lets go of what you hold.
 
-The bottom left of the visor shows your hands and both places on the belt. On a job, tools are back in their places at the next wreck.
+The bottom left of the visor shows your hands and both places on the belt. Tools stay where you leave them. A ship from the yard comes with a new set.
 
 ### Loose objects
 
@@ -195,9 +199,10 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | V | Toggle leak vision, on by default |
 | Tab / P | Toggle visor / save a capture to ~/Nominal-capture.png on Mac or capture.png elsewhere |
 | Esc, F1 or Enter | Pause or resume |
-| F2 or B | Open the shipyard |
-| J | At the helm: sell the load, then on to the next wreck |
-| F5 | Start this job over |
+| B | On the station: open the shipyard |
+| F2 twice | Start over at the station, or end the shift with a friend |
+| J | At the helm: lock onto the ring that leads away from here |
+| F5 | Start over at the station |
 | F9 | Debug: refill the foam sprayer and welder, except on a job |
 | F10 | Quit |
 
@@ -209,7 +214,7 @@ Suits carry two tools and one object at a time. Wrecks have no crew, power or ai
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, bay-camera, grab, wreck-tug, report, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

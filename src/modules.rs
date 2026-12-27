@@ -495,7 +495,7 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 16] = [
+pub const FIXTURES: [&str; 20] = [
     "weapons station",
     "helm",
     "command deck",
@@ -512,6 +512,10 @@ pub const FIXTURES: [&str; 16] = [
     "lockers",
     "arm station",
     "bay lock",
+    "concourse",
+    "contract board",
+    "shipyard desk",
+    "buyer",
 ];
 fn side(name: &str) -> Result<IVec3, String> {
     Ok(match name {
@@ -983,7 +987,7 @@ impl Catalog {
                 Err(e) => errors.push(format!("{file}: {id}: {e}")),
             }
         }
-        groups.retain(|g| specs.iter().any(|s: &Spec| s.group == *g));
+        groups.retain(|g| specs.iter().any(|s: &Spec| s.group == *g && !s.retired));
         Self {
             specs,
             items,

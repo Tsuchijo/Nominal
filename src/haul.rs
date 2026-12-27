@@ -187,6 +187,9 @@ impl Sim {
     }
     /// Push and twist this ship about its middle.
     pub(crate) fn wrench(&mut self, kick: Vec3, twist: Vec3) {
+        if self.fixed() {
+            return;
+        }
         let inverse = self.heft().1;
         if kick != Vec3::ZERO {
             self.shove(self.flight.pos, kick);

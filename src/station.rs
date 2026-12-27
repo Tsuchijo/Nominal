@@ -1,0 +1,837 @@
+//! The station between jobs, and the trips to a wreck and back. The station is
+//! the second ship while the crew is there, as a wreck is on the job. The crew's
+//! own ship stays the same one throughout, with whatever is in it.
+use crate::{
+    encounter::Vessel,
+    flight::Flight,
+    hatch::Hatch,
+    items::Item,
+    modules::Stat,
+    parts::{Basis, Design, PRESETS},
+    salvage::{Job, Worth, WRECKS},
+    ship::{Role, Ship},
+    sim::{Mode, Sim, DT},
+};
+use glam::{IVec3, Quat, Vec3};
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    Station,
+    Wreck,
+}
+/// A wreck on offer.
+#[derive(Clone, Copy, Debug)]
+pub struct Contract {
+    pub number: u32,
+    /// The kind of ship it was.
+    pub name: &'static str,
+    /// Parts that would fetch extra if they still worked, and how much.
+    pub parts: usize,
+    pub value: f32,
+}
+/// How the crew's ship is tied up.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Dock {
+    Held,
+    /// Let go, but not yet out of the way.
+    Free,
+    Away,
+    /// Clamps bring it in: share of the way done, and where from.
+    Pull(f32, Vec3, Quat),
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Leg {
+    /// Counting down with the nose coming around.
+    Spool,
+    Burn,
+    Transit,
+    Brake,
+}
+/// On the way from one place to the other.
+#[derive(Clone, Copy, Debug)]
+pub struct Trip {
+    pub leg: Leg,
+    /// Seconds into it.
+    pub t: f32,
+    /// Where this leg begins, or for the last one where it ends.
+    at: (Vec3, Quat),
+    aim: Quat,
+    pub arrived: bool,
+}
+/// How many contracts the board shows, the first row of the first, and how many
+/// rows each takes.
+pub const OFFERS: usize = 3;
+pub const BOARD: (usize, usize) = (3, 6);
+/// How close to the middle of the exit ring counts as in it, and its radius.
+const REACH: f32 = 16.;
+pub const RING: f32 = 22.;
+/// The ring from the berth, and from where a ship arrives at a wreck.
+const EXIT: Vec3 = Vec3::new(0., 0., -150.);
+const WAY_HOME: Vec3 = Vec3::new(-105., 12., 45.);
+/// Where a ship arrives, from its berth.
+const ARRIVAL: Vec3 = Vec3::new(0., 0., -80.);
+/// Clear space between a berthed ship and the station.
+const GAP: f32 = 2.5;
+/// Metres from the berth at which a ship has left, and the size of the area
+/// beside it from which the clamps bring it in.
+const LEFT: f32 = 45.;
+const NEAR: f32 = 30.;
+const ASIDE: Vec3 = Vec3::new(14., 0., 0.);
+const SLOW: f32 = 8.;
+const PULL: f32 = 6.;
+/// Seconds that each leg takes, and the seconds before a trip that was called
+/// off can start again.
+pub const SPOOL: f32 = 4.;
+const BURN: f32 = 4.;
+const TRANSIT: f32 = 3.;
+const BRAKE: f32 = 6.;
+const AGAIN: f32 = 6.;
+/// Metres per second squared on the way out, and the speed on arrival.
+const PUSH: f32 = 60.;
+const RUSH: f32 = 260.;
+/// The largest ship design that can be ordered, in bytes.
+const PAPER: usize = 1 << 14;
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+/// Level, with the nose pointing along `way`.
+fn heading(way: Vec3) -> Quat {
+    let right = way.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(way);
+    Quat::from_mat3(&glam::Mat3::from_cols(right, up, -way)).normalize()
+}
+/// The hatch that leads outside, and which way.
+fn door(hatches: &[Hatch], ship: &Ship) -> Option<(Vec3, IVec3)> {
+    let mut doors: Vec<(Vec3, IVec3)> = Vec::new();
+    for h in hatches.iter().filter(|h| h.outer) {
+        for out in [IVec3::AXES[h.axis], -IVec3::AXES[h.axis]] {
+            let c = h.center.as_vec3() + 0.5;
+            let pod = |k: f32| ship.tile_pod(c + out.as_vec3() * k);
+            if pod(-12.).is_some() && pod(12.).is_none() {
+                doors.push((c, out));
+            }
+        }
+    }
+    let level = doors.iter().find(|d| d.1.y == 0);
+    level.or(doors.first()).copied()
+}
+/// What finding a berth takes to know about a ship.
+struct Side<'a> {
+    shell: &'a [IVec3],
+    hatches: &'a [Hatch],
+    ship: &'a Ship,
+    pivot: Vec3,
+}
+/// Where a ship lies beside the station, with its airlock toward the station's
+/// if it has one on a side.
+fn berth(port: Side, own: Side) -> (Vec3, Quat) {
+    let ours = door(port.hatches, port.ship).expect("an airlock").0;
+    let ours = (ours - port.pivot) * 0.05;
+    let edge = port.shell.iter().map(|b| b.x + 8).max().unwrap_or(0) as f32;
+    let edge = (edge - port.pivot.x) * 0.05;
+    let hatch = door(own.hatches, own.ship).filter(|d| d.1.y == 0);
+    let turn = (0..4)
+        .map(Basis::of)
+        .find(|b| hatch.is_some_and(|h| b.apply(h.1) == IVec3::NEG_X))
+        .map_or(Quat::IDENTITY, |b| b.quat());
+    let from = |p: Vec3| turn * (p - own.pivot) * 0.05;
+    let near = |b: &IVec3| from(b.as_vec3() + 4.).x - 0.2;
+    let side = own.shell.iter().map(near).fold(f32::INFINITY, f32::min);
+    let off = hatch.map_or(Vec3::ZERO, |h| from(h.0));
+    let pos = Vec3::new(edge + GAP - side, ours.y - off.y, ours.z - off.z);
+    (pos, turn)
+}
+/// The station, with everything running.
+fn station() -> Vessel {
+    let design = Design::read(include_str!("../ships/station.txt")).expect("the station");
+    let mut s = Sim::from_design(&design);
+    s.name = "STATION";
+    s.mine = false;
+    s.slot = 1;
+    for p in &mut s.ship.pods {
+        let power = p.stats.get(Stat::Power);
+        p.stats.set(Stat::Power, power * 20.);
+        p.stats.set(Stat::Heat, 0.);
+        p.stats.set(Stat::Burn, 0.);
+    }
+    s.flight.pos = Vec3::ZERO;
+    Vessel::from(s)
+}
+fn offers(round: u32) -> Vec<Contract> {
+    let n = WRECKS.len() as u32;
+    let one = |k: u32| {
+        // One small, one middling and one large each time.
+        let kind = (round + k * n / OFFERS as u32) % n;
+        let name = WRECKS[kind as usize];
+        let text = PRESETS.iter().find(|p| p.0 == name).expect("a wreck").1;
+        let design = Design::from_text(text).expect("a wreck");
+        let prices: Vec<f32> = design.modules().map(|m| m.price).collect();
+        Contract {
+            number: 1 + kind + n * round,
+            name,
+            parts: prices.iter().filter(|p| **p > 0.).count(),
+            value: prices.iter().sum(),
+        }
+    };
+    (0..OFFERS as u32).map(one).collect()
+}
+impl Sim {
+    /// A crew in the hall of the station, with their ship outside.
+    pub fn station(design: &Design, seed: u32, two: bool) -> Self {
+        let mut a = Self::with_crew(design, two);
+        a.job = Some(Job::new(seed));
+        a.moor();
+        a.exchange();
+        a.velocity = Vec3::ZERO;
+        a.head = Quat::IDENTITY;
+        a.pos = a.ship.pods[0].mount.spawn.unwrap_or(a.pos);
+        let text = "WELCOME ABOARD   /   PICK A CONTRACT AT THE BOARD";
+        a.message = text.into();
+        a.remaining = 9.;
+        if let Some(m) = &mut a.mate {
+            m.slot = a.slot;
+            m.pos = a.pos + Vec3::X * 16.;
+            m.head = a.head;
+            m.message = text.into();
+            m.remaining = 9.;
+        }
+        a
+    }
+    pub fn at_station(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.place == Place::Station)
+    }
+    /// Whether this crew member is on the station itself.
+    pub fn on_station_deck(&self) -> bool {
+        self.at_station() && self.slot == 1
+    }
+    pub fn trip(&self) -> Option<&Trip> {
+        self.job.as_ref()?.trip.as_ref()
+    }
+    /// Under way, with nothing for anyone to do but hold on.
+    pub fn under_way(&self) -> bool {
+        self.trip().is_some_and(|t| t.leg != Leg::Spool)
+    }
+    /// Whether something other than the helm moves the ship.
+    pub(crate) fn guided(&self) -> bool {
+        let pulled = |j: &Job| j.place == Place::Station && matches!(j.dock, Dock::Pull(..));
+        self.trip().is_some() || self.job.as_ref().is_some_and(pulled)
+    }
+    /// Whether nothing can push the ship in front: the station itself, and the
+    /// crew's ship while the clamps have it or a trip carries it along.
+    pub(crate) fn fixed(&self) -> bool {
+        let held = |j: &Job| j.place == Place::Station && j.dock == Dock::Held;
+        match self.slot {
+            0 => self.guided() || self.job.as_ref().is_some_and(held),
+            _ => self.at_station(),
+        }
+    }
+    /// Metres per second, for show.
+    pub fn trip_speed(&self) -> f32 {
+        self.trip().map_or(0., |t| match t.leg {
+            Leg::Spool => 0.,
+            Leg::Burn => PUSH * t.t,
+            Leg::Transit => PUSH * BURN,
+            Leg::Brake => {
+                let left = 1. - t.t / BRAKE;
+                RUSH * left * left
+            }
+        })
+    }
+    /// Direction of travel among the stars.
+    pub fn trip_way(&self) -> Vec3 {
+        self.trip().map_or(Vec3::NEG_Z, |t| t.aim * Vec3::NEG_Z)
+    }
+    /// Metres still to go while braking.
+    pub fn trip_left(&self) -> f32 {
+        let left = |t: &Trip| {
+            let u = 1. - t.t / BRAKE;
+            RUSH * BRAKE / 3. * u * u * u
+        };
+        self.trip().map_or(0., left)
+    }
+    /// Flight of the crew's own ship, from wherever this crew member is.
+    fn own_flight(&mut self) -> Option<&mut Flight> {
+        if self.slot == 0 {
+            return Some(&mut self.flight);
+        }
+        self.other.as_mut().map(|o| &mut o.flight)
+    }
+    /// Pieces that go where the crew's ship goes: clamped or adrift in a hold, or
+    /// in the grip of the arm.
+    fn pieces_aboard(&self) -> Vec<u32> {
+        let (flight, ship, arm) = match &self.other {
+            Some(o) if self.slot != 0 => (&o.flight, &o.ship, &o.arm),
+            _ => (&self.flight, &self.ship, &self.arm),
+        };
+        let gripped = arm.as_ref().and_then(|a| match a.hold?.what {
+            crate::arm::Held::Piece(id) => Some(id),
+            _ => None,
+        });
+        let holds: Vec<_> = ship.pods.iter().filter_map(|p| p.hold).collect();
+        let all = self.debris.bodies.iter().filter(|b| match b.rest {
+            Some((slot, ..)) => slot == 0,
+            None => {
+                let c = b.relative(flight).0;
+                let within = |(a, z): &(IVec3, IVec3)| {
+                    c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all()
+                };
+                gripped == Some(b.id) || holds.iter().any(within)
+            }
+        });
+        all.map(|b| b.id).collect()
+    }
+    /// Put the crew's ship somewhere, at rest, along with what is in it. Whatever
+    /// moves about in there keeps doing so.
+    fn place_ship(&mut self, pos: Vec3, attitude: Quat) {
+        let Some(f) = self.own_flight() else { return };
+        let old = (f.pos, f.attitude);
+        let (velocity, omega) = (f.velocity, f.omega);
+        if (old, velocity, omega) == ((pos, attitude), Vec3::ZERO, Vec3::ZERO) {
+            return;
+        }
+        let load = self.pieces_aboard();
+        let f = self.own_flight().unwrap();
+        (f.pos, f.attitude) = (pos, attitude);
+        f.velocity = Vec3::ZERO;
+        f.omega = Vec3::ZERO;
+        let turn = (attitude * old.1.inverse()).normalize();
+        let bodies = self.debris.bodies.iter_mut();
+        for b in bodies.filter(|b| load.contains(&b.id)) {
+            let from = b.pos - old.0;
+            b.velocity = turn * (b.velocity - velocity - omega.cross(from));
+            b.spin = turn * (b.spin - omega);
+            b.pos = pos + turn * from;
+            b.rotation = (turn * b.rotation).normalize();
+        }
+    }
+    /// Give the second place in the world to another ship. The renderer only
+    /// sends what differs from the hull that was there.
+    pub(crate) fn meet(&mut self, mut next: Vessel) {
+        let husk = self.job.as_mut().and_then(|j| j.husk.take());
+        if let Some(o) = &self.other {
+            next.hull.succeed(&o.hull);
+        } else if let Some(h) = husk {
+            next.hull.succeed(&h);
+        }
+        self.other = Some(Box::new(next));
+    }
+    /// Swap whatever is nearby for the station, and find a berth. The crew has to
+    /// be on their own ship.
+    fn moor(&mut self) {
+        let mut next = station();
+        let job = self.job.as_mut().expect("a job");
+        if let Some(items) = job.locker.take() {
+            next.items = items;
+        }
+        job.place = Place::Station;
+        job.chosen = None;
+        job.offers = offers(job.round);
+        job.mounts.clear();
+        job.dock = Dock::Held;
+        self.meet(next);
+        self.find_berth();
+        self.visit(|s| s.service());
+        let (pos, turn) = self.job.as_ref().unwrap().berth;
+        self.place_ship(pos, turn);
+        self.service();
+    }
+    fn find_berth(&mut self) {
+        let Some(o) = &self.other else { return };
+        let here = Side {
+            shell: &self.shell,
+            hatches: &self.hatches,
+            ship: &self.ship,
+            pivot: self.flight.pivot,
+        };
+        let there = Side {
+            shell: &o.shell,
+            hatches: &o.hatches,
+            ship: &o.ship,
+            pivot: o.flight.pivot,
+        };
+        let place = if self.slot == 0 {
+            berth(there, here)
+        } else {
+            berth(here, there)
+        };
+        let job = self.job.as_mut().expect("a job");
+        job.berth = place;
+        job.gate = place.0 + EXIT;
+    }
+    /// Fuel, charge and cooling from the station.
+    fn service(&mut self) {
+        for p in &mut self.ship.pods {
+            p.fuel = p.stats.get(Stat::Fuel);
+            p.charge = p.spec.capacity;
+            p.temp = 20.;
+        }
+        self.coolant = 20.;
+    }
+    /// One tick of the station or the trip. Runs last, so that nothing else has
+    /// moved the ship since.
+    pub(crate) fn step_voyage(&mut self) {
+        let Some(job) = &mut self.job else { return };
+        job.hush = (job.hush - DT).max(0.);
+        let place = job.place;
+        if place == Place::Station {
+            // Whatever bumps into it, the station stays where it is.
+            let f = if self.slot == 1 {
+                Some(&mut self.flight)
+            } else {
+                self.other.as_mut().map(|o| &mut o.flight)
+            };
+            if let Some(f) = f {
+                f.pos = Vec3::ZERO;
+                f.attitude = Quat::IDENTITY;
+                f.velocity = Vec3::ZERO;
+                f.omega = Vec3::ZERO;
+            }
+        }
+        if self.job.as_ref().unwrap().trip.is_some() {
+            self.step_trip();
+            return;
+        }
+        if place == Place::Station {
+            self.step_dock();
+        }
+        let gate = self.job.as_ref().unwrap().gate;
+        let near = self
+            .own_flight()
+            .is_some_and(|f| f.pos.distance(gate) < REACH);
+        if near && self.job.as_ref().unwrap().hush <= 0. && self.departure().is_ok() {
+            self.depart();
+        }
+    }
+    /// Everybody's ship, mode, and place in it.
+    fn everyone(&self) -> impl Iterator<Item = (usize, Mode, Vec3)> + '_ {
+        let mate = self.mate.iter().map(|m| (m.slot, m.mode, m.pos));
+        std::iter::once((self.slot, self.mode, self.pos)).chain(mate)
+    }
+    fn step_dock(&mut self) {
+        let mut pushed = false;
+        let mut manned = false;
+        self.each_crew(|s| {
+            if s.slot == 0 && s.mode == Mode::Console(Role::Bridge) {
+                manned = true;
+                pushed |= s.input.axes != Vec3::ZERO;
+            }
+        });
+        let job = self.job.as_ref().unwrap();
+        let (berth, dock) = (job.berth, job.dock);
+        let Some(f) = self.own_flight() else { return };
+        let (pos, attitude, speed) = (f.pos, f.attitude, f.velocity.length());
+        let next = match dock {
+            Dock::Held if pushed => {
+                self.each_crew(|s| s.notify("CLAMPS RELEASED   /   FLY OUT TO THE EXIT"));
+                Dock::Free
+            }
+            Dock::Held => {
+                self.place_ship(berth.0, berth.1);
+                Dock::Held
+            }
+            Dock::Free if pos.distance(berth.0) > LEFT => Dock::Away,
+            // Somebody thought better of it.
+            Dock::Free if !manned && speed < SLOW => Dock::Pull(0., pos, attitude),
+            Dock::Away if pos.distance(berth.0 + ASIDE) < NEAR && speed < SLOW => {
+                self.each_crew(|s| s.notify("THE CLAMPS HAVE YOU   /   BRINGING YOU IN"));
+                Dock::Pull(0., pos, attitude)
+            }
+            Dock::Pull(t, from, turn) => {
+                let t = t + DT / PULL;
+                // Around to the side first, and then straight in.
+                let wait = berth.0 + ASIDE;
+                let aside = from.distance(berth.0) > 6.;
+                let at = match aside {
+                    true if t < 0.6 => from.lerp(wait, smooth(t / 0.6)),
+                    true => wait.lerp(berth.0, smooth((t - 0.6) / 0.4)),
+                    false => from.lerp(berth.0, smooth(t)),
+                };
+                self.place_ship(at, turn.slerp(berth.1, smooth(t / 0.6)).normalize());
+                if t < 1. {
+                    Dock::Pull(t, from, turn)
+                } else {
+                    self.place_ship(berth.0, berth.1);
+                    let far = self.slot != 0;
+                    self.aboard(far, |s| s.service());
+                    self.each_crew(|s| s.notify("DOCKED   /   REFUELLED AND RECHARGED"));
+                    Dock::Held
+                }
+            }
+            other => other,
+        };
+        self.job.as_mut().unwrap().dock = next;
+    }
+    /// What still keeps the crew from leaving through the ring.
+    pub fn departure(&self) -> Result<(), &'static str> {
+        let Some(job) = &self.job else {
+            return Err("NOWHERE TO GO");
+        };
+        if job.place == Place::Station && job.chosen.is_none() {
+            return Err("PICK A CONTRACT AT THE STATION FIRST");
+        }
+        let ship = match &self.other {
+            Some(o) if self.slot != 0 => &o.ship,
+            _ => &self.ship,
+        };
+        let aboard = |p: Vec3| ship.tile_pod(p).is_some();
+        if !self.everyone().all(|(slot, _, p)| slot == 0 && aboard(p)) {
+            return Err("SOMEBODY IS NOT ABOARD");
+        }
+        let at = |r: Role| self.everyone().any(|c| c.1 == Mode::Console(r));
+        if !at(Role::Bridge) {
+            return Err("SOMEBODY HAS TO BE AT THE HELM");
+        }
+        // Small ships may not have a chair for everyone.
+        let strap = |r: Role| matches!(r, Role::Bridge | Role::Nav | Role::Arm | Role::Weapons);
+        let pods = ship.pods.iter().filter(|p| p.terminal);
+        let chairs: usize = pods
+            .map(|p| {
+                let seat = p.bounds.is_none() && strap(p.spec.role);
+                seat as usize + p.mount.nav.is_some() as usize
+            })
+            .sum();
+        let seated = self.everyone().filter(|c| match c.1 {
+            Mode::Console(r) => strap(r),
+            Mode::Suit => false,
+        });
+        if seated.count() < chairs.min(self.everyone().count()) {
+            return Err("EVERYBODY HAS TO BE SEATED AND STRAPPED IN");
+        }
+        Ok(())
+    }
+    fn depart(&mut self) {
+        let job = self.job.as_ref().unwrap();
+        let way = match job.place {
+            Place::Station => EXIT,
+            Place::Wreck => job.gate,
+        };
+        let aim = heading(way.normalize());
+        let Some(f) = self.own_flight() else { return };
+        let at = (f.pos, f.attitude);
+        f.goal = None;
+        self.job.as_mut().unwrap().trip = Some(Trip {
+            leg: Leg::Spool,
+            t: 0.,
+            at,
+            aim,
+            arrived: false,
+        });
+        self.each_crew(|s| s.notify("STRAPPED IN   /   STAND UP TO CALL IT OFF"));
+    }
+    fn step_trip(&mut self) {
+        let Some(mut trip) = self.job.as_mut().and_then(|j| j.trip.take()) else {
+            return;
+        };
+        trip.t += DT;
+        let way = trip.aim * Vec3::NEG_Z;
+        let mut next = None;
+        match trip.leg {
+            Leg::Spool => {
+                if self.departure().is_err() {
+                    self.job.as_mut().unwrap().hush = AGAIN;
+                    self.each_crew(|s| s.notify("DEPARTURE CALLED OFF"));
+                    return;
+                }
+                let turn = trip.at.1.slerp(trip.aim, smooth(trip.t / SPOOL * 1.2));
+                self.place_ship(trip.at.0, turn.normalize());
+                if trip.t >= SPOOL {
+                    next = Some(Leg::Burn);
+                    // It would come along otherwise.
+                    let arm = self.arm.as_mut();
+                    if let Some(a) = arm {
+                        if a.hold.is_some_and(|h| h.what == crate::arm::Held::Ship) {
+                            a.hold = None;
+                        }
+                    }
+                }
+            }
+            Leg::Burn => {
+                let far = 0.5 * PUSH * trip.t * trip.t;
+                self.place_ship(trip.at.0 + way * far, trip.aim);
+                if trip.t >= BURN {
+                    next = Some(Leg::Transit);
+                }
+            }
+            Leg::Transit => {
+                // The screen goes dark first, since this takes a moment.
+                if !trip.arrived && trip.t > 0.4 {
+                    trip.arrived = true;
+                    trip.at = self.arrive();
+                    trip.aim = trip.at.1;
+                    let far = RUSH * BRAKE / 3.;
+                    self.place_ship(trip.at.0 - trip.aim * Vec3::NEG_Z * far, trip.aim);
+                }
+                if trip.t >= TRANSIT {
+                    next = Some(Leg::Brake);
+                }
+            }
+            Leg::Brake => {
+                let u = (1. - trip.t / BRAKE).max(0.);
+                let far = RUSH * BRAKE / 3. * u * u * u;
+                self.place_ship(trip.at.0 - way * far, trip.aim);
+                if trip.t >= BRAKE {
+                    let place = self.job.as_ref().unwrap().place;
+                    self.each_crew(|s| {
+                        s.notify(match place {
+                            Place::Station => "BACK AT THE STATION   /   FLY IN BESIDE IT TO DOCK",
+                            Place::Wreck => "WRECK AHEAD   /   BRING HER IN CLOSE",
+                        });
+                        s.remaining = 7.;
+                    });
+                    return;
+                }
+            }
+        }
+        if let Some(leg) = next {
+            trip.leg = leg;
+            trip.t = 0.;
+        }
+        self.job.as_mut().unwrap().trip = Some(trip);
+    }
+    /// Trade one place for the other. Returns where the ship comes to rest.
+    fn arrive(&mut self) -> (Vec3, Quat) {
+        let load = self.pieces_aboard();
+        self.debris.bodies.retain(|b| load.contains(&b.id));
+        self.ordnance = Default::default();
+        // Freight that was left floating outside.
+        while let Some(i) = (0..self.items.len()).find(|&i| {
+            let held = self.carry == Some(i)
+                || self.mate.as_ref().is_some_and(|m| m.carry == Some(i))
+                || self.arm.as_ref().is_some_and(|a| {
+                    let own = crate::arm::Held::Item(self.items[i].id);
+                    a.hold.is_some_and(|h| h.what == own)
+                });
+            let adrift = self.items[i].slot.is_none();
+            adrift && !held && self.ship.tile_pod(self.items[i].pos).is_none()
+        }) {
+            self.remove_item(i);
+        }
+        self.lock = None;
+        self.follow = false;
+        self.flight.goal = None;
+        let job = self.job.as_mut().expect("a job");
+        match job.place {
+            Place::Station => {
+                let pick = job.chosen.take().unwrap_or(0);
+                let number = job.offers.get(pick).map_or(1, |c| c.number);
+                // Whatever was left lying about there stays.
+                let items = self.other.as_mut().map(|o| std::mem::take(&mut o.items));
+                self.job.as_mut().unwrap().locker = items;
+                self.find_wreck(number);
+                (Vec3::ZERO, Quat::IDENTITY)
+            }
+            Place::Wreck => {
+                self.leave_wreck();
+                self.moor();
+                let job = self.job.as_mut().unwrap();
+                job.dock = Dock::Away;
+                (
+                    job.berth.0 + ARRIVAL,
+                    Quat::from_rotation_y(std::f32::consts::PI),
+                )
+            }
+        }
+    }
+    /// The ring at a wreck, which leads back to the station.
+    pub(crate) fn way_home() -> Vec3 {
+        WAY_HOME
+    }
+    /// Something on one of the station's screens was touched.
+    pub(crate) fn touch_station(&mut self, m: u8, p: Vec3) {
+        let spot = self.panel_at(m, p).and_then(|q| q.locate(p));
+        match m {
+            15 => match self.berthed() {
+                Ok(()) => self.desk = true,
+                Err(why) => self.notify(why),
+            },
+            17 => {
+                let row = spot.map_or(0., |s| s.1.max(0.)) as usize;
+                let pick = row.checked_sub(BOARD.0).map(|r| r / BOARD.1);
+                if let Some(k) = pick.filter(|k| *k < OFFERS) {
+                    self.choose(k);
+                }
+            }
+            18 => self.sell(),
+            _ => self.notify("FOR STATION STAFF ONLY"),
+        }
+    }
+    /// Take one of the contracts on the board.
+    pub fn choose(&mut self, k: usize) {
+        let Some(job) = self.job.as_mut().filter(|j| j.place == Place::Station) else {
+            return;
+        };
+        let Some(c) = job.offers.get(k).copied() else {
+            return;
+        };
+        job.chosen = Some(k);
+        self.each_crew(|s| {
+            s.notify(format!(
+                "CONTRACT   /   WRECK OF A {}   /   FLY TO THE EXIT RING",
+                c.name
+            ));
+            s.remaining = 5.;
+        });
+    }
+    /// Everything of worth that lies in the buyer's bay, on the station.
+    fn offered(&self) -> Vec<Worth> {
+        let (piles, items, ship, flight) = match &self.other {
+            Some(o) if self.slot == 0 => (&o.piles, &o.items, &o.ship, &o.flight),
+            _ => (&self.piles, &self.items, &self.ship, &self.flight),
+        };
+        let bay: Vec<_> = ship.pods.iter().filter_map(|p| p.hold).collect();
+        let within = |c: Vec3| {
+            bay.iter()
+                .any(|(a, z)| c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all())
+        };
+        let piled = piles.iter().flat_map(|p| p.cubes.iter().flatten());
+        let piled = piled.filter_map(|s| s.item.worth.clone());
+        let loose = items.iter().filter(|i| within(i.pos));
+        let loose = loose.filter_map(|i| i.worth.clone());
+        let bodies = self.debris.bodies.iter().filter(|b| match b.rest {
+            Some((slot, ..)) => slot == 1,
+            None => within(b.relative(flight).0),
+        });
+        let bodies = bodies.filter_map(|b| b.worth.clone().filter(|w| w.tonnes > 0.));
+        piled.chain(loose).chain(bodies).collect()
+    }
+    /// What the buyer would pay for now, in tonnes and credits.
+    pub fn on_offer(&self) -> (f32, f32) {
+        let all = self.offered();
+        let sum = |f: &dyn Fn(&Worth) -> f32| all.iter().map(f).fold(0., |a, b| a + b);
+        (sum(&|w| w.tonnes), sum(&|w| self.price(w)))
+    }
+    /// Sell everything in the buyer's bay. From the station.
+    pub fn sell(&mut self) {
+        if !self.on_station_deck() {
+            return;
+        }
+        let all = self.offered();
+        if all.is_empty() {
+            self.notify("NOTHING TO SELL   /   STACK SCRAP IN THE PENS HERE");
+            return;
+        }
+        let Some(r) = self.tally(&all) else { return };
+        for pile in 0..self.piles.len() {
+            for i in 0..self.piles[pile].cubes.len() {
+                let cube = self.piles[pile].cubes[i].as_ref();
+                if cube.is_some_and(|c| c.item.worth.is_some()) {
+                    self.take_stored(pile, i);
+                }
+            }
+        }
+        self.survey();
+        let bay: Vec<_> = self.ship.pods.iter().filter_map(|p| p.hold).collect();
+        let within = |c: Vec3| {
+            bay.iter()
+                .any(|(a, z)| c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all())
+        };
+        let sold = |i: &Item| i.worth.is_some() && within(i.pos);
+        while let Some(i) = self.items.iter().position(sold) {
+            self.remove_item(i);
+        }
+        let flight = &self.flight;
+        self.debris.bodies.retain(|b| {
+            let here = match b.rest {
+                Some((slot, ..)) => slot == 1,
+                None => within(b.relative(flight).0),
+            };
+            !here || b.worth.as_ref().is_none_or(|w| w.tonnes <= 0.)
+        });
+        let total = r.total;
+        let job = self.job.as_mut().unwrap();
+        job.bank += total;
+        job.fees = 0.;
+        job.report = Some(r);
+        self.each_crew(|s| s.notify(format!("SOLD FOR {total:.0} CR")));
+    }
+    /// Whether the ship is in its berth, unloaded, with nobody in it.
+    pub fn berthed(&self) -> Result<(), &'static str> {
+        let Some(job) = self.job.as_ref().filter(|j| j.place == Place::Station) else {
+            return Err("ONLY AT THE STATION");
+        };
+        if job.dock != Dock::Held {
+            return Err("YOUR SHIP IS NOT IN ITS BERTH");
+        }
+        if self.everyone().any(|c| c.0 == 0) {
+            return Err("SOMEBODY IS STILL ABOARD YOUR SHIP");
+        }
+        if self.takings().0 > 0. {
+            return Err("UNLOAD YOUR SCRAP FIRST");
+        }
+        Ok(())
+    }
+    /// Trade the crew's ship for a new one, fuelled and stocked.
+    pub fn refit(&mut self, design: &Design) -> Result<(), &'static str> {
+        self.berthed()?;
+        design.ready()?;
+        let mut next = Vessel::from(Self::from_design(design));
+        next.autopilot = true;
+        let Some(old) = &self.other else {
+            return Err("ONLY AT THE STATION");
+        };
+        next.hull.succeed(&old.hull);
+        self.other = Some(Box::new(next));
+        // Pieces of the old one.
+        let load = self.pieces_aboard();
+        self.debris.bodies.retain(|b| !load.contains(&b.id));
+        self.find_berth();
+        let (pos, turn) = self.job.as_ref().unwrap().berth;
+        self.place_ship(pos, turn);
+        self.each_crew(|s| s.notify("YOUR SHIP IS FITTED OUT AND IN ITS BERTH"));
+        Ok(())
+    }
+    /// Another piece of a design that is on its way to the yard.
+    pub(crate) fn order_part(&mut self, bytes: [u8; 4]) {
+        if self.order.len() < PAPER {
+            self.order.extend(bytes);
+        }
+    }
+    /// All of it is there.
+    pub(crate) fn order_done(&mut self) {
+        let paper = std::mem::take(&mut self.order);
+        let text = String::from_utf8(paper).unwrap_or_default();
+        let design = Design::from_text(text.trim_end_matches('\0'));
+        let done = match design {
+            Some(d) => self.refit(&d),
+            None => Err("THE YARD COULD NOT READ THAT"),
+        };
+        if let Err(why) = done {
+            self.notify(why);
+        }
+    }
+    /// What to do next, in a few words.
+    pub fn task(&self) -> Option<&'static str> {
+        let job = self.job.as_ref()?;
+        if job.trip.is_some() {
+            return None;
+        }
+        if job.place == Place::Wreck {
+            return None;
+        }
+        Some(if self.takings().0 > 0. || self.on_offer().0 > 0. {
+            "SELL YOUR SCRAP TO THE BUYER"
+        } else if job.chosen.is_none() {
+            "PICK A CONTRACT AT THE BOARD"
+        } else if self.slot == 1 {
+            "BOARD YOUR SHIP   /   SUIT UP AND GO OUT THE AIRLOCK"
+        } else {
+            "FLY OUT TO THE EXIT RING"
+        })
+    }
+    /// The rooms worth finding on the station, in its cells.
+    pub fn signs(&self) -> Vec<(&'static str, Vec3)> {
+        if !self.on_station_deck() {
+            return Vec::new();
+        }
+        let here = self.bay();
+        let pods = self.ship.pods.iter().enumerate();
+        let named = pods.filter(|(i, p)| {
+            let doors = ["SCRAP BUYER", "AIRLOCK"];
+            let offices = ["CONTRACTS", "SHIPYARD"];
+            let known =
+                doors.contains(&p.spec.name) || here.is_some() && offices.contains(&p.spec.name);
+            Some(*i) != here && known
+        });
+        named.map(|(_, p)| (p.spec.name, p.center)).collect()
+    }
+}

@@ -224,6 +224,10 @@ impl Sim {
         let Some(k) = self.gunner() else {
             return;
         };
+        if self.at_station() {
+            self.notify("WEAPONS ARE LOCKED AROUND THE STATION");
+            return;
+        }
         match self.guns[k].kind {
             System::Torpedo => self.launch(k),
             System::Chaingun => self.rattle(k),

@@ -1,0 +1,75 @@
+# Parts of the station the crew works from. The yard does not offer these.
+[[module]]
+id = "CONCOURSE"
+name = "CONCOURSE"
+group = "STATION"
+note = "THE STATION'S MAIN HALL"
+shape = "room"
+size = [2, 1, 4]
+ports = [
+  "fore", "aft@0,0,3", "aft@1,0,3", "port@0,0,1", "port@0,0,3",
+  "starboard@1,0,1", "starboard@1,0,3",
+]
+fixtures = ["concourse"]
+retired = true
+stats = { mass = 6 }
+draw = [
+  # Benches and planters down the middle of the hall.
+  { box = [18, -23, 20, 46, -17, 30], m = "dark" },
+  { box = [18, -16, 20, 46, -16, 30], m = "mint" },
+  { box = [18, -23, 84, 46, -17, 94], m = "dark" },
+  { box = [18, -16, 84, 46, -16, 94], m = "orange" },
+  # Lanes on the deck, orange to the ship and mint to the offices.
+  { box = [30, -23, -20, 33, -23, 14], m = "orange" },
+  { box = [30, -23, 100, 33, -23, 190], m = "orange" },
+  { box = [34, -23, 190, 82, -23, 193], m = "orange" },
+  { box = [-18, -23, 62, 17, -23, 65], m = "mint" },
+  { box = [-18, -23, 190, 29, -23, 193], m = "mint" },
+]
+
+[[module]]
+id = "CONTRACT_OFFICE"
+name = "CONTRACTS"
+group = "STATION"
+note = "WHERE WRECKS ARE HANDED OUT"
+shape = "room"
+ports = ["aft"]
+fixtures = ["contract board"]
+retired = true
+stats = { mass = 2 }
+
+[[module]]
+id = "SHIPYARD_OFFICE"
+name = "SHIPYARD"
+group = "STATION"
+note = "OVERLOOKS THE BERTH. SHIPS ARE BUILT AND FITTED OUT FROM HERE"
+shape = "room"
+ports = ["aft"]
+clear = ["fore"]
+fixtures = ["shipyard desk"]
+retired = true
+stats = { mass = 2 }
+
+# Like a salvage hangar, but shorter, with a desk in place of the compactor.
+[[module]]
+id = "TRADE_BAY"
+name = "SCRAP BUYER"
+group = "STATION"
+note = "STACK SCRAP IN THE PENS AND SELL IT AT THE DESK"
+shape = "hangar"
+size = [3, 2, 2]
+ports = ["aft@1,1,1"]
+clear = [
+  "fore", "fore@1,0,0", "fore@2,0,0", "fore@0,1,0", "fore@1,1,0", "fore@2,1,0",
+]
+fixtures = ["buyer"]
+retired = true
+hold = [-24, -24, -20, 152, 88, 88]
+pile = [[-21, -19, -10, 3, 5, 6], [108, -19, -10, 3, 5, 6]]
+draw = [
+  { box = [-22, -20, -11, 21, -20, 74], m = "orange", repeat = [2, 129, 0, 0] },
+  { box = [-21, -20, -10, 20, -20, 73], m = "dark", repeat = [2, 129, 0, 0] },
+  { box = [-22, -23, -11, -20, -21, -9], m = "grey", repeat = [2, 0, 0, 83] },
+  { box = [148, -23, -11, 150, -21, -9], m = "grey", repeat = [2, 0, 0, 83] },
+]
+stats = { mass = 4 }

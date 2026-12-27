@@ -478,6 +478,10 @@ impl Design {
     /// Rejects anything the editor itself could not have produced, since the
     /// assembler relies on those rules. Loose parts are allowed.
     pub fn from_text(text: &str) -> Option<Self> {
+        Self::read(text).filter(|d| d.with(System::Helm) == 1)
+    }
+    /// The same, for something that nobody flies.
+    pub fn read(text: &str) -> Option<Self> {
         let mut out = Self {
             parts: Vec::new(),
             gear: Vec::new(),
@@ -533,7 +537,7 @@ impl Design {
                 }
             }
         }
-        (out.with(System::Helm) == 1).then_some(out)
+        Some(out)
     }
 }
 /// Side names in ship axes, for saved designs.
