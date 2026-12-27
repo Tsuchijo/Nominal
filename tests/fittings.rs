@@ -1,4 +1,4 @@
-//! Power ports, emergency lights, the wiring tool and pushing off walls.
+//! Power ports, emergency lights, mending copper and pushing off walls.
 mod common;
 use common::supplied;
 use glam::{Quat, Vec3};
@@ -10,7 +10,7 @@ use nominal::{
     modules::{item, Shape},
     parts::{Design, PRESETS},
     sim::{Sim, Tool},
-    weld::SPOOL,
+    weld::{FULL, SPOOL},
 };
 const PLAIN: &str =
     "BRIDGE 0 0 0 0\nLIFE_SUPPORT 0 0 1 0\nREACTOR 0 0 2 0\nHUB 0 0 3 0\nENGINE 0 0 4 0\n";
@@ -90,7 +90,7 @@ fn ports_are_live_while_their_room_has_power() {
     s.fracture();
     assert!(!s.socket_live(hub) && s.socket_live(reactor));
     assert!(s.ship.pods[3].connected, "the room itself is fine");
-    s.tool = Tool::Wire;
+    s.tool = Tool::Weld;
     s.pos = s.ship.pods[3].center + 0.5;
     look(&mut s, c);
     let fix = Input {
@@ -145,7 +145,7 @@ fn emergency_lights_flash_for_trouble() {
     assert_eq!(flashes(&mut s, 3), (false, true));
 }
 #[test]
-fn the_wiring_tool_restores_a_cut_trunk() {
+fn the_repair_tool_restores_a_cut_trunk() {
     let mut s = ship(PLAIN);
     let whole = s.hull.cells.clone();
     let c = s.ship.pods[3].center.floor() + 0.5;
@@ -156,8 +156,8 @@ fn the_wiring_tool_restores_a_cut_trunk() {
     s.pos = c + Vec3::Y * 4.;
     look(&mut s, at);
     let place = s.pos;
-    let mut work = |s: &mut Sim, tool, n: usize| {
-        s.tool = tool;
+    let work = |s: &mut Sim, n: usize| {
+        s.tool = Tool::Weld;
         for _ in 0..n {
             s.pos = place;
             s.velocity = Vec3::ZERO;
@@ -173,14 +173,29 @@ fn the_wiring_tool_restores_a_cut_trunk() {
         }
         run(s, 1, Input::default());
     };
-    // Each tool minds its own business.
-    work(&mut s, Tool::Weld, 60 * 40);
-    assert!(!s.ship.pods[4].connected);
-    s.wire.left = 10;
-    work(&mut s, Tool::Wire, 60 * 5);
-    assert_eq!(s.wire.left, 0);
-    assert!(!s.ship.pods[4].connected);
-    s.belt[0] = Some(Tool::Wire);
+    // Copper is free, even without plate.
+    let mut free = ship(PLAIN);
+    free.hull.cut(at - Vec3::Z * 3., at + Vec3::Z * 3., 4.);
+    free.fracture();
+    free.pos = place;
+    look(&mut free, at);
+    free.weld.wire_use = 0;
+    free.weld.left = 0;
+    work(&mut free, 60 * 40);
+    assert!(free.ship.pods[4].connected, "{}", free.message);
+    assert_eq!(free.weld.wire, SPOOL);
+    let left = |s: &Sim| {
+        let pairs = s.hull.cells.iter().zip(&whole);
+        pairs.filter(|(a, b)| a != b).count()
+    };
+    assert!(left(&free) > 0, "the floor takes plate");
+    // Or it can take wire, which is separate from the plate.
+    s.weld.wire_use = 1;
+    s.weld.wire = 10;
+    work(&mut s, 60 * 40);
+    assert_eq!(s.weld.wire, 0);
+    assert!(s.weld.left < FULL && !s.ship.pods[4].connected);
+    s.belt[0] = Some(Tool::Weld);
     s.tool = Tool::Hands;
     s.items.push(Item::new(item("WIRE").unwrap(), s.pos));
     s.carry = Some(s.items.len() - 1);
@@ -188,11 +203,11 @@ fn the_wiring_tool_restores_a_cut_trunk() {
     s.slots.clear();
     assert_eq!(s.offer(), Some(Offer::Rewire));
     s.handle();
-    assert_eq!(s.wire.left, SPOOL);
-    work(&mut s, Tool::Wire, 60 * 30);
+    assert_eq!(s.weld.wire, SPOOL);
+    work(&mut s, 60 * 30);
     assert!(s.ship.pods[4].connected, "{}", s.message);
-    assert!(s.wire.left > 0 && s.wire.left < SPOOL);
-    assert!(s.hull.cells == whole);
+    assert!(s.weld.wire > 0 && s.weld.wire < SPOOL);
+    assert_eq!(left(&s), 0);
 }
 /// In the hub, holding on to its left wall and looking across.
 fn braced() -> Sim {

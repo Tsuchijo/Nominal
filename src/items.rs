@@ -21,8 +21,10 @@ pub struct Item {
     pub rotation: Quat,
     pub spin: Vec3,
     pub slot: Option<usize>,
-    /// What is left in a sprayer or welder. None is full.
+    /// What is left in a sprayer or repair tool. None is full.
     pub fill: Option<u32>,
+    /// Wire left in a repair tool, which has that besides its plate.
+    pub wire: Option<u32>,
     /// What a cube of scrap or a crate of parts would fetch.
     pub worth: Option<crate::salvage::Worth>,
 }
@@ -38,6 +40,7 @@ impl Item {
             spin: Vec3::ZERO,
             slot: None,
             fill: None,
+            wire: None,
             worth: None,
         }
     }
@@ -155,8 +158,10 @@ impl Sim {
         self.belt[place] = Some(t);
         match t {
             Tool::Foam => self.foam.left = item.fill.unwrap_or(crate::foam::FULL),
-            Tool::Weld => self.weld.left = item.fill.unwrap_or(crate::weld::FULL),
-            Tool::Wire => self.wire.left = item.fill.unwrap_or(crate::weld::SPOOL),
+            Tool::Weld => {
+                self.weld.left = item.fill.unwrap_or(crate::weld::FULL);
+                self.weld.wire = item.wire.unwrap_or(crate::weld::SPOOL);
+            }
             _ => self.arms.take(t, item.fill),
         }
         self.notify(format!("{name} ON YOUR BELT   /   {} TO USE IT", place + 2));
@@ -180,9 +185,9 @@ impl Sim {
         item.fill = match self.tool {
             Tool::Foam => Some(self.foam.left),
             Tool::Weld => Some(self.weld.left),
-            Tool::Wire => Some(self.wire.left),
             t => self.arms.left(t),
         };
+        item.wire = (self.tool == Tool::Weld).then_some(self.weld.wire);
         self.notify(format!("{} STOWED", item.spec().name));
         self.items.push(item);
         self.belt[place] = None;
@@ -283,7 +288,8 @@ impl Sim {
         if item.spec().plate && self.has(Tool::Weld) && self.weld.left < crate::weld::FULL {
             return Some(Offer::Restock);
         }
-        if item.spec().wire && self.has(Tool::Wire) && self.wire.left < crate::weld::SPOOL {
+        let short = self.weld.wire_use > 0 && self.weld.wire < crate::weld::SPOOL;
+        if item.spec().wire && self.has(Tool::Weld) && short {
             return Some(Offer::Rewire);
         }
         if item.spec().arms && self.short_of_rounds() {
@@ -362,12 +368,12 @@ impl Sim {
             Offer::Restock => {
                 self.remove_item(i);
                 self.weld.left = crate::weld::FULL;
-                self.notify("WELDER RESTOCKED");
+                self.notify("PLATE RESTOCKED");
             }
             Offer::Rewire => {
                 self.remove_item(i);
-                self.wire.left = crate::weld::SPOOL;
-                self.notify("WIRING TOOL REFILLED");
+                self.weld.wire = crate::weld::SPOOL;
+                self.notify("WIRE RESTOCKED");
             }
             Offer::Rearm => {
                 self.remove_item(i);

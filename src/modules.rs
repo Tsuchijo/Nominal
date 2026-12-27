@@ -413,10 +413,10 @@ pub struct ItemSpec {
     /// Refills the foam sprayer.
     #[serde(default)]
     pub foam: bool,
-    /// Refills the welder.
+    /// Refills the plate of the repair tool.
     #[serde(default)]
     pub plate: bool,
-    /// Refills the wiring tool.
+    /// Refills its wire. Only stocked while copper takes any.
     #[serde(default)]
     pub wire: bool,
     /// Rounds for hand weapons.

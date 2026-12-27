@@ -92,7 +92,7 @@ Built. It is a standard one-tile room with its own oxygen tank.
 - The panel warns of an O2 fault in any pod below 0.15 atm.
 - If it is damaged, switched off, or out of power or fuel, it stops and an alarm trips. Air already aboard stays good.
 - Players never place air lines. They come with docking.
-- Pipes run along the ceiling of the ship, white with mint bands, and can be broken. Everything beyond the break is cut off unless there is another way around. The welder rebuilds them. Foam does not.
+- Pipes run along the ceiling of the ship, white with mint bands, and can be broken. Everything beyond the break is cut off unless there is another way around. The repair tool rebuilds them. Foam does not.
 - Later: a small backup for one room, once equipment can be mounted indoors.
 
 ## Airlock pressure switch
@@ -117,17 +117,17 @@ Built. The crew start without a suit, and lockers are on the command deck, in ai
 
 ## Heavy repairs
 
-Built, in `src/weld.rs`. Foam only keeps the air in. The welder rebuilds what was there.
+Built, in `src/weld.rs`. Foam only keeps the air in. The repair tool rebuilds what was there.
 
-- The player holds the welder on the damage from within 2.5 m. It works inward from sound metal at 40 cells per second, so a hole from the default cutter takes about 30 seconds.
+- The player holds the tool on the damage from within 2.5 m. It works inward from sound metal at 40 cells per second, so a hole from the default cutter takes about 30 seconds.
 - It replaces foam as it goes, without letting air out, and clears the extra foam afterward.
-- It uses plate, one unit per cell. A full welder holds 2,500, about two such holes.
+- It uses plate, one unit per cell. A full tool holds 2,500, about two such holes.
 - Progress stays when the player stops.
-- Consoles and machinery come back. Cut copper does not, since that belongs with the wiring work.
+- Consoles and machinery come back. So does cut copper, which is free. `WIRE_USE` in the same file makes it use up wire instead.
 
 Still open:
 
-- Is fetching hull plates from storage fun? For now the welder carries its own supply and one set of plates refills it. Other options are plate that slowly comes back at a workbench, or salvage from debris.
+- Is fetching hull plates from storage fun? For now the tool carries its own supply and one set of plates refills it. Other options are plate that slowly comes back at a workbench, or salvage from debris.
 
 ## External devices
 

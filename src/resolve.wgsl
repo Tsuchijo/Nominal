@@ -79,7 +79,7 @@ fn ache(p:vec2u,rgb:vec3f)->vec3f{
     let edge=smoothstep(.35,1.35,length(q));
     return mix(rgb,vec3f(.55,.01,.01)*(.4+.6*rgb.r),edge*k*.85);
 }
-// The glare of the welder, with a few sparks. It flickers quickly.
+// The glare of the repair tool, with a few sparks. It flickers quickly.
 fn glare(p:vec2u,rgb:vec3f)->vec3f{
     if(leaks.arc.w==0.){return rgb;}
     let to=leaks.arc.xyz-cam.eye.xyz;

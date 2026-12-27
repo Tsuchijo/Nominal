@@ -584,7 +584,14 @@ pub fn slots(m: Module) -> Vec<(IVec3, crate::modules::Size, Option<usize>)> {
                     out.push((
                         IVec3::from(s.at) + IVec3::new(x, y, z) * IVec3::from(s.step),
                         s.size,
-                        holds.next().and_then(|h| crate::modules::item(h)),
+                        holds
+                            .next()
+                            .and_then(|h| crate::modules::item(h))
+                            // Spools are of no use while copper is free.
+                            .filter(|i| {
+                                crate::weld::WIRE_USE > 0
+                                    || !crate::modules::catalog().items[*i].wire
+                            }),
                     ));
                 }
             }

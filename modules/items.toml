@@ -103,23 +103,15 @@ tool = "saw"
 
 [[item]]
 id = "WELDER"
-name = "WELDER"
+name = "REPAIR TOOL"
 size = "small"
 width = 7
 mass = 0.01
 color = [0.25, 0.28, 0.32]
 tool = "weld"
 
-# Puts back cut copper, and the wire it uses up.
-[[item]]
-id = "WIRER"
-name = "WIRING TOOL"
-size = "small"
-width = 7
-mass = 0.01
-color = [0.6, 0.24, 0.07]
-tool = "wire"
-
+# Wire for the repair tool. Left out of storage while copper is free, which is up
+# to WIRE_USE in src/weld.rs.
 [[item]]
 id = "WIRE"
 name = "WIRE SPOOL"

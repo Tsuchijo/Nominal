@@ -373,7 +373,7 @@ impl Sim {
         self.coolant = 20.;
         self.fires.clear();
         for i in &mut self.items {
-            i.fill = None;
+            (i.fill, i.wire) = (None, None);
         }
     }
     /// One tick of the station or the trip. Runs last, so that nothing else has

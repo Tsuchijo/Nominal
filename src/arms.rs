@@ -76,7 +76,6 @@ impl Tool {
         match self {
             Tool::Foam => Some(crate::foam::FULL),
             Tool::Weld => Some(crate::weld::FULL),
-            Tool::Wire => Some(crate::weld::SPOOL),
             Tool::Extinguisher => Some(100),
             _ => self.make().map(|m| m.most),
         }

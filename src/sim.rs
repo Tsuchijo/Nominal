@@ -46,7 +46,6 @@ pub enum Tool {
     Pistol,
     Shotgun,
     Extinguisher,
-    Wire,
 }
 pub struct Sim {
     /// Which crew member this is. The second one is in `mate`.
@@ -141,8 +140,6 @@ pub struct Sim {
     pub debris: crate::fracture::Debris,
     pub foam: crate::foam::Foam,
     pub weld: crate::weld::Weld,
-    /// The wiring tool, which puts back copper.
-    pub wire: crate::weld::Weld,
     pub crew: crate::locker::Crew,
     pub beam: f32,
     /// Seconds until the torch bites again.
@@ -303,7 +300,6 @@ impl Sim {
             debris: Default::default(),
             foam: Default::default(),
             weld: Default::default(),
-            wire: crate::weld::Weld::wire(),
             crew: Default::default(),
             beam: 0.,
             burn: None,

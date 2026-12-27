@@ -286,7 +286,7 @@ impl Sim {
                 Some(_) => 2.,
             };
             add(&[role, lock, s.foam.left as f32, s.weld.left as f32]);
-            add(&[s.wire.left as f32]);
+            add(&[s.weld.wire as f32]);
             let [a, b] = s.belt.map(|t| t.map_or(0., |t| t as u8 as f32));
             add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);

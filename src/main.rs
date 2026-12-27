@@ -287,7 +287,7 @@ impl Game {
         a[0][3] = gasp.max(h.strain.min(1.)).max(h.daze * 0.8).max(out);
         let hurt = h.pain.max(if h.burning || h.bare { 0.6 } else { 0. });
         a[MARKS_AT][1] = hurt.max((0.5 - h.part(nominal::body::Part::Torso)) * 1.2);
-        if let Some(p) = s.weld.arc.or(s.wire.arc).filter(|_| self.yard.is_none()) {
+        if let Some(p) = s.weld.arc.filter(|_| self.yard.is_none()) {
             a[LEAK_ROWS - 1] = p.extend(1.).into();
         }
         if self.overlay && self.yard.is_none() && !s.help {
@@ -1461,7 +1461,7 @@ fn custom_view(
             let at = c + Vec3::new(14., -22., 0.);
             s.hull.cut(at - Vec3::X * 5., at + Vec3::X * 5., 4.);
             s.fracture();
-            s.tool = nominal::sim::Tool::Wire;
+            s.tool = nominal::sim::Tool::Weld;
             s.belt[0] = Some(s.tool);
             let place = c + Vec3::new(4., -2., 10.);
             let d = (at - place).normalize();

@@ -1,4 +1,4 @@
-//! Rebuilding damage with the welder.
+//! Rebuilding damage with the repair tool.
 mod common;
 use common::supplied;
 use glam::{Quat, Vec3};
@@ -51,12 +51,10 @@ fn area(s: &Sim) -> u32 {
 fn air(s: &Sim) -> f32 {
     s.cabin.as_ref().unwrap().air.pressure(ROOM)
 }
-/// Cells that differ from the ship as built, without the wiring.
+/// Cells that differ from the ship as built.
 fn wrong(s: &Sim, whole: &[u8]) -> usize {
     let pairs = s.hull.cells.iter().zip(whole);
-    pairs
-        .filter(|(a, b)| a != b && !matches!(b, 9 | 13))
-        .count()
+    pairs.filter(|(a, b)| a != b).count()
 }
 /// Hold the trigger without moving until nothing is left.
 fn weld(s: &mut Sim) {
@@ -72,7 +70,7 @@ fn weld(s: &mut Sim) {
     panic!("still welding, {} cells to go", s.weld.todo);
 }
 #[test]
-fn the_welder_puts_back_what_was_cut() {
+fn the_repair_tool_puts_back_what_was_cut() {
     let (mut s, whole, _) = ready(9.);
     s.weld.left = 100_000;
     weld(&mut s);
@@ -114,7 +112,7 @@ fn welding_replaces_foam_without_letting_the_air_out() {
     assert!((air(&s) - before).abs() < 1e-4);
 }
 #[test]
-fn the_welder_runs_out_and_plates_restock_it() {
+fn the_repair_tool_runs_out_and_plates_restock_it() {
     let (mut s, whole, _) = ready(5.);
     let n = wrong(&s, &whole);
     s.weld.left = 100;
@@ -159,7 +157,7 @@ fn a_wide_hole_is_worked_from_the_edge() {
     assert_eq!(wrong(&s, &whole), 0);
 }
 #[test]
-fn a_console_works_again_but_cut_wiring_does_not() {
+fn consoles_and_cut_wiring_work_again() {
     let mut s = supplied(Sim::from_design(&Design::from_text(PLAIN).unwrap()));
     step(&mut s, 5, false);
     let whole = s.hull.cells.clone();
@@ -187,7 +185,7 @@ fn a_console_works_again_but_cut_wiring_does_not() {
     look(&mut s, feed);
     weld(&mut s);
     let now = s.hull.cells.iter().filter(|m| matches!(m, 9 | 13)).count();
-    assert!(now < wire, "{now} {wire}");
+    assert_eq!(now, wire);
 }
 #[test]
 fn nobody_gets_welded_into_a_wall() {

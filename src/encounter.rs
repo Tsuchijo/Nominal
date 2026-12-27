@@ -101,7 +101,6 @@ crew! {
     tool: crate::sim::Tool,
     belt: [Option<crate::sim::Tool>; 2],
     weld: crate::weld::Weld,
-    wire: crate::weld::Weld,
     crew: crate::locker::Crew,
     carry: Option<usize>,
     /// The piece they have hold of.

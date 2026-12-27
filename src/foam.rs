@@ -90,8 +90,8 @@ impl Sim {
     pub fn refill(&mut self) {
         self.foam.left = FULL;
         self.weld.left = crate::weld::FULL;
-        self.wire.left = crate::weld::SPOOL;
-        self.notify("DEBUG   /   FOAM, PLATE AND WIRE REFILLED");
+        self.weld.wire = crate::weld::SPOOL;
+        self.notify("DEBUG   /   FOAM AND REPAIR TOOL REFILLED");
     }
     fn missing(&self, c: IVec3) -> bool {
         // Grips swing through their own cells, and are not damage.

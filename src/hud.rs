@@ -665,24 +665,20 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         h.center(51, 3, " HOLD TO SPRAY THE EDGE OF A HOLE ");
                     }
                 } else if s.tool == Tool::Weld {
-                    let (n, t) = s.progress();
+                    let w = &s.weld;
+                    let n = w.plate();
                     let style = if n < 20 { 2 } else { 4 };
                     h.line(78, 53, style, &format!(" PLATE {n} % "));
-                    if s.weld.arc.is_some() && s.weld.todo > 0 {
-                        h.center(51, 3, &format!(" WELDING   {t} S LEFT "));
-                    } else if s.weld.arc.is_some() {
-                        h.center(51, 3, " CLEARING FOAM ");
-                    } else if n > 0 {
-                        h.center(51, 3, " HOLD TO REBUILD DAMAGE ");
+                    if let Some(n) = w.spool() {
+                        let style = if n < 20 { 2 } else { 4 };
+                        h.line(78, 52, style, &format!(" WIRE {n} % "));
                     }
-                } else if s.tool == Tool::Wire {
-                    let (n, t) = s.progress();
-                    let style = if n < 20 { 2 } else { 4 };
-                    h.line(78, 53, style, &format!(" WIRE {n} % "));
-                    if s.wire.arc.is_some() && s.wire.todo > 0 {
-                        h.center(51, 3, &format!(" WIRING   {t} S LEFT "));
-                    } else if n > 0 {
-                        h.center(51, 3, " HOLD ON CUT COPPER TO REPAIR IT ");
+                    if w.arc.is_some() && w.todo > 0 {
+                        h.center(51, 3, &format!(" REPAIRING   {} S LEFT ", w.time()));
+                    } else if w.arc.is_some() {
+                        h.center(51, 3, " CLEARING FOAM ");
+                    } else {
+                        h.center(51, 3, " HOLD TO REPAIR DAMAGE ");
                     }
                 } else if let Some(m) = s.weapon() {
                     let r = s.arms.rounds(s.tool);
@@ -737,8 +733,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Load(i) => format!(" LOAD {} ", grid.pods[i].spec.name),
                         Offer::LetGo => " LET GO ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
-                        Offer::Restock => " RESTOCK WELDER ".to_owned(),
-                        Offer::Rewire => " REFILL WIRING TOOL ".to_owned(),
+                        Offer::Restock => " RESTOCK PLATE ".to_owned(),
+                        Offer::Rewire => " RESTOCK WIRE ".to_owned(),
                         Offer::Rearm => " TAKE THE ROUNDS ".to_owned(),
                         Offer::Heal if s.patient() == Some(s.id) => {
                             " PATCH YOURSELF UP ".to_owned()
@@ -1521,8 +1517,7 @@ fn tool_name(t: nominal::sim::Tool) -> &'static str {
         Tool::Laser => "LASER",
         Tool::Foam => "FOAM",
         Tool::Saw => "SAW",
-        Tool::Weld => "WELDER",
-        Tool::Wire => "WIRING TOOL",
+        Tool::Weld => "REPAIR TOOL",
         Tool::Pistol => "PISTOL",
         Tool::Shotgun => "SHOTGUN",
         Tool::Extinguisher => "EXTINGUISHER",
