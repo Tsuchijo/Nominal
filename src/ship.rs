@@ -158,6 +158,8 @@ pub struct Mount {
     pub core: Option<IVec3>,
     /// Box of cells holding the pod's connection to the trunk.
     pub feed: (IVec3, IVec3),
+    /// The same for its air pipe.
+    pub air: (IVec3, IVec3),
     /// Half extents around the console that count as looking at it.
     pub reach: Vec3,
     pub panel: Option<Panel>,
@@ -454,20 +456,23 @@ pub struct Row {
 }
 /// Conductor cells reachable through copper from `feed`.
 fn energize(v: &Volume, feed: (IVec3, IVec3)) -> HashSet<IVec3> {
-    let copper = |p: &IVec3| matches!(v.get(*p), 9 | 13);
-    let mut stack: Vec<IVec3> = cells(feed).filter(copper).collect();
+    spread(feed, |p| matches!(v.get(p), 9 | 13))
+}
+/// Cells of one kind that hang together, starting from those in `feed`.
+pub(crate) fn spread(feed: (IVec3, IVec3), kind: impl Fn(IVec3) -> bool) -> HashSet<IVec3> {
+    let mut stack: Vec<IVec3> = cells(feed).filter(|p| kind(*p)).collect();
     let mut seen: HashSet<IVec3> = stack.iter().copied().collect();
     while let Some(p) = stack.pop() {
         for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
             let q = p + d;
-            if copper(&q) && seen.insert(q) {
+            if kind(q) && seen.insert(q) {
                 stack.push(q);
             }
         }
     }
     seen
 }
-fn cells((lo, hi): (IVec3, IVec3)) -> impl Iterator<Item = IVec3> {
+pub(crate) fn cells((lo, hi): (IVec3, IVec3)) -> impl Iterator<Item = IVec3> {
     (lo.z..=hi.z).flat_map(move |z| {
         (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| IVec3::new(x, y, z)))
     })

@@ -199,7 +199,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
             let q=c.x+sz.x*(c.y+sz.y*c.z);
             let m=(pieces[u32(item.center.w)+q/4u]>>((q%4u)*8u))&255u;
             if(m!=0u && m!=10u){
-                h=Hit(o+(t+skip)*d,rot*n,select(m,4u,m>=15u),t+skip);break;
+                h=Hit(o+(t+skip)*d,rot*n,select(m,4u,m>=15u&&m<30u),t+skip);break;
             }
             let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
             t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
@@ -264,6 +264,9 @@ fn albedo(h:Hit)->vec3f{
     let grain=0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.;
     switch h.m{
         case 14u:{return vec3f(.04,.78,.53)*grain;}
+        // Air pipes, and the bands on them.
+        case 30u:{return vec3f(.8,.8,.77)*grain;}
+        case 31u:{return vec3f(.03,.42,.27)*grain;}
         case 23u:{return vec3f(.8);}
         case 24u:{return vec3f(.17,.15,.14)*grain;}
         case 25u:{
@@ -297,7 +300,7 @@ fn zone(p:vec3f)->vec4f{
 }
 fn emission(h:Hit)->vec3f{
     let m=h.m;
-    if(m>=32u||m==25u){return vec3f(0);}
+    if(m>=30u||m==25u){return vec3f(0);}
     if(m==24u){return vec3f(1.5,.26,.03)*plant().x;}
     if(m==23u){return vec3f(6.,5.8,5.2)*plant().z;}
     if(m==14u){return vec3f(.012,.21,.095);}

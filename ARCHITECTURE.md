@@ -60,7 +60,7 @@ fracture.rs looks for loose pieces with bit masks, one brick at a time. That tak
 
 On the GPU each ship keeps its own cell buffer, numbered by Sim::slot, so boarding uploads nothing. The shader traces the other hull in its own axes and shades it there, with `deck` choosing which cells, sun direction and lights apply. The two ships do not cast shadows on each other.
 
-life.rs runs the life support plants each tick from Sim::breathe. Every docked joint gets up to four air lines, one on each diagonal just outside the doorway, listed from the blueprint and checked after damage. They are ordinary frame cells, not a separate material. A plant reaches every pod joined by at least one whole line. Air::fill shares its output, and the fuel comes from Ship::drink. Valves live in Cabin and are touched through panel material 27.
+life.rs runs the life support plants each tick from Sim::breathe. yard.rs lays air pipes, materials 30 and 31, in ship axes right after the copper: along the ceiling center, around deck hatches, and between decks beside the copper and across from its riser. In a hangar they go around the edge of the ceiling. After damage Cabin::check_pipes floods them from each plant's Mount::air, and the plant reaches every pod whose own box the flood touches. Air::fill shares its output, and the fuel comes from Ship::drink. Valves live in Cabin and are touched through panel material 27.
 
 airlock.rs runs the pressure switch in every pod with an airlock or cargo door fixture, and the buttons that yard.rs finds a place for outside each of its hatches. Its state sits in Cabin::locks, and Cabin::held keeps life support out while it is in use.
 

@@ -110,12 +110,13 @@ pub struct Cabin {
     gone: Vec<bool>,
     /// Largest breach already announced for each pod.
     told: Vec<Option<Breach>>,
-    pub(crate) joints: Vec<crate::life::Joint>,
+    /// Pods that every plant is still piped to. Empty for the rest.
+    pub(crate) piped: Vec<Vec<bool>>,
     /// Pressure switch of each pod that has one.
     pub(crate) locks: Vec<Option<crate::airlock::Lock>>,
     /// Life support valve of each pod, true when open.
     pub valves: Vec<bool>,
-    /// Pods with a whole line to a working plant.
+    /// Pods with a whole pipe to a working plant.
     pub(crate) fed: Vec<bool>,
     /// Why life support is down.
     pub(crate) alarm: Option<&'static str>,
@@ -233,7 +234,7 @@ impl Cabin {
             built,
             gone: vec![false; GRID.element_product() as usize],
             told: vec![None; pods],
-            joints: crate::life::joints(design, plan),
+            piped: Vec::new(),
             valves: vec![true; pods],
             fed: vec![false; pods],
             alarm: None,
@@ -701,7 +702,7 @@ impl Sim {
         let damaged = std::mem::take(&mut self.damaged) || first;
         if damaged {
             cabin.scan(&self.hull, plan);
-            cabin.check_lines(&self.hull);
+            cabin.check_pipes(&self.hull, &self.ship);
         }
         cabin.check_doors(&self.hull, plan, hatches, damaged);
         let bursts = cabin.step();

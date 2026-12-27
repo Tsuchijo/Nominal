@@ -9,7 +9,7 @@ Every mated door carries the same services, laid out so that either pod can face
 | Service | Position in the collar | Joined by |
 | --- | --- | --- |
 | Power | Bottom center | Docking, automatic |
-| Air | All four diagonals, so parts line up at any turn. One whole line is enough | Docking, automatic |
+| Air | Top center, in line with the ceiling pipe of the ship | Docking, automatic |
 | Diagnostics | Alongside power (**Proposed**) | Docking, automatic |
 | Data passthrough | Left and right, as a matched pair | Player |
 
@@ -92,6 +92,7 @@ Built. It is a standard one-tile room with its own oxygen tank.
 - The panel warns of an O2 fault in any pod below 0.15 atm.
 - If it is damaged, switched off, or out of power or fuel, it stops and an alarm trips. Air already aboard stays good.
 - Players never place air lines. They come with docking.
+- Pipes run along the ceiling of the ship, white with mint bands, and can be broken. Everything beyond the break is cut off unless there is another way around. The welder rebuilds them. Foam does not.
 - Later: a small backup for one room, once equipment can be mounted indoors.
 
 ## Airlock pressure switch

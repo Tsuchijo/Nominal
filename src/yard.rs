@@ -7,6 +7,7 @@ use crate::{
     brick_origin,
     hatch::{opening, Hatch},
     items::{Item, Slot},
+    life::{BAND, PIPE},
     modules::{item, Class, Module, Shape, Size, Stat, System, CASES},
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
     press::Pile,
@@ -326,6 +327,14 @@ pub fn assemble(design: &Design) -> Built {
             trunk_hub(part.at, tall || vertical(part.at, &joints))
         };
         mount.feed = (hub - 1, hub + 1);
+        let hub = if part.module.shape == Shape::Hangar {
+            // Without the reserved tiles in front of it.
+            let (lo, hi) = span(&own[..part.module.enclosed().len()]);
+            middle(IVec3::new(lo.x, hi.y, lo.z)) + IVec3::new(-22, CEILING, 0)
+        } else {
+            pipe_hub(part.at, tall || vertical(part.at, &joints))
+        };
+        mount.air = (hub - 1, hub + 1);
         let front = pen.basis.apply(IVec3::NEG_Z);
         let axis = normal_axis(front);
         for (fixture, z, class) in [
@@ -371,7 +380,7 @@ pub fn assemble(design: &Design) -> Built {
             cut: (c + j.dir * 2 - side * 31, c + j.dir * 3 + side * 31),
         });
     }
-    // Copper last. It has to pass through every wall and collar on its way.
+    // Copper and air last. They pass through every wall and collar on their way.
     for (i, part) in design.parts.iter().enumerate() {
         let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
         // Reserved tiles hold nozzles and the like, not wiring.
@@ -384,7 +393,8 @@ pub fn assemble(design: &Design) -> Built {
                     (j.parts.1 == i).then_some((j.tile + j.dir, -j.dir))
                 }
             });
-            bay_copper(&mut v, own, ways);
+            bay_copper(&mut v, own, ways.clone());
+            bay_pipes(&mut v, own, ways);
             continue;
         }
         for &t in own {
@@ -402,6 +412,7 @@ pub fn assemble(design: &Design) -> Built {
             }
             let slim = matches!(part.module.shape, Shape::Tube | Shape::Shaft);
             copper(&mut v, t, &dirs, slim);
+            pipes(&mut v, t, &dirs, slim);
         }
     }
     // Corner marks show where equipment goes and how large it may be.
@@ -782,6 +793,97 @@ fn bay_copper(v: &mut Volume, own: &[IVec3], ways: impl Iterator<Item = (IVec3, 
         run(foot + d * 22, top + d * 22);
         run(top + d * 22, top + d * 31);
     }
+}
+/// Height of the air pipes above the middle of a tile, half sunk into the ceiling
+/// so that they clear the top shelves.
+const CEILING: i32 = 23;
+/// The cell every branch of a tile's air pipe passes through.
+fn pipe_hub(tile: IVec3, looped: bool) -> IVec3 {
+    middle(tile) + IVec3::new(if looped { -20 } else { 0 }, CEILING, 0)
+}
+/// Where pipes pass between decks, beside the copper and across from its riser.
+const DROP: IVec3 = IVec3::new(-23, 0, -20);
+fn pipe(v: &mut Volume, a: IVec3, b: IVec3) {
+    let along = normal_axis(if a == b { IVec3::X } else { b - a });
+    for p in crate::ship::cells((a.min(b) - 1, a.max(b) + 1)) {
+        let band = p[along].rem_euclid(16) < 2;
+        v.set(p, if band { BAND } else { PIPE });
+    }
+}
+/// Air pipes of one tile. They hang from the ceiling of the ship, whichever way
+/// the part is turned, so they always meet at the doors.
+fn pipes(v: &mut Volume, tile: IVec3, dirs: &[IVec3], tube: bool) {
+    let c = middle(tile);
+    let looped = dirs.iter().any(|d| d.y != 0);
+    let mut run = |a: IVec3, b: IVec3| {
+        if tube && !looped {
+            // Open the lining below, so that it can be seen.
+            let (lo, hi) = (a.min(b), a.max(b));
+            v.rect(
+                (c + lo - IVec3::new(1, 3, 1)).into(),
+                (c + hi + IVec3::new(1, -2, 1)).into(),
+                0,
+            );
+        }
+        pipe(v, c + a, c + b);
+    };
+    let top = |x, z| IVec3::new(x, CEILING, z);
+    if looped {
+        // Around the hatch, with a step to get past the copper riser.
+        let path = [
+            (-20, -20),
+            (20, -20),
+            (20, 16),
+            (16, 16),
+            (16, 20),
+            (-20, 20),
+            (-20, -20),
+        ];
+        for w in path.windows(2) {
+            run(top(w[0].0, w[0].1), top(w[1].0, w[1].1));
+        }
+        run(top(-20, -20), top(DROP.x, DROP.z));
+    } else {
+        run(top(0, 0), top(0, 0));
+    }
+    for d in dirs {
+        if d.y != 0 {
+            run(top(DROP.x, DROP.z), DROP.with_y(d.y * 32));
+        } else {
+            let start = if looped { *d * 20 } else { IVec3::ZERO };
+            run(start + top(0, 0), *d * 31 + top(0, 0));
+        }
+    }
+}
+/// Pipes of a hangar go around the edge of its ceiling, clear of whatever hangs
+/// from the middle, and down the walls beside its doors.
+fn bay_pipes(v: &mut Volume, own: &[IVec3], ways: impl Iterator<Item = (IVec3, IVec3)>) {
+    let (lo, hi) = span(own);
+    let a = middle(lo.with_y(hi.y)) + IVec3::new(-22, CEILING, -22);
+    let b = middle(hi) + IVec3::new(22, CEILING, 22);
+    for (x, z) in [(a.x, b.z), (b.x, a.z)] {
+        pipe(v, a, IVec3::new(x, a.y, z));
+        pipe(v, b, IVec3::new(x, a.y, z));
+    }
+    for (t, d) in ways {
+        if d.y != 0 {
+            let end = middle(t) + DROP + IVec3::Y * d.y * 32;
+            let top = end.with_y(a.y);
+            pipe(v, end, top);
+            pipe(v, top, top.with_x(a.x));
+            continue;
+        }
+        let door = middle(t) + IVec3::Y * CEILING;
+        let side = d * 22 + IVec3::new(d.z.abs(), 0, d.x.abs()) * 24;
+        pipe(v, door + d * 31, door + d * 22);
+        pipe(v, door + d * 22, door + side);
+        pipe(v, door + side, (door + side).with_y(a.y));
+    }
+}
+/// Smallest and largest tile of a part.
+fn span(own: &[IVec3]) -> (IVec3, IVec3) {
+    own.iter()
+        .fold((own[0], own[0]), |(a, b), t| (a.min(*t), b.max(*t)))
 }
 fn collar(v: &mut Volume, c: IVec3, dir: IVec3, open: bool, class: Class) {
     for a in -27..=27 {

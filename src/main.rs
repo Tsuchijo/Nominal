@@ -1418,6 +1418,27 @@ fn custom_view(
             let d = (to - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
         }
+        // Air pipes of the second room from below, with the hatches open. The
+        // other one has a break in it.
+        "pipes" | "pipes-cut" => {
+            for h in s.hatches.iter_mut().filter(|h| !h.outer) {
+                h.closing = false;
+            }
+            for _ in 0..90 {
+                s.step(Default::default());
+            }
+            let pod = &s.ship.pods[1];
+            let c = pod.center + 0.5;
+            if view == "pipes-cut" {
+                let at = c + Vec3::new(10., 23., 0.);
+                s.hull.cut(at, at + Vec3::Z, 4.);
+                s.fracture();
+            }
+            s.pos = c + Vec3::new(8., -6., 20.);
+            let d = (c + Vec3::new(0., 20., -20.) - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+        }
         // Partway through rebuilding a foamed hole beside the helm.
         "weld" => {
             custom_view(game, design, "foam", part, near);

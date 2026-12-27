@@ -1,54 +1,23 @@
 //! Life support. A plant makes oxygen from the ship's fuel and refills every pod
-//! it can reach. Air lines come with each docked door frame, one on every
-//! diagonal so that parts line up whichever way they are turned. One whole line
-//! is enough. A valve on the plant's panel shuts off each pod.
+//! it can reach. A pipe runs along the ceiling of the ship from pod to pod, as
+//! the copper trunk does along the floor, and passes through the frame of every
+//! docked door. A valve on the plant's panel shuts off each pod.
 use crate::{
     breach::Cabin,
-    modules::{across, System},
-    parts::{middle, Design, TILE},
-    ship::{Device, Ship},
+    modules::System,
+    ship::{cells, spread, Device, Pod, Ship},
     sim::{Sim, DT},
     systems::Fault,
     Volume,
 };
-use glam::IVec3;
 /// Below this a pod gives a warning, in atmospheres.
 pub const LOW: f32 = 0.15;
 /// Valves on one page of the panel, and the row they start on.
 pub const PAGE: usize = 17;
 pub const TOP: usize = 5;
-/// Air lines between two docked parts.
-pub(crate) struct Joint {
-    parts: (usize, usize),
-    lines: Vec<Vec<IVec3>>,
-    whole: bool,
-}
-/// Where the lines run through every door frame of an undamaged ship.
-pub(crate) fn joints(design: &Design, plan: &[u8]) -> Vec<Joint> {
-    let shift = design.offset();
-    let solid = |p: &IVec3| crate::inside(*p) && !matches!(plan[crate::index(*p)], 0 | 9 | 13);
-    let join = |j: &crate::parts::Joint| {
-        let c = middle(j.tile + shift) + j.dir * (TILE / 2);
-        let line = |x: i32, y: i32| {
-            // Just outside the doorway, which is wider for freight.
-            (14..=24).find_map(|k| {
-                let run: Vec<IVec3> = (-6..=6)
-                    .map(|t| c + across(j.dir, t, x * k, y * k))
-                    .collect();
-                run.iter().all(solid).then_some(run)
-            })
-        };
-        Joint {
-            parts: j.parts,
-            lines: [(1, 1), (1, -1), (-1, 1), (-1, -1)]
-                .into_iter()
-                .filter_map(|(x, y)| line(x, y))
-                .collect(),
-            whole: true,
-        }
-    };
-    design.joints().iter().map(join).collect()
-}
+/// Materials of the air pipes: plain, and the band around them.
+pub const PIPE: u8 = 30;
+pub const BAND: u8 = 31;
 /// How one pod is doing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Supply {
@@ -57,7 +26,7 @@ pub enum Supply {
     Leaking,
     /// Little or no air.
     Fault,
-    /// A plant is working, but no whole line leads here.
+    /// A plant is working, but no whole pipe leads here.
     Cut,
     /// Most of a wall is gone.
     Open,
@@ -86,31 +55,20 @@ pub struct Valve {
     pub supply: Supply,
 }
 impl Cabin {
-    /// Look over the air lines after damage.
-    pub(crate) fn check_lines(&mut self, hull: &Volume) {
-        for j in &mut self.joints {
-            let sound = |p: &IVec3| !matches!(hull.get(*p), 0 | 14);
-            j.whole = j.lines.iter().any(|l| l.iter().all(sound));
-        }
-    }
-    /// Pods with a whole line to `from`, including itself.
-    fn reach(&self, from: usize) -> Vec<bool> {
-        let mut seen = vec![false; self.valves.len()];
-        let mut next = vec![from];
-        seen[from] = true;
-        while let Some(p) = next.pop() {
-            for j in self.joints.iter().filter(|j| j.whole) {
-                let q = match j.parts {
-                    (a, b) if a == p => b,
-                    (a, b) if b == p => a,
-                    _ => continue,
-                };
-                if !std::mem::replace(&mut seen[q], true) {
-                    next.push(q);
+    /// Follow the pipes from every plant after damage.
+    pub(crate) fn check_pipes(&mut self, hull: &Volume, ship: &Ship) {
+        self.piped = ship
+            .pods
+            .iter()
+            .map(|plant| {
+                if plant.system != System::LifeSupport {
+                    return Vec::new();
                 }
-            }
-        }
-        seen
+                let net = spread(plant.mount.air, |p| matches!(hull.get(p), PIPE | BAND));
+                let joined = |p: &Pod| cells(p.mount.air).any(|c| net.contains(&c));
+                ship.pods.iter().map(joined).collect()
+            })
+            .collect();
     }
 }
 /// Why a plant is not working, if it is not.
@@ -147,7 +105,9 @@ impl Sim {
                 continue;
             }
             working += 1;
-            let reach = cabin.reach(plant);
+            let mut reach = cabin.piped[plant].clone();
+            // It breathes its own air whatever became of the pipes.
+            reach[plant] = true;
             for (fed, r) in cabin.fed.iter_mut().zip(&reach) {
                 *fed |= r;
             }

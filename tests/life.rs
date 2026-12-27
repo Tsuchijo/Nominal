@@ -1,12 +1,12 @@
-//! Life support refilling rooms through the lines in the door frames.
+//! Life support refilling rooms through pipes along the ceiling.
 mod common;
 use common::supplied;
-use glam::{Quat, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use nominal::{
     flight::Input,
-    life::Supply,
+    life::{Supply, BAND, PIPE},
     modules::System,
-    parts::{Design, PRESETS},
+    parts::{Design, Part, PRESETS},
     ship::Device,
     sim::Sim,
 };
@@ -143,21 +143,83 @@ fn alarm_when_it_stops() {
     let s = ship("BRIDGE 0 0 0 0\nREACTOR 0 0 1 0\nENGINE 0 0 2 0\n");
     assert_eq!(s.alarm(), None);
 }
+fn is_pipe(s: &Sim, p: IVec3) -> bool {
+    matches!(s.hull.get(p), PIPE | BAND)
+}
+fn cut_off(s: &Sim) -> Vec<usize> {
+    let all = s.valves().into_iter();
+    all.filter(|v| v.supply == Supply::Cut)
+        .map(|v| v.pod)
+        .collect()
+}
+/// Break the pipe in the reactor's room, and in the door frame behind it.
 #[test]
-fn one_whole_line_is_enough() {
-    let mut s = ship(LINE);
-    let seam = s.ship.pods[2].center.with_z(s.ship.pods[2].center.z + 32.) + 0.5;
-    // Bore out the corners of the door frame behind the reactor, one at a time.
-    let corners = [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)];
-    for (n, (x, y)) in corners.into_iter().enumerate() {
-        let c = seam + Vec3::new(x * 16., y * 16., 0.);
-        s.hull.cut(c, c + Vec3::Z * 0.1, 4.);
+fn a_broken_pipe_cuts_off_what_is_beyond() {
+    for z in [28., 32.] {
+        let mut s = ship(LINE);
+        assert!(cut_off(&s).is_empty());
+        let c = s.ship.pods[2].center.floor() + Vec3::new(0.5, 23.5, z + 0.5);
+        assert!(is_pipe(&s, c.floor().as_ivec3()));
+        // The floor has nothing to do with it.
+        let low = c - Vec3::Y * 45.;
+        s.hull.cut(low, low + Vec3::Z * 0.1, 4.);
         s.fracture();
         step(&mut s, 2);
-        let cut_off = n == 3;
-        for pod in [3, 4] {
-            let v = s.valves().into_iter().find(|v| v.pod == pod).unwrap();
-            assert_eq!(v.supply == Supply::Cut, cut_off, "{n}: {v:?}");
+        assert!(cut_off(&s).is_empty());
+        s.ship.reset();
+        mend(&mut s);
+        s.hull.cut(c, c + Vec3::Z * 0.1, 3.);
+        s.fracture();
+        step(&mut s, 2);
+        assert_eq!(cut_off(&s), [3, 4]);
+        mend(&mut s);
+        step(&mut s, 2);
+        assert!(cut_off(&s).is_empty());
+    }
+}
+/// Foam holds air in, but does not carry it.
+#[test]
+fn foam_does_not_mend_a_pipe() {
+    let mut s = ship(LINE);
+    let c = s.ship.pods[3].center.floor().as_ivec3() + IVec3::new(0, 23, 0);
+    for p in (-2..=2).flat_map(|x| (-2..=2).map(move |y| c + IVec3::new(x, y, 0))) {
+        s.hull.set(p, 14);
+    }
+    s.survey();
+    step(&mut s, 2);
+    assert_eq!(cut_off(&s), [4]);
+}
+/// Pipes and copper cross without touching, on decks above each other too.
+#[test]
+fn pipes_and_copper_keep_clear() {
+    for module in nominal::modules::all().filter(|m| m.mount.is_none()) {
+        for rot in 0..24 {
+            for at in [[0, 0, 2], [0, 1, 1], [0, -1, 1], [0, -2, 1], [1, 0, 1]] {
+                let mut d = Design::from_text(
+                    "BRIDGE 0 0 -2 0\nREACTOR 0 0 -1 0\nLIFE_SUPPORT 0 0 0 0\nHUB 0 0 1 0\n",
+                )
+                .unwrap();
+                let p = Part::new(module.id, at, rot);
+                if d.fits(p).is_err() {
+                    continue;
+                }
+                d.parts.push(p);
+                let s = Sim::from_design(&d);
+                let ship = &s.ship;
+                assert!(ship.pods.iter().all(|p| p.connected), "{} {rot}", module.id);
+                let net = |p: IVec3| is_pipe(&s, p);
+                let mut seen: std::collections::HashSet<IVec3> = Default::default();
+                let mut next = vec![(ship.pods[2].mount.air.0 + ship.pods[2].mount.air.1) / 2];
+                while let Some(p) = next.pop() {
+                    if net(p) && seen.insert(p) {
+                        next.extend(IVec3::AXES.into_iter().flat_map(|a| [p + a, p - a]));
+                    }
+                }
+                for p in &ship.pods {
+                    let mid = (p.mount.air.0 + p.mount.air.1) / 2;
+                    assert!(seen.contains(&mid), "{} {at:?} {rot}", module.id);
+                }
+            }
         }
     }
 }
@@ -179,7 +241,6 @@ fn every_example_ship_is_supplied_in_full() {
 }
 #[test]
 fn lines_meet_however_parts_are_turned() {
-    use nominal::parts::Part;
     let mut n = 0;
     for rot in 0..24 {
         for at in [[0, 0, 3], [0, 1, 2], [0, -1, 2], [1, 0, 2], [-1, 0, 2]] {
