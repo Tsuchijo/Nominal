@@ -190,14 +190,9 @@ impl Sim {
             Action::Lamp => self.flash = !self.flash,
             Action::Snap => self.snap_zoom(),
             Action::Draw(n) if self.on_screens() => self.watch(n.max(1) as usize - 1),
-            Action::Draw(6..) => {}
-            Action::Draw(n) => self.draw_tool(match n {
-                2 => Tool::Laser,
-                3 => Tool::Foam,
-                4 => Tool::Saw,
-                5 => Tool::Weld,
-                _ => Tool::Hands,
-            }),
+            Action::Draw(n @ 2..=3) if on_foot => self.draw_tool(n as usize - 2),
+            Action::Draw(1) if on_foot => self.tool = Tool::Hands,
+            Action::Draw(_) => {}
             Action::Cycle(n) if nav => self.cycle(n as i32),
             Action::Cycle(_) => {}
             Action::Wheel(n) if on_foot && self.tool == Tool::Laser => {
@@ -250,6 +245,8 @@ impl Sim {
                 Some(_) => 2.,
             };
             add(&[role, lock, s.foam.left as f32, s.weld.left as f32]);
+            let [a, b] = s.belt.map(|t| t.map_or(0., |t| t as u8 as f32));
+            add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);
             add(&[s.pressure().unwrap_or(-1.)]);
         });

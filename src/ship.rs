@@ -225,6 +225,8 @@ pub struct Pod {
     pub host: Option<usize>,
     /// Away from the hull, for equipment.
     pub normal: IVec3,
+    /// On the inner side of a hangar wall.
+    pub inside: bool,
     /// Which way the front of a module or of equipment points.
     pub facing: IVec3,
     pub center: Vec3,
@@ -402,6 +404,7 @@ impl Pod {
             loading: 0.,
             host: None,
             normal: IVec3::ZERO,
+            inside: false,
             facing: IVec3::ZERO,
             center: Vec3::ZERO,
             bounds: None,

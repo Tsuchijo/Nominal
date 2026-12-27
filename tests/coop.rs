@@ -7,7 +7,7 @@ use nominal::{
     net::{Event, Net},
     parts::{Design, PRESETS},
     ship::Role,
-    sim::{Mode, Sim, DT},
+    sim::{Mode, Sim, Tool, DT},
 };
 use std::time::{Duration, Instant};
 fn ship(name: &str) -> Design {
@@ -70,6 +70,7 @@ fn busy() -> Sim {
     f.pos = at;
     s.swap_crew();
     sit(&mut s, Role::Bridge);
+    s.belt = [Some(Tool::Laser), Some(Tool::Foam)];
     s.swap_crew();
     s
 }
@@ -163,6 +164,24 @@ fn running_out_of_air_costs_a_rescue() {
     assert!(out && !m.crew.lost && m.crew.suited, "{}", m.message);
     assert!(!s.crew.lost && s.weld.left == 5 && s.pos.distance(here) < 1.);
     assert!(s.job.as_ref().unwrap().fees > 0.);
+}
+/// Each has a belt of their own, filled from the same shelves.
+#[test]
+fn the_crew_shares_the_tools_aboard() {
+    let mut s = shift();
+    let kind = nominal::modules::item("CUTTER").unwrap();
+    let i = s.items.iter().position(|i| i.kind == kind).unwrap();
+    s.items[i].slot = None;
+    s.items[i].pos = s.pos + s.basis()[0] * 9.;
+    let n = s.items.len();
+    let click = acts(&[Action::Primary]);
+    s.step_both([&click, &idle()]);
+    assert_eq!(s.belt, [Some(Tool::Laser), None], "{}", s.message);
+    assert_eq!(s.items.len(), n - 1);
+    assert_eq!(s.mate.as_ref().unwrap().belt, [None; 2]);
+    s.step_both([&acts(&[Action::Draw(2)]), &acts(&[Action::Draw(2)])]);
+    assert_eq!(s.tool, Tool::Laser);
+    assert_eq!(s.mate.as_ref().unwrap().tool, Tool::Hands);
 }
 /// Both can have hold of something, but not of the same piece.
 #[test]

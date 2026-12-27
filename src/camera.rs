@@ -52,15 +52,19 @@ pub enum Desk {
     Guns,
 }
 impl Sim {
-    /// Pods of the cameras, in the order of their number keys. Those facing
-    /// forward come first.
+    /// Pods of the cameras at the helm, in the order of their number keys. Those
+    /// facing forward come first, and those inside a hangar last.
     pub fn cameras(&self) -> Vec<usize> {
+        let mut all = self.all_cameras();
+        all.truncate(MOST);
+        all
+    }
+    fn all_cameras(&self) -> Vec<usize> {
         let pods = &self.ship.pods;
         let mut all: Vec<usize> = (0..pods.len())
             .filter(|&i| pods[i].system == System::Camera)
             .collect();
-        all.sort_by_key(|&i| pods[i].facing != glam::IVec3::NEG_Z);
-        all.truncate(MOST);
+        all.sort_by_key(|&i| (pods[i].inside, pods[i].facing != glam::IVec3::NEG_Z));
         all
     }
     /// What the number keys show at a desk.
@@ -68,9 +72,18 @@ impl Sim {
         if desk == Desk::Guns {
             return self.armament().take(MOST).map(Feed::Gun).collect();
         }
-        let wrist = self.first_feed().filter(|_| desk == Desk::Arm);
-        let hull = self.cameras().into_iter().map(Feed::Hull);
-        wrist.into_iter().chain(hull).take(MOST).collect()
+        if desk == Desk::Helm {
+            return self.cameras().into_iter().map(Feed::Hull).collect();
+        }
+        // Whoever works the arm wants to see where it puts things.
+        let mut all = self.all_cameras();
+        all.sort_by_key(|&i| !self.ship.pods[i].inside);
+        let hull = all.into_iter().map(Feed::Hull);
+        self.first_feed()
+            .into_iter()
+            .chain(hull)
+            .take(MOST)
+            .collect()
     }
     /// The room whose screens are lit up: the arm or weapons station for somebody
     /// in it, or else the helm.
@@ -191,7 +204,11 @@ impl Sim {
         }
     }
     pub fn camera_name(&self, n: usize, pod: usize) -> String {
-        let way = self.ship.pods[pod].facing;
+        let p = &self.ship.pods[pod];
+        if p.inside {
+            return format!("{} BAY", n + 1);
+        }
+        let way = p.facing;
         let side = crate::parts::SIDES.iter().find(|s| s.1 == way);
         format!("{} {}", n + 1, short(side.map_or("", |s| s.0)))
     }

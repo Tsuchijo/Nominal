@@ -95,7 +95,7 @@ crew! {
     mode: Mode,
     station: usize,
     tool: crate::sim::Tool,
-    kit: [bool; 4],
+    belt: [Option<crate::sim::Tool>; 2],
     weld: crate::weld::Weld,
     crew: crate::locker::Crew,
     carry: Option<usize>,

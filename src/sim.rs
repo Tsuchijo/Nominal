@@ -57,8 +57,8 @@ pub struct Sim {
     /// The trigger is still down from the click that took a gun.
     pub(crate) latched: bool,
     pub tool: Tool,
-    /// Tools on the belt: laser, foam, saw and welder.
-    pub kit: [bool; 4],
+    /// The two loops of the belt. Everything else stays in storage.
+    pub belt: [Option<Tool>; 2],
     /// What the ship is locked onto, and whether its nose follows that.
     pub lock: Option<crate::track::Target>,
     pub follow: bool,
@@ -165,6 +165,8 @@ impl Sim {
             .collect();
         let mut s = Self::assemble(ship, hull, hatches);
         s.buffered = buffered;
+        // It has no storage to take them from.
+        s.belt = [Some(Tool::Laser), Some(Tool::Foam)];
         s
     }
     pub fn from_design(design: &crate::parts::Design) -> Self {
@@ -174,6 +176,7 @@ impl Sim {
         s.pos = b.spawn;
         s.items = b.items;
         s.slots = b.slots;
+        s.outfit();
         s.design = Some(design.clone());
         s.message = "CLICK HELM GRIP TO FLY   /   F2 RETURNS TO THE SHIPYARD".into();
         s.ship.generate(s.sun());
@@ -247,7 +250,7 @@ impl Sim {
             cabin: None,
             damaged: false,
             tool: Tool::Hands,
-            kit: [true; 4],
+            belt: [None; 2],
             lock: None,
             follow: false,
             glance: [0.; 2],

@@ -284,6 +284,24 @@ impl Game {
                 )
             }));
         }
+        // Tools in hand: a body and a dark nozzle, low on the right.
+        let mut held = |pos: Vec3, head: glam::Quat, tool| {
+            let all = &nominal::modules::catalog().items;
+            let Some(spec) = all.iter().find(|i| i.tool == Some(tool)) else {
+                return;
+            };
+            let nozzle = all.iter().find(|i| i.plate).unwrap_or(spec);
+            near.push((pos + head * Vec3::new(7., -5., -12.), head, spec, 1.3));
+            near.push((pos + head * Vec3::new(7., -4.7, -13.9), head, nozzle, 0.6));
+        };
+        if s.mode == Mode::Suit {
+            held(s.pos, s.head, s.tool);
+        }
+        if let Some(m) = s.mate.as_ref().filter(|m| m.slot == s.slot) {
+            if m.mode == Mode::Suit {
+                held(m.pos, m.head, m.tool);
+            }
+        }
         near.sort_by(|a, b| {
             let d = |p: Vec3| p.distance_squared(s.pos);
             d(a.0).total_cmp(&d(b.0))
@@ -317,11 +335,13 @@ impl Game {
         for (i, p) in lamps.take(LAMPS).enumerate() {
             let (lo, hi) = p.bounds.unwrap_or_default();
             let (f, n) = (p.facing.as_vec3(), p.normal.as_vec3());
+            // Along the hull outside, and into the room in a hangar.
+            let tilt = if p.inside { 0.8 } else { -0.35 };
             let reach = (hi - lo + 1).as_vec3().dot(f.abs()) * 0.5 + 1.;
             let at = p.center + f * reach + n * 3.;
             let j = 1 + 3 * ITEMS + 2 * i;
             a[j] = at.extend(1.).into();
-            a[j + 1] = (f - n * 0.35).normalize().extend(0.).into();
+            a[j + 1] = (f + n * tilt).normalize().extend(0.).into();
         }
     }
     fn params(&self, width: u32, height: u32) -> [[f32; 4]; ROWS] {
@@ -569,6 +589,26 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             look(s, at, c.with_y(floor + 24.));
             s.click();
         }
+        // At the rack in the bay with a torch out, and the bay from the arm's desk.
+        "tools" => {
+            s.crew.suited = true;
+            let rack = s
+                .ship
+                .pods
+                .iter()
+                .find(|p| p.inside && p.system == System::None);
+            let rack = rack.expect("a rack inside").center;
+            look(s, rack + Vec3::new(-34., 8., -12.), rack);
+            s.belt[0] = Some(nominal::sim::Tool::Laser);
+            s.act(nominal::coop::Action::Draw(2));
+        }
+        "bay-camera" => {
+            let desk = s.ship.pods.iter().position(|p| p.spec.role == Role::Arm);
+            s.station = desk.expect("an arm station");
+            s.pos = s.ship.pods[s.station].mount.seat;
+            s.mode = Mode::Console(Role::Arm);
+            s.act(nominal::coop::Action::Draw(2));
+        }
         "report" => {
             s.pos = s.ship.pods[0].mount.seat;
             s.mode = Mode::Console(Role::Bridge);
@@ -645,7 +685,7 @@ fn custom_view(
         }
         // On the job. See the function for what each shows.
         "job" | "mate" | "arm" | "arm-desk" | "bay" | "bay-work" | "grab" | "wreck-tug"
-        | "report" => job_view(s, &design, view),
+        | "tools" | "bay-camera" | "report" => job_view(s, &design, view),
         // The shipyard while a friend is connected.
         "lobby" => {
             game.notes = vec![

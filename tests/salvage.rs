@@ -366,6 +366,7 @@ fn hands_take_hold_in_open_space() {
     assert!(s.grab.is_some(), "{}", s.message);
     assert!(place(&s, id).distance(s.pos) < 60.);
     // Taking out a tool lets go.
+    s.belt[0] = Some(Tool::Laser);
     s.act(Action::Draw(2));
     s.step(Input::default());
     assert!(s.grab.is_none());
@@ -384,7 +385,8 @@ fn hand_tools_cut_loose_pieces() {
         let at = Vec3::new(middle.x, middle.y + 10., 140.);
         // The rim of the bell.
         look(&mut s, at, middle + Vec3::new(0., 27., 20.));
-        s.act(Action::Draw(if tool == Tool::Saw { 4 } else { 2 }));
+        s.belt = [None, Some(tool)];
+        s.act(Action::Draw(3));
         assert_eq!(s.tool, tool);
         for k in 0..60 * 60 {
             let i = s.debris.find(id).expect("still there");

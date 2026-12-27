@@ -21,8 +21,32 @@ pub struct Item {
     pub rotation: Quat,
     pub spin: Vec3,
     pub slot: Option<usize>,
+    /// What is left in a sprayer or welder. None is full.
+    pub fill: Option<u32>,
 }
 impl Item {
+    /// At rest and unsecured.
+    pub fn new(kind: usize, pos: Vec3) -> Self {
+        Self {
+            id: crate::track::serial(),
+            kind,
+            pos,
+            velocity: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            spin: Vec3::ZERO,
+            slot: None,
+            fill: None,
+        }
+    }
+    /// Rest on the tray of slot `i` rather than hang in the middle of it.
+    pub fn secure(&mut self, i: usize, slot: &Slot) {
+        let gap = slot_half(slot.size) as f32 + 0.5 - self.half();
+        self.slot = Some(i);
+        self.pos = slot.pos - slot.up.as_vec3() * gap;
+        self.velocity = Vec3::ZERO;
+        self.spin = Vec3::ZERO;
+        self.rotation = Quat::IDENTITY;
+    }
     pub fn spec(&self) -> &'static ItemSpec {
         &catalog().items[self.kind]
     }
@@ -95,38 +119,74 @@ impl Sim {
     }
     /// Whether a tool is on the belt. Hands always are.
     pub fn has(&self, t: Tool) -> bool {
-        t == Tool::Hands || self.kit[t as usize - 1]
+        t == Tool::Hands || self.belt.contains(&Some(t))
     }
-    /// Take a tool from the belt.
-    pub fn draw_tool(&mut self, t: Tool) {
-        if self.has(t) {
-            self.tool = t
-        } else {
-            self.notify("THAT TOOL IS NOT ON YOUR BELT");
+    /// Take the tool in one of the two loops of the belt in hand.
+    pub fn draw_tool(&mut self, place: usize) {
+        match self.belt[place] {
+            Some(t) => self.tool = t,
+            None => self.notify("NO TOOL IN THAT LOOP   /   TAKE ONE FROM STORAGE"),
         }
     }
-    /// Put the tool in use into the storage slot ahead, or let it float.
-    pub fn stash_tool(&mut self) {
-        let kind = catalog()
-            .items
-            .iter()
-            .position(|i| i.tool == Some(self.tool));
-        let Some(kind) = kind.filter(|_| self.mode == Mode::Suit && self.has(self.tool)) else {
-            return;
+    /// Hang item `i`, a tool, on the belt. Hands stay free until it is drawn.
+    fn take_tool(&mut self, i: usize, t: Tool) {
+        let name = self.items[i].spec().name.as_str();
+        if self.has(t) {
+            return self.notify("YOU ALREADY CARRY ONE OF THOSE");
+        }
+        let Some(place) = self.belt.iter().position(Option::is_none) else {
+            return self.notify("YOU CAN CARRY TWO TOOLS   /   STOW ONE FIRST");
         };
-        self.kit[self.tool as usize - 1] = false;
+        let item = self.remove_item(i);
+        self.belt[place] = Some(t);
+        match t {
+            Tool::Foam => self.foam.left = item.fill.unwrap_or(crate::foam::FULL),
+            Tool::Weld => self.weld.left = item.fill.unwrap_or(crate::weld::FULL),
+            _ => {}
+        }
+        self.notify(format!("{name} ON YOUR BELT   /   {} TO USE IT", place + 2));
+    }
+    /// Put the tool in hand into the storage slot ahead.
+    pub fn stash_tool(&mut self) {
+        if self.mode != Mode::Suit {
+            return;
+        }
+        let place = self.belt.iter().position(|t| *t == Some(self.tool));
+        let mut all = catalog().items.iter();
+        let kind = all.position(|i| i.tool == Some(self.tool));
+        let (Some(place), Some(kind)) = (place, kind) else {
+            return self.notify("TAKE THE TOOL TO STOW IN HAND FIRST");
+        };
+        let mut item = Item::new(kind, self.pos);
+        let Some(s) = self.free_slot(item.spec().size) else {
+            return self.notify("FACE AN EMPTY STORAGE SLOT TO STOW IT");
+        };
+        item.secure(s, &self.slots[s]);
+        item.fill = match self.tool {
+            Tool::Foam => Some(self.foam.left),
+            Tool::Weld => Some(self.weld.left),
+            _ => None,
+        };
+        self.notify(format!("{} STOWED", item.spec().name));
+        self.items.push(item);
+        self.belt[place] = None;
         self.tool = Tool::Hands;
-        self.items.push(Item {
-            id: crate::track::serial(),
-            kind,
-            pos: self.pos + self.basis()[0] * 14.,
-            velocity: Vec3::ZERO,
-            rotation: Quat::IDENTITY,
-            spin: Vec3::ZERO,
-            slot: None,
-        });
-        self.carry = Some(self.items.len() - 1);
-        self.handle();
+    }
+    /// Every ship leaves port with one of each tool. If its rooms do not come with
+    /// them, they go in free lockers, or else drift where the crew wakes up.
+    pub(crate) fn outfit(&mut self) {
+        for (kind, spec) in catalog().items.iter().enumerate() {
+            if spec.tool.is_none() || self.items.iter().any(|i| i.kind == kind) {
+                continue;
+            }
+            let mut item = Item::new(kind, self.pos + Vec3::Y * 6.);
+            let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
+            let mut slots = self.slots.iter().enumerate();
+            if let Some((i, s)) = slots.find(|(i, s)| s.size == spec.size && !used.contains(i)) {
+                item.secure(i, s);
+            }
+            self.items.push(item);
+        }
     }
     /// Empty storage slot in view that takes this size.
     pub fn free_slot(&self, size: Size) -> Option<usize> {
@@ -176,10 +236,10 @@ impl Sim {
                 return Some(Offer::Load(g));
             }
         }
-        if item.spec().foam && self.foam.left < crate::foam::FULL {
+        if item.spec().foam && self.has(Tool::Foam) && self.foam.left < crate::foam::FULL {
             return Some(Offer::Refill);
         }
-        if item.spec().plate && self.weld.left < crate::weld::FULL {
+        if item.spec().plate && self.has(Tool::Weld) && self.weld.left < crate::weld::FULL {
             return Some(Offer::Restock);
         }
         Some(Offer::LetGo)
@@ -209,12 +269,8 @@ impl Sim {
             let Some(i) = self.aimed_item() else {
                 return false;
             };
-            // A tool goes on the belt, unless there is one there already.
-            if let Some(t) = self.items[i].spec().tool.filter(|t| !self.has(*t)) {
-                self.kit[t as usize - 1] = true;
-                self.tool = t;
-                self.notify(format!("{} ON YOUR BELT", self.items[i].spec().name));
-                self.remove_item(i);
+            if let Some(t) = self.items[i].spec().tool {
+                self.take_tool(i, t);
                 return true;
             }
             if let Some(m) = self.mate_aboard().filter(|m| m.carry == Some(i)) {
@@ -231,13 +287,7 @@ impl Sim {
             Offer::Stow(s) => {
                 let slot = self.slots[s];
                 let item = &mut self.items[i];
-                item.slot = Some(s);
-                // Rest on the tray rather than hang in the middle.
-                let gap = slot_half(slot.size) as f32 + 0.5 - item.half();
-                item.pos = slot.pos - slot.up.as_vec3() * gap;
-                item.velocity = Vec3::ZERO;
-                item.spin = Vec3::ZERO;
-                item.rotation = Quat::IDENTITY;
+                item.secure(s, &slot);
                 self.notify("SECURED");
             }
             Offer::Load(g) => {

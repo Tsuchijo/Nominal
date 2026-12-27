@@ -32,6 +32,8 @@ suit.rs and items.rs keep everything in ship axes but move it by Motion::carry, 
 
 items.rs has loose objects in the ship frame. They sweep one axis at a time as upright boxes, whatever their drawn rotation. A slot holds its item while the tray's root cell exists. The shader draws up to 48 of them as oriented boxes, nearest first. In compact mode they do not cast shadows.
 
+A tool is an Item while it is stored and a place in Sim::belt while it is carried, never both. Sim::tool is the one in hand. Item::fill keeps the level of a sprayer or welder that was put away, and the level of the one carried is in Sim::foam or Sim::weld, so nobody can carry two of a kind. Sim::outfit makes sure each ship starts with one of each. Hardpoints with a slot number of INSIDE or more are on the inner walls of a hangar, and their `dir` points into the room. Such gear skips the checks for hull around it, and Pod::inside marks it for the cameras and lamps.
+
 editor.rs has the camera, picking and edits, without window types. Picking tests boxes so the previewed part cannot get under the mouse. Each change assembles a whole new ship, and Volume::succeed uploads only the bricks that differ. To add a module, see modules/README.md. To add a behavior, extend System, give it a circuit in yard.rs and act on its stats in systems.rs.
 
 ## Two ships

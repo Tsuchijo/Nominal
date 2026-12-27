@@ -151,20 +151,16 @@ fn the_sprayer_runs_dry_and_a_canister_refills_it() {
     s.tool = Tool::Hands;
     let kind = item("FOAM").unwrap();
     let ahead = s.basis()[0];
-    s.items.push(nominal::items::Item {
-        id: 0,
-        kind,
-        pos: s.pos + ahead * 14.,
-        velocity: Vec3::ZERO,
-        rotation: Quat::IDENTITY,
-        spin: Vec3::ZERO,
-        slot: None,
-    });
+    let before = s.items.len();
+    let at = s.pos + ahead * 14.;
+    s.items.push(nominal::items::Item::new(kind, at));
     s.click();
+    assert_ne!(s.offer(), Some(Offer::Refill), "no sprayer on the belt");
+    s.belt[0] = Some(Tool::Foam);
     assert_eq!(s.offer(), Some(Offer::Refill));
     s.click();
     assert_eq!(s.foam.left, FULL);
-    assert!(s.items.is_empty());
+    assert_eq!(s.items.len(), before);
 }
 #[test]
 fn foam_does_not_bury_the_crew() {

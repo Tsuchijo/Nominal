@@ -79,7 +79,7 @@ width = 27
 mass = 3.5
 color = [0.58, 0.38, 0.07]
 
-# Suit tools. Taking one puts it on the belt.
+# Suit tools. The belt holds two, and the rest have to be somewhere.
 [[item]]
 id = "CUTTER"
 name = "LASER CUTTER"

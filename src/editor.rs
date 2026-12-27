@@ -1,7 +1,7 @@
 //! Shipyard state: camera, picking and edits. The window loop feeds it input
 //! and draws the ship it previews. No GPU or window types here.
 use crate::{
-    modules::{all, catalog, Module, System},
+    modules::{across, all, catalog, Hardpoint, Module, Size, System},
     parts::{middle, rotate, Bounds, Design, Gear, Part, PRESETS, TILE, TURNS},
     sim::Sim,
 };
@@ -307,6 +307,12 @@ impl Editor {
             }
             (Ok(Ghost::Gear(g)), _) => cells(g.bounds(&self.design.hardpoint(&g)?), true),
             (Err(_), Some(h)) => {
+                let host = self.design.parts[h.part];
+                let mut all = host.hardpoints().filter(|p| p.inside());
+                let at = |p: &Hardpoint| (p.tile, p.dir, Some(p.slot)) == (h.tile, h.dir, h.slot);
+                if let Some(p) = all.find(at) {
+                    return Some(cells(plate(&p), false));
+                }
                 let t = (h.tile + h.dir) * TILE;
                 cells((t, t + TILE - 1), false)
             }
@@ -493,7 +499,7 @@ impl Editor {
             }
         };
         for (i, p) in self.design.parts.iter().enumerate() {
-            let points: Vec<_> = p.hardpoints().collect();
+            let points: Vec<_> = p.hardpoints().filter(|h| !h.inside()).collect();
             for tile in p.tiles() {
                 let lo = (tile * TILE).as_vec3() + 4.;
                 test((lo, lo + TILE as f32 - 8.), &|dir, at| Hover {
@@ -512,6 +518,9 @@ impl Editor {
             }
         }
         for (i, g) in self.design.gear.iter().enumerate() {
+            if g.inside() {
+                continue;
+            }
             let Some(h) = self.design.hardpoint(g) else {
                 continue;
             };
@@ -526,7 +535,55 @@ impl Editor {
                 gear: Some(i),
             });
         }
-        best
+        let within = best.and_then(|h: Hover| self.look_in(h, eye, ray, ceiling));
+        within.or(best)
+    }
+    /// What the mouse is on inside a hangar, seen through its open front or with
+    /// the deck above cut away.
+    fn look_in(&self, over: Hover, eye: Vec3, ray: Vec3, ceiling: f32) -> Option<Hover> {
+        let p = self.design.parts[over.part];
+        if over.gear.is_some() || p.module.shape != crate::modules::Shape::Hangar {
+            return None;
+        }
+        let into = |t: IVec3| {
+            let lo = (t * TILE).as_vec3();
+            eye.cmpge(lo).all() && eye.cmple(lo + TILE as f32).all()
+        };
+        if !p.clear().any(|t| t == over.tile + over.dir) && !p.tiles().any(into) {
+            return None;
+        }
+        let inv = ray.map(|v| 1. / if v.abs() < 1e-7 { 1e-7 } else { v });
+        let meets = |(lo, hi): Bounds| {
+            let (a, b) = (lo.as_vec3(), (hi + 1).as_vec3());
+            let (s, t) = ((a - eye) * inv, (b - eye) * inv);
+            let (near, far) = (s.min(t).max_element(), s.max(t).min_element());
+            (a.y < ceiling && near < far && far > 0.).then_some(near.max(0.))
+        };
+        let taken = |h: &Hardpoint| {
+            let all = self.design.gear.iter();
+            all.clone()
+                .any(|g| (g.tile, g.dir, g.slot) == (h.tile, h.dir, h.slot))
+        };
+        let fitted = self.design.gear.iter().enumerate().filter_map(|(i, g)| {
+            let h = self.design.hardpoint(g).filter(|h| h.inside())?;
+            Some((h, Some(i), meets(g.bounds(&h))?))
+        });
+        // Free places only matter with something to put there.
+        let free = p
+            .hardpoints()
+            .filter(|h| h.inside() && self.module().indoors() && !taken(h))
+            .filter(|h| ray.dot(h.dir.as_vec3()) < 0.)
+            .filter_map(|h| Some((h, None, meets(plate(&h))?)));
+        fitted
+            .chain(free)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(h, gear, _)| Hover {
+                part: over.part,
+                tile: h.tile,
+                dir: h.dir,
+                slot: Some(h.slot),
+                gear,
+            })
     }
     fn change(&mut self, next: Design) {
         self.undo.push(std::mem::replace(&mut self.design, next));
@@ -676,6 +733,16 @@ impl Editor {
             Act::Launch | Act::Leave | Act::Host | Act::Join => {}
         }
     }
+}
+/// The space over the brackets of a hardpoint inside.
+fn plate(h: &Hardpoint) -> Bounds {
+    let n = match h.size {
+        Size::Large => crate::modules::INDOORS,
+        _ => 13,
+    };
+    let c = middle(h.tile) + h.cell;
+    let (a, b) = (c - across(h.dir, 0, n, n), c + across(h.dir, 2, n, n));
+    (a.min(b), a.max(b))
 }
 /// The last design is kept between sessions.
 pub fn store() -> Option<std::path::PathBuf> {

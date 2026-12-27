@@ -128,15 +128,10 @@ fn the_welder_runs_out_and_plates_restock_it() {
     let left = wrong(&s, &whole);
     assert!(left > 0 && left < n);
     let i = s.items.len();
-    s.items.push(nominal::items::Item {
-        id: 0,
-        kind: item("PLATES").expect("hull plates"),
-        pos: s.pos + Vec3::X * 15.,
-        velocity: Vec3::ZERO,
-        rotation: Quat::IDENTITY,
-        spin: Vec3::ZERO,
-        slot: None,
-    });
+    let kind = item("PLATES").expect("hull plates");
+    let at = s.pos + Vec3::X * 15.;
+    s.items.push(nominal::items::Item::new(kind, at));
+    s.belt[0] = Some(Tool::Weld);
     s.tool = Tool::Hands;
     s.carry = Some(i);
     assert_eq!(s.offer(), Some(Offer::Restock));

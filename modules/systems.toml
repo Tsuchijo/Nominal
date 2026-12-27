@@ -70,7 +70,8 @@ size = "small"
 at = [26, 5, 111]
 count = [2, 2, 3]
 step = [12, 12, 13]
-holds = ["FOAM", "SUPPLIES", "SUPPLIES"]
+# Tools on the port side, the rest to starboard.
+holds = ["CUTTER", "FOAM", "SAW", "SUPPLIES", "SPRAYER", "SUPPLIES", "WELDER"]
 
 # The one-tile bridge that ships had before. Still loads, but is not offered.
 [[module]]

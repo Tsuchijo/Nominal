@@ -17,7 +17,7 @@ You start on the command deck of a salvage tug, with a dead ship drifting about 
 1. **Fly in.** Click the captain's chair to take the helm. The bridge has no windows. You fly by six cameras on the hull: press 1 to 6 to put one on the large screen. Point with the mouse and the ship turns to face the mint ring, then stops. WASD, Space and C push it, and it keeps drifting until you push back. Center the wreck and press T to lock on. X then matches its speed and H keeps the nose on it. Stop about 20 m away. When you leave the helm the ship holds its position. See [Flying](#flying).
 2. **Slice.** The WEAPONS STATION is through the hatch in front of the bridge, and it aims the BEAM CUTTER on the bow. Hatches start shut, so press G at each one. Hold the button and sweep across the wreck to cut off a chunk. The cut trails a fast sweep, so hold the button until it catches up. It reaches 30 m. Point at something to see its name and price if it is worth saving, and cut around it.
 3. **Bring it in.** The ARM STATION is next door, to starboard. It looks through a camera on the robot arm. WASD, Space and C move the gripper the way the picture faces, the mouse and Q and E turn it, and a click grabs whatever is within 2 m or lets it go. Heavy chunks move more slowly. It reaches about 16 m, and tells you when it is at full stretch. Carry the chunk into the hangar under the bridge and let go, and magnets in the floor take hold. The hangar mouth is 8 m wide and 5 m high, so cut to fit. The arm can also hold the wreck itself steady, or pull the ship along it.
-4. **Break it down.** Put on a suit at a white locker, then go down through the BAY LOCK under the bridge. Its pressure switch works like the one in an airlock. In the hangar use the hand torch (2), or the saw (4) for a long straight cut. Aim at a part to see whether it still works. One that has lost more than a tenth of itself is ruined.
+4. **Break it down.** Put on a suit at a white locker, then go down through the BAY LOCK under the bridge. Its pressure switch works like the one in an airlock. Tools are not on you: take a LASER CUTTER, and a COLLAR SAW for long straight cuts, from the lockers behind the bridge or the TOOL RACK on the starboard wall of the hangar. See [Tools](#tools). Aim at a part to see whether it still works. One that has lost more than a tenth of itself is ruined.
 5. **Put it away.** With hands out (1), click a loose piece to take hold and click again to let go. This works anywhere, indoors or out. Heavy pieces are slow to get moving and slow to stop. Pieces up to 2.2 m go into the hoppers at the back of the hangar: face them and click. Anything else can stay on the hangar floor or on the SCRAP RACKS on the outside.
 6. **Sell.** The top right shows what is secured so far. At the helm press **J** twice to go home with it. Whatever is not in a hopper, on the magnets or in the arm's grip stays behind. After the bill, J again goes on to the next wreck. They get bigger. Your ship is repaired and refuelled in between.
 
@@ -41,6 +41,8 @@ Press **F2** or **B** at any time to open the shipyard and build your own ship. 
 3. Click to place it. T rolls it about the port it docks with and R picks another of its ports, so any module can stand on end or lie on its side. Dock to a port on top of something to build upward. Right-click removes what is under the mouse. Z undoes.
 4. Drag to orbit, use the wheel to zoom, and press V to slice the decks away and look inside.
 5. Press Enter to fly it. You need a command deck, a reactor, an engine and a camera, all connected. The panel on the right lists how hard the ship can push and turn each way, and marks the ways it cannot move.
+
+A hangar has places inside as well, marked by orange brackets on its walls and ceiling. TOOL RACKS, CARGO RACKS, OUTSIDE LOCKERS, FLOODLIGHTS and cameras fit there. Point through the open front, or press V to cut the decks above away and point at the wall.
 
 Press N to step through seven example ships. A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The current ship is saved when you leave the yard, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
 
@@ -102,13 +104,15 @@ The flight computer does the countersteering. It turns the ship to where you poi
 
 Every new ship is built around one, two tiles wide and three long. It is meant to sit in the middle, with ports on every side: one in front, two aft, two to port, one to starboard, and two each above and below. The captain sits in front, at a wall of seven screens. The navigator's radar is on the starboard wall: take the seat, or just walk up to the glass, and click a contact on the disc or in the list to lock the whole ship onto it. Lines show how far above or below the ship each contact is. At the seat, T or the wheel moves to the next one.
 
-The bunks and lockers are aft, along with the two aft doors. Lockers take tools as well as boxes. Hold a tool, face an empty locker and press R. Click it with empty hands to put it back on your belt.
+The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side.
 
 Ships saved with the older one-tile bridge still load and fly. They have no radar and look out through their own screen, so they need no cameras. Ships saved with a command deck before there were cameras need at least one added in the yard before they can fly.
 
 ### Cameras
 
 The helm shows up to six cameras, from the CAMERAS group in the yard. A CAMERA looks along the hull it stands on, and T turns it. A CAMERA DOME looks straight out. Those that face forward get the first number keys. They sit outside in armored housings, which take a couple of seconds of steady chain gun fire. After that the screen shows NO SIGNAL, and the others go on working. The welder can rebuild one. Put them where the ship does not block the view, and one on each side you want to fight from.
+
+Cameras inside a hangar come first at the arm station, right after the one on the arm. The helm shows them only if it has screens to spare. A ship can have ten cameras in all.
 
 ### Spin
 
@@ -124,7 +128,7 @@ Ships turn about their center of mass, which shifts as fuel burns and pieces com
 
 Holes in the hull let the air out, and pull you and anything loose toward them. The ship drifts and turns slightly the other way. Small ones take three minutes to empty a room, medium ones 45 seconds and large ones 15. A missing wall takes no time at all, and can throw you out. Rooms joined by open hatches share their air, so close hatches with G to save the rest.
 
-Press 3 and hold the mouse button to spray foam. It sticks to the edge of a hole and swells into lumps that pile up over the gap and the wall around it. A patch stays until you cut it out. Work around the rim of a large hole, since there is nothing to catch foam in the middle. Any hole can be closed, but wide ones take far more foam. Escaping air drags the spray along, and foam that misses shrivels up. A full sprayer holds 120 globs. To refill it, take a foam canister from an airlock or storage room and click again.
+With a FOAM SPRAYER in hand, hold the mouse button to spray foam. It sticks to the edge of a hole and swells into lumps that pile up over the gap and the wall around it. A patch stays until you cut it out. Work around the rim of a large hole, since there is nothing to catch foam in the middle. Any hole can be closed, but wide ones take far more foam. Escaping air drags the spray along, and foam that misses shrivels up. A full sprayer holds 120 globs. To refill the one on your belt, take a foam canister from an airlock or storage room and click again.
 
 A life support room refills every docked room with oxygen made from fuel, which costs next to nothing. It fills one empty room in about 20 seconds, or several more slowly, and in a single room keeps up with a small or medium leak but not a large one. Air lines come with every docked door frame. Touch a room on its panel to open or shut that valve. The panel marks rooms with too little oxygen, and an alarm sounds on the visor if life support is damaged, switched off or out of power or fuel.
 
@@ -132,7 +136,19 @@ You start without a suit. Click a white locker to put one on or take it off, whi
 
 Airlocks and loading bays have a pressure switch, a black box with a mint and a red stripe in the corner by the inner hatch. Click it to pump the air out, and again to let it back in. Each takes 6 seconds. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. Using it is optional. You can open the outer hatch at full pressure and let the air rush out with you.
 
-Foam only keeps the air in. To rebuild what was there, press 5, stay within 2.5 m and hold the mouse button on the damage. The welder works inward from sound metal, replaces foam as it goes and brings back consoles and machinery, but not cut wiring. A hole 90 cm across takes about 30 seconds and half the plate in a full welder. Hull plates from small and large storage rooms refill it.
+Foam only keeps the air in. To rebuild what was there, take a WELDER in hand, stay within 2.5 m and hold the mouse button on the damage. The welder works inward from sound metal, replaces foam as it goes and brings back consoles and machinery, but not cut wiring. A hole 90 cm across takes about 30 seconds and half the plate in a full welder. Hull plates from small and large storage rooms refill it.
+
+### Tools
+
+You start with nothing on you. Every tool is an object that lies in a storage slot somewhere: LASER CUTTER, COLLAR SAW, FOAM SPRAYER and WELDER. Every ship leaves port with one of each, in the lockers of the command deck. Locker rooms add a sprayer and a welder, and a TOOL RACK a full set.
+
+- Your belt holds two tools. With empty hands, click a tool to put it on your belt.
+- Press 2 or 3 to take one of the two in hand, and 1 or right click to empty your hands. You use one at a time.
+- To change tools, put one back first. With it in hand, face an empty slot and press R. Any free slot will do, so it can take the place of a box.
+- A sprayer or welder keeps what is left in it, so the one you put away half empty is still half empty.
+- You need empty hands to carry boxes, move scrap or load a gun. Taking a tool in hand lets go of what you hold.
+
+The bottom left of the visor shows your hands and both places on the belt. On a job, tools are back in their places at the next wreck.
 
 ### Loose objects
 
@@ -162,11 +178,11 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | X | Brake, hold on, or climb with WASD in spin gravity. At the helm, match speed with the lock |
 | Shift, Z | Faster suit movement, toggle suit stabilization. At the helm, Z toggles drift damping |
 | T, H | At a console: lock on or let go, keep the nose on the lock |
-| R | At the helm: free spin. On foot: put the tool in hand into a locker, or let it float |
+| R | At the helm: free spin. On foot: put the tool in hand into the empty slot ahead |
 | Alt | Hold to look around from the helm |
-| 1 / 2 / 3 / 4 / 5 | Hands / hand torch / sealing foam / collar saw / welder |
+| 1 / 2 / 3 | Empty hands / first tool on the belt / second tool |
 | Left click | Touch, cut, saw, shoot, launch or detonate. Hold to use the torch, spray foam, weld, fire the chain gun or cut with the beam |
-| Wheel | Zoom in, up to 10x. With the hand torch out, width of the cut from 15 to 50 cm. The torch reaches 1.5 m and takes two or three seconds to get through a plain wall, longer for a wide cut or armor |
+| Wheel | Zoom in, up to 10x. With the laser cutter in hand, width of the cut from 15 to 50 cm. The torch reaches 1.5 m and takes two or three seconds to get through a plain wall, longer for a wide cut or armor |
 | Middle click | Jump to 4x zoom and back |
 | 1 to 6, or click, at the helm | Choose the camera on the large screen |
 | Shift at the helm or a gun | Hold for 4x zoom |
@@ -187,7 +203,7 @@ On a Mac keyboard you may need Fn with the function keys. The optional first com
 
 ## Prototype scope
 
-The inventory is a fixed set of tools. Suits carry one object at a time. Wrecks have no crew, power or air, and nothing shoots back. Only a lack of air can hurt you, though loose pieces can shove you about. Collisions push things apart without damage. No audio or save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine caps debris at 40 pieces and 64 MiB. Tiny chips are discarded.
+Suits carry two tools and one object at a time. Wrecks have no crew, power or air, and nothing shoots back. Only a lack of air can hurt you, though loose pieces can shove you about. Collisions push things apart without damage. No audio or save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine caps debris at 40 pieces and 64 MiB. Tiny chips are discarded.
 
 ## Development
 

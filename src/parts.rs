@@ -153,6 +153,10 @@ impl Gear {
     pub fn basis(&self) -> Basis {
         Basis::mount(self.dir, self.turn)
     }
+    /// On the inner side of a hangar wall.
+    pub fn inside(&self) -> bool {
+        self.slot >= crate::modules::INSIDE
+    }
     pub fn bounds(&self, h: &Hardpoint) -> Bounds {
         let at = middle(self.tile) + h.cell;
         let b = self.basis();
@@ -317,7 +321,7 @@ impl Design {
             return Err("BLOCKS A MUZZLE, EXHAUST OR OUTER DOOR");
         }
         if part.tiles().any(|t| {
-            self.gear.iter().any(|g| g.tile + g.dir == t)
+            self.gear.iter().any(|g| !g.inside() && g.tile + g.dir == t)
                 || boxes.iter().any(|b| overlap(*b, solid(t)))
         }) {
             return Err("EQUIPMENT IS IN THE WAY");
@@ -362,22 +366,28 @@ impl Design {
             return Err("HARDPOINT IN USE");
         }
         let own = g.bounds(&h);
+        if g.inside() && !g.module.indoors() {
+            return Err("THIS ONLY WORKS OUTSIDE");
+        }
         let owners = self.owners();
-        if owners.contains_key(&(g.tile + g.dir))
-            || owners
-                .keys()
-                .any(|&t| t != g.tile && overlap(own, (middle(t) - 28, middle(t) + 28)))
+        let outside = !g.inside();
+        if outside
+            && (owners.contains_key(&(g.tile + g.dir))
+                || owners
+                    .keys()
+                    .any(|&t| t != g.tile && overlap(own, (middle(t) - 28, middle(t) + 28))))
         {
             return Err("THE HULL IS IN THE WAY");
         }
         if self.boxes().iter().any(|b| overlap(own, *b)) {
             return Err("OTHER EQUIPMENT IS IN THE WAY");
         }
-        if self
-            .parts
-            .iter()
-            .flat_map(|p| p.clear())
-            .any(|t| overlap(own, (middle(t) - 32, middle(t) + 31)))
+        if outside
+            && self
+                .parts
+                .iter()
+                .flat_map(|p| p.clear())
+                .any(|t| overlap(own, (middle(t) - 32, middle(t) + 31)))
         {
             return Err("BLOCKS A MUZZLE, EXHAUST OR OUTER DOOR");
         }

@@ -1,0 +1,276 @@
+//! Tools are things: they lie in storage, two fit on a belt, and one is in hand.
+mod common;
+use common::supplied;
+use glam::{IVec3, Vec3};
+use nominal::{
+    camera::{Desk, Feed},
+    coop::Action,
+    items::Item,
+    modules::{all, catalog, find, item, Shape, Size, System},
+    parts::{Design, Gear, PRESETS, SIDES},
+    sim::{Sim, Tool},
+};
+fn preset(name: &str) -> Sim {
+    supplied(Sim::from_design(&design(name)))
+}
+fn design(name: &str) -> Design {
+    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    Design::from_text(text).expect("valid ship")
+}
+/// Look at a place from arm's length, from a side where it is in plain view.
+fn face(s: &mut Sim, at: Vec3, seen: impl Fn(&Sim) -> bool) {
+    for way in SIDES.map(|d| d.1.as_vec3()) {
+        s.pos = at + way * 24.;
+        s.velocity = Vec3::ZERO;
+        s.head = nominal::camera::level(-way);
+        if !s.hull.solid_at(s.pos, 5.2) && seen(s) {
+            return;
+        }
+    }
+    panic!("no way to reach {at}");
+}
+fn reach(s: &mut Sim, i: usize) {
+    let at = s.items[i].pos;
+    face(s, at, |s| s.aimed_item() == Some(i));
+}
+fn take(s: &mut Sim, id: &str) {
+    let kind = item(id).unwrap();
+    let i = s.items.iter().position(|i| i.kind == kind).expect(id);
+    reach(s, i);
+    s.click();
+}
+fn stow(s: &mut Sim, size: Size) {
+    let used: Vec<_> = s.items.iter().filter_map(|i| i.slot).collect();
+    let k = (0..s.slots.len()).find(|k| s.slots[*k].size == size && !used.contains(k));
+    let k = k.expect("a free slot");
+    let at = s.slots[k].pos;
+    face(s, at, |s| s.free_slot(size) == Some(k));
+}
+/// Nobody starts with a tool, and every ship has one of each put away somewhere.
+#[test]
+fn ships_carry_their_tools_in_storage() {
+    let old = "BRIDGE 0 0 0 0";
+    let ships = PRESETS
+        .iter()
+        .map(|p| p.1)
+        .chain([old, "COMMAND_DECK 0 0 0 0"]);
+    for text in ships {
+        let s = Sim::from_design(&Design::from_text(text).unwrap());
+        assert_eq!((s.tool, s.belt), (Tool::Hands, [None; 2]));
+        for spec in catalog().items.iter().filter(|i| i.tool.is_some()) {
+            let mut all = s.items.iter().filter(|i| i.spec().id == spec.id);
+            let one = all
+                .next()
+                .unwrap_or_else(|| panic!("{} in {text}", spec.id));
+            assert!(one.slot.is_some() || text == old, "{} in {text}", spec.id);
+        }
+    }
+}
+#[test]
+fn two_tools_fit_on_a_belt() {
+    let mut s = preset("SALVAGE TUG");
+    let n = s.items.len();
+    take(&mut s, "CUTTER");
+    assert_eq!(s.belt, [Some(Tool::Laser), None], "{}", s.message);
+    assert_eq!(s.tool, Tool::Hands);
+    take(&mut s, "CUTTER");
+    assert_eq!(s.belt, [Some(Tool::Laser), None], "one of a kind");
+    take(&mut s, "SAW");
+    assert_eq!(s.belt, [Some(Tool::Laser), Some(Tool::Saw)]);
+    assert_eq!(s.items.len(), n - 2);
+    take(&mut s, "WELDER");
+    assert_eq!(
+        s.belt,
+        [Some(Tool::Laser), Some(Tool::Saw)],
+        "{}",
+        s.message
+    );
+    assert_eq!(s.items.len(), n - 2);
+    // One in hand at a time. Putting it away takes a slot.
+    s.act(Action::Draw(3));
+    assert_eq!(s.tool, Tool::Saw);
+    s.act(Action::Draw(2));
+    assert_eq!(s.tool, Tool::Laser);
+    let free = s.head;
+    s.pos = s.ship.pods[0].center + Vec3::Z * 6.;
+    s.head = nominal::camera::level(Vec3::Y);
+    if s.free_slot(Size::Small).is_none() {
+        s.act(Action::Spin);
+        assert_eq!(s.belt[0], Some(Tool::Laser), "not into thin air");
+    }
+    s.head = free;
+    stow(&mut s, Size::Small);
+    s.act(Action::Spin);
+    assert_eq!(s.belt, [None, Some(Tool::Saw)], "{}", s.message);
+    assert_eq!(s.items.len(), n - 1);
+    assert!(s.items.last().unwrap().slot.is_some());
+    take(&mut s, "WELDER");
+    assert_eq!(s.belt, [Some(Tool::Weld), Some(Tool::Saw)]);
+}
+/// With a tool in hand, nothing else can be picked up.
+#[test]
+fn moving_things_takes_empty_hands() {
+    let mut s = preset("SALVAGE TUG");
+    s.belt[0] = Some(Tool::Saw);
+    s.act(Action::Draw(2));
+    take(&mut s, "SUPPLIES");
+    assert_eq!(s.carry, None);
+    s.act(Action::Secondary);
+    s.click();
+    assert!(s.carry.is_some(), "{}", s.message);
+    s.act(Action::Draw(2));
+    s.step(Default::default());
+    assert_eq!(s.carry, None, "it is let go to use a tool");
+}
+/// What is left in a sprayer stays in that sprayer.
+#[test]
+fn a_sprayer_keeps_its_level() {
+    let mut s = preset("SALVAGE TUG");
+    s.belt[0] = Some(Tool::Foam);
+    s.foam.left = 7;
+    s.act(Action::Draw(2));
+    stow(&mut s, Size::Small);
+    s.act(Action::Spin);
+    let i = s.items.len() - 1;
+    assert_eq!(s.items[i].fill, Some(7));
+    // Another one is full.
+    let other = Item::new(item("SPRAYER").unwrap(), s.pos + s.basis()[0] * 5.);
+    s.items.push(other);
+    s.click();
+    assert_eq!(s.belt[0], Some(Tool::Foam), "{}", s.message);
+    assert_eq!(s.foam.left, nominal::foam::FULL);
+    s.belt[0] = None;
+    let i = s.items.iter().position(|i| i.fill.is_some()).unwrap();
+    reach(&mut s, i);
+    s.click();
+    assert_eq!(s.foam.left, 7);
+}
+fn bay() -> (Design, IVec3) {
+    let text = "COMMAND_DECK 0 0 0 0\nBAY_LOCK 0 -1 1 0\nHANGAR -1 -2 -2 0";
+    (
+        Design::from_text(text).expect("a ship"),
+        IVec3::new(-1, -2, -2),
+    )
+}
+fn gear(id: &str, h: &nominal::modules::Hardpoint) -> Gear {
+    Gear {
+        module: find(id).unwrap(),
+        tile: h.tile,
+        dir: h.dir,
+        slot: h.slot,
+        turn: 0,
+        run: 0,
+    }
+}
+/// Every place inside takes what it is meant for, holds on to it, and can be saved.
+#[test]
+fn racks_and_cameras_fit_inside_the_hangar() {
+    let (d, at) = bay();
+    let hangar = d.parts.iter().find(|p| p.at == at).unwrap();
+    let inside: Vec<_> = hangar.hardpoints().filter(|h| h.inside()).collect();
+    assert!(!inside.is_empty());
+    for h in &inside {
+        for m in all().filter(|m| m.indoors() && m.mount.unwrap() <= h.size) {
+            let mut d = d.clone();
+            let g = gear(m.id, h);
+            assert_eq!(d.fits_gear(g), Ok(()), "{} on {h:?}", m.id);
+            d.gear.push(g);
+            assert_eq!(d.fits_gear(g), Err("HARDPOINT IN USE"));
+            assert_eq!(Design::from_text(&d.to_text()), Some(d.clone()));
+            // Only the first wall for all of them, which is slow.
+            if m.id != "TOOL_RACK" {
+                continue;
+            }
+            let mut s = Sim::from_design(&d);
+            let pod = s.ship.pods.last().unwrap();
+            let (lo, hi) = pod.bounds.unwrap();
+            assert!(pod.inside && pod.terminal);
+            let host = &s.ship.pods[pod.host.unwrap()];
+            assert_eq!(host.system, System::None);
+            let room = s.ship.tile_pod(((lo + hi) / 2).as_vec3());
+            assert_eq!(room, pod.host, "{h:?}");
+            let held = s.items.iter().filter(|i| {
+                i.pos.cmpge(lo.as_vec3()).all() && i.pos.cmple(hi.as_vec3() + 1.).all()
+            });
+            assert_eq!(held.count(), 4, "{h:?}");
+            s.fracture();
+            assert!(s.debris.bodies.is_empty(), "loose on {h:?}");
+        }
+        for id in ["RAIL_TURRET", "RCS_HEAVY", "SCRAP_RACK"] {
+            assert!(d.fits_gear(gear(id, h)).is_err(), "{id}");
+        }
+    }
+}
+/// The arm's desk shows the bay first. The helm keeps to the outside.
+#[test]
+fn a_bay_camera_helps_the_arm() {
+    let s = preset("SALVAGE TUG");
+    let inside = |i: usize| s.ship.pods[i].inside;
+    assert!(s.cameras().into_iter().all(|i| !inside(i)));
+    let feeds = s.feeds(Desk::Arm);
+    assert_eq!(feeds[0], Feed::Wrist);
+    let Feed::Hull(i) = feeds[1] else {
+        panic!("{feeds:?}")
+    };
+    assert!(inside(i));
+    let (eye, turn) = s.ship.pods[i].view;
+    assert!(!s.hull.solid_at(eye, 0.4), "the lens is clear");
+    let floor = s.hull.pick(eye, turn * Vec3::NEG_Z).expect("a wall");
+    assert!(floor.distance(eye) > 40.);
+}
+/// In the yard, the mouse finds places inside through a cutaway and through the
+/// open front.
+#[test]
+fn the_yard_reaches_inside() {
+    use nominal::editor::{Act, Editor, Ghost};
+    let (d, _) = bay();
+    let hits = |e: &mut Editor| {
+        let mut walls = std::collections::HashSet::new();
+        for n in 0..3600 {
+            let (x, y) = (n % 60 - 30, n / 60 - 30);
+            e.aim(Some([x as f32 / 30., y as f32 / 30.]));
+            if let Some(Ok(Ghost::Gear(g))) = e.ghost {
+                if g.inside() {
+                    walls.insert(g.dir.to_array());
+                }
+            }
+        }
+        walls.len()
+    };
+    let mut e = Editor::new(d);
+    e.show("TOOL_RACK");
+    // Above the deck, looking down into the bay.
+    e.orbit(0.3, 0.35);
+    assert_eq!(hits(&mut e), 0, "closed from above");
+    e.act(Act::Cut);
+    e.act(Act::Cut);
+    assert!(hits(&mut e) > 1);
+    let mut e = Editor::new(e.design.clone());
+    e.show("TOOL_RACK");
+    e.orbit(0.7 - std::f32::consts::PI, -0.55);
+    assert!(hits(&mut e) > 1, "through the front");
+    // One goes on, and comes off again.
+    let spot = |e: &mut Editor, found: &dyn Fn(&Editor) -> bool| {
+        let mut all = (0..3600).map(|n| [(n % 60 - 30) as f32 / 30., (n / 60 - 30) as f32 / 30.]);
+        let hit = all.any(|uv| {
+            e.aim(Some(uv));
+            found(e)
+        });
+        assert!(hit);
+    };
+    spot(
+        &mut e,
+        &|e| matches!(e.ghost, Some(Ok(Ghost::Gear(g))) if g.inside()),
+    );
+    e.place();
+    assert_eq!(e.design.gear.len(), 1);
+    spot(&mut e, &|e| e.hover.and_then(|h| h.gear) == Some(0));
+    e.remove();
+    assert!(e.design.gear.is_empty());
+}
+#[test]
+fn only_hangars_have_an_inside() {
+    for m in all().filter(|m| m.shape != Shape::Hangar) {
+        assert!(m.hardpoints.iter().all(|h| !h.inside()), "{}", m.id);
+    }
+}

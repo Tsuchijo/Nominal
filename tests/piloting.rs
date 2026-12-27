@@ -3,6 +3,7 @@ mod common;
 use common::supplied;
 use glam::{Quat, Vec3};
 use nominal::{
+    coop::Action,
     flight::Input,
     items::Offer,
     parts::{Design, PRESETS},
@@ -331,18 +332,22 @@ fn tools_go_in_the_lockers() {
     s.pos = at + Vec3::X * (at.x - mid).signum() * 22.;
     look(&mut s, at);
     let n = s.items.len();
-    s.draw_tool(Tool::Laser);
-    s.stash_tool();
+    s.act(Action::Spin);
+    assert_eq!(s.items.len(), n, "nothing in hand to stow");
+    s.belt[0] = Some(Tool::Laser);
+    s.act(Action::Draw(2));
+    assert_eq!(s.tool, Tool::Laser);
+    s.act(Action::Spin);
     assert_eq!(s.items.len(), n + 1);
     assert_eq!(s.items[n].slot, Some(k), "{}", s.message);
-    assert_eq!(s.tool, Tool::Hands);
-    s.draw_tool(Tool::Laser);
+    assert_eq!((s.tool, s.belt), (Tool::Hands, [None; 2]));
+    s.act(Action::Draw(2));
     assert_eq!(s.tool, Tool::Hands, "it is in the locker");
     s.click();
-    assert_eq!(s.tool, Tool::Laser, "{}", s.message);
+    assert_eq!(s.belt, [Some(Tool::Laser), None], "{}", s.message);
+    assert_eq!(s.tool, Tool::Hands, "hands stay free");
     assert_eq!(s.items.len(), n);
     // Ordinary things fit too.
-    s.draw_tool(Tool::Hands);
     let i = s
         .items
         .iter()

@@ -399,6 +399,20 @@ pub fn assemble(design: &Design) -> Built {
             ..*p
         };
         for h in p.hardpoints() {
+            if h.inside() {
+                // Brackets on the wall, which is not flat enough to mark.
+                let n: i32 = if h.size == Size::Large { 20 } else { 11 };
+                let c = middle(h.tile) + h.cell;
+                for (a, b) in (-n..=n).flat_map(|a| (-n..=n).map(move |b| (a, b))) {
+                    let (far, near) = (a.abs().max(b.abs()), a.abs().min(b.abs()));
+                    if far >= n - 1 && near > n - n / 3 - 1 {
+                        let q = c + across(h.dir, 0, a, b);
+                        v.set(q - h.dir, 5);
+                        v.set(q - h.dir * 2, 3);
+                    }
+                }
+                continue;
+            }
             let (n, m): (i32, u8) = match h.size {
                 Size::Small => (6, 4),
                 Size::Medium => (11, 4),
@@ -427,6 +441,11 @@ pub fn assemble(design: &Design) -> Built {
             at,
             basis: g.basis(),
         };
+        if g.inside() {
+            // Packing between it and the ribs of the wall.
+            let (lo, hi) = g.module.bounds;
+            pen.rect([lo.x, -2, lo.z], [hi.x, -1, hi.z], 3);
+        }
         pen.drawing(g.module);
         places.extend(pen.shelves(g.module));
         let host = design
@@ -449,6 +468,7 @@ pub fn assemble(design: &Design) -> Built {
         });
         p.center = (lo + hi + 1).as_vec3() * 0.5 + (shift * TILE).as_vec3();
         p.normal = g.dir;
+        p.inside = g.inside();
         p.facing = g.basis().apply(IVec3::NEG_Z);
         if g.module.system == System::Camera {
             // A dome looks straight out. The others look along the hull.
@@ -495,17 +515,8 @@ pub fn assemble(design: &Design) -> Built {
     let mut slots = Vec::new();
     for (i, (slot, kind)) in places.into_iter().enumerate() {
         if let Some(kind) = kind {
-            let mut item = Item {
-                id: crate::track::serial(),
-                kind,
-                pos: slot.pos,
-                velocity: Vec3::ZERO,
-                rotation: Quat::IDENTITY,
-                spin: Vec3::ZERO,
-                slot: Some(i),
-            };
-            let gap = crate::modules::slot_half(slot.size) as f32 + 0.5 - item.half();
-            item.pos -= slot.up.as_vec3() * gap;
+            let mut item = Item::new(kind, slot.pos);
+            item.secure(i, &slot);
             items.push(item);
         }
         slots.push(slot);

@@ -574,7 +574,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.center(
             32,
             4,
-            " WASD   SPACE / C   Q / E    |    1 HANDS   2 LASER   3 FOAM   4 SAW   5 WELD   R STOW ",
+            " WASD   SPACE / C   Q / E    |    1 HANDS   2 3 TOOLS ON YOUR BELT   R STOW TOOL ",
         );
         h.center(
             35,
@@ -628,13 +628,6 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     }
     match s.mode {
         Mode::Suit => {
-            let tool = match s.tool {
-                Tool::Hands => "1 HANDS",
-                Tool::Laser => "2 TORCH",
-                Tool::Foam => "3 FOAM",
-                Tool::Saw => "4 SAW",
-                Tool::Weld => "5 WELDER",
-            };
             let zone =
                 if s.design.is_none() && s.pos.x >= 134. && s.pos.x < 184. && s.bay().is_some() {
                     "T LINK"
@@ -645,7 +638,19 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.line(2, 49, if s.mine { 4 } else { 2 }, &format!(" {} ", s.name));
             }
             let suit = if s.crew.suited { "/  SUITED " } else { "" };
-            h.line(2, 53, 3, &format!(" {zone}  /  {tool} {suit}"));
+            h.line(2, 53, 3, &format!(" {zone} {suit}"));
+            // Hands and the two loops of the belt, with the one in use lit.
+            let mut x = 2;
+            let loops = s.belt.iter().map(|t| t.map_or("EMPTY", tool_name));
+            for (k, name) in std::iter::once("HANDS").chain(loops).enumerate() {
+                let used = match k {
+                    0 => s.tool == Tool::Hands,
+                    _ => s.belt[k - 1] == Some(s.tool),
+                };
+                let text = format!(" {} {name} ", k + 1);
+                h.line(x, 54, if used { 3 } else { 4 }, &text);
+                x += text.len() + 1;
+            }
             if s.tool != Tool::Hands {
                 if s.free_slot(nominal::modules::Size::Small).is_some() {
                     h.center(50, 4, " R   STOW TOOL HERE ");
@@ -724,9 +729,26 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             } else if let Some(i) = s.aimed_item() {
                 let i = &s.items[i];
                 let kg = i.mass() * 1000.;
-                let belt = i.spec().tool.is_some_and(|t| !s.has(t));
-                let verb = if belt { "PUT ON BELT" } else { "TAKE" };
-                h.center(51, 3, &format!(" {verb} {}   {kg:.0} KG ", i.spec().name));
+                let name = &i.spec().name;
+                let (style, text) = match i.spec().tool {
+                    None => (3, format!(" TAKE {name}   {kg:.0} KG ")),
+                    Some(t) if s.has(t) => (4, format!(" {name}   /   YOU CARRY ONE ")),
+                    Some(_) if s.belt.iter().all(Option::is_some) => (
+                        2,
+                        format!(" {name}   /   BOTH LOOPS FULL. STOW A TOOL FIRST "),
+                    ),
+                    Some(t) => {
+                        let full = match t {
+                            Tool::Foam => nominal::foam::FULL,
+                            _ => nominal::weld::FULL,
+                        };
+                        let left = i.fill.map_or(String::new(), |n| {
+                            format!("   {} % LEFT", (n * 100).div_ceil(full))
+                        });
+                        (3, format!(" PUT {name} ON BELT{left} "))
+                    }
+                };
+                h.center(51, style, &text);
             } else if let Some(i) = s.aimed_piece() {
                 let text = s.describe(&s.debris.bodies[i]);
                 h.center(51, 3, &format!(" GRAB   {text} "));
@@ -1232,4 +1254,14 @@ fn mark(h: &mut Hud, s: &Sim, name: &str, pos: glam::Vec3, locked: bool) -> bool
         }
     }
     false
+}
+fn tool_name(t: nominal::sim::Tool) -> &'static str {
+    use nominal::sim::Tool;
+    match t {
+        Tool::Hands => "HANDS",
+        Tool::Laser => "LASER",
+        Tool::Foam => "FOAM",
+        Tool::Saw => "SAW",
+        Tool::Weld => "WELDER",
+    }
 }

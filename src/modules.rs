@@ -148,7 +148,8 @@ impl System {
             // Shares its console screen with the guns.
             System::Torpedo | System::Beam => 2,
             System::Chaingun => 4,
-            System::Camera => crate::camera::MOST,
+            // As many as the helm can show, and some for the inside of a hangar.
+            System::Camera => crate::camera::MOST + 4,
             _ => usize::MAX,
         }
     }
@@ -198,6 +199,18 @@ pub struct Hardpoint {
     pub size: Size,
     /// First free cell above the skin, from the tile's center cell.
     pub cell: IVec3,
+}
+/// Slot numbers from here on are on the inside of a wall. Their `dir` points
+/// into the room, away from the wall.
+pub const INSIDE: u8 = 8;
+/// From the middle of a tile to where equipment on a hangar wall stands.
+const HANGAR_WALL: i32 = 24;
+/// Half the width that a large hardpoint inside has room for.
+pub const INDOORS: i32 = 22;
+impl Hardpoint {
+    pub fn inside(&self) -> bool {
+        self.slot >= INSIDE
+    }
 }
 /// Voxel shapes, drawn in order. Later ones overwrite earlier ones.
 #[derive(Clone, Debug, Deserialize)]
@@ -275,6 +288,8 @@ struct Raw {
     clear: Vec<String>,
     hardpoints: Option<Vec<String>>,
     #[serde(default)]
+    inside: Vec<String>,
+    #[serde(default)]
     fixed: bool,
     #[serde(default)]
     open: bool,
@@ -346,6 +361,16 @@ impl Spec {
             }
         }
         out
+    }
+    /// Equipment that is also of use on the inside of a hangar.
+    pub fn indoors(&self) -> bool {
+        let wide = self.bounds.0.abs().max(self.bounds.1.abs());
+        self.mount.is_some()
+            && matches!(
+                self.system,
+                System::None | System::Camera | System::Floodlight
+            )
+            && wide.x.max(wide.z) <= INDOORS
     }
     pub fn enclosed(&self) -> &[IVec3] {
         &self.tiles[..(self.size.element_product()) as usize]
@@ -649,7 +674,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         }
     }
     let surface = raw.shape.surface();
-    let hardpoints = faces
+    let mut hardpoints: Vec<_> = faces
         .into_iter()
         .flat_map(|(tile, dir, size)| {
             size.layout(raw.shape)
@@ -664,6 +689,38 @@ fn build(raw: Raw) -> Result<Spec, String> {
                 })
         })
         .collect();
+    if !raw.inside.is_empty() && !hangar {
+        return Err("only hangars have hardpoints inside".into());
+    }
+    for text in &raw.inside {
+        let w: Vec<&str> = text.split_whitespace().collect();
+        let [size, wall, a, b] = w[..] else {
+            return Err(format!("write {text:?} as \"large port 0 0\""));
+        };
+        let (tile, out) = face(wall)?;
+        let (Ok(a), Ok(b)) = (a.parse(), b.parse()) else {
+            return Err(format!("{text:?} needs two whole numbers"));
+        };
+        if !tiles.contains(&tile) || tiles.contains(&(tile + out)) {
+            return Err(format!("{text:?} is not on a wall"));
+        }
+        let dir = -out;
+        let twins = hardpoints
+            .iter()
+            .filter(|h: &&Hardpoint| h.inside() && (h.tile, h.dir) == (tile, dir));
+        hardpoints.push(Hardpoint {
+            tile,
+            dir,
+            slot: INSIDE + twins.count() as u8,
+            size: match size {
+                "small" => Size::Small,
+                "medium" => Size::Medium,
+                "large" => Size::Large,
+                _ => return Err(format!("unknown hardpoint size {size:?}")),
+            },
+            cell: across(dir, -HANGAR_WALL, a, b),
+        });
+    }
     for f in &raw.fixtures {
         if !FIXTURES.contains(&f.as_str()) {
             return Err(format!("unknown fixture {f:?}"));

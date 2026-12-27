@@ -211,7 +211,7 @@ draw = [
 id = "RACK"
 name = "CARGO RACK"
 group = "STORAGE"
-note = "OUTDOOR STORAGE. 4 MEDIUM SLOTS"
+note = "4 MEDIUM SLOTS, OUTSIDE OR IN A HANGAR"
 mount = "large"
 stats = { mass = 0.6 }
 draw = [
@@ -230,7 +230,7 @@ holds = ["CRATE"]
 id = "LOCKER"
 name = "OUTSIDE LOCKER"
 group = "STORAGE"
-note = "OUTDOOR STORAGE. 1 SMALL SLOT"
+note = "1 SMALL SLOT, OUTSIDE OR IN A HANGAR"
 mount = "small"
 stats = { mass = 0.2 }
 draw = [
@@ -241,6 +241,27 @@ draw = [
 [[module.store]]
 size = "small"
 at = [0, 7, 0]
+
+[[module]]
+id = "TOOL_RACK"
+name = "TOOL RACK"
+group = "STORAGE"
+note = "FOUR SMALL SLOTS, WITH A SET OF TOOLS. GOES INSIDE A HANGAR TOO"
+mount = "medium"
+stats = { mass = 0.3 }
+draw = [
+  { box = [-13, 0, -13, 13, 0, 13], m = "dark" },
+  { box = [-13, 1, -13, -13, 8, 13], m = "white", mirror = "x" },
+  { box = [-13, 1, -13, 13, 8, -13], m = "white", mirror = "z" },
+  { box = [-13, 9, -13, 13, 9, -13], m = "orange", mirror = "z" },
+]
+
+[[module.store]]
+size = "small"
+at = [-6, 7, -6]
+count = [2, 1, 2]
+step = [12, 0, 12]
+holds = ["CUTTER", "SAW", "SPRAYER", "WELDER"]
 
 [[module]]
 id = "ROBOT_ARM"
