@@ -120,7 +120,7 @@ The hand laser (Sim::step_torch) cuts deep lines through the sector swept since 
 
 weld.rs copies blueprint cells back into the hull, nearest to the aim first and only beside solid material that is not foam. It skips copper and grips. Once nothing is left to rebuild nearby, it strips foam that covers no gap. Leaks are measured on every pass. Wiring, mass and loose parts are checked when the arc goes out. The wiring tool is a second Weld that takes only copper, and the welder takes everything else.
 
-beacon.rs decides which rooms are in trouble. yard.rs puts an emergency light, material 12, in every tile people can enter, on the first flat patch that is clear of storage. Power ports are equipment on `inside` hardpoints, System::Socket, and a room's doors and its ports keep out of each other's way in Design::fits. Lit lights are one bit per tile in View::beacons, and the shader adds their red to the cabin lamp. Sim::aimed_socket and Sim::socket_live are there for whatever gets plugged in later.
+beacon.rs decides which rooms are in trouble. yard.rs puts an emergency light, material 12, in every tile people can enter, on the first flat patch that is clear of storage. Power ports are equipment on `inside` hardpoints, System::Socket, each with a one-cell copper wire that yard::lead routes along the surfaces to the trunk. Its Mount::feed is the port's end of that wire. A room's doors and its ports keep out of each other's way in Design::fits. Lit lights are one bit per tile in View::beacons, and the shader adds their red to the cabin lamp. Sim::aimed_socket and Sim::socket_live are there for whatever gets plugged in later.
 
 A push off a wall sets Footing::coast in suit.rs, which keeps the jets out of it until a key is pressed or something is hit.
 

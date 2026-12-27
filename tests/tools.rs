@@ -312,7 +312,8 @@ fn rooms_take_power_ports_inside() {
     let mut n = 0;
     for m in all().filter(|m| m.mount.is_none() && m.shape != Shape::Hangar) {
         for h in m.hardpoints.iter().filter(|h| h.inside()) {
-            for rot in [0, 1, 4, 12] {
+            // Upright twice, then on a side, upside down and on its nose.
+            for rot in [0, 1, 5, 7, 12, 4] {
                 if m.fixed && rot != 0 {
                     continue;
                 }
@@ -327,10 +328,23 @@ fn rooms_take_power_ports_inside() {
                 let g = gear("POWER_PORT", &h);
                 assert!(d.fits_gear(gear("FLOODLIGHT", &h)).is_err());
                 assert_eq!(d.fits_gear(g), Ok(()), "{} {rot}", m.id);
+                // The trunk only runs where there is another room to go to.
+                let own: Vec<_> = d.parts[0].tiles().collect();
+                let next = own.iter().flat_map(|t| SIDES.map(|s| *t + s.1));
+                let hub = next
+                    .map(|t| Part::new("HUB", t.to_array(), 0))
+                    .find(|hub| {
+                        let mut d = d.clone();
+                        let docks = d.fits(*hub).is_ok();
+                        d.parts.push(*hub);
+                        docks && d.fits_gear(g).is_ok()
+                    })
+                    .unwrap();
+                d.parts.push(hub);
                 let plain = Sim::from_design(&d);
                 d.gear.push(g);
                 let s = Sim::from_design(&d);
-                let (a, b) = s.ship.pods[1].bounds.unwrap();
+                let mut copper = 0;
                 for (i, new) in s.hull.cells.iter().enumerate() {
                     let old = plain.hull.cells[i];
                     // It takes up free space only, flat against a wall. The
@@ -338,7 +352,13 @@ fn rooms_take_power_ports_inside() {
                     if old != *new && old != 0 && old != 12 && *new != 12 {
                         panic!("{} {rot} changes {old} to {new}", m.id);
                     }
+                    copper += (old != *new && *new == 9) as i32;
                 }
+                let port = &s.ship.pods[2];
+                assert!(port.wired, "{} {rot} is cut off", m.id);
+                // Machines may bury the trunk of a room that is not upright.
+                assert!(copper > 0 || rot > 3, "{} {rot} has no wire", m.id);
+                let (a, b) = port.bounds.unwrap();
                 let back = (a + b) / 2 - h.dir;
                 assert_ne!(s.hull.get(back), 0, "{} {rot} hangs loose", m.id);
                 n += 1;

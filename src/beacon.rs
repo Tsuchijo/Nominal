@@ -59,6 +59,6 @@ impl Sim {
         let (ship, p) = (&self.ship, &self.ship.pods[port]);
         let main = ship.supply && !ship.tripped && p.connected;
         let pack = p.host.map(|h| &ship.pods[h]);
-        p.terminal && (main || pack.is_some_and(|h| h.pack && h.charge > 0.))
+        p.terminal && p.wired && (main || pack.is_some_and(|h| h.pack && h.charge > 0.))
     }
 }

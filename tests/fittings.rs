@@ -80,6 +80,28 @@ fn ports_are_live_while_their_room_has_power() {
     s.ship.tripped = true;
     assert!(!s.socket_live(hub) && s.socket_live(reactor));
     s.ship.reset();
+    // Both have a wire of their own, and cutting one leaves the other.
+    for port in [hub, reactor] {
+        assert!(s.ship.pods[port].wired);
+    }
+    let whole = s.hull.cells.clone();
+    let c = s.ship.pods[hub].mount.feed.0.as_vec3() + 0.5;
+    s.hull.cut(c, c + 0.1, 1.2);
+    s.fracture();
+    assert!(!s.socket_live(hub) && s.socket_live(reactor));
+    assert!(s.ship.pods[3].connected, "the room itself is fine");
+    s.tool = Tool::Wire;
+    s.pos = s.ship.pods[3].center + 0.5;
+    look(&mut s, c);
+    let fix = Input {
+        trigger: true,
+        ..hold(Vec3::ZERO, true)
+    };
+    run(&mut s, 60 * 5, fix);
+    run(&mut s, 1, Input::default());
+    assert!(s.socket_live(hub), "{}", s.message);
+    let copper = |v: &[u8]| v.iter().filter(|m| **m == 9).count();
+    assert_eq!(copper(&s.hull.cells), copper(&whole));
     s.hull.cut(to, to + 0.1, 5.);
     s.fracture();
     assert_eq!(s.aimed_socket(), None);

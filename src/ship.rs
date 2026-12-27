@@ -235,6 +235,8 @@ pub struct Pod {
     pub normal: IVec3,
     /// On the inner side of a hangar wall.
     pub inside: bool,
+    /// A power port still has its wire to the trunk of its room.
+    pub wired: bool,
     /// Which way the front of a module or of equipment points.
     pub facing: IVec3,
     pub center: Vec3,
@@ -422,6 +424,7 @@ impl Pod {
             host: None,
             normal: IVec3::ZERO,
             inside: false,
+            wired: false,
             facing: IVec3::ZERO,
             center: Vec3::ZERO,
             bounds: None,
@@ -744,6 +747,15 @@ impl Ship {
                 pod.pack = false;
                 pod.charge = 0.;
             }
+        }
+        // Ports hang off the trunk of their room by a wire.
+        for i in 0..self.pods.len() {
+            let p = &self.pods[i];
+            let (crate::modules::System::Socket, Some(h)) = (p.system, p.host) else {
+                continue;
+            };
+            let net = energize(v, p.mount.feed);
+            self.pods[i].wired = touches(&net, self.pods[h].mount.feed);
         }
     }
     pub fn reset(&mut self) {

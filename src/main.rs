@@ -1450,7 +1450,8 @@ fn custom_view(
             let port = pods.find(|p| p.system == System::Socket);
             let port = port.expect("no power port");
             let to = port.center;
-            s.pos = to + port.normal.as_vec3() * 26. + Vec3::Y * 5.;
+            s.pos = to + port.normal.as_vec3() * 36. + Vec3::new(0., 8., 12.);
+            let to = to - Vec3::Y * 6.;
             let d = (to - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
                 * glam::Quat::from_rotation_x(d.y.asin());

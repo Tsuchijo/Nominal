@@ -459,6 +459,15 @@ pub fn assemble(design: &Design) -> Built {
             continue;
         };
         let at = middle(g.tile + shift) + h.cell;
+        // Where a room lies on its side, the trunk or an air pipe may run right
+        // under a power port. It carries on through.
+        let (lo, hi) = g.bounds(&h);
+        let mut lines = Vec::new();
+        if g.module.system == System::Socket {
+            let all = crate::ship::cells((lo + shift * TILE, hi + shift * TILE));
+            let line = |c: &(IVec3, u8)| matches!(c.1, 9 | 13 | PIPE | BAND);
+            lines = all.map(|c| (c, v.get(c))).filter(line).collect();
+        }
         let mut pen = Pen {
             v: &mut v,
             at,
@@ -470,6 +479,9 @@ pub fn assemble(design: &Design) -> Built {
             pen.rect([lo.x, -2, lo.z], [hi.x, -1, hi.z], 3);
         }
         pen.drawing(g.module);
+        for (c, m) in lines {
+            pen.v.set(c, m);
+        }
         places.extend(pen.shelves(g.module));
         for &(p, n) in &g.module.piles {
             stacks.push((pen.cell(p), pen.basis.0, n, false));
@@ -485,7 +497,6 @@ pub fn assemble(design: &Design) -> Built {
         };
         let id = pods.len() as u16;
         let mut p = pod(id, g.module, g.run, mount);
-        let (lo, hi) = g.bounds(&h);
         p.bounds = Some((lo + shift * TILE, hi + shift * TILE));
         p.core = p.bounds;
         p.hold = g.module.hold.map(|(a, b)| {
@@ -523,6 +534,41 @@ pub fn assemble(design: &Design) -> Built {
         pods.push(p);
     }
     buttons(&mut v, &hatches, &tiles, &mut pods, &places);
+    // Every port gets a wire of its own, so look at the trunk before any are laid.
+    let ports: Vec<_> = pods
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.system == System::Socket)
+        .filter_map(|(i, p)| {
+            let trunk = crate::ship::spread(p.mount.feed, |c| matches!(v.get(c), 9 | 13));
+            Some((i, p.host?, p.bounds?, trunk))
+        })
+        .collect();
+    let mut full: Vec<(IVec3, IVec3)> = Vec::new();
+    for (s, _) in &places {
+        let (c, h) = (
+            s.pos.floor().as_ivec3(),
+            crate::modules::slot_half(s.size) + 1,
+        );
+        full.push((c - h, c + h));
+    }
+    for (at, axes, n, _) in &stacks {
+        let far = *n * crate::press::CUBE - 1;
+        let end = *at + axes[0] * far.x + axes[1] * far.y + axes[2] * far.z;
+        full.push((at.min(end), at.max(end)));
+    }
+    for (i, host, (a, b), trunk) in ports {
+        let part = &design.parts[host];
+        let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
+        let own = &own[..part.module.enclosed().len()];
+        let path = lead(&v, own, &full, (a, b, pods[i].normal), &trunk);
+        for c in &path {
+            v.set(*c, 9);
+        }
+        if let Some(c) = path.first() {
+            pods[i].mount.feed = (*c, *c);
+        }
+    }
     let mut beacons = Vec::new();
     for part in &design.parts {
         let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
@@ -709,6 +755,108 @@ fn near(level: i32) -> Vec<(i32, i32)> {
         .collect();
     all.sort_by_key(|(a, b)| (a * a + (b - level).pow(2), *a, *b));
     all
+}
+/// The way for a thin wire from a power port to the trunk of its room: along walls
+/// and floor, with as few bends as it can, and clear of doors and of `full`.
+fn lead(
+    v: &Volume,
+    own: &[IVec3],
+    full: &[(IVec3, IVec3)],
+    (lo, hi, out): (IVec3, IVec3, IVec3),
+    trunk: &std::collections::HashSet<IVec3>,
+) -> Vec<IVec3> {
+    use std::{cmp::Reverse, collections::BinaryHeap, collections::HashMap};
+    /// What a bend costs, in cells.
+    const BEND: u32 = 12;
+    /// And crossing a light or an air pipe.
+    const CROSS: u32 = 12;
+    let dirs = [
+        IVec3::NEG_Y,
+        IVec3::X,
+        IVec3::NEG_X,
+        IVec3::Z,
+        IVec3::NEG_Z,
+        IVec3::Y,
+    ];
+    let free = |c: IVec3| {
+        let t = c.div_euclid(IVec3::splat(TILE));
+        let off = c - middle(t);
+        // Not into the frame of a door, where a hatch may slide.
+        let room = own.contains(&t)
+            && IVec3::AXES.into_iter().all(|a| {
+                let far = off.dot(a);
+                far.abs() <= 24 || own.contains(&(t + a * far.signum()))
+            });
+        room && v.get(c) == 0
+            && !full
+                .iter()
+                .any(|(a, b)| c.cmpge(*a).all() && c.cmple(*b).all())
+    };
+    // Held by a surface of these materials, or just around the edge of one.
+    let held = |c: IVec3, by: fn(u8) -> bool| {
+        (-1..=1).any(|x| {
+            (-1..=1).any(|y| {
+                (-1..=1).any(|z| {
+                    let d = IVec3::new(x, y, z);
+                    d.length_squared() <= 2 && by(v.get(c + d))
+                })
+            })
+        })
+    };
+    // What a step there costs. Nothing goes over screens, lamps or other copper.
+    let price = |c: IVec3| {
+        if !free(c) {
+            None
+        } else if held(c, |m| matches!(m, 1..=5 | 7)) {
+            Some(1)
+        } else if held(c, |m| !matches!(m, 0 | 9 | 12..=18 | 26..=29)) {
+            Some(CROSS)
+        } else {
+            None
+        }
+    };
+    // Keyed by place and by the way it was entered.
+    type Step = (u32, [i32; 3], usize);
+    let mut open: BinaryHeap<Reverse<Step>> = BinaryHeap::new();
+    let mut from: HashMap<([i32; 3], usize), (u32, Option<usize>)> = HashMap::new();
+    let mid = (lo + hi) / 2;
+    for (k, d) in dirs.iter().enumerate().filter(|(_, d)| d.dot(out) == 0) {
+        let c = mid + *d * 3;
+        if price(c).is_some() {
+            from.insert((c.to_array(), k), (0, None));
+            open.push(Reverse((0, c.to_array(), k)));
+        }
+    }
+    while let Some(Reverse((cost, at, k))) = open.pop() {
+        if from[&(at, k)].0 < cost {
+            continue;
+        }
+        let c = IVec3::from(at);
+        if dirs.iter().any(|d| trunk.contains(&(c + *d))) {
+            let (mut path, mut here) = (vec![c], (at, k));
+            while let Some(last) = from[&here].1 {
+                let back = IVec3::from(here.0) - dirs[here.1];
+                path.push(back);
+                here = (back.to_array(), last);
+            }
+            path.reverse();
+            return path;
+        }
+        for (n, d) in dirs.iter().enumerate() {
+            let q = c + *d;
+            let Some(step) = price(q) else {
+                continue;
+            };
+            let sum = cost + step + if n == k { 0 } else { BEND };
+            let key = (q.to_array(), n);
+            if from.get(&key).is_some_and(|f| f.0 <= sum) {
+                continue;
+            }
+            from.insert(key, (sum, Some(k)));
+            open.push(Reverse((sum, key.0, n)));
+        }
+    }
+    Vec::new()
 }
 /// An emergency light on the ceiling, or else high up on a wall.
 fn beacon(v: &mut Volume, tile: IVec3, places: &[(Slot, Option<usize>)]) -> Option<IVec3> {

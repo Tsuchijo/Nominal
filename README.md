@@ -86,7 +86,7 @@ These rules apply to ships from the yard. The stock ship flies as before.
 - **Thrusters** An RCS cluster pushes both ways along the surface it sits on. The helm has flywheels that turn the ship slowly without fuel.
 - **Heat** Reactors, engines, thrusters and guns heat up, and coolant carries heat to the radiators. Radiators glow and work better when hot. Anything above 120 °C shuts down until it cools to 95 °C. An evaporator burns fuel for extra cooling and starts switched off.
 - **Toughness** Tough modules take shallower and narrower cuts. Armor slabs protect the hull below.
-- **Power ports** A POWER PORT goes on the inner side wall of a room, one on each side where there is space and no door. Press V to cut the decks away and point at the wall. They are for tools and devices to come. Look at one to see whether it is live.
+- **Power ports** A POWER PORT goes on the inner side wall of a room, one on each side where there is space and no door. Press V to cut the decks away and point at the wall. They are for tools and devices to come. A thin copper wire runs from it to the trunk of the room. Cut that and the port is dead until the WIRING TOOL mends it. Look at a port to see whether it is live.
 - **Power** Solar wings work only when they face the sun. Each kind of equipment has its own row on the breaker panel.
 
 ### Flying
