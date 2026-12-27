@@ -190,6 +190,8 @@ pub struct Shot {
     pub slug: bool,
     /// From point defense. Bursts against a hull without harming it.
     pub quiet: bool,
+    /// From a hand weapon, and what it does to people. No harm to a hull.
+    pub harm: Option<f32>,
     /// Rooms it has gone through.
     pub seen: Vec<&'static str>,
 }
@@ -205,6 +207,7 @@ impl Shot {
             gunner: owner,
             slug: true,
             quiet: false,
+            harm: None,
             seen: Vec::new(),
         }
     }
@@ -550,10 +553,48 @@ impl Sim {
                     return false;
                 }
             }
-            self.pierce(s, from);
+            self.speed_on(s, from);
             s.punch > 0. && s.life > 0.
         });
         self.ordnance.shots.extend(shots);
+    }
+    /// Move one round along, through people and hulls in the order it meets them.
+    fn speed_on(&mut self, s: &mut Shot, from: Vec3) {
+        let (a, b) = (self.local(from), self.local(s.pos));
+        let way = b - a;
+        let far = way.length();
+        let mut met = self.people_on(a, b, s.radius);
+        met.retain(|m| m.0 != s.gunner);
+        let (harm, kill) = crate::arms::wounds(s);
+        let wall = match met.is_empty() {
+            true => None,
+            false => self.strike(a, way.normalize_or_zero(), far),
+        };
+        let wall = wall.map_or(1., |h| h.range / far.max(1e-3));
+        // Anything but a slug stops in the first person.
+        if let Some(&(id, part, t)) = met.first().filter(|_| !s.slug) {
+            if t <= wall {
+                self.wound(id, part, harm, true, kill);
+                if s.gunner < crate::body::FOE && s.harm.is_some() {
+                    self.tell(s.gunner, "HIT");
+                }
+                s.punch = 0.;
+                return;
+            }
+        }
+        self.pierce(s, from);
+        if s.slug {
+            // No farther than it got.
+            let end = match s.punch > 0. {
+                true => 1.,
+                false => wall + SLUG_PUNCH / far.max(1e-3),
+            };
+            for (id, part, t) in met {
+                if t <= end {
+                    self.wound(id, part, harm, true, kill);
+                }
+            }
+        }
     }
     /// One shell against the hull. True when a chip breaks out.
     fn wear_down(&mut self, p: Vec3, dir: Vec3) -> bool {
@@ -565,7 +606,7 @@ impl Sim {
             return false;
         }
         *wear = 0.;
-        self.hull.cut(p, p + dir * 1.5, 1.6);
+        self.gouge(p, p + dir * 1.5, 1.6);
         true
     }
     /// Drill through whatever is between `from` and where the shot is now.
@@ -576,8 +617,19 @@ impl Sim {
         let Some(hit) = self.strike(a, way.normalize_or_zero(), far) else {
             return;
         };
-        if shot.quiet {
+        if shot.quiet || shot.harm.is_some() {
             shot.punch = 0.;
+            if shot.harm.is_some() {
+                let at = self.global(a + way.normalize_or_zero() * (hit.range - 1.));
+                self.ordnance.flashes.push(Flash {
+                    a: at,
+                    b: at,
+                    age: 0.,
+                    life: 0.05,
+                    size: 0.05,
+                    hot: true,
+                });
+            }
             return;
         }
         let start = shot.punch;
@@ -587,7 +639,17 @@ impl Sim {
             let mut last = hit.at;
             let bore = |s: &mut Sim, a: Vec3, b: Vec3| {
                 let r = shot.radius / s.ship.toughness(a).sqrt();
-                s.hull.cut(a, b, r);
+                s.gouge(a, b, r);
+            };
+            // Splinters and a shock on the inside of every wall.
+            let burst = |s: &mut Sim, p: Vec3, big: bool| {
+                if !s.indoors(p) {
+                    return;
+                }
+                s.spall(p, hit.dir, if big { 16 } else { 4 });
+                if big {
+                    s.concuss(p, 26., 0.7, "A RAILGUN SLUG");
+                }
             };
             for n in 0..=(far - hit.range).ceil() as usize {
                 let p = hit.at + hit.dir * n as f32;
@@ -603,6 +665,9 @@ impl Sim {
                     if !shot.slug && s.ship.gear_at(p.floor().as_ivec3()).is_none() {
                         shot.punch = 0.;
                         stopped = !s.wear_down(p, hit.dir);
+                        if !stopped {
+                            burst(s, p + hit.dir * 4., false);
+                        }
                         last = p - hit.dir;
                         break;
                     }
@@ -614,6 +679,7 @@ impl Sim {
                     }
                     Some(begun) if !solid => {
                         bore(s, begun, last);
+                        burst(s, p + hit.dir, shot.slug);
                         run = None;
                     }
                     // Long bores are cut a piece at a time, which is quicker.

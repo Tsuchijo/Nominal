@@ -28,8 +28,13 @@ struct Game {
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
 }
-/// Wreckage, torpedoes from both ships, the other crew member and the robot arm.
-const BODIES: usize = 25 + 5 * (nominal::fracture::LIMIT + 2 * nominal::torpedo::SALVO + 1 + 3);
+/// Wreckage, torpedoes from both ships, people in three parts each, and the robot
+/// arm.
+const BODIES: usize =
+    25 + 5 * (nominal::fracture::LIMIT + 2 * nominal::torpedo::SALVO + 4 * PEOPLE + 4);
+/// Most people to draw besides the one looking, and from how far, in cells.
+const PEOPLE: usize = 9;
+const NEAR: f32 = 1200.;
 const PANELS: usize = 16;
 const GUNS: usize = 2 * nominal::camera::MOST;
 const SPARKS: usize = 64;
@@ -82,6 +87,41 @@ impl Game {
                 n += 1;
             }
         };
+        // Flames, which lick upward or wherever the air takes them.
+        let link = s.link();
+        let theirs = s.other.iter().flat_map(|o| &o.fires);
+        let theirs = theirs.filter_map(|f| Some((link?.back(f.pos), f.size)));
+        let fires = s.fires.iter().map(|f| (f.pos, f.size));
+        for (k, (at, size)) in fires.chain(theirs).enumerate() {
+            if at.distance(s.pos) > 500. {
+                continue;
+            }
+            let t = s.timer * 9. + k as f32 * 2.4;
+            let lick = Vec3::new(t.sin(), 1.4 + (t * 1.3).cos(), (t * 0.8).cos()) * 2.2 * size;
+            let wide = 0.1 + 0.2 * size * (0.85 + 0.15 * (t * 2.1).sin());
+            let at = s.global(at);
+            add(at, at, wide, 3.2);
+            let up = s.flight.attitude * lick * 0.05;
+            add(at + up, at + up * 2.6, wide * 0.6, 2.4);
+        }
+        if s.arms.spraying {
+            let [d, r, u] = s.basis();
+            for k in 0..5 {
+                let t = (s.timer * 3. + k as f32 * 0.2).fract();
+                let at = s.pos + r * 3. - u * 3. + d * (8. + 60. * t);
+                let at = s.global(at);
+                add(at, at, 0.05 + 0.3 * t, -0.7 * (1. - t));
+            }
+        }
+        for c in &s.charges {
+            if (c.left * (1. + 6. / c.left.max(0.4))).fract() < 0.4 {
+                let at = match link.filter(|_| c.slot != s.slot) {
+                    Some(l) => l.back(c.at - c.dir * 3.),
+                    None => c.at - c.dir * 3.,
+                };
+                add(s.global(at), s.global(at), 0.06, 9.);
+            }
+        }
         for f in &s.ordnance.flashes {
             let t = f.age / f.life;
             let fade = (1. - t) * (1. - t);
@@ -100,7 +140,9 @@ impl Game {
         }
         // The newest rounds matter most, and fragments need some of the slots.
         for r in s.ordnance.shots.iter().rev().take(SPARKS / 2) {
-            let (trail, wide, tint) = if r.slug {
+            let (trail, wide, tint) = if r.harm.is_some() {
+                (0.004, 0.015, 5.)
+            } else if r.slug {
                 (0.012, 0.08, -9.)
             } else {
                 (0.007, 0.04, 6.)
@@ -239,7 +281,12 @@ impl Game {
         a[0][1] = time;
         let alarm = s.alarm().is_some() && s.bay().is_some() && self.yard.is_none();
         a[0][2] = alarm as u8 as f32;
-        a[0][3] = s.crew.gasping / nominal::locker::BREATH;
+        let h = &s.crew.health;
+        let out = if s.crew.lost { 1. } else { 0. };
+        let gasp = s.crew.gasping / nominal::locker::BREATH;
+        a[0][3] = gasp.max(h.strain.min(1.)).max(h.daze * 0.8).max(out);
+        let hurt = h.pain.max(if h.burning || h.bare { 0.6 } else { 0. });
+        a[MARKS_AT][1] = hurt.max((0.5 - h.part(nominal::body::Part::Torso)) * 1.2);
         if let Some(p) = s.weld.arc.filter(|_| self.yard.is_none()) {
             a[LEAK_ROWS - 1] = p.extend(1.).into();
         }
@@ -353,6 +400,9 @@ impl Game {
         }
         // Tools in hand: a body and a dark nozzle, low on the right.
         let mut held = |pos: Vec3, head: glam::Quat, tool| {
+            if nominal::arms::prop(tool).is_some() {
+                return;
+            }
             let all = &nominal::modules::catalog().items;
             let Some(spec) = all.iter().find(|i| i.tool == Some(tool)) else {
                 return;
@@ -364,9 +414,27 @@ impl Game {
         if s.mode == Mode::Suit {
             held(s.pos, s.head, s.tool);
         }
-        if let Some(m) = s.mate.as_ref().filter(|m| m.slot == s.slot) {
-            if m.mode == Mode::Suit {
-                held(m.pos, m.head, m.tool);
+        let link = s.link();
+        let others = s.mate.iter().map(|m| &**m);
+        for m in others.chain(s.foes.iter().map(|f| &f.person)) {
+            if m.mode != Mode::Suit {
+                continue;
+            }
+            match link.filter(|_| m.slot != s.slot) {
+                None if m.slot == s.slot => held(m.pos, m.head, m.tool),
+                Some(l) => held(l.back(m.pos), l.turn.inverse() * m.head, m.tool),
+                None => {}
+            }
+        }
+        // Charges, blinking faster as they burn down.
+        let all = &nominal::modules::catalog().items;
+        if let Some(spec) = all.iter().find(|i| i.charge) {
+            for c in &s.charges {
+                let at = match link.filter(|_| c.slot != s.slot) {
+                    Some(l) => l.back(c.at),
+                    None => c.at,
+                };
+                near.push((at, glam::Quat::IDENTITY, spec, 2.5));
             }
         }
         near.sort_by(|a, b| {
@@ -522,17 +590,31 @@ impl Game {
             let rot = s.flight.attitude.inverse() * t.rotation;
             (s.local(t.pos), rot, nominal::torpedo::SIZE, 0)
         });
-        let mate = s.mate.iter().map(|m| {
-            let (pos, rot) = match (&s.other, m.slot == s.slot) {
-                (Some(o), false) => {
-                    let link = nominal::encounter::Link::new(&o.flight, &s.flight);
-                    (link.point(m.pos), link.turn * m.head)
-                }
-                _ => (m.pos, m.head),
-            };
-            let offset = nominal::torpedo::model().len();
-            let center = pos - rot * nominal::suit::EYE;
-            (center, rot, nominal::suit::SIZE, offset)
+        let model = nominal::torpedo::model().len();
+        let figure = nominal::body::figure(nominal::body::LIVERY[0]).len();
+        let link = s.link();
+        let heads = s.mate.iter().map(|m| &**m);
+        let heads = heads.chain(s.foes.iter().map(|f| &f.person));
+        let people = heads
+            .filter_map(|m| {
+                let frame = nominal::body::Frame::new(m.pos, m.head, m.crew.posture);
+                let (frame, head) = match m.slot == s.slot {
+                    true => (frame, m.head),
+                    false => {
+                        let l = link?;
+                        (frame.moved(l, true), l.turn.inverse() * m.head)
+                    }
+                };
+                (frame.eye.distance(s.pos) < NEAR).then_some((m.id, frame, head))
+            })
+            .take(PEOPLE);
+        let people = people.flat_map(|(id, frame, head)| {
+            let mut offset = model + if id < nominal::body::FOE { 0 } else { figure };
+            frame.models(head).map(|(at, turn, size)| {
+                let here = offset;
+                offset += (size.element_product() as usize).next_multiple_of(4);
+                (at, turn, size, here)
+            })
         });
         // The arm of either ship. Its models come after the suit.
         let limbs = s.arm.as_ref().map(nominal::arm::Arm::limbs).or_else(|| {
@@ -541,7 +623,7 @@ impl Game {
             let limbs = o.arm.as_ref()?.limbs();
             Some(limbs.map(|(p, q)| (link.point(p), link.turn * q)))
         });
-        let boom = nominal::torpedo::model().len() + nominal::suit::figure().len();
+        let boom = model + 2 * figure;
         let hand = boom + nominal::arm::boom().len();
         let limbs = limbs.into_iter().flat_map(|l| {
             use nominal::arm::{HAND, TUBE};
@@ -550,7 +632,26 @@ impl Game {
                 .zip(sorts)
                 .map(|((p, q), (size, offset))| (p, q, size, offset))
         });
-        let all = bodies.chain(flying).chain(mate).chain(limbs);
+        // Weapons in hand, which come last.
+        let first = hand + nominal::arm::hand().len();
+        let grip = move |eye: Vec3, head: glam::Quat, tool| {
+            let (size, at) = nominal::arms::prop(tool)?;
+            let along = -6. - size.z as f32 * 0.5;
+            let spot = eye + head * Vec3::new(4.5, -4.5, along);
+            (eye.distance(s.pos) < NEAR).then_some((spot, head, size, first + at))
+        };
+        let own = (s.mode == Mode::Suit).then(|| grip(s.pos, s.head, s.tool));
+        let folk = s.mate.iter().map(|m| &**m);
+        let folk = folk.chain(s.foes.iter().map(|f| &f.person));
+        let grips = folk.filter(|m| m.mode == Mode::Suit).filter_map(|m| {
+            if m.slot == s.slot {
+                return grip(m.pos, m.head, m.tool);
+            }
+            let l = link?;
+            grip(l.back(m.pos), l.turn.inverse() * m.head, m.tool)
+        });
+        let grips = own.flatten().into_iter().chain(grips.take(PEOPLE));
+        let all = bodies.chain(flying).chain(people).chain(limbs).chain(grips);
         for (i, (center, rot, size, offset)) in all.enumerate() {
             a[23][3] = (i + 1) as f32;
             let j = 25 + 5 * i;
@@ -727,6 +828,83 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     }
     step(s, 2);
 }
+/// Offscreen poses in a fight: the hostile ship from the helm, its crew at work, a
+/// fight aboard, a fire on deck, and a module that blew apart.
+fn fight_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
+    *s = Sim::hunt(design, 7, 0, false);
+    s.hull.refresh();
+    s.other.as_mut().unwrap().hull.refresh();
+    let look = |s: &mut Sim, at: Vec3, to: Vec3| {
+        s.pos = at;
+        s.velocity = Vec3::ZERO;
+        s.head = nominal::camera::level((to - at).normalize());
+    };
+    let step = |s: &mut Sim, n: usize| {
+        for _ in 0..n {
+            s.step(Default::default());
+        }
+    };
+    match view {
+        "enemy" => {
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            s.other.as_mut().unwrap().flight.pos = Vec3::new(8., 4., -70.);
+            step(s, 4);
+        }
+        "crew" | "boarding" => {
+            s.crew.suited = true;
+            s.board();
+            let c = s.ship.pods[0].center + 0.5;
+            let seat = s.ship.pods[0].mount.seat;
+            look(
+                s,
+                c + Vec3::new(20., 8., 52.),
+                seat + Vec3::new(0., -6., 0.),
+            );
+            // Two of them have left their posts.
+            for (k, at) in [(3, Vec3::new(2., 4., 0.)), (4, Vec3::new(26., 0., 8.))] {
+                let p = &mut s.foes[k].person;
+                p.pos = c + at;
+                p.head = nominal::camera::level(s.pos - p.pos);
+            }
+            if view == "boarding" {
+                s.belt[0] = Some(nominal::sim::Tool::Shotgun);
+                s.tool = nominal::sim::Tool::Shotgun;
+                s.arms.shotgun = nominal::arms::Rounds { clip: 5, spare: 24 };
+                step(s, 50);
+            }
+            step(s, 1);
+        }
+        "fire" => {
+            let c = s.ship.pods[0].center + 0.5;
+            step(s, 1);
+            for d in [Vec3::X, Vec3::NEG_Y, Vec3::new(0.7, 0.2, 0.7)] {
+                if let Some(hit) = s.hull.pick(c, d) {
+                    s.ignite(hit - d * 3., d);
+                }
+            }
+            step(s, 500);
+            look(
+                s,
+                c + Vec3::new(-14., 5., 16.),
+                c + Vec3::new(16., -8., -2.),
+            );
+            s.arms.spraying = true;
+        }
+        _ => {
+            let o = s.other.as_mut().unwrap();
+            o.flight.pos = Vec3::new(0., 0., -40.);
+            let k = o.ship.pods.iter().position(|p| p.system == System::Reactor);
+            o.ship.pods[k.expect("a reactor")].doomed = true;
+            s.visit(|s| {
+                s.fracture_now();
+            });
+            step(s, 45);
+            let to = s.local(s.other.as_ref().unwrap().flight.pos);
+            look(s, to + Vec3::new(-260., 190., 420.), to);
+        }
+    }
+}
 /// Offscreen poses at the station and on the way: the hall, the rooms, the bay of
 /// the buyer, both from outside, and each part of a trip.
 fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
@@ -889,6 +1067,7 @@ fn custom_view(
         | "tools" | "bay-camera" | "cubes" | "button" => job_view(s, &design, view),
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
         | "exit" | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
+        "enemy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),
         // The shipyard while a friend is connected.
         "lobby" => {
             game.notes = vec![

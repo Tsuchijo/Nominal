@@ -241,6 +241,26 @@ fn nobody_leaves_without_a_contract_or_a_seat() {
     assert_eq!(s.mode, Mode::Console(Role::Bridge));
     wait(&mut s, 60., |s| place(s) == Place::Wreck);
 }
+/// The bounty on the board leads to a ship with a crew, and what is left of it
+/// goes home like any other wreck.
+#[test]
+fn a_bounty_leads_to_a_fight() {
+    let mut s = port(false);
+    let offers = &s.job.as_ref().unwrap().offers;
+    let k = offers.iter().position(|c| c.bounty > 0.).unwrap();
+    assert!(offers.iter().any(|c| c.bounty == 0.));
+    s.choose(k);
+    sit(&mut s, Role::Bridge);
+    travel(&mut s);
+    assert!(place(&s) == Place::Wreck && s.fighting() && s.enemies() > 0);
+    for f in &mut s.foes {
+        f.person.crew.lost = true;
+    }
+    wait(&mut s, 10., |s| !s.fighting());
+    travel(&mut s);
+    assert!(place(&s) == Place::Station && s.foes.is_empty());
+    assert!(s.job.as_ref().unwrap().bank > 0.);
+}
 #[test]
 fn a_friend_has_to_be_aboard_and_seated() {
     let mut s = port(true);

@@ -42,7 +42,7 @@ encounter.rs holds the second ship. A Vessel is every field of Sim that belongs 
 
 Sim::visit swaps, runs a closure and swaps back. It steps the other ship and applies damage to it. Add new ship state to the vessel! list, or it will stay behind with the crew. Link converts places between the two sets of axes, and Sim::strike finds the first thing a ray hits on either hull.
 
-Hulls collide by testing cells of one against the other where their bricks touch, and trade one impulse along the thinnest side of the overlap. Autopilot is just the brake held down.
+Hulls collide by testing cells of one against the other where their bricks touch, and trade one impulse along the thinnest side of the overlap. Sim::touch remembers which side that was until they part, since the speed says the opposite after a bounce. Autopilot is just the brake held down.
 
 camera.rs has the cameras and the helm screens. A camera pod has a facing and a view: an eye and a turn in ship axes. Sim::sight is what the pilot is looking through, and lock-on, zoom and the flight marks all use it. Flight::view turns the controls to match the chosen camera, and Flight::bow is the side that H keeps on the target. Sim::camera is simulation state, changed only through an Action, because it changes how the ship steers.
 
@@ -65,6 +65,16 @@ life.rs runs the life support plants each tick from Sim::breathe. Every docked j
 airlock.rs runs the pressure switch in every pod with an airlock or cargo door fixture, and the buttons that yard.rs finds a place for outside each of its hatches. Its state sits in Cabin::locks, and Cabin::held keeps life support out while it is in use.
 
 locker.rs holds the crew member's suit, the change timer, its oxygen and the time spent without air. This belongs to the crew rather than a ship, so it is not swapped when boarding. On a job Sim::rescue brings somebody who blacks out back to the deck.
+
+## Combat
+
+body.rs has people. A Frame is six capsules that hang from the eyes, and Posture is how: settle_body turns and folds it until it fits the room. Sim::people_on tests a segment against everyone on both ships. Shots, fragments and splinters all go through it, then through Sim::wound. Health::suffer applies one tick of everything else: bleeding, exposure, heat, G force and stun. The constants at the top are for balance.
+
+foe.rs runs a hostile crew. A Foe is a Crew, the same struct as a player's, with a Mind that decides what it wants. Sim::with_foe swaps one in front, so it moves, shoots, sits at consoles and suffers through the same code as players. All of them step while their ship is in front. Sim::route finds the way through hatches on a grid of 8 cells. Pilots return an Input from Sim::enemy_helm.
+
+ruin.rs has Sim::gouge, which every violent cut goes through instead of Volume::cut. It counts the cells that each pod loses in Pod::scars, with extra for cracks, and may start a fire. Past RUIN the pod is doomed, and Sim::fall_apart blows it up along with the next search for loose pieces. It also clears the blueprint, so the welder has nothing to go by. fire.rs has the fires, which belong to a ship. arms.rs has hand weapons, the extinguisher and charges, and bounty.rs the contract: the enemy ship, winning, and the tow home.
+
+Sim::foes, their health, charges and fires all run in lockstep, so take randomness from Ordnance::roll only.
 
 ## Salvage
 

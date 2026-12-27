@@ -83,6 +83,11 @@ pub struct Debris {
     pub packed: Vec<u8>,
     pub dirty: bool,
 }
+/// Bytes at the start of the atlas that hold the models of moving things: a
+/// torpedo, two kinds of people, the arm, and what people hold.
+pub fn models() -> usize {
+    Debris::default().packed.len()
+}
 impl Default for Debris {
     /// The atlas begins with the torpedo and the suit, which the renderer draws
     /// as bodies.
@@ -91,9 +96,11 @@ impl Default for Debris {
             bodies: Vec::new(),
             packed: [
                 crate::torpedo::model(),
-                crate::suit::figure(),
+                crate::body::figure(crate::body::LIVERY[0]),
+                crate::body::figure(crate::body::LIVERY[1]),
                 crate::arm::boom(),
                 crate::arm::hand(),
+                crate::arms::props(),
             ]
             .concat(),
             dirty: true,

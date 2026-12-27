@@ -734,6 +734,11 @@ impl Sim {
                 push(m.pos, &mut m.velocity);
             }
         }
+        for m in self.foes.iter_mut().map(|f| &mut f.person) {
+            if m.slot == slot && m.mode == Mode::Suit {
+                push(m.pos, &mut m.velocity);
+            }
+        }
         for (i, item) in self.items.iter_mut().enumerate() {
             if item.slot.is_none() && self.carry != Some(i) {
                 push(item.pos, &mut item.velocity);

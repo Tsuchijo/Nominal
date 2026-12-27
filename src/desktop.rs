@@ -734,7 +734,8 @@ impl ApplicationHandler for Client {
                     } else if self.grab {
                         self.keys.insert(k);
                         match k {
-                            K::KeyV => {
+                            // With a gun in hand it changes magazines instead.
+                            K::KeyV if s.mode != Mode::Suit || s.weapon().is_none() => {
                                 game.leak_vision = !game.leak_vision;
                                 let on = if game.leak_vision { "ON" } else { "OFF" };
                                 game.sim.notify(format!("LEAK VISION   /   {on}"));
@@ -767,6 +768,7 @@ impl ApplicationHandler for Client {
                                     K::KeyT => Action::Lock,
                                     K::KeyH => Action::Follow,
                                     K::KeyL => Action::Lamp,
+                                    K::KeyV => Action::Reload,
                                     K::KeyJ => Action::Exit,
                                     K::F9 => Action::Refill,
                                     K::Digit1 => Action::Draw(1),

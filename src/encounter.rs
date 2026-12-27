@@ -13,6 +13,8 @@ use glam::{IVec3, Mat3, Quat, Vec3};
 /// Where the raider waits, in metres. In view from the bridge, a little to
 /// starboard.
 pub const POST: Vec3 = Vec3::new(38., 5., -100.);
+/// Hulls that met this many seconds ago are still in the same collision.
+const TOUCH: f32 = 0.2;
 macro_rules! vessel {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
         /// Everything that belongs to a ship rather than to the crew.
@@ -21,7 +23,7 @@ macro_rules! vessel {
             fn from(s: Sim) -> Self { Self { $($field: s.$field,)* } }
         }
         impl Sim {
-            fn trade(&mut self, v: &mut Vessel) {
+            pub(crate) fn trade(&mut self, v: &mut Vessel) {
                 $(std::mem::swap(&mut self.$field, &mut v.$field);)*
             }
         }
@@ -63,6 +65,7 @@ vessel! {
     piles: Vec<crate::press::Pile>,
     /// A wreck: no power, no air, and nobody's.
     derelict: bool,
+    fires: Vec<crate::fire::Fire>,
 }
 macro_rules! crew {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
@@ -105,6 +108,7 @@ crew! {
     sawing: f32,
     assist: bool,
     footing: crate::suit::Footing,
+    arms: crate::arms::Arms,
     radius: f32,
     beam: f32,
     burn: Option<crate::sim::Burn>,
@@ -252,6 +256,27 @@ impl Sim {
             self.change_places();
         }
     }
+    /// Let one of the hostile crew take the place of whoever is in front. Their
+    /// ship has to be in front already.
+    pub(crate) fn with_foe<R>(
+        &mut self,
+        i: usize,
+        f: impl FnOnce(&mut Self, &mut crate::foe::Mind) -> R,
+    ) -> R {
+        let mut mind = std::mem::take(&mut self.foes[i].mind);
+        // Whoever was in front waits where the others can still find them.
+        self.swap_foe(i);
+        let out = f(self, &mut mind);
+        self.swap_foe(i);
+        self.foes[i].mind = mind;
+        out
+    }
+    fn swap_foe(&mut self, i: usize) {
+        let mut foes = std::mem::take(&mut self.foes);
+        self.relieve(&mut foes[i].person);
+        std::mem::swap(&mut self.foam.left, &mut foes[i].person.spray);
+        self.foes = foes;
+    }
     /// Tell everyone on this ship.
     pub(crate) fn announce(&mut self, text: impl Into<String>) {
         let text = text.into();
@@ -264,7 +289,9 @@ impl Sim {
                 m.message = text.into();
                 m.remaining = 3.;
             }
-            _ => self.notify(text),
+            _ if self.id == id => self.notify(text),
+            // The enemy keeps to themselves.
+            _ => {}
         }
     }
     /// Where people are, in cells of this ship.
@@ -277,7 +304,9 @@ impl Sim {
                 Some(self.link()?.back(m.pos))
             }
         });
-        std::iter::once(self.pos).chain(mate)
+        let foes = self.foes.iter().map(|f| &f.person);
+        let foes = foes.filter(|p| p.slot == self.slot).map(|p| p.pos);
+        std::iter::once(self.pos).chain(mate).chain(foes)
     }
     /// Report damage to everyone, each in their own words.
     pub(crate) fn report(&mut self) {
@@ -422,9 +451,15 @@ impl Sim {
                 m.velocity = jolt.carry(m.pos - f.pivot, m.velocity, 0.).1;
             }
         }
+        for m in self.foes.iter_mut().map(|x| &mut x.person) {
+            if m.slot == slot && m.mode == Mode::Suit {
+                m.velocity = jolt.carry(m.pos - f.pivot, m.velocity, 0.).1;
+            }
+        }
     }
     /// Keep the two hulls from passing through each other.
     pub(crate) fn collide(&mut self) {
+        self.touch.0 -= DT;
         if self.guided() {
             return;
         }
@@ -489,12 +524,19 @@ impl Sim {
         let speed = |f: &Flight| f.velocity + f.omega.cross(at - f.pos);
         let rush = speed(&self.flight) - speed(&o.flight);
         let mut out = of * normal;
-        let lean = if rush.dot(out).abs() > 0.05 {
+        // Which side they came from. Once they bounce the speed says the opposite,
+        // so go by the first moment of the contact for as long as it lasts.
+        let side = if self.slot == 0 { 1. } else { -1. };
+        let known = self.touch.1 * side;
+        let lean = if self.touch.0 > 0. && known.dot(out).abs() > 0.6 {
+            known.dot(out)
+        } else if rush.dot(out).abs() > 0.05 {
             -rush.dot(out)
         } else {
             (self.flight.pos - at).dot(out)
         };
         out *= lean.signum();
+        self.touch = (TOUCH, out * side);
         let depth = size[axis].min(12.) * 0.05;
         let give = |f: &Flight, (m, i): (f32, Mat3), d: Vec3| {
             let t = f.attitude.inverse() * (at - f.pos).cross(d);
@@ -541,6 +583,7 @@ impl Sim {
         };
         let before = works(self);
         self.hull.discard_undo();
+        let gone = self.fall_apart();
         self.fracture();
         let after = works(self);
         let mut lost: Vec<&str> = before
@@ -550,6 +593,8 @@ impl Sim {
             .filter(|((b, a), p)| **b && !**a && p.system != crate::modules::System::None)
             .map(|(_, p)| p.spec.name)
             .collect();
+        lost.retain(|n| !gone.contains(n));
+        lost.splice(0..0, gone);
         lost.dedup();
         if !lost.is_empty() {
             let more = lost.len().saturating_sub(2);

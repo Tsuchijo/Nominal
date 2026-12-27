@@ -37,6 +37,8 @@ pub enum Action {
     /// Four bytes of a design for the shipyard, and the end of it.
     Paper([u8; 4]),
     Order,
+    /// V: a fresh magazine.
+    Reload,
 }
 /// Marks the action that carries raw bytes.
 const PAPER: u8 = 16;
@@ -82,6 +84,7 @@ impl Frame {
                 Action::Refill => (13, 0.),
                 Action::Exit => (14, 0.),
                 Action::Order => (15, 0.),
+                Action::Reload => (17, 0.),
                 Action::Paper(_) => unreachable!(),
             };
             out.push(tag);
@@ -132,6 +135,7 @@ impl Frame {
                 13 => Action::Refill,
                 14 => Action::Exit,
                 15 => Action::Order,
+                17 => Action::Reload,
                 _ => return None,
             })
         });
@@ -160,7 +164,7 @@ impl Sim {
     pub fn step_both(&mut self, frames: [&Frame; 2]) {
         for f in frames {
             // Nobody does anything after blacking out.
-            if self.crew.lost {
+            if self.senseless() {
                 self.input = Input::default();
             } else {
                 for a in &f.actions {
@@ -227,6 +231,7 @@ impl Sim {
             Action::Exit => {}
             Action::Paper(bytes) => self.order_part(bytes),
             Action::Order => self.order_done(),
+            Action::Reload => self.reload(),
         }
         // The press that takes a gun must be let go before it can fire.
         if on_foot && self.mode != Mode::Suit {
@@ -260,6 +265,13 @@ impl Sim {
         for s in &self.ordnance.shots {
             add(&s.pos.to_array());
         }
+        for f in &self.foes {
+            add(&f.person.pos.to_array());
+            add(&f.person.crew.health.parts);
+        }
+        for c in &self.charges {
+            add(&[c.left]);
+        }
         self.each_crew(|s| {
             add(&s.pos.to_array());
             add(&s.velocity.to_array());
@@ -277,6 +289,9 @@ impl Sim {
             let [a, b] = s.belt.map(|t| t.map_or(0., |t| t as u8 as f32));
             add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);
+            add(&s.crew.health.parts);
+            add(&[s.crew.mask, s.arms.bottle, s.arms.pistol.all() as f32]);
+            add(&[s.crew.health.strain, s.arms.shotgun.all() as f32]);
             add(&[s.pressure().unwrap_or(-1.)]);
         });
         let ships = [

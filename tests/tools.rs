@@ -19,7 +19,10 @@ fn design(name: &str) -> Design {
 }
 /// Look at a place from arm's length, from a side where it is in plain view.
 fn face(s: &mut Sim, at: Vec3, seen: impl Fn(&Sim) -> bool) {
-    for way in SIDES.map(|d| d.1.as_vec3()) {
+    // Straight on, or else looking down a little.
+    let sides = SIDES.map(|d| d.1.as_vec3());
+    let above = sides.map(|d| (d + Vec3::Y * 0.5).normalize());
+    for way in sides.into_iter().chain(above) {
         s.pos = at + way * 24.;
         s.velocity = Vec3::ZERO;
         s.head = nominal::camera::level(-way);

@@ -146,6 +146,7 @@ impl Sim {
             for &(_, c) in ready.iter().take(n) {
                 self.hull.set(c, self.blueprint[index(c)]);
                 self.weld.left -= 1;
+                self.ship.mend(c);
                 self.weld.todo -= 1;
                 self.weld.arc = Some(c.as_vec3() + 0.5);
             }

@@ -30,7 +30,8 @@ pub fn level(way: Vec3) -> Quat {
     } else {
         Vec3::Y
     };
-    let right = way.cross(up);
+    let right = way.cross(up).normalize();
+    let up = right.cross(way);
     Quat::from_mat3(&glam::Mat3::from_cols(right, up, -way)).normalize()
 }
 /// Something that sends a picture to the screens.

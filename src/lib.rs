@@ -297,12 +297,17 @@ impl Volume {
 }
 pub mod airlock;
 pub mod arm;
+pub mod arms;
+pub mod body;
+pub mod bounty;
 pub mod breach;
 pub mod camera;
 pub mod coop;
 pub mod editor;
 pub mod encounter;
+pub mod fire;
 pub mod foam;
+pub mod foe;
 pub mod fracture;
 pub mod gunnery;
 pub mod hatch;
@@ -316,6 +321,7 @@ pub mod net;
 pub mod parts;
 pub mod press;
 pub mod pressure;
+pub mod ruin;
 pub mod salvage;
 pub mod station;
 pub mod suit;

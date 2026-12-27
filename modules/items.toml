@@ -109,3 +109,71 @@ width = 7
 mass = 0.01
 color = [0.25, 0.28, 0.32]
 tool = "weld"
+
+[[item]]
+id = "PISTOL"
+name = "PISTOL"
+size = "small"
+width = 6
+mass = 0.01
+color = [0.09, 0.1, 0.12]
+tool = "pistol"
+
+[[item]]
+id = "SHOTGUN"
+name = "SHOTGUN"
+size = "small"
+width = 8
+mass = 0.01
+color = [0.22, 0.13, 0.05]
+tool = "shotgun"
+
+[[item]]
+id = "EXTINGUISHER"
+name = "FIRE EXTINGUISHER"
+size = "small"
+width = 7
+mass = 0.01
+color = [0.75, 0.03, 0.02]
+tool = "extinguisher"
+
+# For people. `issue` is how many every ship is given before it leaves port.
+[[item]]
+id = "ROUNDS"
+name = "ROUNDS BOX"
+size = "small"
+width = 6
+mass = 0.03
+color = [0.45, 0.36, 0.05]
+arms = true
+issue = 1
+
+[[item]]
+id = "MEDKIT"
+name = "MEDKIT"
+size = "small"
+width = 7
+mass = 0.01
+color = [0.75, 0.78, 0.8]
+heals = true
+issue = 1
+
+[[item]]
+id = "OXYGEN_PACK"
+name = "EMERGENCY OXYGEN"
+size = "small"
+width = 6
+mass = 0.01
+color = [0.75, 0.6, 0.04]
+oxygen = true
+issue = 1
+
+[[item]]
+id = "CHARGE"
+name = "BREACHING CHARGE"
+size = "small"
+width = 7
+mass = 0.03
+color = [0.62, 0.2, 0.02]
+charge = true
+issue = 2

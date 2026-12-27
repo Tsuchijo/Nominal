@@ -48,15 +48,16 @@ draw = [
   { box = [74, -15, 124, 73, -10, 149], m = "black", repeat = [2, 0, 21, 0] },
   { box = [87, -5, 101, 86, -4, 106], m = "lamp", repeat = [2, 0, 21, 0] },
   # Lockers down the middle, open to both cabins.
-  { box = [20, -23, 104, 44, 23, 104], m = "white" },
-  { box = [20, -1, 117, 44, 23, 117], m = "white", repeat = [2, 0, 0, 13] },
+  { box = [20, -23, 91, 44, 23, 91], m = "white" },
+  { box = [20, -23, 104, 44, -1, 104], m = "white" },
+  { box = [20, -1, 104, 44, 23, 104], m = "white", repeat = [3, 0, 0, 13] },
   { box = [20, -23, 143, 44, 23, 143], m = "white" },
-  { box = [32, -1, 105, 32, 23, 142], m = "grey" },
-  { box = [20, 23, 104, 44, 23, 143], m = "white" },
-  { box = [20, -23, 105, 44, -22, 142], m = "dark" },
-  { box = [20, -1, 104, 20, -1, 143], m = "orange", repeat = [2, 24, 0, 0] },
-  { box = [22, -10, 103, 42, 12, 103], m = "orange" },
-  { box = [24, -8, 102, 40, 10, 103], m = "grey" },
+  { box = [32, -1, 92, 32, 23, 142], m = "grey" },
+  { box = [20, 23, 91, 44, 23, 143], m = "white" },
+  { box = [20, -23, 92, 44, -22, 142], m = "dark" },
+  { box = [20, -1, 91, 20, -1, 143], m = "orange", repeat = [2, 24, 0, 0] },
+  { box = [22, -10, 90, 42, 12, 90], m = "orange" },
+  { box = [24, -8, 89, 40, 10, 90], m = "grey" },
 ]
 
 [[module.store]]
@@ -67,11 +68,18 @@ step = [0, 0, 19]
 
 [[module.store]]
 size = "small"
-at = [26, 5, 111]
-count = [2, 2, 3]
+at = [26, 5, 98]
+count = [2, 2, 4]
 step = [12, 12, 13]
 # Tools on the port side, what refills them to starboard.
-holds = ["SPRAYER", "FOAM", "SPRAYER", "FOAM", "WELDER", "PLATES", "WELDER", "PLATES"]
+holds = ["SPRAYER", "FOAM", "SPRAYER", "FOAM", "WELDER", "PLATES", "WELDER", "PLATES", "EXTINGUISHER"]
+
+# More of them low down at the front end.
+[[module.store]]
+size = "small"
+at = [26, -17, 98]
+count = [2, 2, 1]
+step = [12, 11, 0]
 
 # The one-tile bridge that ships had before. Still loads, but is not offered.
 [[module]]

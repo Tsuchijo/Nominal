@@ -43,6 +43,9 @@ pub enum Tool {
     Foam,
     Saw,
     Weld,
+    Pistol,
+    Shotgun,
+    Extinguisher,
 }
 pub struct Sim {
     /// Which crew member this is. The second one is in `mate`.
@@ -61,6 +64,13 @@ pub struct Sim {
     pub piles: Vec<crate::press::Pile>,
     /// A wreck: no power, no air, and nobody's.
     pub derelict: bool,
+    /// What burns aboard.
+    pub fires: Vec<crate::fire::Fire>,
+    /// The crew of a hostile ship, and the seconds until they open fire.
+    pub foes: Vec<crate::foe::Foe>,
+    pub truce: f32,
+    /// Breaching charges that are about to go off.
+    pub charges: Vec<crate::arms::Charge>,
     /// This tick's controls.
     pub(crate) input: Input,
     /// The trigger is still down from the click that took a gun.
@@ -96,6 +106,9 @@ pub struct Sim {
     pub shell: Vec<IVec3>,
     /// Seconds until damaged parts are checked for loose pieces.
     pub(crate) cracked: f32,
+    /// Time left of the last contact between the hulls, and the way it pushes the
+    /// ship in slot 0.
+    pub(crate) touch: (f32, Vec3),
     /// Shells each spot of the hull has taken since the last chip.
     pub(crate) wear: std::collections::BTreeMap<usize, f32>,
     /// The ship the crew is not on.
@@ -136,7 +149,7 @@ pub struct Sim {
     pub buffered: bool,
     pub hatches: Vec<crate::hatch::Hatch>,
     pub hull: Volume,
-    pub(crate) blueprint: Vec<u8>,
+    pub blueprint: Vec<u8>,
     pub ship: Ship,
     pub flight: Flight,
     pub pos: Vec3,
@@ -145,6 +158,8 @@ pub struct Sim {
     pub mode: Mode,
     pub assist: bool,
     pub footing: crate::suit::Footing,
+    /// Hand weapons and what is left in them.
+    pub arms: crate::arms::Arms,
     pub radius: f32,
     pub message: String,
     pub remaining: f32,
@@ -194,6 +209,7 @@ impl Sim {
         s.outfit();
         s.design = Some(design.clone());
         s.message = "CLICK HELM GRIP TO FLY".into();
+        s.tally_cells();
         s.ship.generate(s.sun());
         s.survey();
         s.fit_arm();
@@ -240,6 +256,10 @@ impl Sim {
             press: Default::default(),
             piles: Vec::new(),
             derelict: false,
+            fires: Vec::new(),
+            foes: Vec::new(),
+            truce: 0.,
+            charges: Vec::new(),
             input: Input::default(),
             latched: false,
             guns,
@@ -249,6 +269,7 @@ impl Sim {
             autopilot: false,
             shell: crate::encounter::shell(&hull),
             cracked: 0.,
+            touch: (0., Vec3::ZERO),
             wear: Default::default(),
             other: None,
             ordnance: Default::default(),
@@ -295,6 +316,7 @@ impl Sim {
             mode: Mode::Suit,
             assist: true,
             footing: Default::default(),
+            arms: Default::default(),
             radius: 1.5,
             message: "CLICK HELM GRIP   /   BACK UP AND TURN RIGHT FOR RAIL".into(),
             remaining: 7.,
@@ -507,6 +529,9 @@ impl Sim {
             return;
         };
         if self.clumsy() {
+            return;
+        }
+        if self.maimed() {
             return;
         }
         let mount = self.ship.pods[i].mount;
@@ -899,12 +924,28 @@ impl Sim {
             "TOO MANY LOOSE PIECES ABOUT".to_owned()
         });
     }
+    /// Dead, or out cold for now.
+    pub fn senseless(&self) -> bool {
+        self.crew.lost || self.crew.health.out()
+    }
+    /// Refuse what takes a working arm.
+    pub(crate) fn maimed(&mut self) -> bool {
+        let none = self.crew.health.hands() == 0;
+        if none {
+            self.notify("YOU CANNOT USE YOUR ARMS   /   FIND A MEDKIT");
+        }
+        none
+    }
     pub fn step(&mut self, i: Input) {
         if self.paused || self.help {
             return;
         }
         // Nobody does anything after blacking out.
-        let i = if self.crew.lost { Input::default() } else { i };
+        let i = if self.senseless() {
+            Input::default()
+        } else {
+            i
+        };
         self.input = i;
         self.tick();
     }
@@ -943,7 +984,8 @@ impl Sim {
             self.swap_crew();
         } else {
             self.visit(|s| {
-                s.step_vessel();
+                let motion = s.step_vessel();
+                s.step_foes(&motion);
             });
             self.report();
         }
@@ -960,12 +1002,15 @@ impl Sim {
             s.step_weld(s.input);
             s.step_torch(s.input);
             s.step_saw(s.input);
-            s.step_crew();
+            s.step_arms(s.input);
+            s.step_crew(&motion);
             s.sense();
             if s.mode == Mode::Suit {
                 s.step_suit(s.input, &motion);
             }
+            s.settle_body();
         });
+        self.step_foes(&motion);
         self.report();
     }
     /// Half the height of the view at unit distance.
@@ -1084,6 +1129,9 @@ impl Sim {
                 stick = Some((s.input, s.power, s.outlook()));
             }
         });
+        if let Some(i) = self.enemy_helm() {
+            stick = Some((i, 1., Quat::IDENTITY));
+        }
         self.flight.man(stick.is_some());
         self.flight.finesse = stick.map_or(1., |s| s.1);
         self.keep_lock();
@@ -1138,6 +1186,7 @@ impl Sim {
         }
         // Leaks push the ship too, so this comes before measuring its motion.
         self.breathe();
+        self.step_fires();
         if fixed {
             (self.flight.velocity, self.flight.omega) = (before.1, before.2);
         }

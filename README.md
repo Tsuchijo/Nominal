@@ -14,7 +14,7 @@ If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and l
 
 You start in the hall of a space station, with your ship in the berth outside. Pick a wreck, fly out to it, take it apart, bring home as much as you can and sell it. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
 
-1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with three wrecks on the board. Click one. You can change your mind until you leave.
+1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with two wrecks and a bounty on the board. Click a wreck to begin with. See [Bounties](#bounties) for the other kind. You can change your mind until you leave.
 2. **Choose a ship.** The SHIPYARD is across the hall, with a window on the berth. Click its desk to see the plans, and order another ship or rebuild yours. You can keep the salvage tug for now. See [Shipyard](#shipyard).
 3. **Go aboard.** Hatches start shut, so press G at each one. Put on a suit at a white locker by the AIRLOCK, pump the air out with the button there, open the outer hatch and cross over to your ship. Its airlock faces the station's.
 4. **Fly to the exit.** Click the captain's chair to take the helm and push forward. The clamps let go. J locks onto the EXIT, a ring of light 150 m out. Fly into it, and once everybody is seated at a console, with one of you at the helm, a countdown starts. Then the ship burns for the wreck and brakes hard at the other end. Standing up during the countdown calls it off.
@@ -32,7 +32,9 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | Scrap | 300 CR a tonne |
 | A working part, cut free | Its full price, up to 14 000 CR for a heavy reactor |
 | A working part still stuck in a lot of wreck | About a third of that |
-| Blacking out | You are pulled back aboard for a 1500 CR fee |
+| A bounty | 9000 or 16 000 CR once her crew is beaten |
+| Dying | You are revived aboard for a 1500 CR fee |
+| Losing the ship | A tow home and a new ship for 4000 CR |
 
 There can be 40 loose pieces at once. The visor warns you when it gets close to that. Then the smallest scraps are lost first, so compact them. Cubes do not count.
 
@@ -146,15 +148,51 @@ Foam only keeps the air in. To rebuild what was there, take a WELDER in hand, st
 
 ### Tools
 
-You start with nothing on you. Every tool is an object that lies in a storage slot somewhere: LASER CUTTER, MOUNT SAW, FOAM SPRAYER and WELDER. The lockers of the command deck, behind the bridge, have two sprayers and two welders along with foam and hull plates. A TOOL RACK in the hangar has two lasers and two saws. Locker rooms add a sprayer and a welder. Every ship leaves port with at least one of each tool.
+You start with nothing on you. Every tool is an object that lies in a storage slot somewhere: LASER CUTTER, MOUNT SAW, FOAM SPRAYER, WELDER, FIRE EXTINGUISHER, PISTOL and SHOTGUN. The lockers of the command deck, behind the bridge, have two sprayers and two welders along with foam and hull plates. A TOOL RACK in the hangar has two lasers and two saws. Locker rooms add a sprayer and a welder. Every ship leaves port with at least one of each tool.
 
 - Your belt holds two tools. With empty hands, click a tool to put it on your belt.
 - Press 2 or 3 to take one of the two in hand, and 1 or right click to empty your hands. You use one at a time.
 - To change tools, put one back first. With it in hand, face an empty slot and press R. Any free slot will do, so it can take the place of a box.
-- A sprayer or welder keeps what is left in it, so the one you put away half empty is still half empty.
+- A sprayer, welder, extinguisher or gun keeps what is left in it, so the one you put away half empty is still half empty.
 - You need empty hands to carry boxes, move scrap or load a gun. Taking a tool in hand lets go of what you hold.
 
 The bottom left of the visor shows your hands and both places on the belt. Tools stay where you leave them. A ship from the yard comes with a new set.
+
+### Bounties
+
+One of the three contracts on the board is a hostile ship with a crew aboard. The salvage tug has no guns worth the name, so order a GUNSHIP in the shipyard first, or build something with guns of its own. The other ship starts 300 m off and holds its fire for a few seconds. Then it closes in, circles you and shoots.
+
+You win once everyone over there is dead or out of the fight, whichever way you do it. The top right shows how many are left. After that the ship is yours to scrap.
+
+- **Shoot them out.** Slugs and torpedoes hurt people as well as hulls. A hole throws splinters into the room behind it, and a blast stuns and hurts through a wall. Open the rooms to space and whoever has no suit is in trouble.
+- **Blow the ship up.** A module or a piece of equipment that loses too much to shots and blasts is destroyed. It bursts into its walls and whatever stood in it, and no welder brings it back. Laser and beam cutters never do that.
+- **Board.** Put on a suit, take a gun from the lockers and cross over. A BREACHING CHARGE makes a door where there is none: carry it to a hull, click, and get well away within 5 seconds.
+
+The enemy crew are people like you. A pilot and gunners sit at their consoles, an engineer puts out fires, patches holes and loads guns, and marines come after boarders.
+
+If your own ship loses every bridge, engine or trunk hub for good, a tug takes you home.
+
+### Wounds
+
+Everything that flies through a ship can hit you, on whatever part of your body is in the way. The visor lists the parts that are hurt.
+
+| | |
+| --- | --- |
+| Head, torso | At nothing left, you die |
+| Arms | One gone: slower to reload, a shaky aim. Both gone: no tools |
+| Legs | Slower on your feet in spin gravity |
+| Bleeding | Drains the torso until it stops or a MEDKIT stops it |
+| Open space | Kills in about 20 seconds without a suit, however much oxygen you have |
+| No oxygen | A suit has four minutes. EMERGENCY OXYGEN gives two more in thin air, but it is no suit |
+| Heat | A burning or overheated room burns you, less so in a suit |
+| Blasts | Stun you, and knock you out if they are close |
+| G force | More than 4 g for long darkens your view, then knocks you out, then kills. Ease off in time |
+
+Click with a MEDKIT in hand to patch yourself up, or look at your friend to patch them up. The station's deck heals you for free.
+
+### Fire
+
+A hit on wiring or machinery can start a fire. It uses up the room's oxygen, heats everything in it, burns through wiring and consoles, and spreads. Hold an EXTINGUISHER on it, or take its air away: shut the valve, or open the room to space.
 
 ### Loose objects
 
@@ -196,7 +234,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | Right click | Put tool away, leave a station or let go of a torpedo |
 | F | Use equipped action or release station |
 | G / L | Toggle nearby inline hatch / suit lamp |
-| V | Toggle leak vision, on by default |
+| V | Reload the gun in hand. With none in hand, toggle leak vision, on by default |
 | Tab / P | Toggle visor / save a capture to ~/Nominal-capture.png on Mac or capture.png elsewhere |
 | Esc, F1 or Enter | Pause or resume |
 | B | On the station: open the shipyard |
@@ -210,11 +248,11 @@ On a Mac keyboard you may need Fn with the function keys. The optional first com
 
 ## Prototype scope
 
-Suits carry two tools and one object at a time. Wrecks have no crew, power or air, and nothing shoots back. Only a lack of air can hurt you, though loose pieces can shove you about. Collisions push things apart without damage. No audio or save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine caps debris at 40 pieces and 64 MiB. Tiny chips are discarded.
+Suits carry two tools and one object at a time. Wrecks have no crew, power or air. Loose pieces and collisions shove things about without hurting anybody. No audio or save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine caps debris at 40 pieces and 64 MiB. Tiny chips are discarded.
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

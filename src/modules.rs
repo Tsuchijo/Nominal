@@ -414,6 +414,21 @@ pub struct ItemSpec {
     /// Refills the welder.
     #[serde(default)]
     pub plate: bool,
+    /// Rounds for hand weapons.
+    #[serde(default)]
+    pub arms: bool,
+    /// Patches somebody up, once.
+    #[serde(default)]
+    pub heals: bool,
+    /// Emergency oxygen for whoever has no suit on.
+    #[serde(default)]
+    pub oxygen: bool,
+    /// Blows a way through a wall.
+    #[serde(default)]
+    pub charge: bool,
+    /// Every ship leaves port with this many, if there is room.
+    #[serde(default)]
+    pub issue: usize,
     /// A suit tool, which goes on the belt when taken.
     pub tool: Option<crate::sim::Tool>,
 }

@@ -238,6 +238,13 @@ pub struct Pod {
     pub bounds: Option<Bounds>,
     /// Cells it had when built, for equipment that one good hit puts out.
     pub whole: u32,
+    /// Cells of any module when built, and those that shots have torn out or
+    /// cracked since.
+    pub built: u32,
+    pub scars: f32,
+    /// About to blow apart, and past any repair.
+    pub doomed: bool,
+    pub wrecked: bool,
     /// Where a camera's lens is and which way it looks, in ship axes.
     pub view: (Vec3, Quat),
     /// Which way a point defense turret points, in ship axes, and the torpedo it
@@ -413,6 +420,10 @@ impl Pod {
             center: Vec3::ZERO,
             bounds: None,
             whole: 0,
+            built: 0,
+            scars: 0.,
+            doomed: false,
+            wrecked: false,
             view: (Vec3::ZERO, Quat::IDENTITY),
             aim: Vec3::ZERO,
             mark: None,
@@ -654,6 +665,14 @@ impl Ship {
     pub fn live(&self, dev: Device) -> bool {
         self.circuits.iter().any(|c| c.device == dev && c.live)
     }
+    /// One cell is whole again.
+    pub(crate) fn mend(&mut self, cell: IVec3) {
+        let room = || self.tile_pod(cell.as_vec3() + 0.5);
+        if let Some(i) = self.gear_at(cell).or_else(room) {
+            let p = &mut self.pods[i];
+            p.scars = (p.scars - 1.).max(0.);
+        }
+    }
     pub fn inspect(&mut self, v: &Volume) {
         let intact = |p: Option<IVec3>| p.is_some_and(|p| !matches!(v.get(p), 0 | 14));
         // The bus is whichever copper island holds the most working reactors.
@@ -707,6 +726,13 @@ impl Ship {
             };
             if pod.whole > 0 && pod.lost(v) > most {
                 pod.terminal = false;
+            }
+            if pod.wrecked {
+                pod.terminal = false;
+                pod.online = false;
+                pod.connected = false;
+                pod.pack = false;
+                pod.charge = 0.;
             }
         }
     }

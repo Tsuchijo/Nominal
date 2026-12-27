@@ -79,6 +79,13 @@ pub enum Offer {
     Load(usize),
     Refill,
     Restock,
+    /// Rounds for a hand weapon.
+    Rearm,
+    /// Patch up a wound, and put on an oxygen pack.
+    Heal,
+    Breathe,
+    /// Stick a charge to the wall ahead.
+    Plant,
     LetGo,
 }
 /// Whether the leading face of a box at `p` would touch the hull.
@@ -148,7 +155,7 @@ impl Sim {
         match t {
             Tool::Foam => self.foam.left = item.fill.unwrap_or(crate::foam::FULL),
             Tool::Weld => self.weld.left = item.fill.unwrap_or(crate::weld::FULL),
-            _ => {}
+            _ => self.arms.take(t, item.fill),
         }
         self.notify(format!("{name} ON YOUR BELT   /   {} TO USE IT", place + 2));
     }
@@ -171,7 +178,7 @@ impl Sim {
         item.fill = match self.tool {
             Tool::Foam => Some(self.foam.left),
             Tool::Weld => Some(self.weld.left),
-            _ => None,
+            t => self.arms.left(t),
         };
         self.notify(format!("{} STOWED", item.spec().name));
         self.items.push(item);
@@ -182,16 +189,18 @@ impl Sim {
     /// them, they go in free lockers, or else drift where the crew wakes up.
     pub(crate) fn outfit(&mut self) {
         for (kind, spec) in catalog().items.iter().enumerate() {
-            if spec.tool.is_none() || self.items.iter().any(|i| i.kind == kind) {
-                continue;
+            let have = self.items.iter().filter(|i| i.kind == kind).count();
+            let want = spec.issue.max(spec.tool.is_some() as usize);
+            for _ in have..want {
+                let mut item = Item::new(kind, self.pos + Vec3::Y * 6.);
+                let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
+                let mut slots = self.slots.iter().enumerate();
+                if let Some((i, s)) = slots.find(|(i, s)| s.size == spec.size && !used.contains(i))
+                {
+                    item.secure(i, s);
+                }
+                self.items.push(item);
             }
-            let mut item = Item::new(kind, self.pos + Vec3::Y * 6.);
-            let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
-            let mut slots = self.slots.iter().enumerate();
-            if let Some((i, s)) = slots.find(|(i, s)| s.size == spec.size && !used.contains(i)) {
-                item.secure(i, s);
-            }
-            self.items.push(item);
         }
     }
     /// Empty storage slot in view that takes this size.
@@ -271,6 +280,18 @@ impl Sim {
         if item.spec().plate && self.has(Tool::Weld) && self.weld.left < crate::weld::FULL {
             return Some(Offer::Restock);
         }
+        if item.spec().arms && self.short_of_rounds() {
+            return Some(Offer::Rearm);
+        }
+        if item.spec().heals && self.patient().is_some() {
+            return Some(Offer::Heal);
+        }
+        if item.spec().oxygen && self.crew.mask < crate::arms::PACK * 0.5 {
+            return Some(Offer::Breathe);
+        }
+        if item.spec().charge && self.aimed_wall().is_some() {
+            return Some(Offer::Plant);
+        }
         Some(Offer::LetGo)
     }
     /// Weapon whose loading port is under the crosshair and within reach.
@@ -293,6 +314,9 @@ impl Sim {
     pub fn handle(&mut self) -> bool {
         if self.mode != Mode::Suit || self.tool != Tool::Hands {
             return false;
+        }
+        if self.maimed() {
+            return true;
         }
         let Some(offer) = self.offer() else {
             let Some(i) = self.aimed_item() else {
@@ -333,6 +357,24 @@ impl Sim {
                 self.remove_item(i);
                 self.weld.left = crate::weld::FULL;
                 self.notify("WELDER RESTOCKED");
+            }
+            Offer::Rearm => {
+                self.remove_item(i);
+                self.restock_arms();
+                self.notify("ROUNDS TAKEN");
+            }
+            Offer::Heal => {
+                self.remove_item(i);
+                self.patch_up();
+            }
+            Offer::Breathe => {
+                self.remove_item(i);
+                self.crew.mask = crate::arms::PACK;
+                self.notify("EMERGENCY OXYGEN ON   /   NO HELP IN OPEN SPACE");
+            }
+            Offer::Plant => {
+                self.remove_item(i);
+                self.plant();
             }
             Offer::LetGo => {
                 let push = self.basis()[0] * 8.;

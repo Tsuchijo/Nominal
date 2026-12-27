@@ -575,7 +575,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.center(
             32,
             4,
-            " WASD   SPACE / C   Q / E    |    1 HANDS   2 3 TOOLS ON YOUR BELT   R STOW TOOL ",
+            " WASD   SPACE / C   Q / E    |    1 HANDS   2 3 TOOLS ON YOUR BELT   R STOW   V RELOAD ",
         );
         h.center(
             35,
@@ -596,11 +596,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 " PICK A CONTRACT, BOARD YOUR SHIP, AND FLY HER INTO THE EXIT RING WITH EVERYONE SEATED ",
                 " CUT THE WRECK UP, BRING THE CHUNKS IN WITH THE ARM, AND BREAK THEM DOWN IN THE HANGAR ",
                 " FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER ",
+                " A BOUNTY PAYS ONCE THE CREW IS BEATEN: SHOOT THEM OUT, OR BOARD WITH CHARGES AND GUNS ",
             ]
             .into_iter()
             .enumerate()
             {
-                h.center(12 + 3 * k, 1 + (k == 2) as u32 * 2, line);
+                h.center(11 + 3 * k, 1 + (k == 2) as u32 * 2, line);
             }
         }
         return h.0;
@@ -675,6 +676,20 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     } else if n > 0 {
                         h.center(51, 3, " HOLD TO REBUILD DAMAGE ");
                     }
+                } else if let Some(m) = s.weapon() {
+                    let r = s.arms.rounds(s.tool);
+                    let style = if r.clip == 0 { 2 } else { 4 };
+                    h.line(78, 53, style, &format!(" ROUNDS {} / {} ", r.clip, r.spare));
+                    if s.arms.reloading > 0. {
+                        h.center(51, 3, " RELOADING ");
+                    } else if r.clip * 3 <= m.clip && r.spare > 0 {
+                        h.center(51, 4, " V   RELOAD ");
+                    }
+                } else if s.tool == Tool::Extinguisher {
+                    let n = s.arms.bottle / nominal::arms::BOTTLE * 100.;
+                    let style = if n < 20. { 2 } else { 4 };
+                    h.line(78, 53, style, &format!(" SPRAY {n:.0} % "));
+                    h.center(51, 4, " HOLD ON THE BASE OF A FIRE ");
                 } else if s.tool != Tool::Saw {
                     h.line(78, 53, 4, &format!(" {:.0} CM WIDE ", s.radius * 10.));
                     if s.scrap_ahead(nominal::sim::TORCH).is_some() {
@@ -715,6 +730,15 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::LetGo => " LET GO ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
                         Offer::Restock => " RESTOCK WELDER ".to_owned(),
+                        Offer::Rearm => " TAKE THE ROUNDS ".to_owned(),
+                        Offer::Heal if s.patient() == Some(s.id) => {
+                            " PATCH YOURSELF UP ".to_owned()
+                        }
+                        Offer::Heal => " PATCH THEM UP ".to_owned(),
+                        Offer::Breathe => " PUT IT ON   /   2 MINUTES OF AIR ".to_owned(),
+                        Offer::Plant => {
+                            format!(" SET THE CHARGE   /   {:.0} S FUSE ", nominal::arms::FUSE)
+                        }
                     },
                 );
             } else if let Some(i) = s.aimed_port().filter(|_| s.aimed_item().is_none()) {
@@ -745,10 +769,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         format!(" {name}   /   BOTH LOOPS FULL. STOW A TOOL FIRST "),
                     ),
                     Some(t) => {
-                        let full = match t {
-                            Tool::Foam => nominal::foam::FULL,
-                            _ => nominal::weld::FULL,
-                        };
+                        let full = t.full().unwrap_or(1);
                         let left = i.fill.map_or(String::new(), |n| {
                             format!("   {} % LEFT", (n * 100).div_ceil(full))
                         });
@@ -1060,10 +1081,74 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         }
     }
     track(&mut h, s);
+    body(&mut h, s);
     if s.remaining > 0. {
         h.center(42, 2, &format!(" {} ", s.message))
     }
     h.0
+}
+/// How the person looking is doing, what is hurting them, and who is left to
+/// fight.
+fn body(h: &mut Hud, s: &Sim) {
+    use nominal::body::{CRIPPLED, PARTS};
+    let c = &s.crew;
+    let b = &c.health;
+    if s.mode == Mode::Suit && c.mask > 0. {
+        let t = c.mask.ceil() as u32;
+        h.line(
+            2,
+            45,
+            4,
+            &format!(" EMERGENCY OXYGEN {}:{:02} ", t / 60, t % 60),
+        );
+    }
+    if !b.whole() {
+        // Only what is hurt.
+        let hurt = PARTS.iter().filter(|p| b.part(**p) < 0.995);
+        for (row, p) in hurt.enumerate() {
+            let left = b.part(*p);
+            let style = if left < CRIPPLED { 2 } else { 4 };
+            let bar = "#".repeat((left * 8.).ceil() as usize);
+            let text = format!(" {:9} {bar:8} ", p.name());
+            h.line(2, 30 + row, style, &text);
+        }
+        if b.bleed > 0.0004 {
+            h.line(2, 37, 2, " BLEEDING   /   USE A MEDKIT ");
+        }
+    }
+    let load = c.load;
+    if load > 2. {
+        let style = if load > nominal::body::STAND { 2 } else { 4 };
+        h.line(80, 48, style, &format!(" {load:.1} G "));
+    }
+    let blink = s.timer % 0.8 < 0.55;
+    let trouble = if c.lost {
+        Some(format!("DEAD   /   {}", b.cause))
+    } else if b.out() {
+        Some("UNCONSCIOUS".to_owned())
+    } else if b.bare {
+        Some("OPEN SPACE   /   GET INTO A SUIT OR INTO AIR".to_owned())
+    } else if b.burning {
+        Some("BURNING".to_owned())
+    } else if b.strain > 0.25 {
+        Some("G FORCE   /   EASE OFF".to_owned())
+    } else if b.hands() == 0 {
+        Some("BOTH ARMS OUT OF ACTION".to_owned())
+    } else {
+        None
+    };
+    if let Some(text) = trouble.filter(|_| blink || c.lost) {
+        h.center(12, 2, &format!(" {text} "));
+    }
+    if !s.fires.is_empty() {
+        let n = s.fires.len();
+        h.line(2, 10, 2, &format!(" FIRE ABOARD   {n} "));
+    }
+    let fight = s.job.as_ref().and_then(|j| j.fight);
+    if let Some(f) = fight.filter(|f| !f.won && s.trip().is_none()) {
+        let text = format!(" ENEMY CREW {} OF {} ", s.enemies(), f.crew);
+        h.line(98 - text.len(), 16, 2, &text);
+    }
 }
 /// What the job has brought in so far, and the way to and from it. True on the
 /// way, when there is nothing else to do.
@@ -1075,11 +1160,12 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     }
     if let Some(t) = s.trip() {
         let to_wreck = (j.place == Place::Station) != t.arrived;
-        let kind = match j.chosen.and_then(|k| j.offers.get(k)) {
-            Some(c) => c.name,
-            None => j.name,
+        let (kind, hostile) = match j.chosen.and_then(|k| j.offers.get(k)) {
+            Some(c) => (c.name, c.bounty > 0.),
+            None => (j.name, s.fighting()),
         };
         let to = match to_wreck {
+            true if hostile => format!("A HOSTILE {kind}"),
             true => format!("THE WRECK OF A {kind}"),
             false => "THE STATION".to_owned(),
         };
@@ -1206,23 +1292,33 @@ fn station(h: &mut Hud, s: &Sim) {
             h.screen(id, row, 1, "");
         }
     }
-    h.screen(2, 0, 3, " CONTRACTS       /   SALVAGE");
+    h.screen(2, 0, 3, " CONTRACTS");
     for (k, c) in j.offers.iter().enumerate() {
         let row = BOARD.0 + k * BOARD.1;
         let mine = j.chosen == Some(k);
         let style = if mine { 3 } else { 4 };
-        h.screen(2, row, style, &format!(" WRECK OF A {}", c.name));
-        h.screen(
-            2,
-            row + 1,
-            1,
-            &format!("  PARTS THAT MAY WORK  {:7}", c.parts),
-        );
+        if c.bounty > 0. {
+            h.screen(2, row, 5, &format!(" HOSTILE {}", c.name));
+            h.screen(
+                2,
+                row + 1,
+                1,
+                &format!("  BOUNTY ON HER CREW{:7.0} CR", c.bounty),
+            );
+        } else {
+            h.screen(2, row, style, &format!(" WRECK OF A {}", c.name));
+            let text = format!("  PARTS THAT MAY WORK  {:7}", c.parts);
+            h.screen(2, row + 1, 1, &text);
+        }
         h.screen(
             2,
             row + 2,
             1,
-            &format!("  IF ALL OF THEM DO {:7.0} CR", c.value),
+            &if c.bounty > 0. {
+                format!("  PARTS, IF INTACT  {:7.0} CR", c.value)
+            } else {
+                format!("  IF ALL OF THEM DO {:7.0} CR", c.value)
+            },
         );
         let (style, text) = match mine {
             true => (2, "  >> YOURS. FLY TO THE EXIT"),
@@ -1404,5 +1500,8 @@ fn tool_name(t: nominal::sim::Tool) -> &'static str {
         Tool::Foam => "FOAM",
         Tool::Saw => "SAW",
         Tool::Weld => "WELDER",
+        Tool::Pistol => "PISTOL",
+        Tool::Shotgun => "SHOTGUN",
+        Tool::Extinguisher => "EXTINGUISHER",
     }
 }

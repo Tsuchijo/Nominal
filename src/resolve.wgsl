@@ -71,6 +71,14 @@ fn faint(p:vec2u,rgb:vec3f)->vec3f{
     let grey=vec3f(dot(rgb,vec3f(.3,.59,.11)));
     return mix(rgb,grey,k*.8)*(1.-smoothstep(open-.45*k-.05,open+.25,length(q))*min(k*4.,1.));
 }
+// Wounds, heat and cold redden the edges of sight.
+fn ache(p:vec2u,rgb:vec3f)->vec3f{
+    let k=clamp(leaks.marks.y,0.,1.2);
+    if(k==0.){return rgb;}
+    let q=(vec2f(p)+.5)/cam.frame.xy*2.-1.;
+    let edge=smoothstep(.35,1.35,length(q));
+    return mix(rgb,vec3f(.55,.01,.01)*(.4+.6*rgb.r),edge*k*.85);
+}
 // Red light around the edge of the visor while an alarm is on.
 fn warning(p:vec2u,rgb:vec3f)->vec3f{
     if(leaks.info.z==0.){return rgb;}
@@ -203,5 +211,5 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let x=(sum/weight+halo*.00074)*cam.sun.w;
     let mapped=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),vec3f(0),vec3f(1));
     let srgb=select(mapped*12.92,1.055*pow(mapped,vec3f(1./2.4))-.055,mapped>vec3f(.0031308));
-    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,leak_vision(id.xy,glare(id.xy,warning(id.xy,faint(id.xy,srgb)))))),1.));
+    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,leak_vision(id.xy,glare(id.xy,warning(id.xy,faint(id.xy,ache(id.xy,srgb))))))),1.));
 }

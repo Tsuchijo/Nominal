@@ -116,6 +116,8 @@ pub struct Job {
     /// The hull of a wreck that fell apart. The renderer needs to know what was
     /// in its place.
     pub husk: Option<Box<Volume>>,
+    /// Set while the other ship is a hostile one, or was.
+    pub fight: Option<crate::bounty::Fight>,
 }
 impl Job {
     pub(crate) fn new(seed: u32) -> Self {
@@ -140,6 +142,7 @@ impl Job {
             hush: 0.,
             locker: None,
             husk: None,
+            fight: None,
         }
     }
 }
@@ -251,6 +254,20 @@ impl Sim {
     pub(crate) fn find_wreck(&mut self, number: u32) {
         let job = self.job.as_mut().expect("a job");
         let (b, finds, name) = derelict(number, job.seed);
+        self.survey_wreck(&b, number, name);
+        // The holes do not count against what was in working order.
+        let all = &mut self.job.as_mut().unwrap().finds;
+        all.truncate(all.len() - finds.len());
+        all.extend(finds);
+        self.meet(Vessel::from(b));
+        // The holes may have left something hanging by nothing.
+        self.visit(|s| s.fracture());
+        self.appraise();
+    }
+    /// Note down everything of value on the ship nearby.
+    pub(crate) fn survey_wreck(&mut self, b: &Sim, number: u32, name: &'static str) {
+        let job = self.job.as_mut().expect("a job");
+        let finds = finds(&b.ship, &b.hull);
         let gear = b.ship.pods.iter().filter(|p| !p.inside);
         job.mounts = gear
             .filter_map(|p| {
@@ -269,16 +286,16 @@ impl Sim {
         job.name = name;
         job.place = Place::Wreck;
         job.gate = Self::way_home();
-        self.meet(Vessel::from(b));
-        // The holes may have left something hanging by nothing.
-        self.visit(|s| s.fracture());
-        self.appraise();
+        job.fight = None;
     }
     /// The wreck is given up. Pieces of it that are aboard get a number of their
     /// own, so that they are not taken for pieces of the next one.
     pub(crate) fn leave_wreck(&mut self) {
+        self.foes.clear();
+        self.charges.clear();
         let Some(job) = &mut self.job else { return };
         job.round += 1;
+        job.fight = None;
         let lot = job.round as usize + 1;
         for f in job.finds.iter_mut().filter(|f| f.lot == 1) {
             f.lot = lot;
@@ -450,12 +467,14 @@ impl Sim {
             }
         });
         self.crumble();
+        self.step_fight();
     }
     /// Bring somebody who blacked out back to the deck of their own ship.
     fn rescue(&mut self) {
         if !self.mine {
             self.board();
         }
+        let cause = self.crew.health.cause;
         self.crew = crate::locker::Crew {
             suited: true,
             ..Default::default()
@@ -473,7 +492,8 @@ impl Sim {
         if let Some(j) = &mut self.job {
             j.fees += FEE;
         }
-        self.notify(format!("PULLED BACK ABOARD   /   {FEE:.0} CR RESCUE FEE"));
+        let what = if cause.is_empty() { "NO OXYGEN" } else { cause };
+        self.notify(format!("{what}   /   REVIVED ABOARD FOR {FEE:.0} CR"));
         self.remaining = 6.;
     }
     /// Once little is left of the wreck it becomes a loose piece like the others.

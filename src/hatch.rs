@@ -25,6 +25,8 @@ pub struct Hatch {
     pub closing: bool,
     /// Leads outside.
     pub outer: bool,
+    /// Its frame is gone.
+    pub dead: bool,
     cells: Vec<LeafCell>,
     class: Class,
 }
@@ -66,6 +68,7 @@ impl Hatch {
             travel: 0,
             closing: false,
             outer: false,
+            dead: false,
             cells,
             class,
         }
@@ -117,9 +120,23 @@ impl Hatch {
         };
         opening(class, x, y)
     }
+    /// The frame goes, and the leaf with it.
+    pub(crate) fn wreck(&mut self, hull: &mut Volume, original: &mut [u8]) {
+        let at = self.anchor();
+        for c in &self.cells {
+            let p = at + c.offset;
+            if Self::visible(self.center, self.axis, self.class, p) {
+                hull.set(p, 0);
+                original[index(p)] = 0;
+            }
+        }
+        self.travel = 0;
+        self.closing = false;
+        self.dead = true;
+    }
     pub fn advance(&mut self, hull: &mut Volume, original: &mut [u8], eyes: &[Vec3]) -> bool {
         let goal = if self.closing { self.stroke() } else { 0 };
-        if self.travel == goal {
+        if self.dead || self.travel == goal {
             return false;
         }
         if self.closing

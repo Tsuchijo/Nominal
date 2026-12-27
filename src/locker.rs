@@ -38,6 +38,13 @@ pub struct Crew {
     pub lost: bool,
     /// Seconds since then.
     pub out: f32,
+    /// Seconds left in an emergency oxygen pack. It is air to breathe, and
+    /// no help against open space.
+    pub mask: f32,
+    /// Push of the ship on them, in g.
+    pub load: f32,
+    pub health: crate::body::Health,
+    pub posture: crate::body::Posture,
 }
 impl Default for Crew {
     fn default() -> Self {
@@ -48,6 +55,10 @@ impl Default for Crew {
             gasping: 0.,
             lost: false,
             out: 0.,
+            mask: 0.,
+            load: 0.,
+            health: Default::default(),
+            posture: Default::default(),
         }
     }
 }
@@ -105,7 +116,20 @@ impl Sim {
         }
         self.crew.suited
     }
-    pub(crate) fn step_crew(&mut self) {
+    /// Push of the ship on somebody who is held in place, in g.
+    fn push(&self, ship: &crate::flight::Motion) -> f32 {
+        if self.mode == Mode::Suit && !self.footing.grounded {
+            return 0.;
+        }
+        let v = if self.mode == Mode::Suit {
+            self.velocity
+        } else {
+            Vec3::ZERO
+        };
+        let r = self.pos - self.flight.pivot;
+        ((v - ship.carry(r, v, DT).1) / DT).length() / 196.2
+    }
+    pub(crate) fn step_crew(&mut self, ship: &crate::flight::Motion) {
         if let Some((t, at)) = self.crew.changing {
             if self.mode != Mode::Suit || self.pos.distance(at) > REACH {
                 self.crew.changing = None;
@@ -125,6 +149,19 @@ impl Sim {
         if self.crew.lost {
             return;
         }
+        let push = self.push(ship);
+        // A knock is over before it can hurt.
+        self.crew.load += (push - self.crew.load) * (DT / 0.25);
+        let around = self.around(self.pos, self.crew.load);
+        let suited = self.crew.suited;
+        self.crew.health.suffer(around, suited);
+        if self.on_station_deck() {
+            self.crew.health.rest();
+        }
+        if self.crew.health.dead() {
+            self.crew.lost = true;
+            return;
+        }
         let air = self.breathable();
         if air {
             self.crew.tank = (self.crew.tank + DT * TOPUP).min(TANK);
@@ -136,11 +173,22 @@ impl Sim {
                 self.notify("SUIT OXYGEN LOW   /   ONE MINUTE LEFT");
             }
         }
-        if air || self.crew.suited && self.crew.tank > 0. {
+        let mut fed = air || self.crew.suited && self.crew.tank > 0.;
+        if !fed && self.crew.mask > 0. {
+            self.crew.mask = (self.crew.mask - DT).max(0.);
+            fed = true;
+            if self.crew.mask == 0. {
+                self.notify("EMERGENCY OXYGEN SPENT");
+            }
+        }
+        if fed {
             self.crew.gasping = (self.crew.gasping - DT * RECOVER).max(0.);
         } else {
             self.crew.gasping += DT;
-            self.crew.lost |= self.crew.gasping >= BREATH;
+            if self.crew.gasping >= BREATH {
+                self.crew.lost = true;
+                self.crew.health.cause = "NO OXYGEN";
+            }
         }
     }
 }

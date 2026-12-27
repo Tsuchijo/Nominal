@@ -1,0 +1,572 @@
+//! Boarding, wounds, fire, wrecks and the crews that fight back. These check how
+//! things work, not how strong they are.
+use glam::Vec3;
+use nominal::{
+    arms::{Charge, Rounds},
+    body::{Around, Frame, Health, Part, Posture, FOE, PARTS, STAND},
+    fire::STARVE,
+    flight::Input,
+    gunnery::Shot,
+    items::Offer,
+    modules::{catalog, System},
+    parts::{Design, PRESETS},
+    ship::Role,
+    sim::{Mode, Sim, Tool},
+};
+mod common;
+use common::supplied;
+fn design(name: &str) -> Design {
+    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    Design::from_text(text).unwrap()
+}
+fn hunt(two: bool) -> Sim {
+    supplied(Sim::hunt(&design("GUNSHIP"), 7, 0, two))
+}
+/// The same with a hostile crew that keeps its peace.
+fn calm() -> Sim {
+    let mut s = hunt(false);
+    s.truce = 1e9;
+    s
+}
+fn step(s: &mut Sim, n: usize) {
+    for _ in 0..n {
+        s.step(Input::default());
+    }
+}
+fn until(s: &mut Sim, i: Input, seconds: usize, done: impl Fn(&Sim) -> bool) -> bool {
+    (0..seconds * 60).any(|_| {
+        s.step(i);
+        done(s)
+    })
+}
+const PULL: Input = Input {
+    axes: Vec3::ZERO,
+    roll: 0.,
+    turn: [0.; 2],
+    brake: true,
+    fast: false,
+    look: false,
+    trigger: true,
+};
+fn face(s: &mut Sim, at: Vec3) {
+    s.head = nominal::camera::level((at - s.pos).normalize());
+}
+fn part(s: &Sim, p: Part) -> f32 {
+    s.crew.health.part(p)
+}
+/// Stand somewhere in the deck with nothing in the way.
+fn on_deck(s: &mut Sim) {
+    s.mode = Mode::Suit;
+    s.pos = s.ship.pods[0].mount.spawn.unwrap();
+    s.velocity = Vec3::ZERO;
+    step(s, 30);
+}
+/// Everybody over there stays where they are but one, who is put at `at`.
+fn alone(s: &mut Sim, at: Vec3) {
+    for f in &mut s.foes[1..] {
+        f.person.crew.lost = true;
+    }
+    let p = &mut s.foes[0].person;
+    p.mode = Mode::Suit;
+    p.pos = at;
+}
+#[test]
+fn shots_hurt_whatever_they_hit() {
+    for p in PARTS {
+        let mut s = calm();
+        on_deck(&mut s);
+        let f = Frame::new(s.pos, s.head, s.crew.posture);
+        let (_, a, b, _) = f.bones()[p as usize];
+        let at = (a + b) * 0.5;
+        // From the front, where no other part is in the way.
+        let way = f.trunk * Vec3::Z;
+        let from = s.global(at - way * 9.);
+        let speed = s.flight.attitude * way * 200.;
+        s.ordnance.shots.push(Shot {
+            harm: Some(0.2),
+            radius: 0.2,
+            gunner: FOE,
+            ..Shot::shell(from, speed, 1)
+        });
+        step(&mut s, 2);
+        assert!(part(&s, p) < 0.95, "{} {:?}", p.name(), s.crew.health.parts);
+        let most = PARTS.iter().filter(|q| part(&s, **q) < 0.95).count();
+        assert_eq!(most, 1, "only the {}", p.name());
+        assert!(s.crew.health.bleed > 0.);
+    }
+}
+#[test]
+fn head_and_torso_kill_and_limbs_cripple() {
+    for p in PARTS {
+        let mut h = Health::default();
+        while h.part(p) > 0. {
+            h.hit(p, 0.05, false, "A TEST");
+        }
+        let vital = matches!(p, Part::Head | Part::Torso);
+        assert_eq!(h.dead(), vital, "{}", p.name());
+        assert_eq!(h.cause == "A TEST", vital);
+        let fit = Health::default();
+        match p {
+            Part::LeftArm | Part::RightArm => {
+                assert_eq!(h.hands(), 1);
+                assert!(h.pace(false) < fit.pace(false) && h.tremor() > fit.tremor());
+            }
+            Part::LeftLeg | Part::RightLeg => {
+                assert_eq!(h.feet(), 1);
+                assert!(h.pace(true) < fit.pace(true));
+            }
+            _ => {}
+        }
+    }
+}
+#[test]
+fn no_hands_no_tools() {
+    let mut s = calm();
+    on_deck(&mut s);
+    s.belt[0] = Some(Tool::Pistol);
+    s.tool = Tool::Pistol;
+    s.arms.pistol = Rounds { clip: 5, spare: 0 };
+    s.crew.health.parts[Part::LeftArm as usize] = 0.;
+    s.crew.health.parts[Part::RightArm as usize] = 0.;
+    until(&mut s, PULL, 1, |_| false);
+    assert_eq!(s.arms.pistol.clip, 5);
+    s.crew.health.treat();
+    until(&mut s, PULL, 1, |_| false);
+    assert!(s.arms.pistol.clip < 5);
+}
+/// Oxygen alone is not enough outside, and a suit is.
+#[test]
+fn open_space_needs_a_suit() {
+    let out = |suited: bool, mask: f32| {
+        let mut s = calm();
+        s.crew.suited = suited;
+        s.crew.mask = mask;
+        s.pos = s.flight.pivot + Vec3::Y * 200.;
+        until(&mut s, Input::default(), 120, |s| s.crew.lost);
+        (s.crew.lost, s.crew.health.whole(), s.crew.health.cause)
+    };
+    assert_eq!(out(true, 0.), (false, true, ""));
+    let (lost, _, cause) = out(false, 1e6);
+    assert!(lost && cause.contains("SPACE"), "{cause}");
+}
+/// In thin air a mask is all it takes.
+#[test]
+fn a_mask_is_enough_for_thin_air() {
+    let hold = |mask: f32| {
+        let mut s = calm();
+        on_deck(&mut s);
+        s.crew.mask = mask;
+        for _ in 0..60 * 90 {
+            let air = &mut s.cabin.as_mut().unwrap().air;
+            for k in 0..air.volumes.len() {
+                let extra = air.pressure(k) - 0.06;
+                air.add(k, -extra);
+            }
+            s.step(Input::default());
+            if s.crew.lost {
+                break;
+            }
+        }
+        s.crew.lost
+    };
+    assert!(hold(0.));
+    assert!(!hold(1e6));
+}
+fn calm_air() -> Around {
+    Around {
+        pressure: 0.2,
+        heat: 20.,
+        flames: 0.,
+        load: 0.,
+    }
+}
+#[test]
+fn a_hard_turn_blacks_out_and_then_kills() {
+    let mut h = Health::default();
+    let hard = Around {
+        load: STAND * 3.,
+        ..calm_air()
+    };
+    let mut grew = 0.;
+    while !h.out() {
+        h.suffer(hard, true);
+        assert!(h.strain > grew, "it comes on slowly");
+        grew = h.strain;
+    }
+    assert!(!h.dead(), "out before dead");
+    let mut same = h.clone();
+    while !h.dead() {
+        h.suffer(hard, true);
+    }
+    assert!(h.cause.contains("G FORCES"));
+    while same.out() {
+        same.suffer(calm_air(), true);
+    }
+    assert!(same.whole());
+}
+#[test]
+fn a_spinning_ship_knocks_out_its_pilot() {
+    let mut s = calm();
+    s.mode = Mode::Console(Role::Bridge);
+    s.pos = s.ship.pods[0].mount.seat;
+    s.flight.free = true;
+    s.flight.omega = s.flight.attitude * Vec3::X * 6.;
+    let out = |s: &Sim| s.crew.health.out();
+    assert!(until(&mut s, Input::default(), 60, out));
+    assert!(s.senseless());
+}
+#[test]
+fn heat_burns_and_a_suit_helps() {
+    let hurt = |a: Around, suited| {
+        let mut h = Health::default();
+        for _ in 0..120 {
+            h.suffer(a, suited);
+        }
+        1. - h.part(Part::Torso)
+    };
+    let hot = Around {
+        heat: 300.,
+        ..calm_air()
+    };
+    let lit = Around {
+        flames: 1.,
+        ..calm_air()
+    };
+    for a in [hot, lit] {
+        assert!(hurt(a, false) > hurt(a, true) && hurt(a, true) > 0.);
+    }
+    assert_eq!(hurt(calm_air(), false), 0.);
+    let thin = Around {
+        pressure: 0.,
+        ..hot
+    };
+    assert_eq!(hurt(thin, true), 0., "nothing hot to touch");
+}
+#[test]
+fn medkits_and_ammo_are_used_up() {
+    let mut s = calm();
+    on_deck(&mut s);
+    s.head = nominal::camera::level(Vec3::new(0.3, 0.9, 0.1).normalize());
+    s.belt[0] = Some(Tool::Pistol);
+    s.arms.pistol = Rounds::default();
+    s.crew.health.hit(Part::LeftArm, 0.8, true, "");
+    let uses = [
+        ("MEDKIT", Offer::Heal),
+        ("ROUNDS", Offer::Rearm),
+        ("OXYGEN_PACK", Offer::Breathe),
+    ];
+    for (id, what) in uses {
+        let i = s.items.iter().position(|i| i.spec().id == id).unwrap();
+        s.items[i].slot = None;
+        s.carry = Some(i);
+        let n = s.items.len();
+        assert_eq!(s.offer(), Some(what), "{id}");
+        s.click();
+        assert_eq!(s.items.len(), n - 1, "{id}");
+    }
+    assert!(s.crew.health.works(Part::LeftArm) && s.crew.health.bleed == 0.);
+    assert!(s.arms.pistol.spare > 0 && s.crew.mask > 0.);
+}
+/// A fire on the deck, next to whoever is there.
+fn alight(s: &mut Sim) -> Vec3 {
+    on_deck(s);
+    let hit = s.hull.pick(s.pos, Vec3::NEG_Y).unwrap();
+    let at = hit + Vec3::Y * 3.;
+    assert!(s.ignite(at, Vec3::NEG_Y));
+    at
+}
+#[test]
+fn fire_eats_the_air_and_spreads() {
+    let mut s = calm();
+    // Nothing makes new air.
+    for p in &mut s.ship.pods {
+        p.terminal &= p.system != System::LifeSupport;
+    }
+    alight(&mut s);
+    s.crew.suited = true;
+    let air = |s: &Sim| s.cabin.as_ref().unwrap().air.pressure(0);
+    let (old, warm) = (air(&s), s.ship.pods[0].temp);
+    assert!(until(&mut s, Input::default(), 120, |s| s.fires.len() > 1));
+    assert!(air(&s) < old && s.ship.pods[0].temp > warm);
+    assert!(!s.crew.health.whole(), "it burns");
+}
+#[test]
+fn fire_needs_air() {
+    let mut s = calm();
+    alight(&mut s);
+    let done = (0..60 * 20).any(|_| {
+        let air = &mut s.cabin.as_mut().unwrap().air;
+        for k in 0..air.volumes.len() {
+            let extra = air.pressure(k) - STARVE * 0.5;
+            air.add(k, -extra);
+        }
+        s.step(Input::default());
+        s.fires.is_empty()
+    });
+    assert!(done);
+    let at = s.pos;
+    assert!(!s.ignite(at, Vec3::Y), "nor does it start");
+}
+#[test]
+fn an_extinguisher_puts_it_out() {
+    let mut s = calm();
+    let at = alight(&mut s);
+    s.belt[0] = Some(Tool::Extinguisher);
+    s.tool = Tool::Extinguisher;
+    s.arms.bottle = nominal::arms::BOTTLE;
+    // From a few steps away, looking down at it.
+    s.pos += Vec3::Z * 12.;
+    let seen = |s: &mut Sim| {
+        face(s, at);
+        s.step(PULL);
+        s.fires.is_empty()
+    };
+    assert!((0..60 * 8).any(|_| seen(&mut s)), "{}", s.fires.len());
+    assert!(s.arms.bottle < nominal::arms::BOTTLE);
+}
+/// Whoever is behind a wall that a slug goes through has the splinters to fear.
+#[test]
+fn a_slug_throws_splinters_inside() {
+    let mut s = calm();
+    on_deck(&mut s);
+    let up = s.hull.pick(s.pos, Vec3::Y).unwrap();
+    let side = Vec3::X * 14.;
+    let from = s.global(up + side + Vec3::Y * 90.);
+    let way = s.flight.attitude * Vec3::NEG_Y;
+    s.ordnance.shots.push(Shot {
+        slug: true,
+        punch: 60.,
+        radius: 2.6,
+        ..Shot::shell(from, way * 300., 1)
+    });
+    let mut most = 0;
+    for _ in 0..30 {
+        s.step(Input::default());
+        most = most.max(s.ordnance.frags.iter().filter(|f| f.splinter).count());
+    }
+    assert!(most > 0);
+}
+#[test]
+fn a_charge_opens_a_wall() {
+    let mut s = calm();
+    s.crew.suited = true;
+    // Down through the roof of a room with nothing on top.
+    let bare = |c: &Vec3| {
+        let up = |k: f32| s.hull.pick(*c + Vec3::Y * k, Vec3::NEG_Y);
+        s.ship.tile_pod(*c + Vec3::Y * 64.).is_none() && up(90.).is_some_and(|p| p.y < c.y + 34.)
+    };
+    let rooms = s.ship.pods.iter().filter(|p| p.bounds.is_none());
+    let tile = rooms.map(|p| p.center + 0.5).find(bare).unwrap();
+    let roof = s.hull.pick(tile + Vec3::Y * 100., Vec3::NEG_Y).unwrap();
+    s.pos = tile + Vec3::Y * 200.;
+    assert!(s.hull.pick(roof + Vec3::Y * 3., Vec3::NEG_Y).unwrap().y > tile.y + 20.);
+    s.charges.push(Charge {
+        slot: s.slot,
+        at: roof + Vec3::Y,
+        dir: Vec3::NEG_Y,
+        left: 0.05,
+    });
+    step(&mut s, 60);
+    assert!(s.charges.is_empty());
+    let through = s.hull.pick(roof + Vec3::Y * 3., Vec3::NEG_Y);
+    assert!(through.is_none_or(|p| p.y < tile.y), "{through:?}");
+}
+/// Tear at a module until it goes, and count what is left of it.
+#[test]
+fn enough_damage_destroys_a_module_for_good() {
+    let mut s = calm();
+    let k = (0..s.ship.pods.len())
+        .find(|i| s.ship.pods[*i].system == System::Reactor && s.ship.pods[*i].bounds.is_none())
+        .unwrap();
+    let c = s.ship.pods[k].center + 0.5;
+    let holes = |n: usize| {
+        let r = |k: f32| (n as f32 * k).fract() - 0.5;
+        c + Vec3::new(0., r(0.618) * 56., r(0.7548) * 56.)
+    };
+    // A laser takes it apart without breaking it up.
+    for n in 0..40 {
+        let p = holes(n);
+        s.hull.cut(p - Vec3::X * 40., p + Vec3::X * 40., 4.);
+    }
+    s.fracture_now();
+    assert!(!s.ship.pods[k].wrecked && s.ship.pods[k].scars == 0.);
+    s = calm();
+    let loose = s.debris.bodies.len();
+    for n in 0..400 {
+        let p = holes(n);
+        s.gouge(p - Vec3::X * 40., p + Vec3::X * 40., 4.);
+        s.fracture_now();
+        if s.ship.pods[k].wrecked {
+            break;
+        }
+    }
+    assert!(s.ship.pods[k].wrecked, "it takes some hits");
+    assert!(s.debris.bodies.len() > loose + 1, "it comes apart");
+    assert!(!s.ship.pods[k].running());
+    let at = (0..512).map(|n| {
+        let d = glam::IVec3::new(n % 8, n / 8 % 8, n / 64) * 8;
+        nominal::index((c - 32.).floor().as_ivec3() + d)
+    });
+    assert!(
+        at.into_iter().all(|i| s.blueprint[i] == 0),
+        "no plan is left"
+    );
+}
+#[test]
+fn a_beaten_crew_leaves_a_wreck() {
+    let mut s = calm();
+    step(&mut s, 5);
+    let bank = s.job.as_ref().unwrap().bank;
+    assert!(s.fighting() && s.enemies() == s.foes.len() && s.enemies() > 0);
+    // Stunned is not beaten.
+    for f in &mut s.foes {
+        f.person.crew.health.dark = true;
+        f.person.crew.health.daze = 1.1;
+    }
+    step(&mut s, 5);
+    assert!(s.fighting());
+    assert!(!until(&mut s, Input::default(), 10, |s| !s.fighting()));
+    for f in &mut s.foes {
+        f.person.crew.lost = true;
+    }
+    assert!(until(&mut s, Input::default(), 10, |s| !s.fighting()));
+    assert!(s.other.as_ref().unwrap().derelict);
+    assert!(s.job.as_ref().unwrap().bank > bank);
+}
+/// Every room can be reached from every other through the hatches.
+#[test]
+fn enemies_know_the_way() {
+    let mut s = calm();
+    s.visit(|s| {
+        let rooms: Vec<Vec3> = s.foes.iter().map(|f| f.person.pos).collect();
+        for a in &rooms {
+            for b in &rooms {
+                assert!(!s.route(*a, *b).is_empty(), "{a} to {b}");
+            }
+        }
+    });
+}
+#[test]
+fn enemies_find_and_shoot_boarders() {
+    let mut s = hunt(false);
+    s.truce = 0.;
+    s.crew.suited = true;
+    s.board();
+    let post = s.foes[0].person.pos;
+    let far = s.foes[1..]
+        .iter()
+        .map(|f| f.person.pos)
+        .max_by(|a, b| a.distance(post).total_cmp(&b.distance(post)))
+        .unwrap();
+    s.pos = far;
+    // Only the one at the other end of the ship is left.
+    alone(&mut s, post);
+    s.foes[0].mind = Default::default();
+    let hurt = |s: &Sim| !s.crew.health.whole();
+    assert!(
+        until(&mut s, Input::default(), 90, hurt),
+        "{}",
+        s.foes[0].person.pos
+    );
+}
+#[test]
+fn a_pistol_kills_them() {
+    let mut s = calm();
+    s.crew.suited = true;
+    s.board();
+    s.pos = s.ship.pods[0].mount.spawn.unwrap();
+    let at = s.pos + Vec3::NEG_Z * 40.;
+    alone(&mut s, at);
+    s.belt[0] = Some(Tool::Pistol);
+    s.tool = Tool::Pistol;
+    s.arms.pistol = Rounds {
+        clip: 12,
+        spare: 48,
+    };
+    let dead = (0..60 * 20).any(|_| {
+        let p = s.foes[0].person.pos;
+        face(&mut s, p + Vec3::NEG_Y * 6.);
+        s.step(PULL);
+        s.foes[0].person.crew.lost
+    });
+    assert!(dead);
+    assert_eq!(s.foes[0].person.crew.health.cause, "GUNFIRE");
+    assert!(until(&mut s, Input::default(), 10, |s| !s.fighting()));
+}
+#[test]
+fn their_engineer_puts_out_fires() {
+    let mut s = calm();
+    step(&mut s, 5);
+    let lit = s.visit(|s| {
+        let c = s.ship.pods[0].mount.spawn.unwrap();
+        let hit = s.hull.pick(c, Vec3::NEG_Y).unwrap();
+        s.ignite(hit + Vec3::Y * 3., Vec3::NEG_Y)
+    });
+    assert_eq!(lit, Some(true));
+    let out = |s: &Sim| s.other.as_ref().unwrap().fires.is_empty();
+    assert!(until(&mut s, Input::default(), 120, out));
+}
+#[test]
+fn a_hostile_ship_closes_in_and_opens_fire() {
+    let mut s = hunt(false);
+    let gap = |s: &Sim| s.other.as_ref().unwrap().flight.pos.distance(s.flight.pos);
+    let far = gap(&s);
+    let fire = |s: &Sim| {
+        let shot = s.ordnance.shots.iter().any(|x| x.owner == 1);
+        shot || s.ordnance.torpedoes.iter().any(|t| t.owner == 1)
+    };
+    assert!(until(&mut s, Input::default(), 60, fire));
+    until(&mut s, Input::default(), 10, |_| false);
+    assert!(gap(&s) < far);
+}
+#[test]
+fn a_lost_ship_is_towed_home() {
+    let mut s = calm();
+    for p in &mut s.ship.pods {
+        p.wrecked |= p.spec.role == Role::Bridge;
+    }
+    assert!(until(&mut s, Input::default(), 30, |s| s.at_station()));
+    assert!(s.foes.is_empty() && !s.fighting());
+    assert!(!s.crew.lost);
+    step(&mut s, 60);
+    let o = s.other.as_ref().unwrap();
+    let own = if s.mine { &s.ship } else { &o.ship };
+    assert!(own.pods.iter().all(|p| !p.wrecked), "a new one");
+}
+/// Both computers have to see the same fight.
+#[test]
+fn a_fight_is_the_same_on_both_computers() {
+    let run = || {
+        let mut s = hunt(true);
+        s.truce = 0.;
+        (0..60 * 40)
+            .map(|k| {
+                let turn = if k % 90 < 45 { 0.01 } else { -0.01 };
+                let i = Input {
+                    turn: [turn, 0.],
+                    trigger: k % 50 < 25,
+                    ..Default::default()
+                };
+                s.step(i);
+                if k % 60 == 0 {
+                    s.digest()
+                } else {
+                    0
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let other = std::thread::spawn(run);
+    assert_eq!(run(), other.join().unwrap());
+}
+/// Bodies do not hang into the floor.
+#[test]
+fn bodies_fit_where_they_are() {
+    let mut s = calm();
+    on_deck(&mut s);
+    let f = Frame::new(s.pos, s.head, s.crew.posture);
+    assert!(!s.hull.solid_at(f.hips(), 2.));
+    let straight = Frame::new(s.pos, s.head, Posture::default());
+    assert!(straight.hips().y < s.pos.y);
+    assert!(catalog().items.iter().any(|i| i.charge));
+}

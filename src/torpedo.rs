@@ -33,6 +33,9 @@ const FRAGS: usize = 260;
 /// Hole left by one fragment. Enough for a plain wall, but not for armor.
 const FRAG_DEPTH: f32 = 9.;
 const FRAG_RADIUS: f32 = 2.;
+/// Share of a torso that a fragment takes, and a splinter off a wall.
+const SHARD: f32 = 0.4;
+const SPLINTER: f32 = 0.16;
 /// Most torpedoes one ship can have in flight. The shader has room for two ships.
 pub const SALVO: usize = 4;
 /// Drawn like a piece of debris. Width, height and length in cells.
@@ -86,6 +89,8 @@ pub struct Frag {
     pub life: f32,
     /// Walls it can still go through.
     pub punch: u8,
+    /// Off the inside of a wall. It hurts people but no hull.
+    pub splinter: bool,
 }
 /// Short-lived light: fireballs and gun tracers.
 pub struct Flash {
@@ -106,6 +111,13 @@ pub struct Ordnance {
     fired: u32,
 }
 impl Ordnance {
+    /// Everything in flight is gone. The numbers go on.
+    pub(crate) fn clear(&mut self) {
+        *self = Self {
+            fired: self.fired,
+            ..Default::default()
+        };
+    }
     /// A new number for each thing fired.
     pub(crate) fn roll(&mut self) -> u32 {
         self.fired = self.fired.wrapping_add(1);
@@ -258,6 +270,7 @@ impl Sim {
         }
         self.ordnance.flashes.retain(|f| f.age < f.life);
         self.step_shots();
+        self.step_charges();
         let mut i = 0;
         while i < self.ordnance.torpedoes.len() {
             let t = &mut self.ordnance.torpedoes[i];
@@ -327,8 +340,10 @@ impl Sim {
                 velocity: t.velocity + d * (130. + 110. * r(2)),
                 life: 0.7 + 0.2 * r(3),
                 punch: 1 + (2. * r(3)) as u8,
+                splinter: false,
             });
         }
+        self.concuss(self.local(t.pos), 45., 1.4, "A TORPEDO");
         self.blast(t.pos, ahead);
         self.visit(|s| s.blast(t.pos, ahead));
         let nose = self.flight.attitude.inverse() * ahead;
@@ -365,8 +380,7 @@ impl Sim {
             let d = self.flight.attitude.inverse() * ahead;
             let probe = self.hull.pick_within(p, d, CRATER).unwrap_or(p);
             let tough = self.ship.toughness(probe);
-            self.hull
-                .cut(p, p + d * (DEPTH / tough), CRATER / tough.sqrt());
+            self.gouge(p, p + d * (DEPTH / tough), CRATER / tough.sqrt());
             self.crack();
         }
         let to = self.flight.pos - at;
@@ -392,25 +406,48 @@ impl Sim {
     }
     fn step_frags(&mut self) {
         let mut frags = std::mem::take(&mut self.ordnance.frags);
+        if frags.is_empty() {
+            return;
+        }
+        let folk = self.folk();
         frags.retain_mut(|f| {
             f.life -= DT;
             let a = self.local(f.pos);
             f.pos += f.velocity * DT;
-            let way = self.local(f.pos) - a;
-            if let Some(h) = self.strike(a, way.normalize_or_zero(), way.length()) {
-                let end = self.aboard(h.other, |s| {
-                    let tough = s.ship.toughness(h.at);
-                    let end = h.at + h.dir * (FRAG_DEPTH / tough);
-                    s.hull.cut(h.at, end, FRAG_RADIUS / tough.sqrt());
-                    s.crack();
-                    s.global(end)
-                });
-                f.pos = end;
-                f.punch -= 1;
-                return f.punch > 0;
+            let b = self.local(f.pos);
+            let way = b - a;
+            let hit = self.strike(a, way.normalize_or_zero(), way.length());
+            let far = hit.map_or(1., |h| h.range / way.length().max(1e-3));
+            let near = folk
+                .iter()
+                .filter_map(|(id, body)| body.meet(a, b, 0.5).map(|(p, t)| (*id, p, t)))
+                .min_by(|x, y| x.2.total_cmp(&y.2));
+            if let Some((id, part, _)) = near.filter(|n| n.2 <= far) {
+                let harm = if f.splinter { SPLINTER } else { SHARD };
+                self.wound(id, part, harm, true, "SHRAPNEL");
+                return false;
             }
-            f.life > 0.
+            let Some(h) = hit else { return f.life > 0. };
+            if f.splinter {
+                return false;
+            }
+            let end = self.aboard(h.other, |s| {
+                let tough = s.ship.toughness(h.at);
+                let end = h.at + h.dir * (FRAG_DEPTH / tough);
+                s.gouge(h.at, end, FRAG_RADIUS / tough.sqrt());
+                s.crack();
+                let inner = end + h.dir * 2.;
+                if s.indoors(inner) && !s.indoors(h.at - h.dir * 2.) {
+                    s.spall(inner, h.dir, 1);
+                }
+                s.global(end)
+            });
+            f.pos = end;
+            f.punch -= 1;
+            f.punch > 0
         });
+        // Splinters that came off while the others flew.
+        frags.append(&mut self.ordnance.frags);
         self.ordnance.frags = frags;
     }
     /// Which torpedo point defense on this ship would go for.

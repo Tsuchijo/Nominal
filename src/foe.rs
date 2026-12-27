@@ -1,0 +1,744 @@
+//! The crew of a hostile ship. Each of them is a person like the players, with
+//! the same body, suit and tools, and everything they do goes through the same
+//! controls. This file only decides what they want. Whoever dies leaves their
+//! station empty, and a ship without a crew is a wreck.
+use crate::{
+    body::{Frame, FOE},
+    encounter::Crew,
+    flight::{Input, Motion},
+    maths::{asin, atan2},
+    modules::{Stat, System},
+    ship::Role,
+    sim::{Mode, Sim, Tool, DT, RADIUS},
+    torpedo::noise,
+};
+use glam::{IVec3, Quat, Vec3};
+use std::collections::{HashMap, VecDeque};
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Duty {
+    Pilot,
+    Gunner,
+    /// Puts out fires, patches holes and loads the guns.
+    Engineer,
+    #[default]
+    Marine,
+}
+impl Duty {
+    pub fn name(self) -> &'static str {
+        match self {
+            Duty::Pilot => "PILOT",
+            Duty::Gunner => "GUNNER",
+            Duty::Engineer => "ENGINEER",
+            Duty::Marine => "MARINE",
+        }
+    }
+}
+// Everything to adjust for gameplay balance.
+/// Seconds to react to somebody who comes into view, and how far they see.
+const REACT: f32 = 0.55;
+const SIGHT: f32 = 420.;
+/// Radians per second that they can turn, and how close to the mark counts.
+const SWING: f32 = 3.6;
+const BEAD: f32 = 0.05;
+/// Seconds of shooting and of pause.
+const BURST: (f32, f32) = (1.1, 0.8);
+/// Seconds that they look for somebody who got out of sight.
+const HUNT: f32 = 14.;
+/// Range the pilot likes, in metres, and speed around the target in metres per
+/// second.
+const STANDOFF: f32 = 85.;
+const CIRCLE: f32 = 9.;
+/// How fast a gunner swings a gun, how far off they aim in metres, and the
+/// seconds between slugs and between torpedoes.
+const TRAIN: f32 = 0.7;
+const MISS: f32 = 5.;
+/// They begin this many times further off, and take these seconds to find the
+/// range.
+const WILD: f32 = 4.;
+const RANGING: f32 = 30.;
+const PATIENCE: f32 = 3.5;
+const TUBES: f32 = 22.;
+/// Seconds after arriving before anyone opens fire.
+pub const TRUCE: f32 = 8.;
+/// Seconds to load a gun by hand.
+const LOADING: f32 = 6.;
+/// Spacing of the places a route can go through, in cells.
+const STEP: i32 = 8;
+pub struct Foe {
+    pub person: Crew,
+    pub mind: Mind,
+}
+/// What one of them is up to.
+#[derive(Default)]
+pub struct Mind {
+    pub duty: Duty,
+    /// Pod whose console they work.
+    post: Option<usize>,
+    path: Vec<Vec3>,
+    /// Last place they passed on it.
+    from: Option<Vec3>,
+    /// Where the path leads, and seconds until they think again.
+    goal: Option<Vec3>,
+    think: f32,
+    /// Seconds without getting anywhere.
+    stuck: f32,
+    /// Where they last saw somebody, and how long ago.
+    seen: Option<(Vec3, f32)>,
+    /// Seconds with somebody in view, and into a burst.
+    alert: f32,
+    burst: f32,
+    /// Seconds until the next slug, and until the next torpedo.
+    wait: f32,
+    tubes: f32,
+    /// Error of the present burst, and seconds spent shooting at the target.
+    miss: Vec3,
+    ranging: f32,
+    loading: f32,
+}
+impl Foe {
+    /// Still in the fight.
+    pub fn able(&self) -> bool {
+        let c = &self.person.crew;
+        !c.lost && !c.health.out() && c.health.hands() > 0
+    }
+}
+/// Turn for looking along `way`.
+fn facing(way: Vec3) -> Quat {
+    crate::camera::level(way.normalize_or(Vec3::NEG_Z))
+}
+fn swing(from: Quat, to: Quat, most: f32) -> Quat {
+    let angle = from.angle_between(to);
+    if angle <= most {
+        to
+    } else {
+        from.slerp(to, most / angle).normalize()
+    }
+}
+impl Sim {
+    /// Put a crew aboard the ship in front, which has to be the hostile one.
+    pub(crate) fn man_ship(&mut self, hands: usize) {
+        self.foes.clear();
+        let pods = &self.ship.pods;
+        let of = |r: Role| {
+            let all = pods.iter().enumerate();
+            all.filter(move |(_, p)| p.spec.role == r && p.bounds.is_none())
+                .map(|(i, _)| i)
+        };
+        let helm = of(Role::Bridge).next();
+        let guns: Vec<usize> = of(Role::Weapons).take(2).collect();
+        let mut jobs = vec![(Duty::Pilot, helm)];
+        jobs.extend(guns.into_iter().map(|g| (Duty::Gunner, Some(g))));
+        jobs.push((Duty::Engineer, None));
+        while jobs.len() < hands {
+            jobs.push((Duty::Marine, None));
+        }
+        let rooms: Vec<Vec3> = pods
+            .iter()
+            .filter(|p| p.bounds.is_none())
+            .map(|p| p.center + 0.5)
+            .filter(|c| !self.hull.solid_at(*c, RADIUS + 1.))
+            .collect();
+        for (k, (duty, post)) in jobs.into_iter().enumerate() {
+            let mut person = Crew::from(&*self);
+            person.id = FOE + k;
+            person.slot = self.slot;
+            person.input = Input::default();
+            person.velocity = Vec3::ZERO;
+            person.crew = Default::default();
+            person.assist = true;
+            person.carry = None;
+            person.arms = Default::default();
+            person.mode = Mode::Suit;
+            let seat = post.map(|p| self.ship.pods[p].mount.seat);
+            let spare = rooms.get(k * 3 % rooms.len().max(1)).copied();
+            person.pos = seat.or(spare).unwrap_or(self.ship.pods[0].center);
+            person.head = Quat::IDENTITY;
+            if let Some(p) = post {
+                person.station = p;
+                person.mode = Mode::Console(self.ship.pods[p].spec.role);
+                person.head = self.ship.pods[p].mount.facing;
+            }
+            let gun = match duty {
+                Duty::Marine if k % 2 == 0 => Tool::Shotgun,
+                _ => Tool::Pistol,
+            };
+            person.arms.take(gun, None);
+            person.arms.take(Tool::Extinguisher, None);
+            person.belt = [Some(gun), None];
+            person.tool = gun;
+            // Marines are ready to go outside.
+            person.crew.suited = duty == Duty::Marine;
+            let mind = Mind {
+                duty,
+                post,
+                think: 0.1 * k as f32,
+                wait: k as f32,
+                tubes: 6.,
+                ..Default::default()
+            };
+            self.foes.push(Foe { person, mind });
+        }
+    }
+    /// Enemies still able to fight.
+    pub fn enemies(&self) -> usize {
+        self.foes.iter().filter(|f| f.able()).count()
+    }
+    /// Whether the crew of the other ship holds its fire for now.
+    fn truce(&self) -> bool {
+        self.truce > 0. || self.trip().is_some()
+    }
+    /// What an enemy pilot does with the ship in front, if one is at the helm.
+    pub(crate) fn enemy_helm(&mut self) -> Option<Input> {
+        if self.slot != 1 {
+            return None;
+        }
+        let helm = Mode::Console(Role::Bridge);
+        let at = self
+            .foes
+            .iter()
+            .find(|f| f.person.mode == helm && f.able())?;
+        let (alive, seat) = (at.able(), at.person.id);
+        let still = Input {
+            brake: true,
+            ..Default::default()
+        };
+        if self.truce() || !alive || seat < FOE {
+            return Some(still);
+        }
+        let Some(o) = &self.other else {
+            return Some(still);
+        };
+        let f = &self.flight;
+        let to = o.flight.pos - f.pos;
+        let (range, way) = (to.length(), to.normalize_or(Vec3::Z));
+        // The side with the most guns that still work goes toward the target.
+        let sides = IVec3::AXES.into_iter().flat_map(|a| [a, -a]);
+        let guns = |d: IVec3| {
+            let up = |g: &&crate::gunnery::Turret| {
+                let p = &self.ship.pods[g.pod];
+                p.terminal && (g.base * Vec3::NEG_Z).dot(d.as_vec3()) > 0.5
+            };
+            self.guns.iter().filter(up).count()
+        };
+        let bow = sides
+            .map(|d| (guns(d) * 2 + (d == IVec3::NEG_Z) as usize, d))
+            .fold((0, IVec3::NEG_Z), |a, b| if b.0 > a.0 { b } else { a })
+            .1
+            .as_vec3();
+        let here = f.attitude.inverse() * way;
+        let goal = (f.attitude * Quat::from_rotation_arc(bow, here)).normalize();
+        // Around the target rather than straight at it, and never quite evenly.
+        let level = if way.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+        let side = way.cross(level).normalize_or(Vec3::X);
+        let weave = crate::maths::sin(self.timer * 0.23);
+        let round = side * CIRCLE + side.cross(way) * (weave * CIRCLE * 0.6);
+        let near = ((range - STANDOFF) * 0.25).clamp(-14., 22.);
+        let want = o.flight.velocity + way * near + round;
+        let push = f.attitude.inverse() * (want - f.velocity) * 0.5;
+        self.flight.goal = Some(goal);
+        self.flight.free = false;
+        Some(Input {
+            axes: push.clamp_length_max(1.),
+            ..Default::default()
+        })
+    }
+    /// One tick of everyone in the hostile crew. Their ship has to be in front.
+    pub(crate) fn step_foes(&mut self, motion: &Motion) {
+        if self.slot != 1 || self.foes.is_empty() {
+            return;
+        }
+        self.truce = (self.truce - DT).max(0.);
+        // Players they might see.
+        let mut prey: Vec<(usize, Frame)> = self.folk();
+        prey.retain(|(id, _)| *id < FOE);
+        let mut up = Vec::new();
+        for (id, f) in prey {
+            if self.body_of(id).is_some_and(|c| !c.lost) {
+                up.push(f);
+            }
+        }
+        for i in 0..self.foes.len() {
+            self.with_foe(i, |s, mind| s.step_foe(mind, &up, motion));
+        }
+    }
+    fn step_foe(&mut self, f: &mut Mind, prey: &[Frame], motion: &Motion) {
+        self.remaining = (self.remaining - DT).max(0.);
+        self.beam = (self.beam - DT).max(0.);
+        f.wait -= DT;
+        f.tubes -= DT;
+        let limp = self.crew.lost || self.crew.health.out();
+        self.input = if limp || self.trip().is_some() {
+            f.alert = 0.;
+            if limp {
+                self.mode = Mode::Suit;
+            }
+            Input::default()
+        } else {
+            self.decide(f, prey)
+        };
+        // A console that is shot away throws them out.
+        if let Mode::Console(_) = self.mode {
+            let there = self.active().is_some_and(|p| self.ship.pods[p].terminal);
+            if !there {
+                self.mode = Mode::Suit;
+            }
+        }
+        if self.input.trigger && self.mode == Mode::Suit && self.tool == Tool::Weld {
+            self.weld.left = crate::weld::FULL;
+        }
+        self.step_weld(self.input);
+        self.step_arms(self.input);
+        self.step_crew(motion);
+        if self.mode == Mode::Suit {
+            // They drift rather than walk in a spin.
+            self.footing.reset();
+            self.step_suit(self.input, motion);
+        }
+        self.settle_body();
+    }
+    fn decide(&mut self, f: &mut Mind, prey: &[Frame]) -> Input {
+        let air = self.breathable();
+        if self.crew.changing.is_some() {
+            return Input {
+                brake: true,
+                ..Default::default()
+            };
+        }
+        // Somebody in plain view comes first.
+        let eye = self.pos;
+        let seen = prey
+            .iter()
+            .filter(|p| p.eye.distance(eye) < SIGHT)
+            .filter_map(|p| {
+                let chest = p.eye + p.trunk * Vec3::NEG_Y * 6.;
+                let clear = |at: Vec3| {
+                    let to = at - eye;
+                    self.strike(eye, to.normalize_or_zero(), to.length())
+                        .is_none()
+                };
+                [chest, p.eye].into_iter().find(|at| clear(*at))
+            })
+            .min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+        if let Some(at) = seen {
+            f.seen = Some((at, 0.));
+        } else if let Some((at, t)) = f.seen {
+            f.seen = (t < HUNT).then_some((at, t + DT));
+        }
+        // Whoever is not suited needs to be when the air goes.
+        if !air && !self.crew.suited && seen.is_none_or(|at| at.distance(eye) > 120.) {
+            self.mode = Mode::Suit;
+            self.crew.changing = Some((0., self.pos));
+            return Input::default();
+        }
+        if let Some(at) = seen.filter(|_| self.crew.health.hands() > 0) {
+            self.mode = Mode::Suit;
+            f.path.clear();
+            return self.shoot_at(f, at);
+        }
+        f.alert = (f.alert - DT).max(0.);
+        if let Mode::Console(r) = self.mode {
+            if r == Role::Weapons {
+                self.work_guns(f);
+            }
+            return Input::default();
+        }
+        // Everyone but those with a station goes after boarders.
+        let aboard = |p: &&Frame| self.ship.tile_pod(p.eye).is_some();
+        let boarder = prey.iter().find(aboard).map(|p| p.eye);
+        let free = f.post.is_none();
+        if let Some(at) = f.seen.map(|s| s.0).or(boarder.filter(|_| free)) {
+            if f.duty != Duty::Engineer || f.seen.is_some() {
+                self.arm_up();
+                return self.go(f, at);
+            }
+        }
+        if let Some(post) = f.post.filter(|p| self.ship.pods[*p].terminal) {
+            let seat = self.ship.pods[post].mount.seat;
+            if !air {
+                return self.wait_about(f);
+            }
+            if self.pos.distance(seat) < 14. {
+                if self.crew.suited {
+                    self.crew.changing = Some((0., self.pos));
+                    return Input::default();
+                }
+                self.pos = seat;
+                self.velocity = Vec3::ZERO;
+                self.station = post;
+                self.head = self.ship.pods[post].mount.facing;
+                self.mode = Mode::Console(self.ship.pods[post].spec.role);
+                return Input::default();
+            }
+            return self.go(f, seat);
+        }
+        if f.duty == Duty::Marine {
+            return self.wait_about(f);
+        }
+        self.tend(f)
+    }
+    fn arm_up(&mut self) {
+        if self.weapon().is_none() {
+            self.tool = self.belt[0].unwrap_or(Tool::Pistol);
+        }
+    }
+    fn look(&mut self, at: Vec3) -> f32 {
+        let goal = facing(at - self.pos);
+        self.head = swing(self.head, goal, SWING * DT);
+        self.basis()[0].angle_between(at - self.pos)
+    }
+    fn shoot_at(&mut self, f: &mut Mind, at: Vec3) -> Input {
+        self.arm_up();
+        let off = self.look(at);
+        let far = at.distance(self.pos);
+        f.alert += DT;
+        f.burst += DT;
+        if f.burst > BURST.0 + BURST.1 {
+            f.burst = 0.;
+        }
+        let mark = BEAD.max(4. / far.max(1.));
+        let fire = off < mark && f.alert > REACT && f.burst < BURST.0 && !self.truce();
+        // Closer with a shotgun, and never quite still.
+        let near = if self.tool == Tool::Shotgun {
+            55.
+        } else {
+            120.
+        };
+        let sway = crate::maths::sin(self.timer * 1.7 + self.id as f32 * 2.1);
+        let ahead = if far > near * 1.3 {
+            -1.
+        } else if far < near * 0.5 {
+            0.8
+        } else {
+            0.
+        };
+        // Nobody runs out, but everyone has to change magazines.
+        if self.arms.rounds(self.tool).spare == 0 {
+            let left = self.arms.rounds(self.tool).clip;
+            self.arms.take(self.tool, None);
+            if left == 0 {
+                self.arms.empty(self.tool);
+            }
+        }
+        Input {
+            axes: Vec3::new(sway * 0.8, 0., ahead),
+            trigger: fire,
+            ..Default::default()
+        }
+    }
+    /// Drift from room to room.
+    fn wait_about(&mut self, f: &mut Mind) -> Input {
+        self.arm_up();
+        if f.goal.is_none() && f.think <= 0. {
+            let rooms = self.ship.pods.iter().filter(|p| p.bounds.is_none());
+            let rooms: Vec<Vec3> = rooms
+                .filter(|p| !p.wrecked && p.hold.is_none())
+                .map(|p| p.center + 0.5)
+                .collect();
+            let n = noise(self.ordnance.roll()) * rooms.len() as f32;
+            f.goal = rooms.get(n as usize).copied();
+            f.think = 3. + 6. * noise(self.ordnance.roll());
+        }
+        match f.goal {
+            Some(at) => {
+                let i = self.go(f, at);
+                Input {
+                    axes: i.axes * 0.5,
+                    ..i
+                }
+            }
+            None => {
+                f.think -= DT;
+                Input {
+                    brake: true,
+                    ..Default::default()
+                }
+            }
+        }
+    }
+    /// What an engineer sees to: fires, then holes, then guns to load.
+    fn tend(&mut self, f: &mut Mind) -> Input {
+        let near = |at: &Vec3| at.distance_squared(self.pos);
+        let fire = self.fires.iter().map(|x| x.pos);
+        let fire = fire.min_by(|a, b| near(a).total_cmp(&near(b)));
+        let plain = |at: Vec3| {
+            let to = at - self.pos;
+            let wall = self
+                .hull
+                .pick_within(self.pos, to.normalize_or_zero(), to.length() - 6.);
+            wall.is_none()
+        };
+        if let Some(at) = fire {
+            self.tool = Tool::Extinguisher;
+            self.arms.take(Tool::Extinguisher, None);
+            if at.distance(self.pos) < 60. && plain(at) {
+                let off = self.look(at);
+                return Input {
+                    trigger: off < 0.2,
+                    brake: true,
+                    ..Default::default()
+                };
+            }
+            return self.go(f, at);
+        }
+        let holes = self.cabin.iter().flat_map(|c| &c.holes);
+        let holes = holes.filter(|h| h.radius > 0.);
+        let hole = holes
+            .map(|h| h.at)
+            .min_by(|a, b| near(a).total_cmp(&near(b)));
+        if let Some(at) = hole {
+            self.tool = Tool::Weld;
+            if at.distance(self.pos) < 34. && plain(at) {
+                let off = self.look(at);
+                return Input {
+                    trigger: off < 0.1,
+                    brake: true,
+                    ..Default::default()
+                };
+            }
+            return self.go(f, at);
+        }
+        let empty = self.ship.pods.iter().position(|p| {
+            p.terminal && p.system.weapon() && p.mount.port.is_some() && p.rounds < 1.
+        });
+        if let Some(g) = empty {
+            let (a, b) = self.ship.pods[g].mount.port.unwrap();
+            let at = (a + b + 1).as_vec3() * 0.5;
+            if at.distance(self.pos) < 45. {
+                self.look(at);
+                f.loading += DT;
+                if f.loading > LOADING {
+                    f.loading = 0.;
+                    let p = &mut self.ship.pods[g];
+                    p.rounds = p.stats.get(Stat::Rounds).floor();
+                }
+                return Input {
+                    brake: true,
+                    ..Default::default()
+                };
+            }
+            return self.go(f, at);
+        }
+        self.wait_about(f)
+    }
+    /// Head for a place aboard, through whatever hatches lie on the way.
+    fn go(&mut self, f: &mut Mind, at: Vec3) -> Input {
+        let moved = f.goal.is_none_or(|g| g.distance(at) > 24.);
+        f.think -= DT;
+        if moved || f.path.is_empty() && f.think <= 0. || f.stuck > 1.5 {
+            f.stuck = 0.;
+            f.think = 1.5;
+            f.goal = Some(at);
+            f.path = self.route(self.pos, at);
+            f.from = None;
+        }
+        while f.path.first().is_some_and(|p| p.distance(self.pos) < 5.) {
+            f.from = Some(f.path.remove(0));
+        }
+        let Some(&next) = f.path.first() else {
+            f.goal = None;
+            return Input {
+                brake: true,
+                ..Default::default()
+            };
+        };
+        self.open_ahead(next);
+        self.look(next);
+        let to = next - self.pos;
+        if self.velocity.length() < 6. {
+            f.stuck += DT;
+        } else {
+            f.stuck = (f.stuck - DT).max(0.);
+        }
+        let mut way = to.normalize_or_zero() * (to.length() / 24.).clamp(0.35, 1.);
+        // Keep to the middle of the way, or they catch on whatever stands beside
+        // it.
+        if let Some(from) = f.from {
+            let along = (next - from).normalize_or_zero();
+            let off = (from - self.pos).reject_from(along) * 0.25;
+            way = along * way.length() * (1. - off.length()).max(0.2) + off.clamp_length_max(1.);
+        }
+        Input {
+            axes: self.head.inverse() * way,
+            ..Default::default()
+        }
+    }
+    fn open_ahead(&mut self, next: Vec3) {
+        let (at, to) = (self.pos, next - self.pos);
+        for h in self.hatches.iter_mut().filter(|h| h.closing && !h.outer) {
+            let c = h.center.as_vec3() + 0.5;
+            let near = c.distance(at) < 60. && (c - at).dot(to) > 0. && c.distance(next) < 45.;
+            if near {
+                h.closing = false;
+            }
+        }
+    }
+    /// Places to pass on the way from one part of the ship to another. Empty if
+    /// there is no way.
+    pub fn route(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
+        let spot = |c: IVec3| (c * STEP + STEP / 2).as_vec3();
+        let node = |p: Vec3| (p / STEP as f32).floor().as_ivec3();
+        let doors: Vec<_> = self.hatches.iter().filter(|h| !h.outer).collect();
+        let open = |c: IVec3| {
+            let p = spot(c);
+            if self.ship.tile_pod(p).is_none() {
+                return false;
+            }
+            // They open hatches as they come to them.
+            !self.hull.solid_at(p, RADIUS + 0.2)
+                || doors.iter().any(|h| {
+                    let d = (p - h.center.as_vec3() - 0.5).abs();
+                    let off = d.max_element();
+                    d[h.axis] < 9. && off < 12.
+                })
+        };
+        let near = |p: Vec3| {
+            // The closest free node to where somebody is.
+            let c = node(p);
+            let around = (-2..=2).flat_map(move |z| {
+                (-2..=2).flat_map(move |y| (-2..=2).map(move |x| c + IVec3::new(x, y, z)))
+            });
+            around
+                .filter(|c| open(*c))
+                .min_by(|a, b| spot(*a).distance(p).total_cmp(&spot(*b).distance(p)))
+        };
+        let (Some(start), Some(end)) = (near(from), near(to)) else {
+            return Vec::new();
+        };
+        let mut came: HashMap<IVec3, IVec3> = HashMap::from([(end, end)]);
+        let mut queue = VecDeque::from([end]);
+        while let Some(c) = queue.pop_front() {
+            if c == start {
+                break;
+            }
+            for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
+                let q = c + d;
+                if !came.contains_key(&q) && open(q) {
+                    came.insert(q, c);
+                    queue.push_back(q);
+                }
+            }
+        }
+        if !came.contains_key(&start) {
+            return Vec::new();
+        }
+        let mut all = vec![start];
+        let mut c = start;
+        while c != end {
+            c = came[&c];
+            all.push(c);
+        }
+        // Only the turns matter.
+        let mut out = Vec::new();
+        for (k, c) in all.iter().enumerate() {
+            let turn =
+                k == 0 || k + 1 == all.len() || all[k + 1] - *c != *c - all[k - 1] || k % 6 == 0;
+            if turn {
+                out.push(spot(*c));
+            }
+        }
+        out
+    }
+    /// Pick a gun that bears on the target, follow it and fire.
+    fn work_guns(&mut self, f: &mut Mind) {
+        let Some(o) = &self.other else { return };
+        if self.truce() {
+            return;
+        }
+        let (target, speed) = (o.flight.pos, o.flight.velocity);
+        if let Some(t) = self.guiding() {
+            let to = t.aim.inverse() * (target - t.pos);
+            let (x, y) = (atan2(to.x, -to.z), atan2(to.y, -to.z));
+            self.steer([x * 0.1, -y * 0.1]);
+            return;
+        }
+        f.burst += DT;
+        f.ranging = (f.ranging + DT).min(RANGING);
+        if f.burst > 3.2 || f.miss == Vec3::ZERO {
+            f.burst = 0.;
+            let wild = 1. + (WILD - 1.) * (1. - f.ranging / RANGING);
+            let r = |n: u32| noise(n) - 0.5;
+            let n = self.ordnance.roll();
+            f.miss = Vec3::new(r(n), r(n ^ 0x1357), r(n ^ 0xbeef0)) * 2. * MISS * wild;
+        }
+        let aim = |s: &Sim, k: usize| {
+            let g = &s.guns[k];
+            let from = s.global(g.pivot);
+            let fast = match g.kind {
+                System::Chaingun => crate::gunnery::SHELL,
+                System::Torpedo | System::Beam => 1e6,
+                _ => crate::gunnery::SLUG,
+            };
+            let to = target + f.miss - from;
+            let lead = to + (speed - s.drift(from)) * (to.length() / fast);
+            let d = g.base.inverse() * (s.flight.attitude.inverse() * lead).normalize_or_zero();
+            let (yaw, pitch) = (atan2(-d.x, -d.z), asin(d.y.clamp(-1., 1.)));
+            let turns = g.arc.yaw.is_none_or(|most| yaw.abs() < most);
+            let bears = turns && (g.arc.pitch.0..g.arc.pitch.1).contains(&pitch);
+            (yaw, pitch, to.length(), bears)
+        };
+        let range = |s: &Sim, k: usize| match s.guns[k].kind {
+            System::Chaingun => 260.,
+            System::Beam => 27.,
+            System::Torpedo => 420.,
+            _ => 900.,
+        };
+        // Look over the guns now and then.
+        let all: Vec<usize> = self.armament().collect();
+        let useful = |s: &Sim, k: usize| {
+            let g = &s.guns[k];
+            let p = &s.ship.pods[g.pod];
+            let (.., far, bears) = aim(s, k);
+            let fed = g.kind == System::Beam || p.rounds >= 1.;
+            let ready = g.kind != System::Torpedo || f.tubes <= 0.;
+            let up = s.ship.live_at(g.device(), p.spec.id);
+            up && fed && ready && bears && far < range(s, k)
+        };
+        let now = all.get(self.camera).copied();
+        if now.is_none_or(|k| !useful(self, k)) {
+            let others: Vec<usize> = self.taken_guns();
+            let free = |k: &usize| !others.contains(k) && useful(self, *k);
+            let pick = all.iter().position(|k| free(k));
+            let Some(pick) = pick else { return };
+            self.camera = pick;
+        }
+        // The stock layout has the gun in the room.
+        let Some(k) = self.gunner() else { return };
+        let (yaw, pitch, far, bears) = aim(self, k);
+        let g = &mut self.guns[k];
+        let most = TRAIN * DT;
+        let off = [crate::maths::wrap(g.yaw - yaw), pitch - g.pitch];
+        g.swing([off[0].clamp(-most, most), -off[1].clamp(-most, most)]);
+        let kind = g.kind;
+        let tight = (3. / far.max(1.)).max(0.012);
+        if !bears || off[0].abs().max(off[1].abs()) > tight {
+            return;
+        }
+        match kind {
+            // In bursts.
+            System::Chaingun | System::Beam => {
+                if f.burst < 1.4 {
+                    self.fire();
+                }
+            }
+            System::Torpedo => {
+                if f.tubes <= 0. {
+                    f.tubes = TUBES;
+                    self.fire();
+                }
+            }
+            _ => {
+                if f.wait <= 0. {
+                    f.wait = PATIENCE;
+                    self.fire();
+                }
+            }
+        }
+    }
+    /// Guns that others in the crew are working.
+    fn taken_guns(&self) -> Vec<usize> {
+        let all: Vec<usize> = self.armament().collect();
+        let at = |p: &Crew| p.mode == Mode::Console(Role::Weapons) && p.id >= FOE;
+        let busy = self.foes.iter().map(|f| &f.person).filter(|p| at(p));
+        busy.filter_map(|p| all.get(p.camera).copied()).collect()
+    }
+}

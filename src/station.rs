@@ -27,6 +27,8 @@ pub struct Contract {
     /// Parts that would fetch extra if they still worked, and how much.
     pub parts: usize,
     pub value: f32,
+    /// Paid for beating the crew of a hostile ship. Nothing for a wreck.
+    pub bounty: f32,
 }
 /// How the crew's ship is tied up.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -160,8 +162,8 @@ fn station() -> Vessel {
 fn offers(round: u32) -> Vec<Contract> {
     let n = WRECKS.len() as u32;
     let one = |k: u32| {
-        // One small, one middling and one large each time.
-        let kind = (round + k * n / OFFERS as u32) % n;
+        // A smaller and a larger one each time.
+        let kind = (round + k * n / 2) % n;
         let name = WRECKS[kind as usize];
         let text = PRESETS.iter().find(|p| p.0 == name).expect("a wreck").1;
         let design = Design::from_text(text).expect("a wreck");
@@ -171,9 +173,12 @@ fn offers(round: u32) -> Vec<Contract> {
             name,
             parts: prices.iter().filter(|p| **p > 0.).count(),
             value: prices.iter().sum(),
+            bounty: 0.,
         }
     };
-    (0..OFFERS as u32).map(one).collect()
+    // And somebody who would rather not be found.
+    let wrecks = (0..OFFERS as u32 - 1).map(one);
+    wrecks.chain([crate::bounty::offer(round)]).collect()
 }
 impl Sim {
     /// A crew in the hall of the station, with their ship outside.
@@ -317,7 +322,7 @@ impl Sim {
     }
     /// Swap whatever is nearby for the station, and find a berth. The crew has to
     /// be on their own ship.
-    fn moor(&mut self) {
+    pub(crate) fn moor(&mut self) {
         let mut next = station();
         let job = self.job.as_mut().expect("a job");
         if let Some(items) = job.locker.take() {
@@ -366,6 +371,10 @@ impl Sim {
             p.temp = 20.;
         }
         self.coolant = 20.;
+        self.fires.clear();
+        for i in &mut self.items {
+            i.fill = None;
+        }
     }
     /// One tick of the station or the trip. Runs last, so that nothing else has
     /// moved the ship since.
@@ -571,9 +580,11 @@ impl Sim {
                 self.place_ship(trip.at.0 - way * far, trip.aim);
                 if trip.t >= BRAKE {
                     let place = self.job.as_ref().unwrap().place;
+                    let hostile = self.fighting();
                     self.each_crew(|s| {
                         s.notify(match place {
                             Place::Station => "BACK AT THE STATION   /   FLY IN BESIDE IT TO DOCK",
+                            Place::Wreck if hostile => "HOSTILE SHIP AHEAD   /   MAN THE GUNS",
                             Place::Wreck => "WRECK AHEAD   /   BRING HER IN CLOSE",
                         });
                         s.remaining = 7.;
@@ -592,7 +603,7 @@ impl Sim {
     fn arrive(&mut self) -> (Vec3, Quat) {
         let load = self.pieces_aboard();
         self.debris.bodies.retain(|b| load.contains(&b.id));
-        self.ordnance = Default::default();
+        self.ordnance.clear();
         // Freight that was left floating outside.
         while let Some(i) = (0..self.items.len()).find(|&i| {
             let held = self.carry == Some(i)
@@ -617,7 +628,11 @@ impl Sim {
                 // Whatever was left lying about there stays.
                 let items = self.other.as_mut().map(|o| std::mem::take(&mut o.items));
                 self.job.as_mut().unwrap().locker = items;
-                self.find_wreck(number);
+                if crate::bounty::hunted(number) {
+                    self.find_enemy(number);
+                } else {
+                    self.find_wreck(number);
+                }
                 (Vec3::ZERO, Quat::IDENTITY)
             }
             Place::Wreck => {
@@ -665,10 +680,11 @@ impl Sim {
         };
         job.chosen = Some(k);
         self.each_crew(|s| {
-            s.notify(format!(
-                "CONTRACT   /   WRECK OF A {}   /   FLY TO THE EXIT RING",
-                c.name
-            ));
+            let what = match c.bounty > 0. {
+                true => format!("BOUNTY ON A {}", c.name),
+                false => format!("WRECK OF A {}", c.name),
+            };
+            s.notify(format!("CONTRACT   /   {what}   /   FLY TO THE EXIT RING"));
             s.remaining = 5.;
         });
     }
@@ -764,13 +780,10 @@ impl Sim {
     pub fn refit(&mut self, design: &Design) -> Result<(), &'static str> {
         self.berthed()?;
         design.ready()?;
-        let mut next = Vessel::from(Self::from_design(design));
-        next.autopilot = true;
-        let Some(old) = &self.other else {
+        if self.other.is_none() {
             return Err("ONLY AT THE STATION");
-        };
-        next.hull.succeed(&old.hull);
-        self.other = Some(Box::new(next));
+        }
+        self.visit(|s| s.replace_ship(design));
         // Pieces of the old one.
         let load = self.pieces_aboard();
         self.debris.bodies.retain(|b| !load.contains(&b.id));
@@ -779,6 +792,13 @@ impl Sim {
         self.place_ship(pos, turn);
         self.each_crew(|s| s.notify("YOUR SHIP IS FITTED OUT AND IN ITS BERTH"));
         Ok(())
+    }
+    /// Trade the ship in front for a new one of the crew's.
+    pub(crate) fn replace_ship(&mut self, design: &Design) {
+        let mut next = Vessel::from(Self::from_design(design));
+        next.autopilot = true;
+        next.hull.succeed(&self.hull);
+        self.trade(&mut next);
     }
     /// Another piece of a design that is on its way to the yard.
     pub(crate) fn order_part(&mut self, bytes: [u8; 4]) {
