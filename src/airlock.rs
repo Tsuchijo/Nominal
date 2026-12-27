@@ -1,5 +1,5 @@
-//! The pressure switch inside airlocks and loading bays. It pumps the air into a
-//! tank and lets it back in later. Nobody has to use it: the hatches open at any
+//! The pressure switch inside airlocks and loading bays, and those outside their
+//! hatches. It pumps the air into a tank and lets it back in later. Nobody has to use it: the hatches open at any
 //! pressure, and then the air simply rushes out.
 use crate::{
     breach::Cabin,
@@ -108,7 +108,8 @@ impl Sim {
     }
     /// Pod whose pressure switch is under the crosshair, within reach.
     pub fn aimed_switch(&self) -> Option<usize> {
-        let pod = self.aimed_box(|m| [m.switch, None, None, None])?.0;
+        let inside = self.aimed_box(|m| [m.switch, None, None, None]);
+        let pod = inside.or_else(|| self.aimed_box(|m| m.buttons))?.0;
         self.cabin.as_ref()?.locks[pod].map(|_| pod)
     }
     /// What the pressure switch in a pod is doing, and the seconds it has left.
@@ -130,6 +131,7 @@ impl Sim {
     pub(crate) fn touch_switch(&mut self, pod: usize) {
         let fills = self.switch_fills(pod);
         let power = self.pump_power();
+        let within = self.bay() == Some(pod);
         let Some(cabin) = &mut self.cabin else { return };
         let (inner, outer) = cabin.ajar(pod);
         let Some(lock) = &mut cabin.locks[pod] else {
@@ -146,7 +148,7 @@ impl Sim {
             "AIR PUMP HAS NO POWER"
         } else {
             lock.phase = Phase::Emptying;
-            if self.crew.suited {
+            if self.crew.suited || !within {
                 "PUMPING AIR OUT"
             } else {
                 "PUMPING AIR OUT   /   YOU HAVE NO SUIT ON"

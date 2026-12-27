@@ -196,7 +196,7 @@ impl Sim {
             Action::Cycle(n) if nav => self.cycle(n as i32),
             Action::Cycle(_) => {}
             Action::Wheel(n) if on_foot && self.tool == Tool::Laser => {
-                self.radius = (self.radius + n).clamp(1.5, 5.)
+                self.radius = (self.radius + n).clamp(1., 4.)
             }
             Action::Wheel(n) => self.magnify(n * 0.16),
             // A debug shortcut, with no place on the job.
@@ -251,12 +251,16 @@ impl Sim {
             add(&[s.pressure().unwrap_or(-1.)]);
         });
         let ships = [
-            Some((&self.flight, &self.hull, &self.ship, &self.items, &self.arm)),
+            Some((
+                (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),
+                &self.press,
+            )),
             self.other
                 .as_ref()
-                .map(|o| (&o.flight, &o.hull, &o.ship, &o.items, &o.arm)),
+                .map(|o| ((&o.flight, &o.hull, &o.ship, &o.items, &o.arm), &o.press)),
         ];
-        for (f, hull, ship, items, arm) in ships.into_iter().flatten() {
+        for ((f, hull, ship, items, arm), press) in ships.into_iter().flatten() {
+            add(&[press.tonnes()]);
             if let Some(a) = arm {
                 add(&a.at.to_array());
                 add(&a.turn.to_array());

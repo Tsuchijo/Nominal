@@ -4,7 +4,7 @@ use crate::{
     encounter::Strike,
     flight::Flight,
     fracture::Body,
-    modules::{Shape, Stat},
+    modules::Shape,
     sim::{Mode, Sim, Tool, DT},
     Volume, DIM,
 };
@@ -19,8 +19,8 @@ const SLIP: f32 = 60.;
 /// Fastest anything is pulled along, in m/s, and turned, in radians per second.
 const HASTE: f32 = 3.;
 const SPIN: f32 = 1.2;
-/// The widest piece the hoppers take, in cells. 2.2 m.
-pub const MOUTH: i32 = 44;
+/// The widest piece the compactor takes, in cells. 2.8 m.
+pub const MOUTH: i32 = 56;
 /// How fast a piece may still move for magnets to catch it, in m/s, and the
 /// seconds that takes.
 const CATCH: f32 = 1.2;
@@ -292,7 +292,7 @@ impl Sim {
         self.notify(name);
         true
     }
-    /// Pod whose hoppers the crew member is facing, within reach of the piece.
+    /// Pod whose compactor the crew member is facing, within reach of the piece.
     pub fn hopper_ahead(&self) -> Option<usize> {
         let d = self.basis()[0];
         let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
@@ -308,15 +308,6 @@ impl Sim {
             near < a.max(b).min_element() && near < 110.
         })
     }
-    /// Tonnes in the hoppers and the most they take.
-    pub fn hoppers(&self) -> (f32, f32) {
-        let pods = self.ship.pods.iter().filter(|p| p.connected);
-        (
-            self.bin.iter().map(|w| w.tonnes).fold(0., |a, b| a + b),
-            pods.map(|p| p.stats.get(Stat::Scrap))
-                .fold(0., |a, b| a + b),
-        )
-    }
     pub fn hopper_takes(&self, id: u32) -> Result<(), &'static str> {
         let b = self
             .debris
@@ -324,22 +315,22 @@ impl Sim {
             .map(|i| &self.debris.bodies[i])
             .ok_or("NOTHING IN HAND")?;
         if b.size.max_element() > MOUTH {
-            return Err("TOO BIG FOR THE HOPPERS   /   CUT IT DOWN TO 2.2 M");
+            return Err("TOO BIG FOR THE COMPACTOR   /   CUT IT DOWN TO 2.8 M");
         }
         let (now, most) = self.hoppers();
         if now + b.mass() > most {
-            return Err("THE HOPPERS ARE FULL   /   LEAVE IT ON THE FLOOR");
+            return Err("THE COMPACTOR IS FULL   /   TAKE CUBES OFF ITS TRAY");
         }
         Ok(())
     }
-    /// Put a piece in the hoppers for good.
+    /// Put a piece in the compactor.
     fn stow(&mut self, id: u32) {
         self.free_piece(id);
         self.appraise();
         let i = self.debris.find(id).expect("a piece");
         let worth = self.debris.remove(i).worth.unwrap_or_default();
-        self.notify(format!("STOWED   /   {}", self.price_tag(&worth)));
-        self.bin.push(worth);
+        self.notify(format!("COMPACTING   /   {}", self.price_tag(&worth)));
+        self.crush(worth);
     }
     /// Pull the piece in a crew member's hands along.
     fn step_grab(&mut self) {
@@ -394,16 +385,13 @@ impl Sim {
             b.spin = f.omega;
         }
     }
-    /// Mass clamped to this ship and in its hoppers, and where, in cells.
+    /// Mass clamped to this ship or compacted, and where, in cells.
     pub(crate) fn cargo(&self) -> impl Iterator<Item = (f32, Vec3)> + '_ {
-        let hopper = self.ship.pods.iter().find_map(|p| p.mount.hopper);
-        let stowed: f32 = self.bin.iter().map(|w| w.tonnes).sum();
-        let bin = hopper.map(|(a, b)| (stowed, (a + b).as_vec3() * 0.5));
         let held = self.debris.bodies.iter().filter_map(|b| {
             let (slot, at, _) = b.rest?;
             (slot == self.slot).then(|| (b.mass(), at))
         });
-        held.chain(bin)
+        held.chain(self.ballast())
     }
     /// Magnets slow a piece that drifts into a hold, and then keep it.
     fn step_magnets(&mut self) {
@@ -528,6 +516,8 @@ impl Sim {
         self.bump_pieces();
         self.step_magnets();
         self.visit(|s| s.step_magnets());
+        self.step_press();
+        self.visit(|s| s.step_press());
         self.appraise();
     }
     /// Whether the crew is in a hangar.

@@ -113,7 +113,7 @@ fn moving_things_takes_empty_hands() {
     let mut s = preset("SALVAGE TUG");
     s.belt[0] = Some(Tool::Saw);
     s.act(Action::Draw(2));
-    take(&mut s, "SUPPLIES");
+    take(&mut s, "PLATES");
     assert_eq!(s.carry, None);
     s.act(Action::Secondary);
     s.click();
@@ -200,6 +200,41 @@ fn racks_and_cameras_fit_inside_the_hangar() {
             assert!(d.fits_gear(gear(id, h)).is_err(), "{id}");
         }
     }
+}
+/// Wherever a cage goes, cubes of scrap stack up in it and hold on to the ship.
+#[test]
+fn scrap_cages_take_cubes() {
+    let (d, _) = bay();
+    let before = Sim::from_design(&d).penned().1;
+    let mut tried = [0; 2];
+    let points: Vec<_> = d.parts.iter().flat_map(|p| p.hardpoints()).collect();
+    for h in points {
+        let g = gear("SCRAP_CAGE", &h);
+        let n = &mut tried[h.inside() as usize];
+        if *n > 1 || d.fits_gear(g).is_err() {
+            continue;
+        }
+        *n += 1;
+        let mut d = d.clone();
+        d.gear.push(g);
+        assert_eq!(Design::from_text(&d.to_text()), Some(d.clone()));
+        let mut s = Sim::from_design(&d);
+        assert!(s.penned().1 > before, "{h:?}");
+        let k = s.piles.len() - 1;
+        for i in 0..s.piles[k].cubes.len() {
+            if s.piles[k].next(i) == Some(i) {
+                let w = nominal::salvage::Worth {
+                    tonnes: 1.,
+                    ..Default::default()
+                };
+                s.place_item(k, i, nominal::press::cube(w, Vec3::ZERO).unwrap());
+            }
+        }
+        assert_eq!(s.penned().0, s.piles[k].count().1);
+        s.fracture();
+        assert!(s.debris.bodies.is_empty(), "loose on {h:?}");
+    }
+    assert!(tried.iter().all(|n| *n > 0), "{tried:?}");
 }
 /// The arm's desk shows the bay first. The helm keeps to the outside.
 #[test]

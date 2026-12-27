@@ -17,9 +17,11 @@ You start on the command deck of a salvage tug, with a dead ship drifting about 
 1. **Fly in.** Click the captain's chair to take the helm. The bridge has no windows. You fly by six cameras on the hull: press 1 to 6 to put one on the large screen. Point with the mouse and the ship turns to face the mint ring, then stops. WASD, Space and C push it, and it keeps drifting until you push back. Center the wreck and press T to lock on. X then matches its speed and H keeps the nose on it. Stop about 20 m away. When you leave the helm the ship holds its position. See [Flying](#flying).
 2. **Slice.** The WEAPONS STATION is through the hatch in front of the bridge, and it aims the BEAM CUTTER on the bow. Hatches start shut, so press G at each one. Hold the button and sweep across the wreck to cut off a chunk. The cut trails a fast sweep, so hold the button until it catches up. It reaches 30 m. Point at something to see its name and price if it is worth saving, and cut around it.
 3. **Bring it in.** The ARM STATION is next door, to starboard. It looks through a camera on the robot arm. WASD, Space and C move the gripper the way the picture faces, the mouse and Q and E turn it, and a click grabs whatever is within 2 m or lets it go. Heavy chunks move more slowly. It reaches about 16 m, and tells you when it is at full stretch. Carry the chunk into the hangar under the bridge and let go, and magnets in the floor take hold. The hangar mouth is 8 m wide and 5 m high, so cut to fit. The arm can also hold the wreck itself steady, or pull the ship along it.
-4. **Break it down.** Put on a suit at a white locker, then go down through the BAY LOCK under the bridge. Its pressure switch works like the one in an airlock. Tools are not on you: take a LASER CUTTER, and a COLLAR SAW for long straight cuts, from the lockers behind the bridge or the TOOL RACK on the starboard wall of the hangar. See [Tools](#tools). Aim at a part to see whether it still works. One that has lost more than a tenth of itself is ruined.
-5. **Put it away.** With hands out (1), click a loose piece to take hold and click again to let go. This works anywhere, indoors or out. Heavy pieces are slow to get moving and slow to stop. Pieces up to 2.2 m go into the hoppers at the back of the hangar: face them and click. Anything else can stay on the hangar floor or on the SCRAP RACKS on the outside.
-6. **Sell.** The top right shows what is secured so far. At the helm press **J** twice to go home with it. Whatever is not in a hopper, on the magnets or in the arm's grip stays behind. After the bill, J again goes on to the next wreck. They get bigger. Your ship is repaired and refuelled in between.
+4. **Break it down.** Put on a suit at a white locker, then go down through the BAY LOCK under the bridge. It works like an airlock, with buttons on both sides. Tools are not on you: take a LASER CUTTER and a MOUNT SAW from the TOOL RACK on the starboard wall of the hangar, which has two of each. The saw takes thrusters, radiators, cameras and other equipment off the outside of a wreck, or off a chunk of it, in one piece: aim at one and hold the button for a second. The laser slices up the rest. Hold and sweep. It only cuts scrap, never your own ship. See [Tools](#tools). Aim at a part to see whether it still works. One that has lost more than a tenth of itself is ruined.
+5. **Put it away.** With hands out (1), click a loose piece to take hold and click again to let go. This works anywhere, indoors or out. Heavy pieces are slow to get moving and slow to stop. Pieces up to 2.8 m go into the COMPACTOR at the back of the hangar: face it and click. It presses scrap into cubes of 1 t, which come out on its tray, and packs each working part into a green crate that keeps its price. Click a cube to pick it up, then click in one of the two pens beside the hangar walls to stack it. Things go on top of each other, five high, and you always take the top one. When the tray is full the compactor waits. Cubes and crates are items like any other, so they go in every medium slot too, such as those of a CARGO RACK. SCRAP RACKS and the CARGO CAGE from the yard stack 27 each. Big pieces can stay on the hangar floor or on the SCRAP RACKS on the outside.
+
+   An OXYGEN STATION, with two mint lamps, is on the back wall of the hangar under the upper door. Stay within 3 m of it and your suit fills up in a few seconds.
+6. **Sell.** The top right shows what is secured so far. At the helm press **J** twice to go home with it. Whatever is not in the compactor, stacked, on the magnets or in the arm's grip stays behind. After the bill, J again goes on to the next wreck. They get bigger. Your ship is repaired and refuelled in between.
 
 | What it pays | |
 | --- | --- |
@@ -28,7 +30,7 @@ You start on the command deck of a salvage tug, with a dead ship drifting about 
 | A working part still stuck in a lot of wreck | About a third of that |
 | Blacking out | You are pulled back aboard for a 1500 CR fee |
 
-There can be 40 loose pieces at once. The visor warns you when it gets close to that. Then the smallest scraps are lost first, so use the hoppers, which hold 40 t.
+There can be 40 loose pieces at once. The visor warns you when it gets close to that. Then the smallest scraps are lost first, so compact them. Cubes do not count.
 
 Money lasts until you close the game. There is nothing to spend it on yet.
 
@@ -48,7 +50,7 @@ Press N to step through seven example ships. A ship for salvage needs a hangar w
 
 Every module has stats, shown on the right. Press G to give the ship and the whole parts list stats from a new production run. Each number shows how far it is from the factory value, green for better and orange for worse. F goes back to factory stats. The run is saved with the ship.
 
-Ships can be up to 7 tiles wide, 7 high and 8 long, including equipment. A tile is 3.2 m. Every connection has a hatch, a sawable collar and a copper trunk. Loops of hallway keep the power on after a single cut. A gun will not fire while your own ship is in its way.
+Ships can be up to 7 tiles wide, 7 high and 8 long, including equipment. A tile is 3.2 m. Every connection has a hatch, a collar and a copper trunk. Loops of hallway keep the power on after a single cut. A gun will not fire while your own ship is in its way.
 
 Modules are plain data files. See [modules/README.md](modules/README.md) to add your own.
 
@@ -134,13 +136,13 @@ A life support room refills every docked room with oxygen made from fuel, which 
 
 You start without a suit. Click a white locker to put one on or take it off, which takes 5 seconds. They are on the command deck, in airlocks and in the locker room, which has four along with foam and hull plates. Ship controls do not work in a suit, but tools do. Without a suit you last 30 seconds where there is no air, then black out and are pulled back aboard, for a fee. Getting back into air restores your breath. A suit holds four minutes of oxygen, shown on the visor. It is used only where there is no air to breathe, and refills in about ten seconds where there is. When it runs out you have the same 30 seconds.
 
-Airlocks and loading bays have a pressure switch, a black box with a mint and a red stripe in the corner by the inner hatch. Click it to pump the air out, and again to let it back in. Each takes 6 seconds. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. Using it is optional. You can open the outer hatch at full pressure and let the air rush out with you.
+Airlocks and loading bays have a pressure switch, a black box with a mint and a red stripe in the corner by the inner hatch. There is a button for it outside each of the hatches too, so you can get a lock ready before you reach it. Click any of them to pump the air out, and again to let it back in. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. Using it is optional. You can open the outer hatch at full pressure and let the air rush out with you.
 
 Foam only keeps the air in. To rebuild what was there, take a WELDER in hand, stay within 2.5 m and hold the mouse button on the damage. The welder works inward from sound metal, replaces foam as it goes and brings back consoles and machinery, but not cut wiring. A hole 90 cm across takes about 30 seconds and half the plate in a full welder. Hull plates from small and large storage rooms refill it.
 
 ### Tools
 
-You start with nothing on you. Every tool is an object that lies in a storage slot somewhere: LASER CUTTER, COLLAR SAW, FOAM SPRAYER and WELDER. Every ship leaves port with one of each, in the lockers of the command deck. Locker rooms add a sprayer and a welder, and a TOOL RACK a full set.
+You start with nothing on you. Every tool is an object that lies in a storage slot somewhere: LASER CUTTER, MOUNT SAW, FOAM SPRAYER and WELDER. The lockers of the command deck, behind the bridge, have two sprayers and two welders along with foam and hull plates. A TOOL RACK in the hangar has two lasers and two saws. Locker rooms add a sprayer and a welder. Every ship leaves port with at least one of each tool.
 
 - Your belt holds two tools. With empty hands, click a tool to put it on your belt.
 - Press 2 or 3 to take one of the two in hand, and 1 or right click to empty your hands. You use one at a time.
@@ -152,9 +154,9 @@ The bottom left of the visor shows your hands and both places on the belt. On a 
 
 ### Loose objects
 
-Ammo boxes, supplies, crates and containers are real objects. With hands selected, click one to take it. Aim at a free slot of its size or larger and click to secure it there, or click elsewhere to let go. Loose objects drift when the ship accelerates.
+Ammunition, foam, hull plates, tools, scrap cubes and crates of parts are real objects. All of them reload, refill or repair something, or sell. With hands selected, click one to take it. Aim at a free slot of its size or larger and click to secure it there, or click elsewhere to let go. Pens, cargo cages, scrap racks and large storage have no slots. There you stack things on top of each other, whatever they are, and mix them as you like. Loose objects drift when the ship accelerates.
 
-Small storage has 18 small slots, medium storage 10 medium slots, and large storage 3 large and 15 small slots. Racks and lockers go outside. The loading bay has a wide outer door, and only cargo ports and the bay door are wide enough for containers.
+Small storage has 18 small slots, medium storage 10 medium slots, and large storage 15 small slots and room for a stack of 24. Racks and lockers go outside. The loading bay has a wide outer door and cargo ports are wider than the rest.
 
 Point defense is on from the start. It fires by itself at torpedoes from other ships within 90 m, inside a cone that reaches 60 degrees to each side of straight out from its mount, and only if its own hull is not in the way. The turret takes time to swing around and steady before it opens fire. It stops a torpedo that flies straight at it, but one that keeps turning throws its aim off, and one from outside the cone meets no fire at all. Cover each side you care about with its own turret. It cannot stop slugs. The turret is delicate: one hit from anything, even a single chain gun shell, puts it out, and a few tear it off. The welder can rebuild it.
 
@@ -181,8 +183,8 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | R | At the helm: free spin. On foot: put the tool in hand into the empty slot ahead |
 | Alt | Hold to look around from the helm |
 | 1 / 2 / 3 | Empty hands / first tool on the belt / second tool |
-| Left click | Touch, cut, saw, shoot, launch or detonate. Hold to use the torch, spray foam, weld, fire the chain gun or cut with the beam |
-| Wheel | Zoom in, up to 10x. With the laser cutter in hand, width of the cut from 15 to 50 cm. The torch reaches 1.5 m and takes two or three seconds to get through a plain wall, longer for a wide cut or armor |
+| Left click | Touch, shoot, launch or detonate. Hold to cut with the laser, saw, spray foam, weld, fire the chain gun or cut with the beam |
+| Wheel | Zoom in, up to 10x. With the laser cutter in hand, width of the cut from 10 to 40 cm. The laser reaches 3 m, goes 2.5 m deep and only cuts scrap |
 | Middle click | Jump to 4x zoom and back |
 | 1 to 6, or click, at the helm | Choose the camera on the large screen |
 | Shift at the helm or a gun | Hold for 4x zoom |
@@ -207,7 +209,7 @@ Suits carry two tools and one object at a time. Wrecks have no crew, power or ai
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, quarters, nav, zoom, zoom-helm, job, mate, arm, arm-desk, bay, bay-work, grab, wreck-tug, report, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, bay-camera, grab, wreck-tug, report, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

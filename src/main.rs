@@ -218,6 +218,10 @@ impl Game {
                     let half = slot_half(s.slots[i].size) as f32 + 0.5;
                     Some((s.slots[i].pos - half, s.slots[i].pos + half, true))
                 }
+                Some(Offer::Stack(pile, i)) => {
+                    let (lo, hi) = s.piles[pile].place(i);
+                    Some((lo.as_vec3(), (hi + 1).as_vec3(), true))
+                }
                 _ => None,
             },
         };
@@ -602,6 +606,43 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.belt[0] = Some(nominal::sim::Tool::Laser);
             s.act(nominal::coop::Action::Draw(2));
         }
+        // Pens with some cubes, the compactor, and the oxygen station.
+        "cubes" => {
+            for k in 0..s.piles.len() {
+                for i in 0..s.piles[k].cubes.len() {
+                    let room = if s.piles[k].outlet { 4 } else { 40 - 24 * k };
+                    if i >= room || s.piles[k].next(i) != Some(i) {
+                        continue;
+                    }
+                    let w = nominal::salvage::Worth {
+                        tonnes: 1.,
+                        parts: (i % 7 == 3).then_some((0, true)).into_iter().collect(),
+                    };
+                    // Not only scrap.
+                    let kind = nominal::modules::item(["AMMO", "PLATES", "TORPEDO"][i % 3]);
+                    let mut c = nominal::press::cube(w, Vec3::ZERO).expect("a cube");
+                    if i % 5 == 4 && !s.piles[k].outlet {
+                        c = nominal::items::Item::new(kind.expect("an item"), Vec3::ZERO);
+                    }
+                    s.place_item(k, i, c);
+                }
+            }
+            s.crew.suited = true;
+            s.crew.tank = 100.;
+            let at = Vec3::new(middle.x + 4., floor + 78., bay.0.z as f32 + 26.);
+            look(s, at, Vec3::new(middle.x, floor + 24., bay.1.z as f32));
+        }
+        // The outside of a lock with a button.
+        "button" => {
+            s.crew.suited = true;
+            let locks = s.ship.pods.iter().filter(|p| p.spec.name == "BAY LOCK");
+            let b = locks.flat_map(|p| p.mount.buttons.into_iter().flatten());
+            let (a, b) = b.last().expect("a button");
+            let to = (a + b + 1).as_vec3() * 0.5;
+            let mut out = to - middle;
+            out = Vec3::Z * -out.z.signum();
+            look(s, to + out * 55. + Vec3::new(-14., 6., 0.), to);
+        }
         "bay-camera" => {
             let desk = s.ship.pods.iter().position(|p| p.spec.role == Role::Arm);
             s.station = desk.expect("an arm station");
@@ -671,11 +712,12 @@ fn custom_view(
             s.mode = Mode::Console(Role::Nav);
         }
         // The deck from behind the chairs, the bunks, and the way in from aft.
-        "deck" | "bunks" | "quarters" => {
+        "deck" | "bunks" | "lockers" | "quarters" => {
             let o = s.ship.pods[0].center - Vec3::new(32., 0., 64.);
             let (at, to) = match view {
                 "deck" => ((12., 8., 92.), (44., -6., 0.)),
                 "bunks" => ((14., 4., 92.), (-6., -2., 134.)),
+                "lockers" => ((2., 12., 116.), (26., 9., 122.)),
                 _ => ((64., 8., 148.), (20., -4., 40.)),
             };
             s.pos = o + Vec3::from(at);
@@ -685,7 +727,7 @@ fn custom_view(
         }
         // On the job. See the function for what each shows.
         "job" | "mate" | "arm" | "arm-desk" | "bay" | "bay-work" | "grab" | "wreck-tug"
-        | "tools" | "bay-camera" | "report" => job_view(s, &design, view),
+        | "tools" | "bay-camera" | "cubes" | "button" | "report" => job_view(s, &design, view),
         // The shipyard while a friend is connected.
         "lobby" => {
             game.notes = vec![

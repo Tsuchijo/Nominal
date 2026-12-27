@@ -12,16 +12,24 @@ pub(crate) const RADIUS: f32 = 5.2;
 /// Strongest zoom, and the one a single key gives.
 const ZOOM: f32 = 10.;
 const QUICK: f32 = 4.;
-/// Reach of the hand torch in cells, and seconds that one bite 30 cm wide takes
-/// in plain hull. A wall is several bites deep.
-pub const TORCH: f32 = 30.;
-const SCORCH: f32 = 1.2;
-/// The same in scrap, as a share of that.
-const LOOSE: f32 = 0.35;
-/// Seconds the saw takes to go through scrap, and half the width, the depth and
-/// the thickness of the slit it leaves, in cells.
-pub const SAW: f32 = 1.2;
-const SLIT: (f32, f32, f32) = (26., 40., 1.3);
+/// How far the laser cutter reaches, and how deep it goes, in cells.
+pub const TORCH: f32 = 60.;
+const DEPTH: f32 = 50.;
+/// Most lines it burns in a tick to keep up with a sweep.
+const LINES: i32 = 32;
+/// Reach of the mount saw, and the seconds it takes to free something.
+const SAW: f32 = 60.;
+pub const SAWING: f32 = 0.8;
+/// A line the laser burned: into which piece or ship, and from where and which
+/// way in the axes of that.
+#[derive(Clone, Copy)]
+pub struct Burn {
+    body: Option<u32>,
+    other: bool,
+    eye: Vec3,
+    dir: Vec3,
+    range: f32,
+}
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Mode {
     Suit,
@@ -48,8 +56,9 @@ pub struct Sim {
     pub(crate) sawing: f32,
     /// The robot arm, if the ship has one.
     pub arm: Option<crate::arm::Arm>,
-    /// Pieces put away in the hoppers.
-    pub bin: Vec<crate::salvage::Worth>,
+    /// The compactor, and the stacks of cubes.
+    pub press: crate::press::Press,
+    pub piles: Vec<crate::press::Pile>,
     /// A wreck: no power, no air, and nobody's.
     pub derelict: bool,
     /// This tick's controls.
@@ -117,7 +126,8 @@ pub struct Sim {
     pub crew: crate::locker::Crew,
     pub beam: f32,
     /// Seconds until the torch bites again.
-    pub(crate) torch: f32,
+    /// Where the laser cut in the last tick.
+    pub(crate) burn: Option<Burn>,
     pub(crate) breaker_up: bool,
     pub buffered: bool,
     pub hatches: Vec<crate::hatch::Hatch>,
@@ -176,6 +186,7 @@ impl Sim {
         s.pos = b.spawn;
         s.items = b.items;
         s.slots = b.slots;
+        s.piles = b.piles;
         s.outfit();
         s.design = Some(design.clone());
         s.message = "CLICK HELM GRIP TO FLY   /   F2 RETURNS TO THE SHIPYARD".into();
@@ -222,7 +233,8 @@ impl Sim {
             grab: None,
             sawing: 0.,
             arm: None,
-            bin: Vec::new(),
+            press: Default::default(),
+            piles: Vec::new(),
             derelict: false,
             input: Input::default(),
             latched: false,
@@ -263,7 +275,7 @@ impl Sim {
             weld: Default::default(),
             crew: Default::default(),
             beam: 0.,
-            torch: 0.,
+            burn: None,
             breaker_up: true,
             buffered: false,
             hatches,
@@ -277,7 +289,7 @@ impl Sim {
             mode: Mode::Suit,
             assist: true,
             footing: Default::default(),
-            radius: 3.,
+            radius: 1.5,
             message: "CLICK HELM GRIP   /   BACK UP AND TURN RIGHT FOR RAIL".into(),
             remaining: 7.,
             timer: 0.,
@@ -405,6 +417,7 @@ impl Sim {
     /// Recheck wiring and mass after the hull changes.
     pub fn survey(&mut self) {
         self.damaged = true;
+        self.count_cubes();
         self.shell = crate::encounter::shell(&self.hull);
         self.ship.inspect(&self.hull);
         if self.design.is_some() {
@@ -606,29 +619,6 @@ impl Sim {
             }
             _ => {}
         }
-        if self.tool == Tool::Saw {
-            // Scrap takes a moment. See step_saw.
-            if self.scrap_ahead().is_some() {
-                return;
-            }
-            let Some((_, p)) = self.point() else {
-                self.notify("AIM AT ORANGE T COLLAR");
-                return;
-            };
-            let Some(seam) = self
-                .ship
-                .seams
-                .iter()
-                .find(|s| p.cmpge(s.aim.0).all() && p.cmple(s.aim.1).all())
-            else {
-                self.notify("AIM AT ORANGE COLLAR");
-                return;
-            };
-            self.hull.rect(seam.cut.0.into(), seam.cut.1.into(), 0);
-            self.fracture();
-            self.notify("SEAM CUT   /   HOLD FOAM ON IT TO TACK");
-            return;
-        }
         match self.tool {
             Tool::Hands => {}
             // These run for as long as the trigger is held.
@@ -754,64 +744,78 @@ impl Sim {
         );
         self.survey();
     }
-    /// Hold the torch against something.
+    /// Hold the laser on scrap. It burns deep at once, and joins this tick's line
+    /// to the last, so that a sweep leaves one clean cut.
     fn step_torch(&mut self, i: Input) {
-        self.torch = (self.torch - DT).max(0.);
-        if i.trigger && self.mode == Mode::Suit && self.tool == Tool::Laser && self.torch <= 0. {
-            self.torch = 0.1;
-            self.edit();
-        }
-    }
-    /// One bite of the torch, about a quarter as deep as it is wide. Wide cuts and tough
-    /// material take longer. It works on either ship, but only at arm's length.
-    pub fn edit(&mut self) {
-        if self.mode != Mode::Suit {
+        let last = self.burn.take();
+        if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Laser {
             return;
         }
-        let d = self.basis()[0];
-        let Some(hit) = self.reach(self.pos, d, TORCH) else {
+        let Some(hit) = self.scrap_ahead(TORCH) else {
             if self.remaining <= 0. {
-                self.notify("GET CLOSER   /   THE TORCH REACHES 1.5 M");
+                let near = self.reach(self.pos, self.basis()[0], TORCH);
+                self.notify(if near.is_some() {
+                    "THE LASER ONLY CUTS SCRAP"
+                } else {
+                    "GET CLOSER   /   THE LASER REACHES 3 M"
+                });
             }
             return;
         };
+        let now = Burn {
+            body: hit.body,
+            other: hit.other,
+            eye: hit.at - hit.dir * hit.range,
+            dir: hit.dir,
+            range: hit.range,
+        };
+        let from = last
+            .filter(|l| (l.body, l.other) == (now.body, now.other))
+            .unwrap_or(now);
         let radius = self.radius;
-        let piece = hit.body.and_then(|id| self.debris.find(id));
-        let (n, name, tough) = if let Some(i) = piece {
-            // Loose scrap has nothing behind it to carry the heat away.
-            let back = hit.at - hit.dir * (radius * 0.5);
-            (self.debris.cut(i, back, back, radius), "SCRAP", LOOSE)
+        let along = from.dir.distance(now.dir) * (now.range + DEPTH);
+        let moved = from.eye.distance(now.eye) + along;
+        let n = (moved / radius).ceil().clamp(1., LINES as f32) as i32;
+        let lines = (1..=n).map(|k| {
+            let t = k as f32 / n as f32;
+            let eye = from.eye.lerp(now.eye, t);
+            let dir = from.dir.lerp(now.dir, t).normalize_or(now.dir);
+            let near = from.range.min(now.range) - radius;
+            let far = from.range + (now.range - from.range) * t + DEPTH;
+            (eye + dir * near, eye + dir * far)
+        });
+        if let Some(i) = hit.body.and_then(|id| self.debris.find(id)) {
+            for (a, b) in lines {
+                self.debris.cut(i, a, b, radius);
+            }
         } else {
             self.aboard(hit.other, |s| {
-                let tough = s.ship.toughness(hit.at);
-                let back = hit.at - hit.dir * (radius * 0.5);
-                let n = s.hull.cut(back, back, radius);
+                let n: usize = lines.map(|(a, b)| s.hull.cut(a, b, radius)).sum();
                 if n > 0 {
                     s.crack();
                 }
-                let room = s.ship.tile_pod(hit.at);
-                let name = room.map_or(s.name, |i| s.ship.pods[i].spec.name);
-                (n, name, tough)
-            })
-        };
-        self.torch = SCORCH * tough * (radius * radius / 9.);
-        self.beam = self.torch + 0.05;
-        let at = self.global(self.pos + d * (hit.range - 1.));
+            });
+        }
+        self.burn = Some(now);
+        self.sparkle(self.pos + self.basis()[0] * (hit.range - 1.), 0.1);
+    }
+    /// A tool at work on something.
+    fn sparkle(&mut self, at: Vec3, size: f32) {
+        self.beam = 0.1;
+        let at = self.global(at);
         self.ordnance.flashes.push(crate::torpedo::Flash {
             a: at,
             b: at,
             age: 0.,
-            life: self.torch,
-            size: 0.1,
+            life: 0.05,
+            size,
             hot: true,
         });
-        if n > 0 {
-            self.notify(format!("CUTTING   /   {name}"));
-        }
     }
-    /// Scrap the saw would bite into: a loose piece, or the wreck itself.
-    pub fn scrap_ahead(&self) -> Option<crate::encounter::Strike> {
-        let hit = self.reach(self.pos, self.basis()[0], TORCH + 8.)?;
+    /// Scrap in view within reach: a loose piece, or the wreck itself. Nothing
+    /// that belongs to the crew's ship counts.
+    pub fn scrap_ahead(&self, far: f32) -> Option<crate::encounter::Strike> {
+        let hit = self.reach(self.pos, self.basis()[0], far)?;
         let wreck = if hit.other {
             self.other.as_ref().is_some_and(|o| o.derelict)
         } else {
@@ -819,59 +823,71 @@ impl Sim {
         };
         (hit.body.is_some() || wreck).then_some(hit)
     }
-    /// Hold the saw against scrap. It parts everything along a line that is
-    /// upright in view.
+    /// Equipment on the outside of the wreck, or of a piece of it, that the saw
+    /// would free: what was hit and which mount.
+    pub fn aimed_mount(&self) -> Option<(crate::encounter::Strike, usize)> {
+        let hit = self.scrap_ahead(SAW)?;
+        let c = hit.at.floor().as_ivec3();
+        let mounts = &self.job.as_ref()?.mounts;
+        let k = mounts
+            .iter()
+            .position(|m| c.cmpge(m.lo).all() && c.cmple(m.hi).all())?;
+        if let Some(id) = hit.body {
+            let b = &self.debris.bodies[self.debris.find(id)?];
+            let (lo, hi) = (mounts[k].lo, mounts[k].hi);
+            let own = b.origin.cmpge(lo).all() && (b.origin + b.size - 1).cmple(hi).all();
+            // Not a piece of the crew's ship, and not free already.
+            if b.owner != 1 || own {
+                return None;
+            }
+        }
+        Some((hit, k))
+    }
+    /// Share of the work done on what the saw is held against.
+    pub fn sawn(&self) -> f32 {
+        self.sawing / SAWING
+    }
+    /// Hold the saw on something mounted outside to take it off in one piece.
     fn step_saw(&mut self, i: Input) {
         let ready = i.trigger && self.mode == Mode::Suit && self.tool == Tool::Saw;
-        let Some(hit) = ready.then(|| self.scrap_ahead()).flatten() else {
+        let Some((hit, k)) = ready.then(|| self.aimed_mount()).flatten() else {
             self.sawing = 0.;
+            if ready && self.remaining <= 0. {
+                self.notify("AIM AT EQUIPMENT ON THE OUTSIDE OF A WRECK");
+            }
             return;
         };
         self.sawing += DT;
-        self.beam = 0.1;
-        let [d, _, up] = self.basis();
-        let sweep = (self.sawing * 9.).fract() * 2. - 1.;
-        let at = self.global(self.pos + d * (hit.range - 1.) + up * sweep * SLIT.0);
-        self.ordnance.flashes.push(crate::torpedo::Flash {
-            a: at,
-            b: at,
-            age: 0.,
-            life: 0.05,
-            size: 0.06,
-            hot: true,
-        });
-        if self.sawing < SAW {
+        let [d, right, up] = self.basis();
+        let a = self.sawing * 25.;
+        let (s, c) = (crate::maths::sin(a), crate::maths::cos(a));
+        self.sparkle(
+            self.pos + d * (hit.range - 1.) + (right * c + up * s) * 4.,
+            0.06,
+        );
+        if self.sawing < SAWING {
             return;
         }
         self.sawing = 0.;
-        // Turn the line on screen into the axes of whatever is being cut.
-        let place = |s: &Self| match (hit.body, s.link()) {
-            (Some(id), _) => {
-                let i = s.debris.find(id).expect("just hit");
-                s.debris.bodies[i].relative(&s.flight).1.inverse() * up
-            }
-            (_, Some(l)) if hit.other => l.turn * up,
-            _ => up,
-        };
-        let up = place(self);
-        let n = (2. * SLIT.0 / SLIT.2) as i32;
-        let lines = (0..=n).map(|k| {
-            let from = hit.at + up * (k as f32 * SLIT.2 - SLIT.0) - hit.dir * 6.;
-            (from, from + hit.dir * (SLIT.1 + 6.))
-        });
-        if let Some(i) = hit.body.and_then(|id| self.debris.find(id)) {
-            for (a, b) in lines {
-                self.debris.cut(i, a, b, SLIT.2);
-            }
-        } else {
-            self.aboard(hit.other, |s| {
-                for (a, b) in lines {
-                    s.hull.cut(a, b, SLIT.2);
+        let m = &self.job.as_ref().expect("a job").mounts[k];
+        let (name, lo, hi, out) = (m.name, m.lo, m.hi, m.out);
+        let free = match hit.body {
+            Some(id) => self.debris.free_from_piece(id, (lo, hi), out),
+            None => self.aboard(hit.other, |s| {
+                let ok = s
+                    .debris
+                    .free_from_hull(&mut s.hull, &s.flight, s.slot, (lo, hi), out);
+                if ok {
+                    s.crack();
                 }
-                s.crack();
-            });
-        }
-        self.notify("CUT THROUGH");
+                ok
+            }),
+        };
+        self.notify(if free {
+            format!("{name} IS FREE")
+        } else {
+            "TOO MANY LOOSE PIECES ABOUT".to_owned()
+        });
     }
     pub fn step(&mut self, i: Input) {
         if self.paused || self.help {

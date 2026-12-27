@@ -14,6 +14,9 @@ pub const BREATH: f32 = 30.;
 /// where there is air.
 pub const TANK: f32 = 240.;
 const TOPUP: f32 = 24.;
+/// The same beside an oxygen station, and how near that is, in cells.
+const STATION: f32 = 60.;
+const NEAR: f32 = 60.;
 /// Seconds left when the suit gives a warning.
 pub const RESERVE: f32 = 60.;
 /// Pressure needed to stay awake without a suit, in atmospheres.
@@ -82,6 +85,19 @@ impl Sim {
             None => self.bay().is_some(),
         }
     }
+    /// Near enough to an oxygen station for its hose. Suits fill up there by
+    /// themselves.
+    pub fn at_oxygen(&self) -> bool {
+        self.mode == Mode::Suit
+            && self.ship.pods.iter().any(|p| {
+                let near = p.mount.oxygen.filter(|_| p.connected);
+                near.is_some_and(|(lo, hi)| {
+                    let at = self.pos.clamp(lo.as_vec3(), hi.as_vec3() + 1.);
+                    let there = !matches!(self.hull.get((lo + hi) / 2), 0 | 14);
+                    there && self.pos.distance(at) < NEAR
+                })
+            })
+    }
     /// Refuse to work the ship's controls in a suit.
     pub(crate) fn clumsy(&mut self) -> bool {
         if self.crew.suited {
@@ -114,7 +130,8 @@ impl Sim {
             self.crew.tank = (self.crew.tank + DT * TOPUP).min(TANK);
         } else if self.crew.suited {
             let old = self.crew.tank;
-            self.crew.tank = (old - DT).max(0.);
+            let gain = if self.at_oxygen() { STATION } else { -1. };
+            self.crew.tank = (old + DT * gain).clamp(0., TANK);
             if old > RESERVE && self.crew.tank <= RESERVE {
                 self.notify("SUIT OXYGEN LOW   /   ONE MINUTE LEFT");
             }

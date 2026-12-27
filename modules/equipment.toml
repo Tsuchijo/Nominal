@@ -211,7 +211,7 @@ draw = [
 id = "RACK"
 name = "CARGO RACK"
 group = "STORAGE"
-note = "4 MEDIUM SLOTS, OUTSIDE OR IN A HANGAR"
+note = "4 MEDIUM SLOTS FOR ANY ITEM, OUTSIDE OR IN A HANGAR"
 mount = "large"
 stats = { mass = 0.6 }
 draw = [
@@ -224,7 +224,6 @@ size = "medium"
 at = [-11, 11, -11]
 count = [2, 1, 2]
 step = [22, 0, 22]
-holds = ["CRATE"]
 
 [[module]]
 id = "LOCKER"
@@ -246,7 +245,7 @@ at = [0, 7, 0]
 id = "TOOL_RACK"
 name = "TOOL RACK"
 group = "STORAGE"
-note = "FOUR SMALL SLOTS, WITH A SET OF TOOLS. GOES INSIDE A HANGAR TOO"
+note = "TWO LASERS AND TWO SAWS. GOES INSIDE A HANGAR TOO"
 mount = "medium"
 stats = { mass = 0.3 }
 draw = [
@@ -261,7 +260,20 @@ size = "small"
 at = [-6, 7, -6]
 count = [2, 1, 2]
 step = [12, 0, 12]
-holds = ["CUTTER", "SAW", "SPRAYER", "WELDER"]
+holds = ["CUTTER", "SAW", "CUTTER", "SAW"]
+
+[[module]]
+id = "SCRAP_CAGE"
+name = "CARGO CAGE"
+group = "STORAGE"
+note = "STACKS 27 ITEMS OF ANY KIND, OUTSIDE OR IN A HANGAR"
+mount = "large"
+stats = { mass = 0.4 }
+pile = [[-21, 1, -21, 3, 3, 3]]
+draw = [
+  { box = [-22, 0, -22, 22, 0, 22], m = "dark" },
+  { box = [-22, 1, -22, -22, 30, -22], m = "orange", mirror = "xz" },
+]
 
 [[module]]
 id = "ROBOT_ARM"
@@ -283,13 +295,15 @@ draw = [
 id = "SCRAP_RACK"
 name = "SCRAP RACK"
 group = "STORAGE"
-note = "MAGNETS HOLD A CHUNK OF WRECK OUTSIDE THE HULL"
+note = "MAGNETS HOLD A CHUNK OF WRECK, OR STACK 27 ITEMS"
 mount = "large"
 hold = [-28, 4, -30, 28, 70, 30]
+pile = [[-21, 3, -21, 3, 3, 3]]
 stats = { mass = 0.8 }
 draw = [
   { box = [-26, 0, -28, 26, 1, 28], m = "dark" },
   { box = [-20, 2, -20, -12, 2, 20], m = "copper", mirror = "x" },
+  { box = [-7, 2, -20, 7, 2, 20], m = "black" },
   { box = [-26, 2, -28, -24, 14, -26], m = "orange", mirror = "xz" },
 ]
 

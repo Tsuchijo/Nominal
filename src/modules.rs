@@ -49,8 +49,8 @@ stats! {
     // Fuel used when working flat out.
     Burn "burn" "BURN" "KG/S" 0.12 false;
     Rounds "rounds" "ROUNDS" "" 0.10 true;
-    // Loose scrap its hoppers take.
-    Scrap "scrap" "HOPPER" "T" 0.0 true;
+    // Loose scrap its compactor takes.
+    Scrap "scrap" "COMPACTOR" "T" 0.0 true;
 }
 const COUNT: usize = STATS.len();
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -310,6 +310,8 @@ struct Raw {
     price: f32,
     core: Option<[i32; 6]>,
     hold: Option<[i32; 6]>,
+    #[serde(default)]
+    pile: Vec<[i32; 6]>,
 }
 #[derive(Debug)]
 pub struct Spec {
@@ -338,6 +340,8 @@ pub struct Spec {
     pub core: Option<(IVec3, IVec3)>,
     /// Space in which magnets catch and hold loose scrap.
     pub hold: Option<(IVec3, IVec3)>,
+    /// Where items are stacked: the corner, and how many of them along x, y and z. They stand on whatever is under y.
+    pub piles: Vec<(IVec3, IVec3)>,
     /// Only for ships that already have it. Left out of the parts list.
     pub retired: bool,
     pub fixtures: Vec<String>,
@@ -752,6 +756,19 @@ fn build(raw: Raw) -> Result<Spec, String> {
         let (a, b) = (IVec3::from(s.at).min(end), IVec3::from(s.at).max(end));
         bounds = (bounds.0.min(a - half - 1), bounds.1.max(b + half));
     }
+    let mut piles = Vec::new();
+    for p in &raw.pile {
+        let (at, n) = (IVec3::from_slice(&p[..3]), IVec3::from_slice(&p[3..]));
+        if n.cmplt(IVec3::ONE).any() || n.cmpgt(IVec3::splat(16)).any() {
+            return Err("piles are 1 to 16 cubes each way".into());
+        }
+        let end = at + n * crate::press::CUBE - 1;
+        // Like the space over magnets, the space over those does not have to be free.
+        if raw.hold.is_none() {
+            bounds = (bounds.0.min(at), bounds.1.max(end));
+        }
+        piles.push((at, n));
+    }
     if raw.mount.is_some() {
         if bounds.0.y != 0 {
             return Err("equipment has to start at y = 0, on the skin".into());
@@ -802,6 +819,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         price: raw.price,
         core: raw.core.map(span),
         hold: raw.hold.map(span),
+        piles,
         walkable: !raw.open,
         retired: raw.retired,
         fixtures: raw.fixtures,

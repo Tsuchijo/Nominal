@@ -355,7 +355,7 @@ fn ring_survives_one_cut() {
     assert!(s.mass < mass);
 }
 #[test]
-fn saw_severs_the_drive() {
+fn a_cut_collar_severs_the_drive() {
     let mut s = Sim::from_design(&scout());
     // The seam is behind the hatch, out of reach while that is shut.
     open(&mut s);
@@ -368,8 +368,8 @@ fn saw_severs_the_drive() {
     s.pos = (seam.aim.0 + seam.aim.1) * 0.5 - Vec3::Z * 15.;
     let p = s.pos + Vec3::new(0., 20., 15.);
     look(&mut s, p);
-    s.tool = Tool::Saw;
-    s.click();
+    s.hull.rect(seam.cut.0.into(), seam.cut.1.into(), 0);
+    s.fracture();
     assert!(!s.ship.pods[engine].terminal, "{}", s.message);
     assert!(!s.ship.live(Device::Propulsion));
     let place = s.pos;

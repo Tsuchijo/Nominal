@@ -7,6 +7,7 @@ use nominal::{
     arm::Held,
     coop::Action,
     flight::Input,
+    items::{Item, Offer},
     modules::System,
     parts::{Design, PRESETS},
     salvage::SCRAP,
@@ -307,7 +308,7 @@ fn chip(s: &mut Sim) -> u32 {
     b.expect("a small piece").id
 }
 #[test]
-fn hands_carry_scrap_to_the_hoppers() {
+fn hands_carry_scrap_to_the_compactor() {
     let mut s = job();
     let id = chip(&mut s);
     let (middle, lo, _) = bay(&s);
@@ -330,16 +331,16 @@ fn hands_carry_scrap_to_the_hoppers() {
     put(&mut s, id, stand + (mouth - stand).normalize() * 34.);
     s.step(Input::default());
     let (before, n) = (s.mass, s.debris.bodies.len());
+    let w = s.debris.bodies[s.debris.find(id).unwrap()].mass();
     s.act(Action::Primary);
-    assert_eq!(s.bin.len(), 1, "{}", s.message);
-    assert_eq!(s.debris.bodies.len(), n - 1);
-    assert!(s.takings().0 > 0. && s.hoppers().0 > 0.);
+    assert_eq!(s.debris.bodies.len(), n - 1, "{}", s.message);
+    assert!((s.takings().0 - w).abs() < 1e-3 && s.hoppers().0 > 0.);
     rest(&mut s, 0.1);
     assert!(s.mass > before, "it still weighs something");
 }
-/// The hoppers only take small pieces, and one stays in hand when refused.
+/// The compactor only takes small pieces, and one stays in hand when refused.
 #[test]
-fn an_engine_does_not_fit_the_hoppers() {
+fn an_engine_does_not_fit_the_compactor() {
     let mut s = job();
     let id = engine(&mut s);
     assert!(s.hopper_takes(id).unwrap_err().contains("TOO BIG"));
@@ -371,45 +372,372 @@ fn hands_take_hold_in_open_space() {
     s.step(Input::default());
     assert!(s.grab.is_none());
 }
+/// Hold a tool on something for a while.
+fn work(s: &mut Sim, tool: Tool, ticks: usize, turn: [f32; 2]) {
+    s.belt[0] = Some(tool);
+    s.act(Action::Draw(2));
+    for _ in 0..ticks {
+        s.step(Input {
+            trigger: true,
+            turn,
+            brake: true,
+            ..Default::default()
+        });
+    }
+}
 #[test]
-fn hand_tools_cut_loose_pieces() {
+fn the_laser_cuts_loose_pieces_in_place() {
+    let mut s = job();
+    let id = engine(&mut s);
+    let (middle, _, _) = bay(&s);
+    put(&mut s, id, middle);
+    rest(&mut s, 1.5);
+    assert!(clamped(&s, id));
+    let before = s.debris.bodies[s.debris.find(id).unwrap()].cells;
+    let at = Vec3::new(middle.x, middle.y + 10., 170.);
+    look(&mut s, at, middle + Vec3::new(0., 20., 0.));
+    let n = s.debris.bodies.len();
+    // One sweep straight across takes a slice off.
+    look(&mut s, at, middle + Vec3::new(-60., 20., 0.));
+    work(&mut s, Tool::Laser, 120, [0.015, 0.]);
+    rest(&mut s, 0.5);
+    let left = s.debris.bodies[s.debris.find(id).unwrap()].cells;
+    println!("{before} to {left}, {} more", s.debris.bodies.len() - n);
+    assert!(left < before, "{}", s.message);
+    assert!(s.debris.bodies[s.debris.find(id).unwrap()].rest.is_some());
+}
+/// Cells of the crew's ship and of the wreck, whichever they are closer to.
+fn mass(s: &Sim) -> (u32, u32) {
+    let n = |v: &nominal::Volume| v.counts.iter().sum::<u32>();
+    let (here, there) = (n(&s.hull), n(&s.other.as_ref().unwrap().hull));
+    if s.derelict {
+        (there, here)
+    } else {
+        (here, there)
+    }
+}
+#[test]
+fn the_laser_spares_the_ship() {
     for tool in [Tool::Laser, Tool::Saw] {
         let mut s = job();
-        let id = engine(&mut s);
         let (middle, _, _) = bay(&s);
-        put(&mut s, id, middle);
-        rest(&mut s, 1.5);
-        assert!(clamped(&s, id));
-        let i = s.debris.find(id).unwrap();
-        let before = s.debris.bodies[i].cells;
-        let at = Vec3::new(middle.x, middle.y + 10., 140.);
-        // The rim of the bell.
-        look(&mut s, at, middle + Vec3::new(0., 27., 20.));
-        s.belt = [None, Some(tool)];
-        s.act(Action::Draw(3));
-        assert_eq!(s.tool, tool);
-        for k in 0..60 * 60 {
-            let i = s.debris.find(id).expect("still there");
-            if s.debris.bodies[i].cells < before {
-                break;
-            }
-            // Edge closer until the tool reaches.
-            s.pos += s.basis()[0] * 0.02;
-            s.step(Input {
-                trigger: true,
-                turn: [if k % 240 < 120 { 0.002 } else { -0.002 }, 0.],
-                ..Default::default()
-            });
-            if tool == Tool::Saw && k % 100 == 0 {
-                s.act(Action::Primary);
-            }
-        }
-        let i = s.debris.find(id).expect("still there");
-        let left = s.debris.bodies[i].cells;
-        println!("{tool:?} {before} to {left}");
-        assert!(left < before, "{tool:?} {before} {left} {}", s.message);
-        assert!(s.debris.bodies[i].rest.is_some(), "stays where it was");
+        look(&mut s, middle, middle - Vec3::Y * 50.);
+        let before = mass(&s).0;
+        work(&mut s, tool, 120, [0.02, 0.01]);
+        assert_eq!(mass(&s).0, before);
+        // Indoors too, and from outside.
+        s.pos = s.ship.pods[0].center;
+        work(&mut s, tool, 120, [0.02, 0.01]);
+        assert_eq!(mass(&s).0, before);
     }
+}
+/// In front of equipment on the wreck, looking at it from straight out.
+fn meet(s: &mut Sim, k: usize) {
+    let m = s.job.as_ref().unwrap().mounts[k].clone();
+    let flight = if s.derelict {
+        &s.flight
+    } else {
+        &s.other.as_ref().unwrap().flight
+    };
+    let mid = (m.lo + m.hi + 1).as_vec3() * 0.5;
+    let space = |f: &nominal::flight::Flight, p: Vec3| f.pos + f.attitude * (p - f.pivot) * 0.05;
+    let top = mid + m.out.as_vec3() * 45.;
+    let (a, b) = (space(flight, top), space(flight, mid));
+    let (at, to) = (s.local(a), s.local(b));
+    look(s, at, to);
+}
+#[test]
+fn the_laser_cuts_the_wreck() {
+    let mut s = job();
+    // Let its hatches come to rest first.
+    rest(&mut s, 5.);
+    meet(&mut s, 0);
+    let before = mass(&s);
+    assert!(s.scrap_ahead(nominal::sim::TORCH).is_some());
+    work(&mut s, Tool::Laser, 30, [0.01, 0.]);
+    let after = mass(&s);
+    assert!(after.1 < before.1);
+    assert_eq!(after.0, before.0, "only the wreck");
+}
+/// Equipment comes off a wreck in one piece, and still works.
+#[test]
+fn the_saw_frees_equipment_whole() {
+    let mut s = job();
+    let mounts = s.job.as_ref().unwrap().mounts.clone();
+    let mut freed = 0;
+    for name in ["HEAVY RCS BLOCK", "RADIATOR WING"] {
+        let all = (0..mounts.len()).filter(|k| mounts[*k].name == name);
+        // One that is out in the open.
+        for k in all {
+            meet(&mut s, k);
+            s.velocity = Vec3::ZERO;
+            if s.aimed_mount().is_none_or(|(_, n)| n != k) {
+                continue;
+            }
+            let n = s.debris.bodies.len();
+            let ticks = (nominal::sim::SAWING / DT) as usize + 3;
+            work(&mut s, Tool::Saw, ticks, [0.; 2]);
+            assert!(s.message.contains("IS FREE"), "{}", s.message);
+            assert!(s.debris.bodies.len() > n);
+            let size = mounts[k].hi - mounts[k].lo + 1;
+            let b = s.debris.bodies.iter().rev().find(|b| b.size == size);
+            let b = b.expect("all of it");
+            assert!(s.describe(b).starts_with(name), "{}", s.describe(b));
+            assert!(size.max_element() <= nominal::haul::MOUTH, "{name} fits");
+            freed += 1;
+            break;
+        }
+    }
+    assert_eq!(freed, 2);
+}
+/// The same from a piece that has been cut off already.
+#[test]
+fn the_saw_works_on_loose_pieces() {
+    let mut s = job();
+    let o = s.other.as_mut().unwrap();
+    o.hull.rect([0, 0, 376], [447, 447, 379], 0);
+    s.visit(|s| s.fracture());
+    s.step(Input::default());
+    let mounts = s.job.as_ref().unwrap().mounts.clone();
+    let mut done = false;
+    'all: for i in 0..s.debris.bodies.len() {
+        let b = &s.debris.bodies[i];
+        let (id, lo, hi) = (b.id, b.origin, b.origin + b.size - 1);
+        for (k, m) in mounts.iter().enumerate() {
+            if m.lo.cmplt(lo).any() || m.hi.cmpgt(hi).any() {
+                continue;
+            }
+            let b = &s.debris.bodies[i];
+            let mid = (m.lo + m.hi + 1).as_vec3() * 0.5;
+            let space = |p: Vec3| b.pos + b.rotation * (p - b.middle()) * 0.05;
+            let (a, c) = (space(mid + m.out.as_vec3() * 45.), space(mid));
+            let (at, to) = (s.local(a), s.local(c));
+            look(&mut s, at, to);
+            if s.aimed_mount()
+                .is_none_or(|(h, n)| h.body != Some(id) || n != k)
+            {
+                continue;
+            }
+            let cells = s.debris.bodies[i].cells;
+            let ticks = (nominal::sim::SAWING / DT) as usize + 3;
+            work(&mut s, Tool::Saw, ticks, [0.; 2]);
+            assert!(s.message.contains("IS FREE"), "{}", s.message);
+            let left = s.debris.bodies[s.debris.find(id).unwrap()].cells;
+            assert!(left < cells);
+            done = true;
+            break 'all;
+        }
+    }
+    assert!(done);
+}
+/// Scrap goes in, cubes come out, and nothing is lost on the way.
+#[test]
+fn scrap_becomes_cubes_that_stack() {
+    let mut s = job();
+    let filled = |s: &Sim, tray: bool| -> usize {
+        let p = s.piles.iter().filter(|p| p.outlet == tray);
+        p.map(|p| p.count().0).sum()
+    };
+    let (_, room) = s.penned();
+    assert!(room > 0);
+    s.press.scrap = 12.4 * nominal::press::LOAD;
+    let (t, cr) = s.takings();
+    rest(&mut s, 30.);
+    let tray = filled(&s, true);
+    assert!(
+        tray > 1 && s.hoppers().0 > 0.,
+        "the tray fills up, then it waits"
+    );
+    assert!((s.takings().0 - t).abs() < 1e-3);
+    let hull = s.hull.counts.iter().sum::<u32>();
+    // Carry some over, one on top of the other.
+    let pen = s.piles.iter().position(|p| !p.outlet).unwrap();
+    for n in 0..3 {
+        let from = s.piles.iter().position(|p| p.outlet).unwrap();
+        let k = (0..s.piles[from].cubes.len())
+            .rev()
+            .find(|&k| s.piles[from].top(k) == Some(k))
+            .unwrap();
+        let (lo, hi) = s.piles[from].place(k);
+        let mid = (lo + hi + 1).as_vec3() * 0.5;
+        look(&mut s, mid - Vec3::Z * 40., mid);
+        assert_eq!(s.aimed_stored(), Some((from, k)));
+        s.act(Action::Primary);
+        assert!(s.carry.is_some(), "{}", s.message);
+        // With one in hand there is no taking another.
+        let held = s.carry;
+        // Down onto the first place.
+        let (lo, hi) = s.piles[pen].place(0);
+        let floor = ((lo + hi + 1).as_vec3() * 0.5).with_y(lo.y as f32);
+        look(
+            &mut s,
+            floor + Vec3::new(30., 60., 0.),
+            floor + Vec3::Y * 14. * n as f32,
+        );
+        let (p, at) = s.stack_ahead().expect("a place");
+        assert_eq!(p, pen);
+        assert_eq!(s.offer(), Some(Offer::Stack(p, at)));
+        assert_eq!(s.carry, held);
+        s.act(Action::Primary);
+        assert_eq!(filled(&s, false), n + 1, "{}", s.message);
+        assert!(s.carry.is_none());
+        let (lo, _) = s.piles[pen].place(at);
+        let (base, _) = s.piles[pen].place(0);
+        assert_eq!(lo.y - base.y, n as i32 * nominal::press::CUBE, "on top");
+    }
+    rest(&mut s, 10.);
+    assert_eq!(filled(&s, true), tray, "and more come out");
+    assert!(s.hull.counts.iter().sum::<u32>() > hull);
+    let (t2, cr2) = s.takings();
+    assert!((t2 - t).abs() < 1e-2 && (cr2 - cr).abs() < 2., "{t} {t2}");
+    // They hold together with the ship.
+    let n = s.debris.bodies.iter().filter(|b| b.owner == 0).count();
+    s.fracture();
+    assert_eq!(s.debris.bodies.iter().filter(|b| b.owner == 0).count(), n);
+}
+/// Empty hands and nothing else in the pens.
+fn hand(s: &mut Sim, item: Item) {
+    s.items.push(item);
+    s.carry = Some(s.items.len() - 1);
+    s.tool = Tool::Hands;
+}
+fn scrap_cube() -> Item {
+    let w = nominal::salvage::Worth {
+        tonnes: 1.,
+        ..Default::default()
+    };
+    nominal::press::cube(w, Vec3::ZERO).unwrap()
+}
+/// Pens take one of everything on top of each other, and give it back unchanged.
+#[test]
+fn anything_stacks_in_a_pen() {
+    use nominal::modules::catalog;
+    let mut s = job();
+    let pen = s.piles.iter().position(|p| !p.outlet).unwrap();
+    let (lo, hi) = s.piles[pen].place(0);
+    let floor = ((lo + hi + 1).as_vec3() * 0.5).with_y(lo.y as f32);
+    let eye = floor + Vec3::new(30., 58., 0.);
+    let mut left = Vec::new();
+    for (kind, spec) in catalog().items.iter().enumerate() {
+        // Tools go on the belt instead.
+        if spec.tool.is_none() {
+            left.push(kind);
+        }
+    }
+    for kinds in left.chunks(3) {
+        let mass = s.mass;
+        for (n, &kind) in kinds.iter().enumerate() {
+            look(&mut s, eye, floor + Vec3::Y * (14 * n) as f32);
+            hand(&mut s, Item::new(kind, eye));
+            let Some(Offer::Stack(p, at)) = s.offer() else {
+                panic!("{:?}", s.offer())
+            };
+            assert_eq!(p, pen);
+            s.click();
+            assert!(s.carry.is_none(), "{}", s.message);
+            assert!(s.piles[p].cubes[at].is_some());
+        }
+        rest(&mut s, 0.1);
+        let load: f32 = kinds.iter().map(|k| catalog().items[*k].mass).sum();
+        assert!((s.mass - mass - load).abs() < 0.05, "{} {mass}", s.mass);
+        let n = s.debris.bodies.len();
+        s.fracture();
+        assert_eq!(s.debris.bodies.len(), n, "stands on what is below");
+        for (n, &kind) in kinds.iter().enumerate().rev() {
+            look(&mut s, eye, floor + Vec3::Y * (14 * n + 6) as f32);
+            s.click();
+            let i = s.carry.expect("the top one");
+            assert_eq!(s.items[i].kind, kind);
+            s.carry = None;
+            s.items.remove(i);
+        }
+    }
+}
+/// Slots take cubes, even on a rack that hangs over a pen.
+#[test]
+fn cubes_go_on_cargo_racks() {
+    let mut s = job();
+    let used: Vec<usize> = s.items.iter().filter_map(|i| i.slot).collect();
+    let (_, lo, hi) = bay(&s);
+    let medium = |p: &nominal::items::Slot| {
+        p.size == nominal::modules::Size::Medium && p.pos.cmpgt(lo).all() && p.pos.cmplt(hi).all()
+    };
+    let i = (0..s.slots.len()).find(|i| !used.contains(i) && medium(&s.slots[*i]));
+    let i = i.expect("a rack in the bay");
+    let slot = s.slots[i];
+    let eye = slot.pos + slot.up.as_vec3() * 40.;
+    look(&mut s, eye, slot.pos);
+    let before = s.takings();
+    hand(&mut s, scrap_cube());
+    let Some(Offer::Stow(k)) = s.offer() else {
+        panic!("{:?}", s.offer())
+    };
+    s.click();
+    assert_eq!(s.items.last().unwrap().slot, Some(k));
+    assert!(s.takings().1 > before.1, "it counts there too");
+    // And back off again.
+    s.click();
+    assert!(s.carry.is_some());
+}
+/// The magnets outside hold loose items as well as chunks.
+#[test]
+fn scrap_racks_take_items() {
+    let mut s = job();
+    let p = s.ship.pods.iter().find(|p| p.spec.name == "SCRAP RACK");
+    let (lo, hi) = p.unwrap().hold.unwrap();
+    let on = |c: IVec3| c.cmpge(lo - 2).all() && c.cmple(hi).all();
+    let k = s.piles.iter().position(|p| on(p.place(0).0)).expect("room");
+    assert!(s.piles[k].count().1 > 0);
+    let plates = nominal::modules::item("PLATES").unwrap();
+    s.place_item(k, 0, Item::new(plates, Vec3::ZERO));
+    let place = s.piles[k].next(0).expect("room on top");
+    s.place_item(k, place, scrap_cube());
+    let n = s.debris.bodies.len();
+    s.fracture();
+    assert_eq!(s.debris.bodies.len(), n);
+}
+/// Nothing aboard is there just to be carried around.
+#[test]
+fn every_item_has_a_use() {
+    for i in &nominal::modules::catalog().items {
+        let sells = ["SCRAP_CUBE", "PART_CRATE"].contains(&i.id.as_str());
+        let used = !i.feeds.is_empty() || i.foam || i.plate || i.tool.is_some();
+        assert!(used || sells, "{}", i.name);
+    }
+}
+/// A working part keeps its price in a crate of its own.
+#[test]
+fn working_parts_are_crated() {
+    let mut s = job();
+    let w = nominal::salvage::Worth {
+        tonnes: 0.9,
+        parts: vec![(0, true)],
+    };
+    let price = s.price(&w);
+    s.press.crates.push(w);
+    let before = s.takings().1;
+    rest(&mut s, 3.);
+    assert!(s.press.crates.is_empty());
+    assert_eq!(s.takings().1, before);
+    assert!(before >= price && price > 0.9 * SCRAP);
+}
+/// Suits fill up beside the station in the hangar, and not elsewhere in it.
+#[test]
+fn the_hangar_has_oxygen() {
+    let mut s = job();
+    let mut pods = s.ship.pods.iter();
+    let (lo, hi) = pods.find_map(|p| p.mount.oxygen).expect("a station");
+    let at = (lo + hi + 1).as_vec3() * 0.5 - Vec3::Z * 30.;
+    s.crew.tank = 60.;
+    look(&mut s, at, at + Vec3::Z);
+    assert!(s.at_oxygen());
+    rest(&mut s, 1.);
+    assert!(s.crew.tank > 60.);
+    let (_, lo, _) = bay(&s);
+    look(&mut s, at.with_z(lo.z), at);
+    s.crew.tank = 60.;
+    rest(&mut s, 1.);
+    assert!(s.crew.tank < 60.);
 }
 /// Pieces knock against hulls instead of passing through them.
 #[test]

@@ -58,8 +58,9 @@ vessel! {
     follow: bool,
     /// The robot arm, if the ship has one.
     arm: Option<crate::arm::Arm>,
-    /// Pieces put away in the hoppers.
-    bin: Vec<crate::salvage::Worth>,
+    /// The compactor, and the stacks of cubes.
+    press: crate::press::Press,
+    piles: Vec<crate::press::Pile>,
     /// A wreck: no power, no air, and nobody's.
     derelict: bool,
 }
@@ -106,7 +107,7 @@ crew! {
     footing: crate::suit::Footing,
     radius: f32,
     beam: f32,
-    torch: f32,
+    burn: Option<crate::sim::Burn>,
     glance: [f32; 2],
     /// Which camera is on the large screen at the helm.
     camera: usize,

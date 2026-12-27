@@ -167,7 +167,11 @@ pub struct Mount {
     /// Corner cells of the pressure switch.
     pub switch: Option<(IVec3, IVec3)>,
     pub nav: Option<Nav>,
-    /// Corner cells of the scrap hoppers.
+    /// The same outside each of its hatches.
+    pub buttons: [Option<(IVec3, IVec3)>; 4],
+    /// Corner cells of an oxygen station.
+    pub oxygen: Option<(IVec3, IVec3)>,
+    /// Corner cells of the compactor.
     pub hopper: Option<(IVec3, IVec3)>,
     /// Corner cells of the hatch inside the wall that a weapon is loaded at.
     pub port: Option<(IVec3, IVec3)>,
@@ -192,7 +196,7 @@ pub struct Nav {
     /// Box that counts as the station, chair included.
     pub area: (Vec3, Vec3),
 }
-/// What the collar saw can part. Aim within `aim` to remove `cut`.
+/// The gap at a collar. Whatever is beyond it hangs on by `cut`.
 #[derive(Clone, Copy, Debug)]
 pub struct Seam {
     pub aim: (Vec3, Vec3),

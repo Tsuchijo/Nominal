@@ -314,12 +314,15 @@ fn load_bearing_patch() {
         .any(|b| b.size.y > 50 && b.pos.distance(p) > 0.01));
 }
 #[test]
-fn saw_and_tack() {
+fn part_and_tack() {
     let mut s = Sim::default();
     s.pos = Vec3::new(138., 63., 150.);
     look(&mut s, Vec3::new(152., 45., 150.));
-    s.tool = nominal::sim::Tool::Saw;
-    s.click();
+    let at = Vec3::new(152., 45., 150.);
+    let near = |m: &&nominal::ship::Seam| at.cmpge(m.aim.0).all() && at.cmple(m.aim.1).all();
+    let cut = s.ship.seams.iter().find(near).expect("a collar").cut;
+    s.hull.rect(cut.0.into(), cut.1.into(), 0);
+    s.fracture();
     assert!(!s.ship.pod(Role::Weapons).terminal);
     step(&mut s, 60, Vec3::ZERO);
     spray(&mut s, 60);

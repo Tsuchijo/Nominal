@@ -167,3 +167,39 @@ fn no_suit_is_dangerous() {
     run(&mut s, 4.);
     assert!(s.crew.left().is_none() && !s.crew.lost);
 }
+/// From both sides of an airlock, so nobody has to be inside to work it.
+#[test]
+fn buttons_outside_the_hatches() {
+    for (name, _) in PRESETS {
+        let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+        let s = Sim::from_design(&Design::from_text(text).unwrap());
+        for p in s.ship.pods.iter().filter(|p| p.mount.switch.is_some()) {
+            let n = p.mount.buttons.iter().flatten().count();
+            println!("{name} {} {n} buttons", p.spec.name);
+            let c = p.center.as_ivec3();
+            let hatches = s.hatches.iter().filter(|h| {
+                let mut to = (h.center - c).abs();
+                let out = to[h.axis];
+                to[h.axis] = 0;
+                to == glam::IVec3::ZERO && out < 33
+            });
+            assert!(n >= hatches.count(), "{name} {}", p.spec.name);
+        }
+    }
+    let (mut s, pod) = scout();
+    let c = s.ship.pods[pod].center;
+    for b in s.ship.pods[pod].mount.buttons.into_iter().flatten() {
+        let to = (b.0 + b.1 + 1).as_vec3() * 0.5;
+        // Straight out from the thin side of it.
+        let flat = (b.1 - b.0).to_array().iter().position(|n| *n == 0).unwrap();
+        let mut out = Vec3::ZERO;
+        out[flat] = (to[flat] - c[flat]).signum();
+        s.pos = to + out * 20.;
+        s.head = Quat::from_rotation_arc(Vec3::NEG_Z, -out);
+        assert_eq!(s.aimed_switch(), Some(pod), "{b:?}");
+        let was = phase(&s, pod);
+        s.click();
+        assert_ne!(phase(&s, pod), was, "{}", s.message);
+        cycle(&mut s);
+    }
+}

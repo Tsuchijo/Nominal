@@ -1,6 +1,6 @@
 //! Split face-connected components after subtractive edits. The bridge owns the
 //! parent reference frame. Debris is packed once and transformed in world space.
-use crate::{brick_origin, flight::Flight, Volume, BRICKS, CELLS, DIM};
+use crate::{brick_origin, flight::Flight, sim::DT, Volume, BRICKS, CELLS, DIM};
 use glam::{IVec3, Quat, Vec3};
 use std::collections::HashMap;
 /// Most pieces at once. The shader has room for this many.
@@ -99,6 +99,22 @@ impl Default for Debris {
             dirty: true,
         }
     }
+}
+/// The solid cells of a box.
+fn within(lo: IVec3, hi: IVec3, get: impl Fn(IVec3) -> u8) -> Vec<(IVec3, u8)> {
+    let mut g = Vec::new();
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let p = IVec3::new(x, y, z);
+                let m = get(p);
+                if m != 0 {
+                    g.push((p, m));
+                }
+            }
+        }
+    }
+    g
 }
 fn bytes(size: IVec3) -> usize {
     ((size.x * size.y * size.z) as usize).next_multiple_of(4)
@@ -490,6 +506,66 @@ impl Debris {
         }
         for (p, _) in g {
             v.set(p, 0);
+        }
+    }
+    /// Take everything in a box out of a hull as one piece, whole. False if there
+    /// is nothing or no room.
+    pub(crate) fn free_from_hull(
+        &mut self,
+        v: &mut Volume,
+        f: &Flight,
+        owner: usize,
+        (lo, hi): (IVec3, IVec3),
+        out: IVec3,
+    ) -> bool {
+        let g = within(lo, hi, |p| v.get(p));
+        if g.is_empty() || !self.add(&g, setting(f), owner, 0.) {
+            return false;
+        }
+        self.nudge(f.attitude * out.as_vec3());
+        for (p, _) in g {
+            v.set(p, 0);
+        }
+        true
+    }
+    /// The same out of a loose piece.
+    pub(crate) fn free_from_piece(
+        &mut self,
+        id: u32,
+        (lo, hi): (IVec3, IVec3),
+        out: IVec3,
+    ) -> bool {
+        let Some(i) = self.find(id) else { return false };
+        let b = &self.bodies[i];
+        let g = within(lo, hi, |p| self.cell(b, p));
+        let from = Setting {
+            cell: b.middle(),
+            at: b.pos,
+            turn: b.rotation,
+            velocity: b.velocity,
+            spin: b.spin,
+        };
+        let way = b.rotation * out.as_vec3();
+        if g.is_empty() || !self.add(&g, from, b.owner, 0.) {
+            return false;
+        }
+        self.nudge(way);
+        // Making room may have moved it.
+        let Some(i) = self.find(id) else { return true };
+        let b = &mut self.bodies[i];
+        for (p, _) in &g {
+            let a = *p - b.origin;
+            self.packed[b.offset + (a.x + b.size.x * (a.y + b.size.y * a.z)) as usize] = 0;
+        }
+        b.cells -= g.len();
+        b.worth = None;
+        b.cracked = b.cracked.max(DT);
+        true
+    }
+    /// Send the newest piece on its way, slowly.
+    fn nudge(&mut self, way: Vec3) {
+        if let Some(b) = self.bodies.last_mut() {
+            b.velocity += way * 0.25;
         }
     }
     pub fn step(&mut self, dt: f32) {

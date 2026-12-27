@@ -113,9 +113,11 @@ size = "medium"
 at = [12, -10, -10]      # middle of the first slot
 count = [1, 2, 5]        # along x, y, z
 step = [0, 20, 21]
-holds = ["CRATE"]        # what is there at launch
+holds = ["SHELLS"]       # what is there at launch
 ```
 
 A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 29 cells wide. Leave one more cell of height for the tray. A tray has to touch a wall, a shelf or another tray. Inside a room, stay within 23 cells of the middle, and keep |x| + |y| under 41 because the edges are beveled. The power trunk runs along the floor below y = -20.
 
-Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. `tool` makes it a suit tool: `laser`, `foam`, `saw` or `weld`. The game puts one of each tool in a free small slot if no room on the ship `holds` it.
+`pile = [[x, y, z, nx, ny, nz]]` makes a place to stack items of any kind. It gives the lower corner of the first one and how many fit along each axis. Each gets 14 cells each way, and they stand on whatever is drawn just below y. Hull modules and equipment can both have them. See `HANGAR` and `SCRAP_CAGE`.
+
+Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use, or the tests complain. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw` or `weld`. The game puts one of each tool in a free small slot if no room on the ship `holds` it.

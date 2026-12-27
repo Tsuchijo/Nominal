@@ -9,6 +9,7 @@ use crate::{
     items::{Item, Slot},
     modules::{item, Class, Module, Shape, Size, Stat, System, CASES},
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
+    press::Pile,
     ship::{Circuit, Device, Lever, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
     Volume, BRICKS,
 };
@@ -19,6 +20,7 @@ pub struct Built {
     pub hatches: Vec<Hatch>,
     pub slots: Vec<Slot>,
     pub items: Vec<Item>,
+    pub piles: Vec<Pile>,
     /// Center of mass in cells.
     pub center: Vec3,
     pub spawn: Vec3,
@@ -145,6 +147,8 @@ pub fn assemble(design: &Design) -> Built {
     let mut tiles = vec![u16::MAX; (GRID.x * GRID.y * GRID.z) as usize];
     let mut places: Vec<(Slot, Option<usize>)> = Vec::new();
     let mut guns = 0;
+    // Corner, directions, size, and whether it is the tray of a compactor.
+    let mut stacks: Vec<(IVec3, [IVec3; 3], IVec3, bool)> = Vec::new();
     // Rows are ranked here and closed up once every circuit is known.
     let mut wire = |id: u16, module: Module, stats: &crate::modules::Stats, facing: IVec3| {
         let mut add = |device, label, rank: usize, mw, requested| {
@@ -304,6 +308,14 @@ pub fn assemble(design: &Design) -> Built {
             }
         }
         places.extend(shelves);
+        for &(at, n) in &part.module.piles {
+            stacks.push((pen.cell(at), pen.basis.0, n, false));
+        }
+        if part.module.shape == Shape::Hangar {
+            let z = (part.module.size.z - 1) * TILE;
+            let at = pen.cell(IVec3::new(-21, 9, z + 10));
+            stacks.push((at, pen.basis.0, IVec3::new(3, 2, 1), true));
+        }
         let tall = own[..part.module.enclosed().len()]
             .iter()
             .any(|t| t.with_y(part.at.y) == part.at && t.y != part.at.y);
@@ -448,6 +460,9 @@ pub fn assemble(design: &Design) -> Built {
         }
         pen.drawing(g.module);
         places.extend(pen.shelves(g.module));
+        for &(p, n) in &g.module.piles {
+            stacks.push((pen.cell(p), pen.basis.0, n, false));
+        }
         let host = design
             .parts
             .iter()
@@ -496,6 +511,11 @@ pub fn assemble(design: &Design) -> Built {
         wire(id, g.module, &p.stats, p.facing);
         pods.push(p);
     }
+    buttons(&mut v, &hatches, &tiles, &mut pods, &places);
+    let piles = stacks
+        .into_iter()
+        .map(|(at, axes, n, tray)| Pile::new(at, axes, n, tray, &v))
+        .collect();
     circuits.sort_by_key(|c| c.row);
     let mut rows: Vec<usize> = circuits.iter().map(|c| c.row).collect();
     rows.dedup();
@@ -539,8 +559,97 @@ pub fn assemble(design: &Design) -> Built {
         hatches,
         slots,
         items,
+        piles,
         center,
         spawn,
+    }
+}
+/// Pressure switches on the far side of every hatch of an airlock, beside the
+/// door, for whoever is waiting out there.
+fn buttons(
+    v: &mut Volume,
+    hatches: &[Hatch],
+    tiles: &[u16],
+    pods: &mut [Pod],
+    places: &[(Slot, Option<usize>)],
+) {
+    let room = |c: IVec3| {
+        let t = c.div_euclid(IVec3::splat(TILE));
+        let inside = t.cmpge(IVec3::ZERO).all() && t.cmplt(GRID).all();
+        let i = inside.then(|| tiles[(t.x + GRID.x * (t.y + GRID.y * t.z)) as usize]);
+        i.filter(|i| *i != u16::MAX).map(usize::from)
+    };
+    let patch = || (-2..=2).flat_map(|a| (-2..=2).map(move |b| (a, b)));
+    // Close to the rim of the door, to the side if there is a choice.
+    let mut spots: Vec<(i32, i32)> = (-45..=45)
+        .flat_map(|a| (-45..=45).map(move |b| (a, b)))
+        .filter(|(a, b)| ring(*a, *b) >= 24)
+        .collect();
+    spots.sort_by_key(|(a, b)| (a * a + 2 * b * b, -a, -b));
+    for h in hatches {
+        for out in [IVec3::AXES[h.axis], -IVec3::AXES[h.axis]] {
+            let Some(lock) = room(h.center - out * 12) else {
+                continue;
+            };
+            if pods[lock].mount.switch.is_none() || room(h.center + out * 12) == Some(lock) {
+                continue;
+            }
+            // The last free cell from there to the wall, if that is flat.
+            let flat = |from: IVec3, out: IVec3| {
+                let deep = (0..28).find(|n| v.get(from - out * *n) != 0)?;
+                let face = from - out * (deep - 1);
+                let clear = patch().all(|(a, b)| {
+                    let q = face + across(out, 0, a, b);
+                    // A step of one cell gets a filler.
+                    let back = (1..=2).map(|n| v.get(q - out * n)).find(|m| *m != 0);
+                    matches!(back, Some(1..=4)) && (0..8).all(|n| v.get(q + out * n) == 0)
+                });
+                let stored = places.iter().any(|(s, _)| {
+                    let to = (s.pos.floor().as_ivec3() - face).abs();
+                    to.max_element() < crate::modules::slot_half(s.size) + 5
+                });
+                (deep > 0 && clear && !stored).then_some((face, out))
+            };
+            let beside = spots
+                .iter()
+                .find_map(|&(a, b)| flat(h.center + across(out, 0, a, b) + out * 24, out));
+            // Hallways have no wall next to the door, only along the sides.
+            let along = || {
+                (12..=36).find_map(|k| {
+                    let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+                    sides.into_iter().find_map(|(a, b)| {
+                        let side = across(out, 0, a, b);
+                        (-8..=8).find_map(|l| {
+                            let from = h.center + out * k + across(out, 0, b * l, a * l);
+                            flat(from, -side)
+                        })
+                    })
+                })
+            };
+            let Some((face, out)) = beside.or_else(along) else {
+                continue;
+            };
+            for (a, b) in patch() {
+                let rim = a.abs().max(b.abs()) == 2;
+                let m = if rim {
+                    4
+                } else if b > 0 || out.y != 0 && b == 0 {
+                    11
+                } else {
+                    5
+                };
+                let q = face + across(out, 0, a, b);
+                v.set(q, m);
+                if v.get(q - out) == 0 {
+                    v.set(q - out, 4);
+                }
+            }
+            let side = across(out, 0, 2, 2).abs();
+            let mut free = pods[lock].mount.buttons.iter_mut();
+            if let Some(b) = free.find(|b| b.is_none()) {
+                *b = Some((face - side, face + side));
+            }
+        }
     }
 }
 /// Half the width of a loading port.
@@ -1013,7 +1122,8 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
         fixture(p, f, &mut m);
     }
     if module.shape == Shape::Hangar {
-        // Hoppers against the back wall for whatever has been cut small.
+        // The compactor against the back wall, for whatever has been cut small.
+        // Its cubes come out on top.
         let z = (module.size.z - 1) * TILE;
         p.rect([-22, -23, z + 2], [22, 6, z + 24], 5);
         p.rect([-20, -20, z + 1], [20, 4, z + 22], 0);
@@ -1021,12 +1131,27 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
         for x in [-8, 7] {
             p.rect([x, -20, z + 2], [x + 1, 4, z + 22], 4);
         }
+        p.rect([-22, 7, z + 2], [22, 8, z + 24], 3);
         p.rect([-22, 7, z + 2], [22, 8, z + 3], 11);
         let (a, b) = (
             p.cell(IVec3::new(-22, -23, z + 1)),
             p.cell(IVec3::new(22, 8, z + 24)),
         );
         m.hopper = Some((a.min(b), a.max(b)));
+        if module.size.y > 1 && module.size.x > 1 {
+            // An oxygen station under the door on the upper deck.
+            let x = TILE;
+            p.rect([x - 15, 27, z + 23], [x + 15, 36, z + 27], 1);
+            p.rect([x - 15, 27, z + 23], [x + 15, 27, z + 27], 4);
+            p.rect([x - 13, 29, z + 22], [x - 5, 34, z + 22], 11);
+            p.rect([x - 3, 29, z + 22], [x + 3, 34, z + 22], 8);
+            p.rect([x + 5, 29, z + 22], [x + 13, 34, z + 22], 11);
+            let (a, b) = (
+                p.cell(IVec3::new(x - 15, 27, z + 22)),
+                p.cell(IVec3::new(x + 15, 36, z + 27)),
+            );
+            m.oxygen = Some((a.min(b), a.max(b)));
+        }
     }
     let has = |f: &str| module.fixtures.iter().any(|g| g == f);
     if has("bay lock") {

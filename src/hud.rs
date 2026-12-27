@@ -675,20 +675,26 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         h.center(51, 3, " HOLD TO REBUILD DAMAGE ");
                     }
                 } else if s.tool != Tool::Saw {
-                    h.line(
-                        70,
-                        53,
-                        2,
-                        &format!(" HOLD TO CUT   {:.0} CM WIDE ", s.radius * 10.),
-                    );
-                } else if s.scrap_ahead().is_some() {
-                    h.center(51, 3, " HOLD TO SAW THROUGH, ALONG AN UPRIGHT LINE ");
+                    h.line(78, 53, 4, &format!(" {:.0} CM WIDE ", s.radius * 10.));
+                    if s.scrap_ahead(nominal::sim::TORCH).is_some() {
+                        h.center(51, 3, " HOLD AND SWEEP TO CUT ");
+                    } else {
+                        h.center(51, 4, " THE LASER ONLY CUTS SCRAP, UP TO 3 M AWAY ");
+                    }
+                } else if let Some((_, k)) = s.aimed_mount() {
+                    let name = s.job.as_ref().map_or("", |j| j.mounts[k].name);
+                    let text = if s.sawn() > 0. {
+                        format!(" FREEING {name}   {:.0} % ", s.sawn() * 100.)
+                    } else {
+                        format!(" HOLD TO FREE {name} ")
+                    };
+                    h.center(51, 3, &text);
                 } else {
-                    h.center(51, 2, " AIM AT SCRAP, OR AT A COLLAR OF YOUR SHIP ");
+                    h.center(51, 4, " AIM AT EQUIPMENT ON THE OUTSIDE OF A WRECK ");
                 }
             } else if let Some(g) = s.grab {
                 let text = match (s.hopper_ahead(), s.hopper_takes(g.id)) {
-                    (Some(_), Ok(())) => " STOW IN HOPPER ".to_owned(),
+                    (Some(_), Ok(())) => " COMPACT IT ".to_owned(),
                     (Some(_), Err(why)) => format!(" {why} "),
                     _ => " LET GO ".to_owned(),
                 };
@@ -703,6 +709,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     3,
                     &match offer {
                         Offer::Stow(_) => " SECURE HERE ".to_owned(),
+                        Offer::Stack(..) => " STACK HERE ".to_owned(),
                         Offer::Load(i) => format!(" LOAD {} ", grid.pods[i].spec.name),
                         Offer::LetGo => " LET GO ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
@@ -728,10 +735,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.center(51, style, &text);
             } else if let Some(i) = s.aimed_item() {
                 let i = &s.items[i];
-                let kg = i.mass() * 1000.;
                 let name = &i.spec().name;
                 let (style, text) = match i.spec().tool {
-                    None => (3, format!(" TAKE {name}   {kg:.0} KG ")),
+                    None => (3, format!(" TAKE   {} ", s.item_tag(i))),
                     Some(t) if s.has(t) => (4, format!(" {name}   /   YOU CARRY ONE ")),
                     Some(_) if s.belt.iter().all(Option::is_some) => (
                         2,
@@ -749,6 +755,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     }
                 };
                 h.center(51, style, &text);
+            } else if let Some((pile, i)) = s.aimed_stored() {
+                if let Some(w) = &s.piles[pile].cubes[i] {
+                    h.center(51, 3, &format!(" TAKE   {} ", s.item_tag(&w.item)));
+                }
             } else if let Some(i) = s.aimed_piece() {
                 let text = s.describe(&s.debris.bodies[i]);
                 h.center(51, 3, &format!(" GRAB   {text} "));
@@ -799,8 +809,15 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if s.crew.suited {
                 let t = s.crew.tank.ceil() as u32;
                 let low = s.crew.tank <= nominal::locker::RESERVE;
-                let text = format!(" SUIT OXYGEN {}:{:02} ", t / 60, t % 60);
-                h.line(2, 47, if low { 2 } else { 4 }, &text);
+                let filling = s.at_oxygen() && s.crew.tank < nominal::locker::TANK;
+                let more = if filling { "  FILLING " } else { "" };
+                let text = format!(" SUIT OXYGEN {}:{:02} {more}", t / 60, t % 60);
+                let style = match (low, filling) {
+                    (_, true) => 3,
+                    (true, _) => 2,
+                    _ => 4,
+                };
+                h.line(2, 47, style, &text);
             }
             let pull = s.spin_pull();
             if pull > 0.03 {
@@ -1059,15 +1076,18 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     if s.mode == Mode::Suit {
         let (now, most) = s.hoppers();
         if most > 0. && s.in_hangar() {
-            let text = format!(" HOPPERS {now:.1} OF {most:.0} T ");
+            let text = format!(" COMPACTOR {now:.1} OF {most:.0} T ");
             h.line(98 - text.len(), 8, 4, &text);
+            let (n, room) = s.penned();
+            let text = format!(" STACKED {n} OF {room} ");
+            h.line(98 - text.len(), 10, 4, &text);
         }
         // Clamped or not, only so many pieces can be about.
         let n = s.debris.bodies.len();
         let most = nominal::fracture::LIMIT;
         if n + 6 > most {
             let text = format!(" {n} OF {most} PIECES   /   STOW SOME ");
-            h.line(98 - text.len(), 10, 2, &text);
+            h.line(98 - text.len(), 12, 2, &text);
         }
     }
     if let Some((f, works)) = s.aimed_find() {

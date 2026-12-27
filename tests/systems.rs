@@ -4,7 +4,7 @@ use nominal::torpedo::Torpedo;
 use nominal::{
     editor::{Act, Editor, Ghost},
     flight::Input,
-    items::Offer,
+    items::{Item, Offer},
     modules::{all, catalog, item, module, Catalog, Stat, System, STATS},
     parts::{Basis, Design, Gear, Part, PRESETS},
     ship::Device,
@@ -498,7 +498,7 @@ fn a_broken_tray_lets_go() {
     step(&mut s, 1, Input::default());
     assert_eq!(s.items[i].slot, None);
 }
-/// The largest container passes through the bay door and into the hold.
+/// The largest case passes through the bay door and into the hold.
 #[test]
 fn freight_fits_through_cargo_ports() {
     let mut s = Sim::from_design(&preset("FREIGHTER"));
@@ -509,11 +509,9 @@ fn freight_fits_through_cargo_ports() {
         .position(|p| p.spec.name == "LOADING BAY")
         .unwrap();
     let center = s.ship.pods[bay].center;
-    let i = s
-        .items
-        .iter()
-        .position(|i| i.kind == item("CONTAINER").unwrap())
-        .unwrap();
+    let case = Item::new(item("TORPEDO").unwrap(), center);
+    s.items.push(case);
+    let i = s.items.len() - 1;
     // Keep the walker out of the way.
     s.pos = s.ship.pods[0].mount.seat;
     s.items[i].slot = None;
@@ -524,7 +522,7 @@ fn freight_fits_through_cargo_ports() {
     for h in &mut s.hatches {
         h.closing = false;
     }
-    // Air rushing out would blow the container back, so let it all go first.
+    // Air rushing out would blow the case back, so let it all go first.
     let rest = s.items[i].pos;
     for _ in 0..60 * 120 {
         s.step(Input::default());

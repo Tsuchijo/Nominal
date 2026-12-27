@@ -351,7 +351,7 @@ fn tools_go_in_the_lockers() {
     let i = s
         .items
         .iter()
-        .position(|i| i.spec().id == "SUPPLIES")
+        .position(|i| i.spec().id == "PLATES")
         .unwrap();
     s.items[i].slot = None;
     s.carry = Some(i);

@@ -48,6 +48,14 @@ pub struct Find {
     /// Cells it had in working order.
     whole: u32,
 }
+/// Something bolted to the outside of the wreck, in its cells, and the way off.
+#[derive(Clone, Debug)]
+pub struct Fitting {
+    pub name: &'static str,
+    pub lo: IVec3,
+    pub hi: IVec3,
+    pub out: IVec3,
+}
 /// What a piece would fetch.
 #[derive(Clone, Default, Debug)]
 pub struct Worth {
@@ -80,6 +88,8 @@ pub struct Job {
     /// The kind of ship it was.
     pub name: &'static str,
     pub finds: Vec<Find>,
+    /// Equipment on the outside of the wreck.
+    pub mounts: Vec<Fitting>,
     /// What the wreck weighed when it was found.
     pub tonnes: f32,
     /// Credits earned on earlier jobs.
@@ -173,6 +183,18 @@ impl Sim {
         let mut a = Self::from_design(design);
         let (b, finds, name) = derelict(number, seed);
         let tonnes = weight(&b.hull);
+        let gear = b.ship.pods.iter().filter(|p| !p.inside);
+        let mounts = gear
+            .filter_map(|p| {
+                let (lo, hi) = p.bounds?;
+                Some(Fitting {
+                    name: p.spec.name,
+                    lo,
+                    hi,
+                    out: p.normal,
+                })
+            })
+            .collect();
         if two {
             let mut m = crate::encounter::Crew::from(&a);
             m.id = 1;
@@ -192,6 +214,7 @@ impl Sim {
             seed,
             name,
             finds,
+            mounts,
             tonnes,
             bank: 0.,
             fees: 0.,
@@ -249,7 +272,7 @@ impl Sim {
         w.tonnes * SCRAP + w.parts.iter().map(part).sum::<f32>()
     }
     /// What a piece is, how heavy, and what it is worth, in a few words.
-    pub(crate) fn price_tag(&self, w: &Worth) -> String {
+    pub fn price_tag(&self, w: &Worth) -> String {
         let find = |p: &(usize, bool)| self.job.as_ref().map(|j| j.finds[p.0].name);
         let what = match w.parts.as_slice() {
             [] => "SCRAP".to_owned(),
@@ -299,12 +322,12 @@ impl Sim {
         });
         Some((f, left as f32 >= f.whole as f32 * INTACT))
     }
-    /// Every piece that would come home now: in the hoppers, clamped in a hold or
-    /// in the grip of the arm.
-    fn secured(&self) -> Vec<&Worth> {
-        // Holds and hoppers belong to the crew's ship, which is number 0.
+    /// Everything that would come home now: compacted, clamped in a hold or in the
+    /// grip of the arm.
+    fn secured(&self) -> Vec<Worth> {
+        // Holds and cubes belong to the crew's ship, which is number 0.
         let own = self.other.as_deref().filter(|_| !self.mine);
-        let (bin, arm) = own.map_or((&self.bin, &self.arm), |o| (&o.bin, &o.arm));
+        let arm = own.map_or(&self.arm, |o| &o.arm);
         let gripped = arm.as_ref().and_then(|a| match a.hold?.what {
             crate::arm::Held::Piece(id) => Some(id),
             _ => None,
@@ -313,9 +336,12 @@ impl Sim {
             let at = b.rest.map(|r| r.0);
             at == Some(0) || at.is_none() && gripped == Some(b.id)
         });
-        bin.iter()
-            .chain(kept.filter_map(|b| b.worth.as_ref()))
-            .collect()
+        let mut all = match own {
+            Some(o) => crate::press::stored(&o.press, &o.piles, &o.items),
+            None => crate::press::stored(&self.press, &self.piles, &self.items),
+        };
+        all.extend(kept.filter_map(|b| b.worth.clone()));
+        all
     }
     /// Tonnes and credits that would come home now.
     pub fn takings(&self) -> (f32, f32) {
@@ -332,7 +358,7 @@ impl Sim {
             fees: job.fees,
             ..Default::default()
         };
-        for w in self.secured() {
+        for w in &self.secured() {
             r.tonnes += w.tonnes;
             for &(k, free) in &w.parts {
                 let f = &job.finds[k];

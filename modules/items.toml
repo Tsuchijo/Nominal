@@ -1,4 +1,5 @@
-# Loose objects. Width is in 5 cm cells and mass in tonnes.
+# Loose objects. Width is in 5 cm cells and mass in tonnes. Up to 14 cells wide
+# they can be stacked in pens. Everything here has a use or a price.
 [[item]]
 id = "AMMO"
 name = "AMMO BOX"
@@ -12,7 +13,7 @@ feeds = ["pointdefense", "chaingun"]
 id = "TORPEDO"
 name = "TORPEDO CASE"
 size = "medium"
-width = 15
+width = 14
 mass = 0.4
 color = [0.5, 0.05, 0.03]
 feeds = ["torpedo"]
@@ -22,7 +23,7 @@ rounds = 1
 id = "SLUGS"
 name = "SLUG CASE"
 size = "medium"
-width = 15
+width = 14
 mass = 0.6
 color = [0.1, 0.3, 0.5]
 feeds = ["railgun"]
@@ -32,18 +33,10 @@ rounds = 6
 id = "SHELLS"
 name = "SHELL CASE"
 size = "medium"
-width = 15
+width = 14
 mass = 0.5
 color = [0.6, 0.35, 0.04]
 feeds = ["chaingun", "pointdefense"]
-
-[[item]]
-id = "SUPPLIES"
-name = "SUPPLY BOX"
-size = "small"
-width = 10
-mass = 0.08
-color = [0.62, 0.62, 0.58]
 
 [[item]]
 id = "FOAM"
@@ -63,21 +56,22 @@ mass = 0.2
 color = [0.3, 0.33, 0.36]
 plate = true
 
+# What the compactor makes. How heavy they are depends on what is in them.
 [[item]]
-id = "CRATE"
-name = "CARGO CRATE"
+id = "SCRAP_CUBE"
+name = "SCRAP CUBE"
 size = "medium"
-width = 17
-mass = 0.8
-color = [0.12, 0.27, 0.42]
+width = 14
+mass = 1
+color = [0.36, 0.33, 0.3]
 
 [[item]]
-id = "CONTAINER"
-name = "FREIGHT CONTAINER"
-size = "large"
-width = 27
-mass = 3.5
-color = [0.58, 0.38, 0.07]
+id = "PART_CRATE"
+name = "PARTS CRATE"
+size = "medium"
+width = 14
+mass = 1
+color = [0.1, 0.55, 0.42]
 
 # Suit tools. The belt holds two, and the rest have to be somewhere.
 [[item]]
@@ -100,7 +94,7 @@ tool = "foam"
 
 [[item]]
 id = "SAW"
-name = "COLLAR SAW"
+name = "MOUNT SAW"
 size = "small"
 width = 7
 mass = 0.01

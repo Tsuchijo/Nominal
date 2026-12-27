@@ -213,9 +213,20 @@ impl Gpu {
 // The compact path keeps primary voxel and debris rays and direct sun shadows.
 // Remove secondary traversal at source so the Metal compiler need not inline it.
 fn tracer_source(compact: bool) -> String {
-    let shader = include_str!("trace.wgsl");
+    // Items stacked in pens are hull cells in the colors of the catalog.
+    let items = nominal::modules::catalog().items.iter().enumerate();
+    let colors: String = items
+        .map(|(k, i)| {
+            let [r, g, b] = i.color;
+            format!("case {k}u:{{return vec3f({r:?},{g:?},{b:?});}}\n")
+        })
+        .collect();
+    let shader = format!(
+        "{}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
+        include_str!("trace.wgsl")
+    );
     if !compact {
-        return shader.to_owned();
+        return shader;
     }
     let (start, rest) = shader
         .split_once("// INDIRECT START")

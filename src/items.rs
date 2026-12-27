@@ -23,6 +23,8 @@ pub struct Item {
     pub slot: Option<usize>,
     /// What is left in a sprayer or welder. None is full.
     pub fill: Option<u32>,
+    /// What a cube of scrap or a crate of parts would fetch.
+    pub worth: Option<crate::salvage::Worth>,
 }
 impl Item {
     /// At rest and unsecured.
@@ -36,6 +38,7 @@ impl Item {
             spin: Vec3::ZERO,
             slot: None,
             fill: None,
+            worth: None,
         }
     }
     /// Rest on the tray of slot `i` rather than hang in the middle of it.
@@ -51,7 +54,8 @@ impl Item {
         &catalog().items[self.kind]
     }
     pub fn mass(&self) -> f32 {
-        self.spec().mass
+        let worth = self.worth.as_ref();
+        worth.map_or(self.spec().mass, |w| w.tonnes)
     }
     pub fn half(&self) -> f32 {
         self.spec().width as f32 * 0.5
@@ -70,6 +74,8 @@ pub struct Slot {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Offer {
     Stow(usize),
+    /// Onto a pile, at one of its places.
+    Stack(usize, usize),
     Load(usize),
     Refill,
     Restock,
@@ -208,6 +214,18 @@ impl Sim {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
     }
+    /// Whether the view passes through a storage slot before it meets a wall.
+    fn through(&self, slot: usize) -> bool {
+        let s = &self.slots[slot];
+        let d = self.basis()[0];
+        let half = slot_half(s.size) as f32 + 0.5;
+        let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
+        let to = s.pos - self.pos;
+        let (a, b) = ((to - half) * inv, (to + half) * inv);
+        let near = a.min(b).max_element();
+        let wall = self.hull.pick(self.pos, d);
+        near < a.max(b).min_element() && wall.is_none_or(|h| near < h.distance(self.pos))
+    }
     /// Where the item in hand would go.
     pub fn offer(&self) -> Option<Offer> {
         let item = &self.items[self.carry?];
@@ -219,7 +237,18 @@ impl Sim {
                 return Some(Offer::Load(g));
             }
         }
-        if let Some(i) = self.free_slot(item.spec().size) {
+        // Racks may hang right over a pen. The view has to pass through a slot for
+        // it to come first.
+        let slot = self.free_slot(item.spec().size);
+        if let Some(i) = slot.filter(|i| self.through(*i)) {
+            return Some(Offer::Stow(i));
+        }
+        if item.spec().width <= crate::press::CUBE {
+            if let Some((pile, at)) = self.stack_ahead() {
+                return Some(Offer::Stack(pile, at));
+            }
+        }
+        if let Some(i) = slot {
             return Some(Offer::Stow(i));
         }
         // Weapons in this room, or mounted outside it.
@@ -267,7 +296,7 @@ impl Sim {
         }
         let Some(offer) = self.offer() else {
             let Some(i) = self.aimed_item() else {
-                return false;
+                return self.unstack();
             };
             if let Some(t) = self.items[i].spec().tool {
                 self.take_tool(i, t);
@@ -290,6 +319,7 @@ impl Sim {
                 item.secure(s, &slot);
                 self.notify("SECURED");
             }
+            Offer::Stack(pile, at) => self.stack(i, pile, at),
             Offer::Load(g) => {
                 let case = self.remove_item(i);
                 self.load(g, case.spec());
