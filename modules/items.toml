@@ -188,3 +188,22 @@ mass = 0.03
 color = [0.62, 0.2, 0.02]
 charge = true
 issue = 2
+
+# Worn on the back, and fitted to a power port. A tank lasts one room ten minutes.
+[[item]]
+id = "BREATHER"
+name = "EMERGENCY LIFE SUPPORT"
+size = "small"
+width = 10
+mass = 0.05
+color = [0.62, 0.66, 0.68]
+breather = true
+
+[[item]]
+id = "AIR_TANK"
+name = "OXYGEN TANK"
+size = "small"
+width = 8
+mass = 0.03
+color = [0.8, 0.3, 0.03]
+tank = true

@@ -28,12 +28,19 @@ struct Game {
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
 }
-/// Wreckage, torpedoes from both ships, people in three parts each, and the robot
-/// arm.
-const BODIES: usize =
-    25 + 5 * (nominal::fracture::LIMIT + 2 * nominal::torpedo::SALVO + 4 * PEOPLE + 4);
+/// Wreckage, torpedoes from both ships, people in three parts each, the robot arm,
+/// and hull plates in three parts each.
+const BODIES: usize = 25
+    + 5 * (nominal::fracture::LIMIT
+        + 2 * nominal::torpedo::SALVO
+        + 4 * PEOPLE
+        + 4
+        + 3 * (PLATES + 1));
 /// Most people to draw besides the one looking, and from how far, in cells.
 const PEOPLE: usize = 9;
+/// Hull plates on other people's backs that are drawn at once. The whole uniform has
+/// to stay within 16 KiB.
+const PLATES: usize = 4;
 const NEAR: f32 = 1200.;
 const PANELS: usize = 16;
 const GUNS: usize = 2 * nominal::camera::MOST;
@@ -51,7 +58,9 @@ const EFFECTS: usize = SYSTEMS + 1 + 3 * ITEMS + 2 * LAMPS;
 /// Rows after the ones above: cfg, mid, num, seven of lights and two of frame.
 const FIXED: usize = 12;
 const SYSTEMS: usize = BODIES + FIXED + 3 * PANELS + 3 * GUNS;
-const ITEMS: usize = 48;
+const ITEMS: usize = 56;
+/// Cells on their way into a hull that can be drawn at once.
+const CHIPS: usize = 28;
 const LAMPS: usize = 4;
 /// Leaks the visor can mark at once, and rows of the buffer that lists them.
 const LEAKS: usize = 8;
@@ -437,17 +446,48 @@ impl Game {
                 near.push((at, glam::Quat::IDENTITY, spec, 2.5));
             }
         }
+        // Charges and the like on people's backs.
+        for m in s.mate.iter().map(|m| &**m) {
+            let Some(p) = m.back.filter(|p| !p.spec().plate) else {
+                continue;
+            };
+            let frame = nominal::body::Frame::new(m.pos, m.head, m.crew.posture);
+            let frame = match link.filter(|_| m.slot != s.slot) {
+                Some(l) => frame.moved(l, true),
+                None => frame,
+            };
+            let at = frame.eye + frame.trunk * Vec3::new(0., -9., 8.5);
+            near.push((at, frame.trunk, p.spec(), 3.5));
+        }
+        // Cells on their way into a hull, from a plate or the repair tool.
+        let mut chips = Vec::new();
+        let others = s.mate.iter().map(|m| &**m);
+        let others = others.chain(s.foes.iter().map(|f| &f.person));
+        let works = std::iter::once((s.slot, &s.weld)).chain(others.map(|m| (m.slot, &m.weld)));
+        for (slot, w) in works {
+            for c in &w.chips {
+                let (at, turn) = match link.filter(|_| slot != s.slot) {
+                    Some(l) => (l.back(c.pos()), l.turn.inverse()),
+                    None => (c.pos(), glam::Quat::IDENTITY),
+                };
+                // Bare metal takes on the look of the ship on its way.
+                let bare = c.along() < 0.6 && !c.copper();
+                let look = if bare { 2 } else { c.material };
+                chips.push((at, turn, look));
+            }
+        }
+        chips.truncate(CHIPS);
         near.sort_by(|a, b| {
             let d = |p: Vec3| p.distance_squared(s.pos);
             d(a.0).total_cmp(&d(b.0))
         });
         // Foam in flight borrows places from the farthest items.
-        let globs = s.foam.globs.len().min(ITEMS / 2);
-        let room = ITEMS - globs;
+        let globs = s.foam.globs.len().min(ITEMS / 2 - 8);
+        let room = ITEMS - globs - chips.len();
         let lit = s.ship.live(Device::Floodlight) as u8 as f32;
         a[0] = [
             glow(s.coolant),
-            (near.len().min(room) + globs) as f32,
+            (near.len().min(room) + globs + chips.len()) as f32,
             lit,
             0.,
         ];
@@ -463,6 +503,13 @@ impl Game {
             a[j + 1] = glam::Quat::IDENTITY.into();
             // One in the last place means no crate markings.
             a[j + 2] = [0.06, 0.62, 0.45, 1.];
+        }
+        for (i, (at, turn, look)) in chips.into_iter().enumerate() {
+            let j = 1 + 3 * (near.len().min(room) + globs + i);
+            a[j] = at.extend(0.48).into();
+            a[j + 1] = turn.into();
+            // From two up it is a material of the hull.
+            a[j + 2] = [0., 0., 0., 2. + look as f32];
         }
         let lamps = s.ship.pods.iter().filter(|p| {
             p.system == System::Floodlight && s.ship.live_at(Device::Floodlight, p.spec.id)
@@ -656,7 +703,37 @@ impl Game {
             grip(l.back(m.pos), l.turn.inverse() * m.head, m.tool)
         });
         let grips = own.flatten().into_iter().chain(grips.take(PEOPLE));
-        let all = bodies.chain(flying).chain(people).chain(limbs).chain(grips);
+        // Hull plates on backs, or out beside the work. Nobody sees their own back.
+        let slab = first + nominal::arms::props().len();
+        let show = move |eye: Vec3,
+                         head,
+                         trunk,
+                         w: &nominal::weld::Weld,
+                         back: Option<nominal::pack::Pack>| {
+            let left = back.filter(|p| p.spec().plate).map_or(0, |p| p.left);
+            let (mid, turn) = nominal::pack::place(eye, head, trunk, w.out, w.near);
+            nominal::pack::boxes(left)
+                .map(move |(size, at, off)| (mid + turn * off, turn, size, slab + at))
+        };
+        let frame = nominal::body::Frame::new(s.pos, s.head, s.crew.posture);
+        let own = s.back.filter(|_| s.weld.out > 0.);
+        let own = show(s.pos, s.head, frame.trunk, &s.weld, own);
+        let folk = s.mate.iter().map(|m| &**m);
+        let folk = folk.chain(s.foes.iter().map(|f| &f.person));
+        let plates = folk.filter(|m| m.back.is_some()).filter_map(|m| {
+            let frame = nominal::body::Frame::new(m.pos, m.head, m.crew.posture);
+            let (frame, head) = if m.slot == s.slot {
+                (frame, m.head)
+            } else {
+                let l = link?;
+                (frame.moved(l, true), l.turn.inverse() * m.head)
+            };
+            let near = frame.eye.distance(s.pos) < NEAR;
+            near.then(|| show(frame.eye, head, frame.trunk, &m.weld, m.back))
+        });
+        let plates = own.chain(plates.take(PLATES).flatten());
+        let all = bodies.chain(flying).chain(people).chain(limbs);
+        let all = all.chain(grips).chain(plates);
         for (i, (center, rot, size, offset)) in all.enumerate() {
             a[23][3] = (i + 1) as f32;
             let j = 25 + 5 * i;
@@ -693,7 +770,12 @@ fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
 /// work with its desk, the hangar empty and in use, a piece in hand, and the ship
 /// from outside.
 fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
-    *s = Sim::salvage(design, 7, 1, view == "mate");
+    *s = Sim::salvage(
+        design,
+        7,
+        1,
+        matches!(view, "mate" | "backs" | "backs-charge"),
+    );
     s.hull.refresh();
     s.other.as_mut().unwrap().hull.refresh();
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
@@ -739,6 +821,19 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             let m = s.mate.as_mut().unwrap();
             m.pos = deck + Vec3::new(4., 6., -4.);
             m.head = glam::Quat::from_rotation_y(2.6);
+        }
+        // A friend with a hull plate on their back, or a charge.
+        "backs" | "backs-charge" => {
+            let deck = s.ship.pods[0].center;
+            s.pos = deck + Vec3::new(-14., 6., 28.);
+            let mut pack = nominal::pack::Pack::plate();
+            if view == "backs-charge" {
+                pack.kind = nominal::modules::item("CHARGE").unwrap();
+            }
+            let m = s.mate.as_mut().unwrap();
+            m.pos = deck + Vec3::new(4., 6., -4.);
+            m.head = glam::Quat::from_rotation_y(-0.1);
+            m.back = Some(pack);
         }
         "arm" | "arm-desk" => {
             let desk = s.ship.pods.iter().position(|p| p.spec.role == Role::Arm);
@@ -1068,8 +1163,10 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
         // On the job. See the function for what each shows.
-        "job" | "mate" | "arm" | "arm-desk" | "bay" | "bay-work" | "grab" | "wreck-tug"
-        | "tools" | "bay-camera" | "cubes" | "button" => job_view(s, &design, view),
+        "job" | "mate" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "bay-work"
+        | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes" | "button" => {
+            job_view(s, &design, view)
+        }
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
         | "exit" | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         "enemy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),
@@ -1463,6 +1560,7 @@ fn custom_view(
             s.fracture();
             s.tool = nominal::sim::Tool::Weld;
             s.belt[0] = Some(s.tool);
+            s.back = Some(nominal::pack::Pack::plate());
             let place = c + Vec3::new(4., -2., 10.);
             let d = (at - place).normalize();
             let head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
@@ -1489,6 +1587,34 @@ fn custom_view(
             }
             s.remaining = 0.;
         }
+        // Emergency life support on a port, in a room with a leak and no plant.
+        "breather" | "breather-worn" => {
+            let ports = s.ship.pods.iter();
+            let port = ports.clone().position(|p| p.system == System::Socket);
+            let port = port.expect("no power port");
+            let p = &s.ship.pods[port];
+            let (to, out) = (p.center, p.normal.as_vec3());
+            s.pos = to + out * 34. + Vec3::new(0., 5., 9.);
+            let d = (to - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+            let kind = nominal::modules::item("BREATHER").unwrap();
+            if view == "breather" {
+                s.fit_unit(port, 512.);
+            } else {
+                s.back = Some(nominal::pack::Pack { kind, left: 512 });
+            }
+            let c = s.ship.pods[1].center + 0.5;
+            let from = c + Vec3::new(-15., 8., 12.);
+            s.hull.cut(from, from - Vec3::X * 25., 1.5);
+            s.fracture();
+            for _ in 0..240 {
+                s.step(nominal::flight::Input {
+                    brake: true,
+                    ..Default::default()
+                });
+            }
+        }
         "alert" | "alert-off" => {
             s.ship.tripped = true;
             s.pos = s.ship.pods[1].center + Vec3::new(6., -6., 18.);
@@ -1507,6 +1633,7 @@ fn custom_view(
             custom_view(game, design, "foam", part, near);
             let s = &mut game.sim;
             s.tool = nominal::sim::Tool::Weld;
+            s.back = Some(nominal::pack::Pack::plate());
             for _ in 0..500 {
                 s.step(nominal::flight::Input {
                     trigger: true,

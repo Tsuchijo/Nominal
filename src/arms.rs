@@ -75,7 +75,6 @@ impl Tool {
     pub fn full(self) -> Option<u32> {
         match self {
             Tool::Foam => Some(crate::foam::FULL),
-            Tool::Weld => Some(crate::weld::FULL),
             Tool::Extinguisher => Some(100),
             _ => self.make().map(|m| m.most),
         }

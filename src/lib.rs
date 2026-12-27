@@ -298,6 +298,7 @@ impl Volume {
 pub mod airlock;
 pub mod arm;
 pub mod arms;
+pub mod backup;
 pub mod beacon;
 pub mod body;
 pub mod bounty;
@@ -319,6 +320,7 @@ pub mod locker;
 mod maths;
 pub mod modules;
 pub mod net;
+pub mod pack;
 pub mod parts;
 pub mod press;
 pub mod pressure;

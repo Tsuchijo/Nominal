@@ -119,11 +119,72 @@ fn moving_things_takes_empty_hands() {
     take(&mut s, "PLATES");
     assert_eq!(s.carry, None);
     s.act(Action::Secondary);
+    // A second one stays in the hands.
+    s.back = Some(nominal::pack::Pack::plate());
     s.click();
     assert!(s.carry.is_some(), "{}", s.message);
     s.act(Action::Draw(2));
     s.step(Default::default());
     assert_eq!(s.carry, None, "it is let go to use a tool");
+}
+/// A plate goes from its slot to the back and into a slot again, with what is left.
+#[test]
+fn plates_are_carried_on_the_back() {
+    let mut s = preset("SALVAGE TUG");
+    let n = s.items.len();
+    take(&mut s, "PLATES");
+    let full = nominal::pack::FULL;
+    assert_eq!(s.back.map(|p| p.left), Some(full), "{}", s.message);
+    assert_eq!((s.carry, s.items.len()), (None, n - 1));
+    s.back.as_mut().unwrap().left = 70;
+    stow(&mut s, Size::Small);
+    s.act(Action::Spin);
+    assert_eq!((s.back, s.items.len()), (None, n), "{}", s.message);
+    let i = n - 1;
+    assert!(s.items[i].slot.is_some() && s.items[i].fill == Some(70));
+    reach(&mut s, i);
+    s.click();
+    assert_eq!(s.back.map(|p| p.left), Some(70));
+}
+/// One press sets it, with a gun still in hand.
+#[test]
+fn a_charge_on_the_back_goes_straight_on_a_wall() {
+    let mut s = preset("SALVAGE TUG");
+    take(&mut s, "CHARGE");
+    assert!(s.back.is_some_and(|p| p.spec().charge), "{}", s.message);
+    s.belt[0] = Some(Tool::Pistol);
+    s.act(Action::Draw(2));
+    s.pos = s.ship.pods[0].center + 0.5;
+    s.head = nominal::camera::level(Vec3::NEG_Y);
+    assert!(s.aimed_wall().is_some());
+    s.act(Action::Draw(4));
+    assert_eq!((s.charges.len(), s.back), (1, None));
+    assert_eq!(s.tool, Tool::Pistol);
+    s.act(Action::Draw(4));
+    assert_eq!(s.charges.len(), 1, "there was only one");
+}
+/// However much is left, it is drawn cell for cell, and the next cell to come off
+/// is one that is there.
+#[test]
+fn a_plate_is_drawn_to_the_last_cell() {
+    use nominal::pack::{boxes, edge, model, FULL, PLATE};
+    assert_eq!(model().len(), FULL as usize);
+    for left in 0..=FULL {
+        let all: Vec<_> = boxes(left).collect();
+        let cells: i32 = all.iter().map(|b| b.0.element_product()).sum();
+        assert_eq!(cells, left as i32);
+        assert!(all.iter().all(|b| b.1 % 4 == 0));
+        if left == 0 {
+            continue;
+        }
+        let e = edge(left);
+        let on = all.iter().filter(|(size, _, mid)| {
+            let d = (e - *mid).abs() * 2.;
+            d.cmple(size.as_vec3()).all()
+        });
+        assert_eq!(on.count(), 1, "{left}");
+        assert!(e.abs().cmple(PLATE.as_vec3() * 0.5).all());
+    }
 }
 /// What is left in a sprayer stays in that sprayer.
 #[test]

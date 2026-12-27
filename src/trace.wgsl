@@ -9,7 +9,7 @@ struct View {
     // The other ship: its pivot seen from here and whether it exists, turn from
     // here to there, sun in its axes, own pivot there and slot of this ship.
     link:array<vec4f,4>,
-    frame: vec4f, far:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,88>, // dimensions, history length, lamps; cfg and sys of the other ship
+    frame: vec4f, far:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,103>, // dimensions, history length, lamps; cfg and sys of the other ship
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
@@ -18,7 +18,7 @@ struct View {
     panels:array<vec4f,48>, // corner and material, column direction, row direction
     guns:array<vec4f,36>, // pivot and intact, orientation, then pulse, start, end and shape of the barrels
     sys:vec4f, // radiator glow, loose items, floodlights
-    items:array<vec4f,144>, // center and half width, rotation, color
+    items:array<vec4f,168>, // center and half width, rotation, color
     lamps:array<vec4f,8>, // position, direction
     far_lit:array<vec4f,7>,
     glow:vec4f, // sparks
@@ -253,6 +253,7 @@ fn albedo(h:Hit)->vec3f{
     if(h.m>=100u){return paint(h.m-100u)*(0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=32u){
         let i=3u*(h.m-32u);let c=cam.items[i];let q=cam.items[i+1u];
+        if(cam.items[i+2u].w>1.5){return paint(u32(cam.items[i+2u].w-1.5));}
         if(cam.items[i+2u].w>.5){return cam.items[i+2u].xyz;}
         let p=turn(vec4f(-q.xyz,q.w),h.p-c.xyz)/c.w;let a=abs(p);
         // Dark corner frame, and a pale label across the middle.

@@ -284,7 +284,7 @@ impl Sim {
             }
         }
         if self.input.trigger && self.mode == Mode::Suit && self.tool == Tool::Weld {
-            self.weld.left = crate::weld::FULL;
+            self.back = Some(crate::pack::Pack::plate());
         }
         self.step_weld(self.input);
         self.step_arms(self.input);

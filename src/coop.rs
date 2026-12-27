@@ -19,7 +19,7 @@ pub enum Action {
     Hatch,
     /// Z: drift damping at the helm, suit assist elsewhere.
     Assist,
-    /// R: free spin at the helm, or put the tool away.
+    /// R: free spin at the helm, or put away the tool or what is on the back.
     Spin,
     /// T: lock on, or the next contact at the radar.
     Lock,
@@ -207,6 +207,9 @@ impl Sim {
                     "POINT TO STEER"
                 });
             }
+            Action::Spin if on_foot && self.tool == Tool::Hands && self.back.is_some() => {
+                self.unload()
+            }
             Action::Spin => self.stash_tool(),
             Action::Lock if nav => self.cycle(1),
             Action::Lock if !on_foot => self.lock_on(),
@@ -217,6 +220,7 @@ impl Sim {
             Action::Draw(n) if self.on_screens() => self.watch(n.max(1) as usize - 1),
             Action::Draw(n @ 2..=3) if on_foot => self.draw_tool(n as usize - 2),
             Action::Draw(1) if on_foot => self.tool = Tool::Hands,
+            Action::Draw(4) if on_foot => self.use_back(),
             Action::Draw(_) => {}
             Action::Cycle(n) if nav => self.cycle(n as i32),
             Action::Cycle(_) => {}
@@ -258,6 +262,9 @@ impl Sim {
                 add(&[t.leg as u8 as f32, t.t]);
             }
         }
+        for u in &self.units {
+            add(&[u.port as f32, u.left]);
+        }
         for t in &self.ordnance.torpedoes {
             add(&t.pos.to_array());
             add(&t.rotation.to_array());
@@ -285,8 +292,10 @@ impl Sim {
                 Some(Target::Ship) => 1.,
                 Some(_) => 2.,
             };
-            add(&[role, lock, s.foam.left as f32, s.weld.left as f32]);
+            add(&[role, lock, s.foam.left as f32, s.weld.chips.len() as f32]);
             add(&[s.weld.wire as f32]);
+            let (kind, left) = s.back.map_or((-1., 0), |p| (p.kind as f32, p.left));
+            add(&[kind, left as f32, s.weld.out]);
             let [a, b] = s.belt.map(|t| t.map_or(0., |t| t as u8 as f32));
             add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);

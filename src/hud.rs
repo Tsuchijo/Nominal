@@ -653,6 +653,26 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.line(x, 54, if used { 3 } else { 4 }, &text);
                 x += text.len() + 1;
             }
+            // What is on the back. Lit when it can be used from here.
+            let text = match &s.back {
+                None => " 4 EMPTY ".to_owned(),
+                Some(p) => match p.percent() {
+                    Some(n) => format!(" 4 {}   {n} % ", p.spec().name),
+                    None => format!(" 4 {} ", p.spec().name),
+                },
+            };
+            let used = s.back.is_some_and(|p| match p.spec() {
+                i if i.plate => s.tool == Tool::Weld,
+                i if i.breather => s.free_socket().is_some(),
+                _ => s.aimed_wall().is_some(),
+            });
+            h.line(x, 54, if used { 3 } else { 4 }, &text);
+            if s.tool == Tool::Hands && s.carry.is_none() {
+                let slot = s.free_slot(nominal::modules::Size::Small);
+                if let Some(p) = s.back.filter(|_| slot.is_some()) {
+                    h.center(50, 4, &format!(" R   PUT {} HERE ", p.spec().name));
+                }
+            }
             if s.tool != Tool::Hands {
                 if s.free_slot(nominal::modules::Size::Small).is_some() {
                     h.center(50, 4, " R   STOW TOOL HERE ");
@@ -666,12 +686,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     }
                 } else if s.tool == Tool::Weld {
                     let w = &s.weld;
-                    let n = w.plate();
-                    let style = if n < 20 { 2 } else { 4 };
-                    h.line(78, 53, style, &format!(" PLATE {n} % "));
                     if let Some(n) = w.spool() {
                         let style = if n < 20 { 2 } else { 4 };
-                        h.line(78, 52, style, &format!(" WIRE {n} % "));
+                        h.line(78, 53, style, &format!(" WIRE {n} % "));
                     }
                     if w.arc.is_some() && w.todo > 0 {
                         h.center(51, 3, &format!(" REPAIRING   {} S LEFT ", w.time()));
@@ -733,7 +750,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Load(i) => format!(" LOAD {} ", grid.pods[i].spec.name),
                         Offer::LetGo => " LET GO ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
-                        Offer::Restock => " RESTOCK PLATE ".to_owned(),
+                        Offer::Wear => " PUT IT ON YOUR BACK ".to_owned(),
+                        Offer::Fit(_) => " FIT IT TO THE PORT ".to_owned(),
+                        Offer::Swap(_) => " REPLACE THE TANK ".to_owned(),
                         Offer::Rewire => " RESTOCK WIRE ".to_owned(),
                         Offer::Rearm => " TAKE THE ROUNDS ".to_owned(),
                         Offer::Heal if s.patient() == Some(s.id) => {
@@ -767,6 +786,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let i = &s.items[i];
                 let name = &i.spec().name;
                 let (style, text) = match i.spec().tool {
+                    None if s.fits_back(i.spec()) => {
+                        let full = nominal::pack::full(i.spec()).unwrap_or(1);
+                        let left = i.fill.map_or(String::new(), |n| {
+                            format!("   {} % LEFT", (n * 100).div_ceil(full))
+                        });
+                        (3, format!(" PUT {name} ON YOUR BACK{left} "))
+                    }
                     None => (3, format!(" TAKE   {} ", s.item_tag(i))),
                     Some(t) if s.has(t) => (4, format!(" {name}   /   YOU CARRY ONE ")),
                     Some(_) if s.belt.iter().all(Option::is_some) => (
@@ -792,7 +818,26 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
                 let act = if s.crew.suited { "TAKE OFF" } else { "PUT ON" };
                 h.center(51, 3, &format!(" {act} SUIT "));
+            } else if let Some(u) = s.aimed_unit() {
+                let u = &s.units[u];
+                let t = (u.left / u.rooms.max(1) as f32) as u32;
+                let time = format!("{}:{:02}", t / 60, t % 60);
+                let (style, state) = if u.left <= 0. {
+                    (2, "TANK EMPTY".to_owned())
+                } else if !u.ready {
+                    (2, format!("NO POWER   /   {time}"))
+                } else if u.rooms == 0 {
+                    (4, format!("STANDBY   /   {time} FOR ONE ROOM"))
+                } else {
+                    let many = if u.rooms == 1 { "" } else { "S" };
+                    (3, format!("{} ROOM{many}   /   {time} LEFT", u.rooms))
+                };
+                h.center(51, style, &format!(" LIFE SUPPORT   /   {state} "));
+                h.center(48, 4, " CLICK TO TAKE IT DOWN ");
             } else if let Some(pod) = s.aimed_socket() {
+                if s.back.is_some_and(|p| p.spec().breather) && s.free_socket().is_some() {
+                    h.center(48, 3, " 4   FIT EMERGENCY LIFE SUPPORT ");
+                }
                 if s.socket_live(pod) {
                     h.center(51, 4, " POWER PORT   /   LIVE ");
                 } else {
@@ -1426,6 +1471,7 @@ fn valves(h: &mut Hud, s: &Sim) {
     let (page, pages) = s.valve_page();
     for (n, v) in all.iter().skip(page * PAGE).take(PAGE).enumerate() {
         let style = match v.supply {
+            Supply::Backup => 4,
             Supply::Good | Supply::Filling if v.open => 4,
             Supply::Good | Supply::Filling | Supply::Pumped => 1,
             _ => 5,

@@ -4,12 +4,11 @@ use common::supplied;
 use glam::{Quat, Vec3};
 use nominal::{
     flight::Input,
-    items::Offer,
     locker::TANK,
     modules::item,
+    pack::{Pack, FULL},
     parts::Design,
     sim::{Sim, Tool},
-    weld::FULL,
 };
 const PLAIN: &str = "BRIDGE 0 0 0 0\nHALLWAY 0 0 1 0\nREACTOR 0 0 2 0\nENGINE 0 0 3 0\n";
 const ROOM: usize = 2;
@@ -28,6 +27,13 @@ fn step(s: &mut Sim, n: usize, trigger: bool) {
 fn look(s: &mut Sim, p: Vec3) {
     s.head = Quat::from_rotation_arc(Vec3::NEG_Z, (p - s.pos).normalize());
 }
+/// A hull plate with this much left.
+fn plate(left: u32) -> Option<Pack> {
+    Some(Pack {
+        left,
+        ..Pack::plate()
+    })
+}
 /// In the reactor room facing the right wall, with a hole in it.
 fn ready(radius: f32) -> (Sim, Vec<u8>, Vec3) {
     let mut s = supplied(Sim::from_design(&Design::from_text(PLAIN).unwrap()));
@@ -43,6 +49,7 @@ fn ready(radius: f32) -> (Sim, Vec<u8>, Vec3) {
     s.fracture();
     look(&mut s, c + Vec3::X * 26.);
     s.tool = Tool::Weld;
+    s.back = plate(FULL);
     (s, whole, c)
 }
 fn area(s: &Sim) -> u32 {
@@ -72,11 +79,18 @@ fn weld(s: &mut Sim) {
 #[test]
 fn the_repair_tool_puts_back_what_was_cut() {
     let (mut s, whole, _) = ready(9.);
-    s.weld.left = 100_000;
+    let (n, cut) = (wrong(&s, &whole), s.hull.cells.clone());
+    s.back = plate(100_000);
     weld(&mut s);
     assert_eq!(wrong(&s, &whole), 0);
     assert_eq!(area(&s), 0);
-    assert!(s.weld.left < 100_000);
+    let used = 100_000 - s.back.unwrap().left;
+    let copper = whole
+        .iter()
+        .zip(&cut)
+        .filter(|(a, b)| a != b && matches!(a, 9 | 13))
+        .count();
+    assert_eq!(used as usize, n - copper, "one cell for each");
 }
 #[test]
 fn welding_replaces_foam_without_letting_the_air_out() {
@@ -112,34 +126,45 @@ fn welding_replaces_foam_without_letting_the_air_out() {
     assert!((air(&s) - before).abs() < 1e-4);
 }
 #[test]
-fn the_repair_tool_runs_out_and_plates_restock_it() {
+fn the_plate_on_the_back_becomes_the_hull() {
     let (mut s, whole, _) = ready(5.);
     let n = wrong(&s, &whole);
-    s.weld.left = 100;
-    for _ in 0..60 * 300 {
+    s.back = plate(100);
+    let mut most = 0;
+    for _ in 0..60 * 30 {
+        // Every cell is on the plate, in flight or in the hull.
+        let left = s.back.map_or(0, |p| p.left) as usize;
+        assert_eq!(left + s.weld.chips.len() + n - wrong(&s, &whole), 100);
+        most = most.max(s.weld.chips.len());
         step(&mut s, 1, true);
-        if s.weld.left == 0 {
-            break;
-        }
     }
-    assert_eq!(s.weld.left, 0);
-    let left = wrong(&s, &whole);
-    assert!(left > 0 && left < n);
-    let i = s.items.len();
+    assert!(most > 10, "{most}");
+    assert!(s.back.is_none() && s.weld.chips.is_empty());
+    assert_eq!(n - wrong(&s, &whole), 100);
+    // Nothing more happens until there is another one.
+    step(&mut s, 60, true);
+    assert_eq!(n - wrong(&s, &whole), 100);
     let kind = item("PLATES").expect("hull plates");
-    let at = s.pos + Vec3::X * 15.;
+    let at = s.pos + s.basis()[0] * 15.;
     s.items.push(nominal::items::Item::new(kind, at));
-    s.belt[0] = Some(Tool::Weld);
     s.tool = Tool::Hands;
-    s.carry = Some(i);
-    assert_eq!(s.offer(), Some(Offer::Restock));
-    assert!(s.handle());
-    assert_eq!((s.weld.left, s.items.len()), (FULL, i));
+    s.slots.clear();
+    let i = s.items.len();
+    s.click();
+    assert_eq!((s.back, s.items.len()), (plate(FULL), i - 1));
+    s.tool = Tool::Weld;
+    weld(&mut s);
+    assert_eq!(wrong(&s, &whole), 0);
+    assert_eq!(s.back.unwrap().left as usize, FULL as usize + 100 - n);
+    // It goes back over the shoulder.
+    assert!(s.weld.out > 0.);
+    step(&mut s, 60, false);
+    assert_eq!(s.weld.out, 0.);
 }
 #[test]
 fn a_wide_hole_is_worked_from_the_edge() {
     let (mut s, whole, c) = ready(17.);
-    s.weld.left = 100_000;
+    s.back = plate(100_000);
     // The air goes long before the job is done.
     s.crew.suited = true;
     let place = s.pos;
@@ -172,6 +197,7 @@ fn consoles_and_cut_wiring_work_again() {
     s.hull.cut(console, console + Vec3::Y * 0.1, 4.);
     s.fracture();
     assert!(!s.ship.pods[0].terminal);
+    s.back = plate(FULL);
     s.tool = Tool::Weld;
     look(&mut s, console);
     weld(&mut s);
@@ -186,7 +212,7 @@ fn consoles_and_cut_wiring_work_again() {
     s.hull.cut(feed - Vec3::X * 3., feed + Vec3::X * 3., 5.);
     s.fracture();
     s.pos = s.ship.pods[1].center + Vec3::new(0.5, 4., 0.5);
-    s.weld.left = 100_000;
+    s.back = plate(100_000);
     look(&mut s, feed);
     weld(&mut s);
     let now = s.hull.cells.iter().filter(|m| matches!(m, 9 | 13)).count();

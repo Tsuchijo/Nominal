@@ -21,9 +21,9 @@ pub struct Item {
     pub rotation: Quat,
     pub spin: Vec3,
     pub slot: Option<usize>,
-    /// What is left in a sprayer or repair tool. None is full.
+    /// What is left in a sprayer or a tank, or of a hull plate. None is full.
     pub fill: Option<u32>,
-    /// Wire left in a repair tool, which has that besides its plate.
+    /// Wire left in a repair tool.
     pub wire: Option<u32>,
     /// What a cube of scrap or a crate of parts would fetch.
     pub worth: Option<crate::salvage::Worth>,
@@ -81,7 +81,11 @@ pub enum Offer {
     Stack(usize, usize),
     Load(usize),
     Refill,
-    Restock,
+    /// A plate or the like, onto the back.
+    Wear,
+    /// Emergency life support onto a power port, and a new tank for one.
+    Fit(usize),
+    Swap(usize),
     Rewire,
     /// Rounds for a hand weapon.
     Rearm,
@@ -158,10 +162,7 @@ impl Sim {
         self.belt[place] = Some(t);
         match t {
             Tool::Foam => self.foam.left = item.fill.unwrap_or(crate::foam::FULL),
-            Tool::Weld => {
-                self.weld.left = item.fill.unwrap_or(crate::weld::FULL);
-                self.weld.wire = item.wire.unwrap_or(crate::weld::SPOOL);
-            }
+            Tool::Weld => self.weld.wire = item.wire.unwrap_or(crate::weld::SPOOL),
             _ => self.arms.take(t, item.fill),
         }
         self.notify(format!("{name} ON YOUR BELT   /   {} TO USE IT", place + 2));
@@ -184,7 +185,7 @@ impl Sim {
         item.secure(s, &self.slots[s]);
         item.fill = match self.tool {
             Tool::Foam => Some(self.foam.left),
-            Tool::Weld => Some(self.weld.left),
+            Tool::Weld => None,
             t => self.arms.left(t),
         };
         item.wire = (self.tool == Tool::Weld).then_some(self.weld.wire);
@@ -254,6 +255,12 @@ impl Sim {
                 return Some(Offer::Load(g));
             }
         }
+        if let Some(p) = self.free_socket().filter(|_| item.spec().breather) {
+            return Some(Offer::Fit(p));
+        }
+        if let Some(u) = self.aimed_unit().filter(|_| item.spec().tank) {
+            return Some(Offer::Swap(u));
+        }
         // Racks may hang right over a pen. The view has to pass through a slot for
         // it to come first.
         let slot = self.free_slot(item.spec().size);
@@ -285,8 +292,8 @@ impl Sim {
         if item.spec().foam && self.has(Tool::Foam) && self.foam.left < crate::foam::FULL {
             return Some(Offer::Refill);
         }
-        if item.spec().plate && self.has(Tool::Weld) && self.weld.left < crate::weld::FULL {
-            return Some(Offer::Restock);
+        if self.fits_back(item.spec()) {
+            return Some(Offer::Wear);
         }
         let short = self.weld.wire_use > 0 && self.weld.wire < crate::weld::SPOOL;
         if item.spec().wire && self.has(Tool::Weld) && short {
@@ -332,6 +339,10 @@ impl Sim {
         }
         let Some(offer) = self.offer() else {
             let Some(i) = self.aimed_item() else {
+                if let Some(u) = self.aimed_unit() {
+                    self.take_unit(u);
+                    return true;
+                }
                 return self.unstack();
             };
             if let Some(t) = self.items[i].spec().tool {
@@ -341,6 +352,10 @@ impl Sim {
             if let Some(m) = self.mate_aboard().filter(|m| m.carry == Some(i)) {
                 // Snatched.
                 m.carry = None;
+            }
+            if self.fits_back(self.items[i].spec()) {
+                self.wear(i);
+                return true;
             }
             self.items[i].slot = None;
             self.carry = Some(i);
@@ -365,11 +380,16 @@ impl Sim {
                 self.foam.left = crate::foam::FULL;
                 self.notify("SPRAYER REFILLED");
             }
-            Offer::Restock => {
-                self.remove_item(i);
-                self.weld.left = crate::weld::FULL;
-                self.notify("PLATE RESTOCKED");
+            Offer::Wear => self.wear(i),
+            Offer::Fit(p) => {
+                let left = self.items[i].fill.map_or(crate::backup::TANK, |n| n as f32);
+                if self.fit_unit(p, left) {
+                    self.remove_item(i);
+                } else {
+                    self.carry = Some(i);
+                }
             }
+            Offer::Swap(u) => self.swap_tank(u, i),
             Offer::Rewire => {
                 self.remove_item(i);
                 self.weld.wire = crate::weld::SPOOL;

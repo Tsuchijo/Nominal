@@ -130,6 +130,8 @@ pub struct Sim {
     pub coolant: f32,
     pub rejecting: f32,
     pub items: Vec<crate::items::Item>,
+    /// Emergency life support on the walls.
+    pub units: Vec<crate::backup::Unit>,
     pub slots: Vec<crate::items::Slot>,
     /// Item in the player's hands.
     pub carry: Option<usize>,
@@ -140,6 +142,8 @@ pub struct Sim {
     pub debris: crate::fracture::Debris,
     pub foam: crate::foam::Foam,
     pub weld: crate::weld::Weld,
+    /// A hull plate or a breaching charge.
+    pub back: Option<crate::pack::Pack>,
     pub crew: crate::locker::Crew,
     pub beam: f32,
     /// Seconds until the torch bites again.
@@ -282,12 +286,14 @@ impl Sim {
             coolant: 20.,
             rejecting: 0.,
             items: Vec::new(),
+            units: Vec::new(),
             slots: Vec::new(),
             carry: None,
             cabin: None,
             damaged: false,
             tool: Tool::Hands,
             belt: [None; 2],
+            back: None,
             lock: None,
             follow: false,
             glance: [0.; 2],

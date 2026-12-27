@@ -413,9 +413,15 @@ pub struct ItemSpec {
     /// Refills the foam sprayer.
     #[serde(default)]
     pub foam: bool,
-    /// Refills the plate of the repair tool.
+    /// A hull plate, which the repair tool takes apart. Worn on the back.
     #[serde(default)]
     pub plate: bool,
+    /// Emergency life support, worn on the back and fitted to a power port.
+    #[serde(default)]
+    pub breather: bool,
+    /// A fresh tank for it.
+    #[serde(default)]
+    pub tank: bool,
     /// Refills its wire. Only stocked while copper takes any.
     #[serde(default)]
     pub wire: bool,

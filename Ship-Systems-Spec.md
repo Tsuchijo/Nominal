@@ -121,13 +121,13 @@ Built, in `src/weld.rs`. Foam only keeps the air in. The repair tool rebuilds wh
 
 - The player holds the tool on the damage from within 2.5 m. It works inward from sound metal at 40 cells per second, so a hole from the default cutter takes about 30 seconds.
 - It replaces foam as it goes, without letting air out, and clears the extra foam afterward.
-- It uses plate, one unit per cell. A full tool holds 2,500, about two such holes.
+- It uses a hull plate worn on the back, one cell for each it rebuilds. A plate is 2,496 cells, about two such holes. The cells fly from the plate into the hull.
 - Progress stays when the player stops.
 - Consoles and machinery come back. So does cut copper, which is free. `WIRE_USE` in the same file makes it use up wire instead.
 
 Still open:
 
-- Is fetching hull plates from storage fun? For now the tool carries its own supply and one set of plates refills it. Other options are plate that slowly comes back at a workbench, or salvage from debris.
+- Is fetching hull plates from storage fun? For now one is carried at a time. Other options are plate that slowly comes back at a workbench, or salvage from debris.
 
 ## External devices
 

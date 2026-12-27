@@ -120,6 +120,8 @@ pub struct Cabin {
     pub valves: Vec<bool>,
     /// Pods with a whole pipe to a working plant.
     pub(crate) fed: Vec<bool>,
+    /// Pods that emergency life support looks after.
+    pub(crate) backup: Vec<bool>,
     /// Why life support is down.
     pub(crate) alarm: Option<&'static str>,
     /// Page of the valve panel.
@@ -240,6 +242,7 @@ impl Cabin {
             hosed: Vec::new(),
             valves: vec![true; pods],
             fed: vec![false; pods],
+            backup: vec![false; pods],
             alarm: None,
             page: 0,
         }
@@ -489,6 +492,28 @@ impl Cabin {
             }
         }
         open
+    }
+    /// Pods that share air with this one through open doors, itself included. Those
+    /// that are open to space or pumped out are left out, and so is what lies beyond.
+    pub(crate) fn reach(&self, pod: usize) -> Vec<usize> {
+        let tight =
+            |i: usize| self.air.holds(i) && !self.open(i) && !self.held(i) && !self.ajar(i).1;
+        let mut found: Vec<usize> = Some(pod).filter(|i| tight(*i)).into_iter().collect();
+        let mut n = 0;
+        while let Some(&i) = found.get(n) {
+            n += 1;
+            for d in self.doors.iter().filter(|d| d.area > 0) {
+                let next = match d.outer {
+                    Some(q) if d.inner == i => q,
+                    Some(q) if q == i => d.inner,
+                    _ => continue,
+                };
+                if !found.contains(&next) && tight(next) {
+                    found.push(next);
+                }
+            }
+        }
+        found
     }
     /// Whether a pod has lost so much wall that it cannot hold any air.
     pub(crate) fn open(&self, pod: usize) -> bool {

@@ -8,9 +8,10 @@ use nominal::{
     items::{Item, Offer},
     locker::TANK,
     modules::{item, Shape},
+    pack::Pack,
     parts::{Design, PRESETS},
     sim::{Sim, Tool},
-    weld::{FULL, SPOOL},
+    weld::SPOOL,
 };
 const PLAIN: &str =
     "BRIDGE 0 0 0 0\nLIFE_SUPPORT 0 0 1 0\nREACTOR 0 0 2 0\nHUB 0 0 3 0\nENGINE 0 0 4 0\n";
@@ -180,7 +181,6 @@ fn the_repair_tool_restores_a_cut_trunk() {
     free.pos = place;
     look(&mut free, at);
     free.weld.wire_use = 0;
-    free.weld.left = 0;
     work(&mut free, 60 * 40);
     assert!(free.ship.pods[4].connected, "{}", free.message);
     assert_eq!(free.weld.wire, SPOOL);
@@ -190,11 +190,12 @@ fn the_repair_tool_restores_a_cut_trunk() {
     };
     assert!(left(&free) > 0, "the floor takes plate");
     // Or it can take wire, which is separate from the plate.
+    s.back = Some(Pack::plate());
     s.weld.wire_use = 1;
     s.weld.wire = 10;
     work(&mut s, 60 * 40);
     assert_eq!(s.weld.wire, 0);
-    assert!(s.weld.left < FULL && !s.ship.pods[4].connected);
+    assert!(s.back.unwrap().left < nominal::pack::FULL && !s.ship.pods[4].connected);
     s.belt[0] = Some(Tool::Weld);
     s.tool = Tool::Hands;
     s.items.push(Item::new(item("WIRE").unwrap(), s.pos));

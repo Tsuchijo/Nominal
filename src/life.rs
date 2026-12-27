@@ -30,6 +30,8 @@ pub enum Supply {
     Cut,
     /// Most of a wall is gone.
     Open,
+    /// Emergency life support keeps it up.
+    Backup,
     /// Airless on purpose.
     Pumped,
 }
@@ -42,6 +44,7 @@ impl Supply {
             Supply::Fault => "FAULT",
             Supply::Cut => "CUT",
             Supply::Open => "OPEN",
+            Supply::Backup => "SPARE",
             Supply::Pumped => "PUMPED",
         }
     }
@@ -128,6 +131,7 @@ impl Sim {
                 self.ship.drink(plant, tonnes);
             }
         }
+        self.step_units(cabin);
         let alarm = down.filter(|_| working == 0);
         if alarm != cabin.alarm {
             match alarm {
@@ -154,6 +158,8 @@ impl Sim {
                     Supply::Open
                 } else if c.held(pod) {
                     Supply::Pumped
+                } else if c.backup[pod] && air >= LOW && c.holes.iter().all(|h| h.pod != pod) {
+                    Supply::Backup
                 } else if !c.fed[pod] && c.alarm.is_none() {
                     Supply::Cut
                 } else if air < LOW {

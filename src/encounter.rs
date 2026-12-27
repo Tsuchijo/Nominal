@@ -45,6 +45,7 @@ vessel! {
     coolant: f32,
     rejecting: f32,
     items: Vec<crate::items::Item>,
+    units: Vec<crate::backup::Unit>,
     slots: Vec<crate::items::Slot>,
     foam: crate::foam::Foam,
     cabin: Option<crate::breach::Cabin>,
@@ -101,6 +102,7 @@ crew! {
     tool: crate::sim::Tool,
     belt: [Option<crate::sim::Tool>; 2],
     weld: crate::weld::Weld,
+    back: Option<crate::pack::Pack>,
     crew: crate::locker::Crew,
     carry: Option<usize>,
     /// The piece they have hold of.

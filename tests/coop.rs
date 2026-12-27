@@ -147,9 +147,12 @@ fn controls_survive_the_trip() {
 fn running_out_of_air_costs_a_rescue() {
     let mut s = shift();
     s.crew.suited = true;
-    s.weld.left = 5;
+    s.back = Some(nominal::pack::Pack {
+        left: 5,
+        ..nominal::pack::Pack::plate()
+    });
     s.swap_crew();
-    assert!(!s.crew.suited && s.weld.left > 5);
+    assert!(!s.crew.suited && s.back.is_none());
     // Outside with nothing on.
     s.pos = s.flight.pivot + Vec3::new(0., 500., 0.);
     s.swap_crew();
@@ -162,7 +165,7 @@ fn running_out_of_air_costs_a_rescue() {
     }
     let m = s.mate.as_ref().unwrap();
     assert!(out && !m.crew.lost && m.crew.suited, "{}", m.message);
-    assert!(!s.crew.lost && s.weld.left == 5 && s.pos.distance(here) < 1.);
+    assert!(!s.crew.lost && s.back.is_some_and(|p| p.left == 5) && s.pos.distance(here) < 1.);
     assert!(s.job.as_ref().unwrap().fees > 0.);
 }
 /// Each has a belt of their own, filled from the same shelves.

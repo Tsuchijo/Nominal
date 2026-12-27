@@ -375,6 +375,9 @@ impl Sim {
         for i in &mut self.items {
             (i.fill, i.wire) = (None, None);
         }
+        for u in &mut self.units {
+            u.left = crate::backup::TANK;
+        }
     }
     /// One tick of the station or the trip. Runs last, so that nothing else has
     /// moved the ship since.

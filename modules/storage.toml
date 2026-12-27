@@ -26,7 +26,7 @@ size = "small"
 at = [-18, -12, -12]
 count = [2, 3, 3]
 step = [36, 12, 12]
-holds = ["AMMO", "AMMO", "AMMO", "PLATES", "FOAM", "PLATES", "FOAM", "WIRE"]
+holds = ["AMMO", "AMMO", "AMMO", "PLATES", "FOAM", "PLATES", "FOAM", "BREATHER", "AIR_TANK", "AIR_TANK", "WIRE"]
 
 [[module]]
 id = "STORAGE_MEDIUM"
@@ -94,7 +94,7 @@ size = "small"
 at = [20, 16, -4]
 count = [3, 1, 5]
 step = [12, 0, 18]
-holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "AMMO", "WIRE"]
+holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "AMMO", "BREATHER", "AIR_TANK", "WIRE"]
 
 # Three wide, two high and three long, without a front wall. There is no air in
 # it, so go through a bay lock. The floor holds on to scrap that drifts in slowly.
