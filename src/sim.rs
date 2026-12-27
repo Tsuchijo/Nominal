@@ -12,6 +12,16 @@ pub(crate) const RADIUS: f32 = 5.2;
 /// Strongest zoom, and the one a single key gives.
 const ZOOM: f32 = 10.;
 const QUICK: f32 = 4.;
+/// Reach of the hand torch in cells, and seconds that one bite 30 cm wide takes
+/// in plain hull. A wall is several bites deep.
+pub const TORCH: f32 = 30.;
+const SCORCH: f32 = 1.2;
+/// The same in scrap, as a share of that.
+const LOOSE: f32 = 0.35;
+/// Seconds the saw takes to go through scrap, and half the width, the depth and
+/// the thickness of the slit it leaves, in cells.
+pub const SAW: f32 = 1.2;
+const SLIT: (f32, f32, f32) = (26., 40., 1.3);
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum Mode {
     Suit,
@@ -30,8 +40,18 @@ pub struct Sim {
     /// Which crew member this is. The second one is in `mate`.
     pub id: usize,
     pub mate: Option<Box<crate::encounter::Crew>>,
-    /// Set while two people fight it out.
-    pub duel: Option<crate::duel::Duel>,
+    /// The wreck being taken apart, and what it pays.
+    pub job: Option<crate::salvage::Job>,
+    /// The piece this crew member has hold of.
+    pub grab: Option<crate::haul::Grab>,
+    /// Seconds the saw has been held on one spot.
+    pub(crate) sawing: f32,
+    /// The robot arm, if the ship has one.
+    pub arm: Option<crate::arm::Arm>,
+    /// Pieces put away in the hoppers.
+    pub bin: Vec<crate::salvage::Worth>,
+    /// A wreck: no power, no air, and nobody's.
+    pub derelict: bool,
     /// This tick's controls.
     pub(crate) input: Input,
     /// The trigger is still down from the click that took a gun.
@@ -44,6 +64,8 @@ pub struct Sim {
     pub follow: bool,
     /// How far a seated crew member has turned to look, left and up.
     pub glance: [f32; 2],
+    /// Which camera is on the large screen at the helm.
+    pub camera: usize,
     /// Magnification asked for, and what the view has eased to.
     pub zoom: f32,
     pub power: f32,
@@ -61,6 +83,8 @@ pub struct Sim {
     pub shell: Vec<IVec3>,
     /// Seconds until damaged parts are checked for loose pieces.
     pub(crate) cracked: f32,
+    /// Shells each spot of the hull has taken since the last chip.
+    pub(crate) wear: std::collections::BTreeMap<usize, f32>,
     /// The ship the crew is not on.
     pub other: Option<Box<crate::encounter::Vessel>>,
     pub ordnance: crate::torpedo::Ordnance,
@@ -92,6 +116,8 @@ pub struct Sim {
     pub weld: crate::weld::Weld,
     pub crew: crate::locker::Crew,
     pub beam: f32,
+    /// Seconds until the torch bites again.
+    pub(crate) torch: f32,
     pub(crate) breaker_up: bool,
     pub buffered: bool,
     pub hatches: Vec<crate::hatch::Hatch>,
@@ -152,6 +178,7 @@ impl Sim {
         s.message = "CLICK HELM GRIP TO FLY   /   F2 RETURNS TO THE SHIPYARD".into();
         s.ship.generate(s.sun());
         s.survey();
+        s.fit_arm();
         s
     }
     /// A fresh copy of the ship the crew came on.
@@ -167,20 +194,33 @@ impl Sim {
             .pods
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.spec.role == Role::Weapons)
+            .filter(|(_, p)| match p.system {
+                System::None => p.spec.role == Role::Weapons,
+                s => s.weapon(),
+            })
             .map(|(i, p)| {
                 let kind = match p.system {
                     // The stock ship does not name its systems.
                     System::None => System::Railgun,
                     s => s,
                 };
-                crate::gunnery::Turret::new(i, p.mount.seat, p.mount.facing, kind)
+                let (at, facing) = (p.mount.seat, p.mount.facing);
+                if p.bounds.is_some() {
+                    crate::gunnery::Turret::mounted(i, at, facing, kind, p.normal)
+                } else {
+                    crate::gunnery::Turret::new(i, at, facing, kind)
+                }
             })
             .collect();
         Self {
             id: 0,
             mate: None,
-            duel: None,
+            job: None,
+            grab: None,
+            sawing: 0.,
+            arm: None,
+            bin: Vec::new(),
+            derelict: false,
             input: Input::default(),
             latched: false,
             guns,
@@ -190,6 +230,7 @@ impl Sim {
             autopilot: false,
             shell: crate::encounter::shell(&hull),
             cracked: 0.,
+            wear: Default::default(),
             other: None,
             ordnance: Default::default(),
             news: None,
@@ -210,6 +251,7 @@ impl Sim {
             lock: None,
             follow: false,
             glance: [0.; 2],
+            camera: 0,
             zoom: 1.,
             power: 1.,
             outlook: (Mode::Suit, false),
@@ -218,6 +260,7 @@ impl Sim {
             weld: Default::default(),
             crew: Default::default(),
             beam: 0.,
+            torch: 0.,
             breaker_up: true,
             buffered: false,
             hatches,
@@ -231,7 +274,7 @@ impl Sim {
             mode: Mode::Suit,
             assist: true,
             footing: Default::default(),
-            radius: 9.,
+            radius: 3.,
             message: "CLICK HELM GRIP   /   BACK UP AND TURN RIGHT FOR RAIL".into(),
             remaining: 7.,
             timer: 0.,
@@ -317,7 +360,44 @@ impl Sim {
     /// Turret under the player's control.
     pub fn gunner(&self) -> Option<usize> {
         let pod = self.active()?;
+        if self.ship.pods[pod].system == System::WeaponsStation {
+            return self.armament().nth(self.camera);
+        }
         self.guns.iter().position(|g| g.pod == pod)
+    }
+    /// In a room that works the weapons outside.
+    pub fn on_station(&self) -> bool {
+        self.screen_room().1 == crate::camera::Desk::Guns
+    }
+    /// Weapons on the hull, in the order of their keys at a weapons station.
+    pub fn armament(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.guns.len()).filter(|&k| self.guns[k].outside)
+    }
+    /// Put the crew at the controls of a gun, wherever those are.
+    pub fn take_gun(&mut self, gun: usize) {
+        let g = &self.guns[gun];
+        let desk = |p: &crate::ship::Pod| p.system == System::WeaponsStation;
+        let room = self.ship.pods.iter().position(desk);
+        let room = room.filter(|_| g.outside).unwrap_or(g.pod);
+        self.station = room;
+        self.pos = self.ship.pods[room].mount.seat;
+        self.head = if g.outside {
+            self.ship.pods[room].mount.facing
+        } else {
+            g.orientation()
+        };
+        let key = self.armament().position(|k| k == gun);
+        self.camera = key.unwrap_or(0);
+        self.mode = Mode::Console(Role::Weapons);
+    }
+    /// Whether the other crew member is working this gun.
+    pub fn manned(&self, gun: usize) -> bool {
+        let mate = self.mate.as_ref().filter(|m| m.slot == self.slot);
+        mate.is_some_and(|m| {
+            m.mode == Mode::Console(Role::Weapons)
+                && self.ship.pods[m.station].system == System::WeaponsStation
+                && self.armament().nth(m.camera) == Some(gun)
+        })
     }
     /// Recheck wiring and mass after the hull changes.
     pub fn survey(&mut self) {
@@ -373,13 +453,24 @@ impl Sim {
     }
     pub fn use_station(&mut self) {
         if let Mode::Console(r) = self.mode {
-            if matches!(r, Role::Bridge | Role::Weapons) {
+            if matches!(r, Role::Bridge | Role::Weapons | Role::Arm) {
                 if let Some(i) = self.active() {
                     self.grab(i, false);
                 }
             }
             self.mode = Mode::Suit;
             self.glance = [0.; 2];
+            if matches!(r, Role::Arm | Role::Weapons) {
+                self.camera = 0;
+            }
+            // On the job the ship keeps its place beside the lock while nobody
+            // is at the helm.
+            if r == Role::Bridge && self.job.is_some() && !self.flight.free && !self.follow {
+                self.flight.goal = None;
+                self.autopilot = true;
+                self.notify("RELEASED   /   HOLDING POSITION");
+                return;
+            }
             let f = &self.flight;
             self.notify(match r {
                 Role::Bridge if f.free => "RELEASED   /   SHIP COASTING",
@@ -408,7 +499,7 @@ impl Sim {
             self.notify("SOMEONE IS SITTING THERE");
             return;
         }
-        if matches!(r, Role::Bridge | Role::Weapons | Role::Nav) {
+        if matches!(r, Role::Bridge | Role::Weapons | Role::Nav | Role::Arm) {
             if self.hull.solid_at(seat, RADIUS) {
                 self.notify("SEAT BLOCKED");
                 return;
@@ -419,18 +510,24 @@ impl Sim {
                 .iter()
                 .find(|g| g.pod == i)
                 .filter(|_| nav.is_none())
-                .map_or(nav.map_or(Quat::IDENTITY, |n| n.facing), |g| {
-                    g.orientation()
-                });
+                .map_or(nav.map_or(mount.facing, |n| n.facing), |g| g.orientation());
             self.glance = [0.; 2];
             if nav.is_none() {
                 self.grab(i, true);
+            }
+            if r == Role::Arm {
+                self.camera = 0;
+            }
+            if r == Role::Weapons {
+                let free = self.armament().position(|k| !self.manned(k));
+                self.camera = free.unwrap_or(0);
             }
             if r == Role::Bridge && self.autopilot {
                 self.autopilot = false;
             }
         }
         self.carry = None;
+        self.grab = None;
         self.station = i;
         self.velocity = Vec3::ZERO;
         self.mode = Mode::Console(r);
@@ -489,8 +586,17 @@ impl Sim {
                 self.touch_radar();
                 return;
             }
+            Mode::Console(Role::Arm) => {
+                self.work_grip();
+                return;
+            }
             // Getting up from the helm takes F, so a stray click is harmless.
-            Mode::Console(Role::Bridge) => return,
+            Mode::Console(Role::Bridge) => {
+                if self.on_screens() {
+                    self.next_camera();
+                }
+                return;
+            }
             Mode::Console(_) => {
                 self.use_station();
                 return;
@@ -498,6 +604,10 @@ impl Sim {
             _ => {}
         }
         if self.tool == Tool::Saw {
+            // Scrap takes a moment. See step_saw.
+            if self.scrap_ahead().is_some() {
+                return;
+            }
             let Some((_, p)) = self.point() else {
                 self.notify("AIM AT ORANGE T COLLAR");
                 return;
@@ -519,10 +629,12 @@ impl Sim {
         match self.tool {
             Tool::Hands => {}
             // These run for as long as the trigger is held.
-            Tool::Foam | Tool::Weld => return,
-            _ => return self.edit(),
+            _ => return,
         }
-        if self.handle() {
+        if self.grab.is_some() && self.work_piece() || self.handle() {
+            return;
+        }
+        if self.work_piece() {
             return;
         }
         if let Some(at) = self.aimed_locker() {
@@ -585,7 +697,13 @@ impl Sim {
                     self.mode = Mode::Suit;
                 }
             }
-            _ if matches!(self.focus(), Some(Role::Bridge | Role::Nav)) => self.use_station(),
+            _ if matches!(
+                self.focus(),
+                Some(Role::Bridge | Role::Nav | Role::Arm | Role::Weapons)
+            ) =>
+            {
+                self.use_station()
+            }
             _ => {}
         }
     }
@@ -613,48 +731,151 @@ impl Sim {
         }
     }
     pub fn fracture(&mut self) {
-        self.debris
-            .split(&mut self.hull, &self.flight, self.ship.anchor, self.slot);
+        // Delicate equipment comes off its mount before it is all shot away.
+        for p in &self.ship.pods {
+            if let Some((a, b)) = p.torn_off(&self.hull) {
+                self.hull.rect(a.into(), b.into(), 0);
+            }
+        }
+        self.debris.split(
+            &mut self.hull,
+            &self.flight,
+            // The biggest part of a wreck stays the wreck.
+            if self.derelict {
+                IVec3::MIN
+            } else {
+                self.ship.anchor
+            },
+            self.slot,
+            self.derelict,
+        );
         self.survey();
     }
-    /// Cut with the laser.
+    /// Hold the torch against something.
+    fn step_torch(&mut self, i: Input) {
+        self.torch = (self.torch - DT).max(0.);
+        if i.trigger && self.mode == Mode::Suit && self.tool == Tool::Laser && self.torch <= 0. {
+            self.torch = 0.1;
+            self.edit();
+        }
+    }
+    /// One bite of the torch, about a quarter as deep as it is wide. Wide cuts and tough
+    /// material take longer. It works on either ship, but only at arm's length.
     pub fn edit(&mut self) {
         if self.mode != Mode::Suit {
             return;
         }
         let d = self.basis()[0];
-        self.beam = 0.16;
-        // Across a gap the cutter reaches the other ship.
-        if self.strike(self.pos, d, 108.).is_some_and(|h| h.other) {
-            self.visit(|s| s.edit());
-            self.notify(format!(
-                "CUTTING   /   {}",
-                self.other.as_ref().unwrap().name
-            ));
-            return;
-        }
-        let Some(hit) = self.hull.pick(self.pos, d) else {
+        let Some(hit) = self.reach(self.pos, d, TORCH) else {
+            if self.remaining <= 0. {
+                self.notify("GET CLOSER   /   THE TORCH REACHES 1.5 M");
+            }
             return;
         };
-        if self.pos.distance(hit) > 108. {
-            self.notify("CUTTER RANGE 5.4 M");
+        let radius = self.radius;
+        let piece = hit.body.and_then(|id| self.debris.find(id));
+        let (n, name, tough) = if let Some(i) = piece {
+            // Loose scrap has nothing behind it to carry the heat away.
+            let back = hit.at - hit.dir * (radius * 0.5);
+            (self.debris.cut(i, back, back, radius), "SCRAP", LOOSE)
+        } else {
+            self.aboard(hit.other, |s| {
+                let tough = s.ship.toughness(hit.at);
+                let back = hit.at - hit.dir * (radius * 0.5);
+                let n = s.hull.cut(back, back, radius);
+                if n > 0 {
+                    s.crack();
+                }
+                let room = s.ship.tile_pod(hit.at);
+                let name = room.map_or(s.name, |i| s.ship.pods[i].spec.name);
+                (n, name, tough)
+            })
+        };
+        self.torch = SCORCH * tough * (radius * radius / 9.);
+        self.beam = self.torch + 0.05;
+        let at = self.global(self.pos + d * (hit.range - 1.));
+        self.ordnance.flashes.push(crate::torpedo::Flash {
+            a: at,
+            b: at,
+            age: 0.,
+            life: self.torch,
+            size: 0.1,
+            hot: true,
+        });
+        if n > 0 {
+            self.notify(format!("CUTTING   /   {name}"));
+        }
+    }
+    /// Scrap the saw would bite into: a loose piece, or the wreck itself.
+    pub fn scrap_ahead(&self) -> Option<crate::encounter::Strike> {
+        let hit = self.reach(self.pos, self.basis()[0], TORCH + 8.)?;
+        let wreck = if hit.other {
+            self.other.as_ref().is_some_and(|o| o.derelict)
+        } else {
+            self.derelict
+        };
+        (hit.body.is_some() || wreck).then_some(hit)
+    }
+    /// Hold the saw against scrap. It parts everything along a line that is
+    /// upright in view.
+    fn step_saw(&mut self, i: Input) {
+        let ready = i.trigger && self.mode == Mode::Suit && self.tool == Tool::Saw;
+        let Some(hit) = ready.then(|| self.scrap_ahead()).flatten() else {
+            self.sawing = 0.;
+            return;
+        };
+        self.sawing += DT;
+        self.beam = 0.1;
+        let [d, _, up] = self.basis();
+        let sweep = (self.sawing * 9.).fract() * 2. - 1.;
+        let at = self.global(self.pos + d * (hit.range - 1.) + up * sweep * SLIT.0);
+        self.ordnance.flashes.push(crate::torpedo::Flash {
+            a: at,
+            b: at,
+            age: 0.,
+            life: 0.05,
+            size: 0.06,
+            hot: true,
+        });
+        if self.sawing < SAW {
             return;
         }
-        let tough = self.ship.toughness(hit);
-        let n = self
-            .hull
-            .cut(hit, hit + d * (17. / tough), self.radius / tough.sqrt());
-        if n > 0 {
-            self.fracture();
+        self.sawing = 0.;
+        // Turn the line on screen into the axes of whatever is being cut.
+        let place = |s: &Self| match (hit.body, s.link()) {
+            (Some(id), _) => {
+                let i = s.debris.find(id).expect("just hit");
+                s.debris.bodies[i].relative(&s.flight).1.inverse() * up
+            }
+            (_, Some(l)) if hit.other => l.turn * up,
+            _ => up,
+        };
+        let up = place(self);
+        let n = (2. * SLIT.0 / SLIT.2) as i32;
+        let lines = (0..=n).map(|k| {
+            let from = hit.at + up * (k as f32 * SLIT.2 - SLIT.0) - hit.dir * 6.;
+            (from, from + hit.dir * (SLIT.1 + 6.))
+        });
+        if let Some(i) = hit.body.and_then(|id| self.debris.find(id)) {
+            for (a, b) in lines {
+                self.debris.cut(i, a, b, SLIT.2);
+            }
+        } else {
+            self.aboard(hit.other, |s| {
+                for (a, b) in lines {
+                    s.hull.cut(a, b, SLIT.2);
+                }
+                s.crack();
+            });
         }
-        self.hull.discard_undo();
-        self.survey();
-        self.notify(format!("CUT  /  {n} CELLS"));
+        self.notify("CUT THROUGH");
     }
     pub fn step(&mut self, i: Input) {
         if self.paused || self.help {
             return;
         }
+        // Nobody does anything after blacking out.
+        let i = if self.crew.lost { Input::default() } else { i };
         self.input = i;
         self.tick();
     }
@@ -689,6 +910,8 @@ impl Sim {
             self.report();
         }
         self.collide();
+        self.step_haul();
+        self.step_job();
     }
     /// One tick of a ship with people on it.
     fn step_crewed(&mut self) {
@@ -696,6 +919,8 @@ impl Sim {
         let motion = self.step_vessel();
         self.all_aboard(|s| {
             s.step_weld(s.input);
+            s.step_torch(s.input);
+            s.step_saw(s.input);
             s.step_crew();
             s.sense();
             if s.mode == Mode::Suit {
@@ -706,6 +931,10 @@ impl Sim {
     }
     /// Half the height of the view at unit distance.
     pub fn lens(&self) -> f32 {
+        // At the helm it is the camera that zooms.
+        if self.on_screens() {
+            return crate::editor::LENS;
+        }
         crate::editor::LENS / self.power
     }
     /// The radar is read up close. Everywhere else has something to look at.
@@ -813,13 +1042,18 @@ impl Sim {
         let mut stick = None;
         self.all_aboard(|s| {
             if s.mode == Mode::Console(Role::Bridge) {
-                stick = Some((s.input, s.power));
+                stick = Some((s.input, s.power, s.outlook()));
             }
         });
         self.flight.man(stick.is_some());
         self.flight.finesse = stick.map_or(1., |s| s.1);
         self.keep_lock();
-        let flight_input = if let Some((mut i, _)) = stick {
+        self.flight.view = stick.map_or(Quat::IDENTITY, |s| s.2);
+        let flight_input = if let Some((mut i, _, view)) = stick {
+            // Everything is relative to the picture the pilot is flying by.
+            if view != Quat::IDENTITY {
+                i.axes = (view * i.axes).round();
+            }
             if i.look {
                 i.turn = [0.; 2];
             }
@@ -857,6 +1091,8 @@ impl Sim {
         }
         // Leaks push the ship too, so this comes before measuring its motion.
         self.breathe();
+        self.carry_pieces();
+        self.step_arm();
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);
         self.step_foam(&motion);
@@ -876,9 +1112,10 @@ impl Sim {
                     let still = self.guiding().is_some();
                     let g = &mut self.guns[k];
                     if !still && self.ship.live_at(g.device(), self.ship.pods[g.pod].spec.id) {
-                        g.yaw = (g.yaw - i.turn[0]).clamp(-0.70, 0.70);
-                        g.pitch = (g.pitch - i.turn[1]).clamp(-0.51, 0.60);
-                        self.head = g.orientation();
+                        g.swing(i.turn);
+                        if !g.outside {
+                            self.head = g.orientation();
+                        }
                     }
                     if i.trigger {
                         self.hold();

@@ -1,7 +1,8 @@
-//! Two players: the rules, and two games talking over a real connection.
+//! Two people on one ship: the same shift on both computers, and two games
+//! talking over a real connection.
 use glam::Vec3;
 use nominal::{
-    duel::{Action, Frame, GRACE},
+    coop::{Action, Frame},
     flight::Input,
     net::{Event, Net},
     parts::{Design, PRESETS},
@@ -13,12 +14,10 @@ fn ship(name: &str) -> Design {
     let p = PRESETS.iter().find(|p| p.0 == name).expect("example");
     Design::from_text(p.1).unwrap()
 }
-/// Put whoever is in front at a station of their own ship.
+/// Put whoever is in front at a station.
 fn sit(s: &mut Sim, role: Role) {
-    let i = match role {
-        Role::Weapons => s.guns[0].pod,
-        _ => 0,
-    };
+    let mut pods = s.ship.pods.iter();
+    let i = pods.position(|p| p.spec.role == role).unwrap();
     s.pos = s.ship.pods[i].mount.seat;
     s.station = i;
     s.mode = Mode::Console(role);
@@ -58,59 +57,63 @@ fn script(who: u32, t: u32) -> Frame {
     }
     f
 }
-/// Close together, one at a gun and the other at the helm.
-fn brawl() -> Sim {
-    let (a, b) = (ship("GUNSHIP"), ship("GUNSHIP"));
-    let mut s = Sim::duel([&a, &b]);
+fn shift() -> Sim {
+    Sim::salvage(&ship("SALVAGE TUG"), 11, 1, true)
+}
+/// Close to the wreck, one at the beam and the other at the helm.
+fn busy() -> Sim {
+    let mut s = shift();
     sit(&mut s, Role::Weapons);
     let g = &s.guns[0];
-    let aim = s.flight.attitude * (g.base * Vec3::NEG_Z);
-    let at = s.flight.pos + aim * 60.;
-    s.other.as_mut().unwrap().flight.pos = at;
+    let at = s.global(g.pivot + g.orientation() * Vec3::NEG_Z * 330.);
+    let f = &mut s.other.as_mut().unwrap().flight;
+    f.pos = at;
     s.swap_crew();
     sit(&mut s, Role::Bridge);
     s.swap_crew();
     s
 }
-fn hull(s: &Sim) -> [u32; 2] {
-    let o = s.other.as_ref().unwrap();
-    [
-        s.hull.counts.iter().sum::<u32>(),
-        o.hull.counts.iter().sum::<u32>(),
-    ]
+fn wreck(s: &Sim) -> u32 {
+    s.other.as_ref().unwrap().hull.counts.iter().sum()
 }
 #[test]
 fn changing_seats_twice_changes_nothing() {
-    let mut s = brawl();
+    let mut s = busy();
     s.foam.left = 17;
     for t in 0..30 {
-        s.step_duel([&script(0, t), &script(1, t)]);
+        s.step_both([&script(0, t), &script(1, t)]);
     }
-    let (before, name) = (s.digest(), s.name);
+    let before = s.digest();
     s.swap_crew();
-    assert_eq!((s.id, s.slot, s.name), (1, 1, "YOUR SHIP"));
-    assert_eq!(s.other.as_ref().unwrap().name, "ENEMY SHIP");
+    assert_eq!((s.id, s.slot, s.name), (1, 0, "YOUR SHIP"));
     assert_ne!(s.foam.left, 17);
     s.swap_crew();
-    assert_eq!((s.digest(), s.name, s.foam.left), (before, name, 17));
+    assert_eq!((s.digest(), s.name, s.foam.left), (before, "YOUR SHIP", 17));
 }
-/// Prints a fingerprint, so separate runs of the test can be compared too.
+/// Prints a fingerprint, so separate runs of the test can be compared too. The
+/// roles change half way, so that the arm gets a turn.
 #[test]
-fn the_same_controls_give_the_same_battle() {
+fn the_same_controls_give_the_same_shift() {
     let runs = [false, true].map(|guest| {
         std::thread::spawn(move || {
-            let mut s = brawl();
-            let whole = hull(&s);
-            for t in 0..600 {
-                s.step_duel([&script(0, t), &script(1, t)]);
+            let mut s = busy();
+            let whole = wreck(&s);
+            for t in 0..900 {
+                if t == 450 {
+                    s.swap_crew();
+                    sit(&mut s, Role::Arm);
+                    s.swap_crew();
+                }
+                s.step_both([&script(0, t), &script(1, t)]);
                 if guest {
                     // What the guest's screen does in between.
                     s.swap_crew();
-                    let _ = (s.eye(), s.contacts(), s.leaks());
+                    let _ = (s.eye(), s.contacts(), s.leaks(), s.takings());
                     s.swap_crew();
                 }
             }
-            assert!(hull(&s)[1] < whole[1], "nobody was hit");
+            assert!(wreck(&s) < whole, "nothing was cut");
+            assert!(!s.debris.bodies.is_empty());
             s.digest()
         })
     });
@@ -137,68 +140,71 @@ fn controls_survive_the_trip() {
     bad[13] = 200;
     assert!(Frame::decode(&bad).is_none());
 }
+/// Suits, air and plate belong to each of them. Whoever faints is pulled back
+/// aboard for a fee, and the other carries on.
 #[test]
-fn a_helpless_ship_loses() {
-    let mut s = Sim::duel([&ship("GUNSHIP"), &ship("GUNSHIP")]);
-    s.step_duel([&idle(), &idle()]);
-    assert_eq!(s.duel.as_ref().unwrap().down, [0.; 2]);
-    // The chain gun would work without main power. Without it, a tripped
-    // breaker is a race to the panel.
-    s.other.as_mut().unwrap().guns.clear();
-    s.other.as_mut().unwrap().ship.tripped = true;
-    for _ in 0..300 {
-        s.step_duel([&idle(), &idle()]);
-    }
-    assert!(s.duel.as_ref().unwrap().down[1] > 4.);
-    s.other.as_mut().unwrap().ship.reset();
-    for _ in 0..5 {
-        s.step_duel([&idle(), &idle()]);
-    }
-    assert_eq!(s.duel.as_ref().unwrap().down, [0.; 2]);
-    // Losing every reactor and battery is for good.
-    s.swap_crew();
-    let rooms: Vec<_> = s.ship.pods.iter().map(|p| p.center.as_ivec3()).collect();
-    let design = s.design.clone().unwrap();
-    for (part, c) in design.parts.iter().zip(rooms) {
-        let id = part.module.id;
-        if id.contains("REACTOR") || id.contains("BATTERY") || id.contains("DECK") {
-            s.hull.rect((c - 29).into(), (c + 29).into(), 0);
-        }
-    }
-    s.fracture();
-    s.swap_crew();
-    for _ in 0..(GRACE / DT) as usize + 10 {
-        s.step_duel([&idle(), &idle()]);
-    }
-    assert_eq!(s.duel.as_ref().unwrap().over, Some(Some(0)));
-}
-/// Suits, air and plate belong to each player, and fainting loses.
-#[test]
-fn running_out_of_air_loses() {
-    let mut s = Sim::duel([&ship("GUNSHIP"), &ship("GUNSHIP")]);
+fn running_out_of_air_costs_a_rescue() {
+    let mut s = shift();
     s.crew.suited = true;
     s.weld.left = 5;
     s.swap_crew();
     assert!(!s.crew.suited && s.weld.left > 5);
     // Outside with nothing on.
-    s.pos = s.flight.pivot + Vec3::new(0., 400., 0.);
+    s.pos = s.flight.pivot + Vec3::new(0., 500., 0.);
     s.swap_crew();
-    s.pos = s.flight.pivot + Vec3::new(0., 400., 0.);
-    for _ in 0..(nominal::locker::BREATH / DT) as usize + 10 {
-        s.step_duel([&idle(), &idle()]);
+    let here = s.pos;
+    let press = acts(&[Action::Draw(3)]);
+    let mut out = false;
+    for _ in 0..((nominal::locker::BREATH + 6.) / DT) as usize {
+        s.step_both([&idle(), &press]);
+        out |= s.mate.as_ref().unwrap().crew.lost;
     }
-    let d = s.duel.as_ref().unwrap();
-    assert_eq!((d.over, d.blackout), (Some(Some(0)), true));
-    assert!(!s.crew.lost && s.weld.left == 5);
+    let m = s.mate.as_ref().unwrap();
+    assert!(out && !m.crew.lost && m.crew.suited, "{}", m.message);
+    assert!(!s.crew.lost && s.weld.left == 5 && s.pos.distance(here) < 1.);
+    assert!(s.job.as_ref().unwrap().fees > 0.);
+}
+/// Both can have hold of something, but not of the same piece.
+#[test]
+fn a_piece_changes_hands() {
+    let mut s = shift();
+    let o = s.other.as_mut().unwrap();
+    o.hull.rect([0, 0, 456], [447, 447, 459], 0);
+    s.visit(|s| s.fracture());
+    let out = s.flight.pivot + Vec3::new(600., 0., -300.);
+    let i = (0..s.debris.bodies.len())
+        .max_by_key(|i| s.debris.bodies[*i].cells)
+        .unwrap();
+    let half = s.debris.bodies[i].size.as_vec3() * 0.5;
+    let at = s.global(out);
+    let turn = s.flight.attitude;
+    let b = &mut s.debris.bodies[i];
+    (b.pos, b.rotation, b.velocity) = (at, turn, s.flight.velocity);
+    let id = b.id;
+    // One on each side, facing it, at the rim of a bell.
+    let mut side = 1.;
+    s.each_player(|s| {
+        s.crew.suited = true;
+        s.mode = Mode::Suit;
+        s.pos = out + Vec3::new(side * (half.x + 20.), 0., 0.);
+        s.head = glam::Quat::from_rotation_y(side * std::f32::consts::FRAC_PI_2);
+        side = -side;
+    });
+    let grab = acts(&[Action::Primary]);
+    s.step_both([&grab, &idle()]);
+    assert!(s.grab.is_some_and(|g| g.id == id), "{}", s.message);
+    s.step_both([&idle(), &grab]);
+    let theirs = s.mate.as_ref().unwrap().grab;
+    assert!(s.grab.is_none() && theirs.is_some_and(|g| g.id == id));
 }
 #[test]
 fn the_click_that_takes_a_gun_does_not_fire_it() {
-    let mut s = Sim::duel([&ship("GUNSHIP"), &ship("GUNSHIP")]);
-    let pod = s.guns.iter().find(|g| !g.tube()).unwrap().pod;
-    let panel = s.ship.pods[pod].mount.panel.expect("a console");
-    let to = panel.corner + panel.across * 16. + panel.down * 10.;
-    s.pos = to + panel.normal() * 20.;
-    s.head = glam::Quat::from_rotation_arc(Vec3::NEG_Z, -panel.normal());
+    let mut s = shift();
+    let mut pods = s.ship.pods.iter();
+    let desk = pods.find(|p| p.spec.role == Role::Weapons).unwrap().mount;
+    s.pos = desk.seat + desk.facing * Vec3::Y * 4.;
+    let to = desk.console.unwrap().as_vec3() - s.pos;
+    s.head = glam::Quat::from_rotation_arc(Vec3::NEG_Z, to.normalize());
     let held = Frame {
         input: Input {
             trigger: true,
@@ -208,59 +214,24 @@ fn the_click_that_takes_a_gun_does_not_fire_it() {
     };
     let mut press = held.clone();
     press.actions.push(Action::Primary);
-    s.step_duel([&press, &idle()]);
+    s.step_both([&press, &idle()]);
     assert_eq!(s.mode, Mode::Console(Role::Weapons));
     let gun = s.gunner().unwrap();
     s.guns[gun].kind = nominal::modules::System::Chaingun;
     for _ in 0..20 {
-        s.step_duel([&held, &idle()]);
+        s.step_both([&held, &idle()]);
     }
     assert!(s.latched());
-    s.step_duel([&idle(), &idle()]);
-    s.step_duel([&held, &idle()]);
+    s.step_both([&idle(), &idle()]);
+    s.step_both([&held, &idle()]);
     assert!(!s.latched());
 }
-/// Each fires a torpedo and steers only their own.
-#[test]
-fn two_torpedo_operators() {
-    let mut s = Sim::duel([&ship("GUNSHIP"), &ship("GUNSHIP")]);
-    s.each_player(|s| {
-        let k = s.guns.iter().position(|g| g.tube()).expect("a tube");
-        s.station = s.guns[k].pod;
-        s.pos = s.guns[k].pivot;
-        s.mode = Mode::Console(Role::Weapons);
-    });
-    let fire = acts(&[Action::Primary]);
-    s.step_duel([&fire, &fire]);
-    assert_eq!(s.ordnance.torpedoes.len(), 2);
-    let aim: Vec<_> = s.ordnance.torpedoes.iter().map(|t| t.aim).collect();
-    let turn = Frame {
-        input: Input {
-            turn: [0.1, 0.],
-            ..Default::default()
-        },
-        ..idle()
-    };
-    s.step_duel([&turn, &idle()]);
-    assert!(s.ordnance.torpedoes[0].aim.angle_between(aim[0]) > 0.05);
-    assert!(s.ordnance.torpedoes[1].aim.angle_between(aim[1]) < 0.01);
-    let first = s.guiding().unwrap().owner;
-    s.swap_crew();
-    assert_ne!(s.guiding().unwrap().owner, first);
-    s.swap_crew();
-    // Letting go leaves the other link alone.
-    s.step_duel([&acts(&[Action::Secondary]), &idle()]);
-    assert!(s.guiding().is_none());
-    s.swap_crew();
-    assert!(s.guiding().is_some());
-}
-/// After boarding, both share a ship and what is in it.
+/// Both share the ship and what is in it.
 #[test]
 fn two_people_on_one_ship() {
-    let mut s = Sim::duel([&ship("GUNSHIP"), &ship("GUNSHIP")]);
+    let mut s = shift();
     let (seat, middle) = (s.ship.pods[0].mount.seat, s.ship.pods[0].center + 0.5);
     let m = s.mate.as_mut().unwrap();
-    m.slot = 0;
     m.pos = middle;
     s.pos = seat;
     s.mode = Mode::Console(Role::Bridge);
@@ -273,14 +244,13 @@ fn two_people_on_one_ship() {
     };
     let start = s.flight.pos;
     for _ in 0..120 {
-        s.step_duel([&ahead, &idle()]);
+        s.step_both([&ahead, &idle()]);
     }
-    assert!(s.flight.pos.distance(start) > 1., "the pilot flies");
+    assert!(s.flight.pos.distance(start) > 0., "the pilot flies");
     let m = s.mate.as_ref().unwrap();
     assert_eq!((m.slot, m.mode), (0, Mode::Suit));
-    // The seat is taken.
     s.swap_crew();
-    assert_eq!((s.id, s.slot, s.name), (1, 0, "ENEMY SHIP"));
+    assert_eq!((s.id, s.slot, s.name), (1, 0, "YOUR SHIP"));
     let loose = s.items.iter().position(|i| i.slot.is_some()).unwrap();
     s.items[loose].slot = None;
     s.items[loose].pos = s.pos + Vec3::X * 14.;
@@ -290,7 +260,7 @@ fn two_people_on_one_ship() {
     // Taking another item away must not change what they hold.
     s.items[loose].slot = None;
     for _ in 0..30 {
-        s.step_duel([&idle(), &idle()]);
+        s.step_both([&idle(), &idle()]);
     }
     let held = s.mate.as_ref().unwrap().carry.expect("still in hand");
     assert_eq!(s.items[held].id, id);
@@ -312,8 +282,8 @@ fn begin(host: &mut Net, guest: &mut Net) -> [Sim; 2] {
         for (k, n) in [a, b].into_iter().enumerate() {
             for e in n.poll() {
                 match e {
-                    Event::Begin(d) => {
-                        let mut s = Sim::duel([&d[0], &d[1]]);
+                    Event::Begin(d, seed) => {
+                        let mut s = Sim::salvage(&d, seed, 1, true);
                         if k == 1 {
                             s.swap_crew();
                         }
@@ -336,7 +306,8 @@ fn two_games_over_a_connection() {
         b.poll();
         a.linked() && b.linked()
     });
-    let (one, two) = (ship("GUNSHIP"), ship("SCOUT"));
+    // The host's ship is the one they fly.
+    let (one, two) = (ship("SALVAGE TUG"), ship("SCOUT"));
     for round in 0..2 {
         // Changing your mind is allowed.
         guest.set_ready(Some(&one));
@@ -346,8 +317,12 @@ fn two_games_over_a_connection() {
         host.set_ready(Some(&one));
         let mut sims = begin(&mut host, &mut guest);
         assert_eq!((sims[0].id, sims[1].id), (0, 1));
-        assert_eq!(sims[0].design.as_ref().unwrap().to_text(), one.to_text());
-        assert_eq!(sims[1].design.as_ref().unwrap().to_text(), two.to_text());
+        for s in &sims {
+            assert_eq!(s.design.as_ref().unwrap().to_text(), one.to_text());
+            assert!(s.mine && s.mate.is_some());
+        }
+        let seeds = [0, 1].map(|k: usize| sims[k].job.as_ref().unwrap().seed);
+        assert_eq!(seeds[0], seeds[1]);
         let mut ticks = [0u32; 2];
         let mut asked = [0u32; 2];
         let mut over = Vec::new();
@@ -407,7 +382,7 @@ fn two_games_over_a_connection() {
 }
 /// A simulation that has gone its own way is noticed within a second or so.
 #[test]
-fn disagreement_ends_the_fight() {
+fn disagreement_ends_the_shift() {
     let mut host = Net::host(0).unwrap();
     let mut guest = Net::join(&format!("127.0.0.1:{}", host.port().unwrap()));
     until(&mut host, &mut guest, |a, b| {

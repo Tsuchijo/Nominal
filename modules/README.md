@@ -31,14 +31,17 @@ After adding one, run `cargo test --release`. The tests dock every hull module a
 | `stats` | See below |
 | `spread` | How far each stat may vary, such as `{ power = 0.3 }` for 30 % either way |
 | `store` | Places for loose items |
+| `price` | What the yard pays for it in working order. Leave out for parts that are only scrap |
+| `core` | Box around the part that has to survive, `[x, y, z, x, y, z]`, for hull modules. Equipment counts as a whole |
+| `hold` | Box where magnets catch loose pieces, `[x, y, z, x, y, z]` |
 | `draw` | Voxel shapes |
 
 Hull modules also have:
 
 | Field | Meaning |
 | --- | --- |
-| `shape` | `room`, `tube`, `shaft` or `truss` |
-| `size` | Tiles as `[wide, 1, long]`. A tile is 3.2 m |
+| `shape` | `room`, `tube`, `shaft`, `truss`, or `hangar`, which is open in front and never holds air |
+| `size` | Tiles as `[wide, 1, long]`, or more than one high for a hangar. A tile is 3.2 m |
 | `reserve` | Extra tiles without a hull, such as a nozzle |
 | `ports` | Where other parts dock, such as `"aft"` or `"port@0,0,1"` for another tile. `"cargo:aft"` makes a cargo port |
 | `clear` | Tiles that must stay empty, such as the space in front of a gun |
@@ -46,7 +49,7 @@ Hull modules also have:
 | `fixed` | `true` if it may not be turned or tipped |
 | `open` | `true` if crew cannot pass through |
 | `retired` | `true` to hide it from the parts list while old ships can still use it |
-| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers` |
+| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `bay lock` |
 | `pack` | Position of the wall battery as `[x, z]` |
 
 Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. It fits a hardpoint of that size or larger.
@@ -64,13 +67,15 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `tank` | `fuel` |
 | `radiator` | `cooling`, `draw` |
 | `evaporator` | `cooling`, `burn`, `draw` |
+| `weaponsstation` | `battery`, `discharge`. Works every weapon mounted outside |
 | `railgun` | `shot`, `rounds`, `heat` |
 | `chaingun` | `draw`, `rounds`, `heat` |
 | `beam` | `shot` (draw while cutting), `heat` |
-| `magazine` | Its store feeds weapons on the same trunk |
+| `magazine` | Its store feeds point defense on the same trunk |
 | `torpedo` | `rounds`, `draw`, `heat` |
 | `pointdefense` | `rounds`, `draw`, `heat` |
 | `floodlight` | `draw` |
+| `camera` | Feeds a screen at the helm. It looks out along its normal if it is a `CAMERA_DOME`, or else along the hull |
 | `lifesupport` | `draw`, `heat`, `fuel` |
 
 An engine pushes toward its own front, -z. An `rcs` cluster pushes both ways along the face it is mounted on.

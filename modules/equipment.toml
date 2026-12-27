@@ -8,7 +8,8 @@ group = "MANEUVER"
 note = "TURNS AND STRAFES. WORKS BEST FAR FROM THE MIDDLE"
 system = "rcs"
 mount = "small"
-stats = { mass = 0.3, rcs = 16, draw = 0.05, heat = 0.1, burn = 3.2 }
+price = 900
+stats = { mass = 0.3, rcs = 90, draw = 0.05, heat = 0.1, burn = 3.2 }
 draw = [
   { box = [-4, 0, -4, 4, 1, 4], m = "dark" },
   { box = [-3, 2, -3, 3, 7, 3], m = "white" },
@@ -23,7 +24,8 @@ like = "RCS_QUAD"
 name = "HEAVY RCS BLOCK"
 note = "FOR LARGE SHIPS. THIRSTY"
 mount = "medium"
-stats = { mass = 0.9, rcs = 45, draw = 0.2, heat = 0.3, burn = 10 }
+price = 2400
+stats = { mass = 0.9, rcs = 240, draw = 0.2, heat = 0.3, burn = 10 }
 draw = [
   { box = [-8, 0, -8, 8, 2, 8], m = "dark" },
   { box = [-6, 3, -6, 6, 12, 6], m = "white" },
@@ -39,6 +41,7 @@ group = "MANEUVER"
 note = "9 T OF FUEL ON A LARGE MOUNT"
 system = "tank"
 mount = "large"
+price = 1200
 stats = { mass = 1, toughness = 0.7, fuel = 9 }
 draw = [
   { box = [-8, 0, -18, 8, 3, 18], m = "dark" },
@@ -55,6 +58,7 @@ group = "MANEUVER"
 note = "2 T OF FUEL ON A MEDIUM MOUNT"
 system = "tank"
 mount = "medium"
+price = 700
 stats = { mass = 0.3, toughness = 0.7, fuel = 2 }
 draw = [
   { box = [-5, 0, -9, 5, 2, 9], m = "dark" },
@@ -69,6 +73,7 @@ group = "THERMAL"
 note = "MAIN HEAT REJECTION. FRAGILE"
 system = "radiator"
 mount = "large"
+price = 1500
 stats = { mass = 1.5, toughness = 0.6, cooling = 7, draw = 0.2 }
 draw = [
   { box = [-6, 0, -20, 6, 2, 20], m = "dark" },
@@ -84,6 +89,7 @@ group = "THERMAL"
 note = "FLUSH AND STURDY, FOR MEDIUM MOUNTS"
 system = "radiator"
 mount = "medium"
+price = 800
 stats = { mass = 0.5, cooling = 2.4, draw = 0.1 }
 draw = [
   { box = [-10, 0, -13, 10, 1, 13], m = "dark" },
@@ -98,6 +104,7 @@ group = "THERMAL"
 note = "BOILS OFF FUEL FOR EMERGENCY COOLING"
 system = "evaporator"
 mount = "medium"
+price = 1300
 stats = { mass = 0.6, cooling = 9, draw = 0.2, burn = 18 }
 draw = [
   { box = [-9, 0, -9, 9, 2, 9], m = "dark" },
@@ -113,6 +120,7 @@ group = "POWER"
 note = "POWER WITHOUT FUEL WHILE IT FACES THE SUN"
 system = "solar"
 mount = "large"
+price = 1800
 stats = { mass = 0.8, toughness = 0.5, power = 2.5 }
 draw = [
   { box = [-4, 0, -4, 4, 2, 4], m = "dark" },
@@ -125,10 +133,11 @@ draw = [
 id = "POINT_DEFENSE"
 name = "POINT DEFENSE"
 group = "DEFENSE"
-note = "SHOOTS DOWN TORPEDOES BY ITSELF. FED FROM A MAGAZINE"
+note = "SHOOTS DOWN TORPEDOES BY ITSELF. ONE HIT PUTS IT OUT"
 system = "pointdefense"
 mount = "medium"
-stats = { mass = 1.4, toughness = 1.4, draw = 0.6, heat = 0.8, rounds = 180 }
+price = 3200
+stats = { mass = 1.4, toughness = 0.35, draw = 0.6, heat = 0.8, rounds = 120 }
 draw = [
   { drum = [0, 0, 0, 3], axis = "y", r = [11, 11], m = "dark" },
   { drum = [0, 3, 0, 9], axis = "y", r = [9, 7], m = "white" },
@@ -150,6 +159,38 @@ draw = [
   { box = [-22, 5, -1, 22, 5, 1], m = "dark" },
 ]
 
+# The pilot sees only what these show. See src/camera.rs.
+[[module]]
+id = "CAMERA"
+name = "CAMERA"
+group = "CAMERAS"
+note = "LOOKS ALONG THE HULL. ARMORED. FOR THE SCREENS AT THE HELM"
+system = "camera"
+mount = "small"
+price = 600
+stats = { mass = 0.3, toughness = 3 }
+draw = [
+  { box = [-5, 0, -5, 5, 1, 6], m = "dark" },
+  { box = [-4, 2, -5, 4, 7, 5], m = "white" },
+  { box = [-4, 7, -7, 4, 8, 5], m = "dark" },
+  { box = [-2, 3, -6, 2, 6, -6], m = "black" },
+  { box = [-1, 3, -6, 1, 5, -6], m = "gloss" },
+  { box = [-4, 4, 0, 4, 5, 2], m = "orange" },
+]
+
+[[module]]
+id = "CAMERA_DOME"
+like = "CAMERA"
+name = "CAMERA DOME"
+note = "LOOKS STRAIGHT OUT. ARMORED. FOR THE SCREENS AT THE HELM"
+draw = [
+  { drum = [0, 0, 0, 2], axis = "y", r = [7, 7], m = "dark" },
+  { drum = [0, 2, 0, 4], axis = "y", r = [6, 4.5], m = "white" },
+  { drum = [0, 5, 0, 1], axis = "y", r = [5, 5], m = "orange" },
+  { drum = [0, 6, 0, 2], axis = "y", r = [3.5, 3], m = "black" },
+  { box = [-1, 7, -1, 1, 8, 1], m = "gloss" },
+]
+
 [[module]]
 id = "FLOODLIGHT"
 name = "FLOODLIGHT"
@@ -157,6 +198,7 @@ group = "UTILITY"
 note = "LIGHTS THE HULL AND ANYTHING NEARBY"
 system = "floodlight"
 mount = "small"
+price = 250
 stats = { mass = 0.1, draw = 0.2 }
 draw = [
   { box = [-3, 0, -3, 3, 1, 3], m = "dark" },
@@ -199,3 +241,99 @@ draw = [
 [[module.store]]
 size = "small"
 at = [0, 7, 0]
+
+[[module]]
+id = "ROBOT_ARM"
+name = "ROBOT ARM"
+group = "UTILITY"
+note = "16 M REACH. WORKED FROM AN ARM STATION"
+system = "arm"
+mount = "large"
+price = 5000
+stats = { mass = 2, draw = 1.2, heat = 0.3 }
+draw = [
+  { box = [-10, 0, -10, 10, 2, 10], m = "dark" },
+  { drum = [0, 3, 0, 7], axis = "y", r = [8, 7], m = "white" },
+  { drum = [0, 6, 0, 2], axis = "y", r = [8.6, 8.6], m = "orange" },
+  { drum = [0, 10, 0, 4], axis = "y", r = [5, 5], m = "grey" },
+]
+
+[[module]]
+id = "SCRAP_RACK"
+name = "SCRAP RACK"
+group = "STORAGE"
+note = "MAGNETS HOLD A CHUNK OF WRECK OUTSIDE THE HULL"
+mount = "large"
+hold = [-28, 4, -30, 28, 70, 30]
+stats = { mass = 0.8 }
+draw = [
+  { box = [-26, 0, -28, 26, 1, 28], m = "dark" },
+  { box = [-20, 2, -20, -12, 2, 20], m = "copper", mirror = "x" },
+  { box = [-26, 2, -28, -24, 14, -26], m = "orange", mirror = "xz" },
+]
+
+# Weapons. Worked from a weapons station, and loaded by hand at a port on the
+# inside of the wall they stand on. The barrels are drawn by carriage() in
+# src/trace.wgsl, since they move. The gimbal is 9 cells up, in the dome.
+[[module]]
+id = "RAIL_TURRET"
+name = "RAILGUN"
+group = "DEFENSE"
+note = "PUNCHES THROUGH SEVERAL WALLS. LOAD SLUGS AT THE PORT INSIDE"
+system = "railgun"
+mount = "medium"
+price = 8000
+stats = { mass = 4, toughness = 1.5, shot = 16, rounds = 6, heat = 12 }
+spread = { rounds = 0 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [13, 13], m = "dark" },
+  { drum = [0, 3, 0, 7], axis = "y", r = [11, 10], m = "white" },
+  { drum = [0, 4, 0, 2], axis = "y", r = [11.6, 11.6], m = "orange" },
+  { drum = [0, 10, 0, 3], axis = "y", r = [10, 9], m = "grey" },
+  { drum = [0, 13, 0, 3], axis = "y", r = [8, 5], m = "white" },
+]
+
+[[module]]
+id = "CHAIN_TURRET"
+like = "RAIL_TURRET"
+name = "CHAIN GUN"
+note = "HOLD TO FIRE. SHREDS EQUIPMENT. LOAD SHELLS OR AMMO AT THE PORT INSIDE"
+system = "chaingun"
+price = 5000
+stats = { mass = 3, shot = 0, draw = 0.6, rounds = 240, heat = 5 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [11, 11], m = "dark" },
+  { drum = [0, 3, 0, 9], axis = "y", r = [9, 8], m = "grey" },
+  { drum = [0, 4, 0, 2], axis = "y", r = [9.6, 9.6], m = "orange" },
+  { drum = [0, 12, 0, 3], axis = "y", r = [7, 4], m = "white" },
+]
+
+[[module]]
+id = "BEAM_TURRET"
+like = "RAIL_TURRET"
+name = "BEAM CUTTER"
+note = "CUTS ANYTHING WITHIN 30 M. HUGE DRAW, VERY HOT. NEEDS NO AMMUNITION"
+system = "beam"
+price = 9000
+stats = { mass = 5, shot = 22, rounds = 0, heat = 26 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [13, 13], m = "dark" },
+  { drum = [0, 3, 0, 9], axis = "y", r = [10, 9], m = "white" },
+  { drum = [0, 4, 0, 1], axis = "y", r = [11, 11], m = "copper", repeat = [3, 0, 3, 0] },
+  { drum = [0, 12, 0, 4], axis = "y", r = [8, 4], m = "dark" },
+]
+
+[[module]]
+id = "TORPEDO_LAUNCHER"
+like = "RAIL_TURRET"
+name = "TORPEDO LAUNCHER"
+note = "TV GUIDED. SHRAPNEL AGAINST LIGHT HULLS. LOAD AT THE PORT INSIDE"
+system = "torpedo"
+price = 6000
+stats = { mass = 3, shot = 0, draw = 0.5, rounds = 4, heat = 0.3 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [13, 13], m = "dark" },
+  { drum = [0, 3, 0, 5], axis = "y", r = [9, 9], m = "grey" },
+  { drum = [0, 8, 0, 6], axis = "y", r = [8, 6], m = "white" },
+  { drum = [0, 5, 0, 1], axis = "y", r = [10, 10], m = "orange" },
+]

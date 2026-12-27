@@ -14,8 +14,6 @@ const GRIP: f32 = 600.;
 const FOLLOW: f32 = 1.5;
 /// Share of the push into a wall that resists sliding along it.
 const FRICTION: f32 = 0.25;
-/// Length of the safety line, in cells.
-const LINE: f32 = 650.;
 /// One g, in cells per second squared.
 const G: f32 = 196.2;
 /// Pull at which the crew find their feet, and at which they float again, in g.
@@ -243,7 +241,7 @@ impl Sim {
                 // Freight is slow to get moving and slow to stop.
                 Some(crate::modules::Size::Medium) => 0.7,
                 Some(crate::modules::Size::Large) => 0.45,
-                _ => 1.,
+                _ => self.burden(),
             };
         let r = self.pos - self.flight.pivot;
         let lift = (self.velocity - ship.carry(r, self.velocity, DT).1) / DT;
@@ -313,8 +311,10 @@ impl Sim {
         }
         // Moving things may have caught up with the suit. Let it slip out.
         let link = self.link();
-        let loose =
-            |s: &Self, q: Vec3| s.debris.blocks(&s.flight, q, RADIUS) || s.other_blocks(link, q);
+        let held = self.grab.map(|g| g.id);
+        let loose = |s: &Self, q: Vec3| {
+            s.debris.blocks_but(&s.flight, q, RADIUS, held) || s.other_blocks(link, q)
+        };
         let caught = loose(self, self.pos);
         // Conservative per-axis substeps plus sliding. The full displacement
         // never tunnels a thin wall.
@@ -336,16 +336,6 @@ impl Sim {
                     self.pos = q;
                 }
             }
-        }
-        // The line stops anyone leaving, whichever way they are thrown.
-        let r = self.pos - self.flight.pivot;
-        if r.length() > LINE {
-            let out = r.normalize();
-            let inward = self.flight.pivot + out * LINE;
-            if !self.hull.solid_at(inward, RADIUS) {
-                self.pos = inward;
-            }
-            self.velocity -= out * self.velocity.dot(out).max(0.);
         }
     }
 }

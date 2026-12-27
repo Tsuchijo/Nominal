@@ -23,7 +23,7 @@ pub enum Act {
     Preset,
     Clear,
     Leave,
-    /// Fight a friend on the same network.
+    /// Play with a friend on the same network.
     Host,
     Join,
 }
@@ -38,9 +38,9 @@ pub const BUTTONS: [(usize, usize, &str, Act); 12] = [
     (73, 45, " V       CUTAWAY         ", Act::Cut),
     (73, 46, " N       NEXT EXAMPLE    ", Act::Preset),
     (73, 47, " BKSP    START OVER      ", Act::Clear),
-    (73, 48, " ESC     FLY STOCK SHIP  ", Act::Leave),
-    (34, 2, " H  HOST A DUEL ", Act::Host),
-    (52, 2, " J  JOIN A DUEL ", Act::Join),
+    (73, 48, " ESC     FLY SALVAGE TUG ", Act::Leave),
+    (32, 2, " H  HOST A CREW ", Act::Host),
+    (51, 2, " J  JOIN A CREW ", Act::Join),
 ];
 pub const PALETTE_X: usize = 2;
 pub const PALETTE_WIDTH: usize = 24;

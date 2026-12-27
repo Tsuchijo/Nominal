@@ -183,6 +183,12 @@ impl Cabin {
                     let side = (h.center - middle(h.center >> 6))[h.axis].signum();
                     (at(h.center)?, None, axis * side as f32)
                 };
+                // A hangar never holds air, so its door may as well lead outside.
+                let (inner, outer, out) = match outer {
+                    Some(q) if !holds[q] => (inner, None, out),
+                    Some(q) if !holds[inner] => (q, None, -out),
+                    _ => (inner, outer, out),
+                };
                 Some(Door {
                     hatch,
                     inner,
@@ -212,7 +218,7 @@ impl Cabin {
         let mut locks = vec![None; pods];
         for (i, p) in design.parts.iter().enumerate() {
             let has = |f: &str| p.module.fixtures.iter().any(|g| *g == f);
-            if holds[i] && (has("airlock") || has("cargo door")) {
+            if holds[i] && (has("airlock") || has("cargo door") || has("bay lock")) {
                 locks[i] = Some(Default::default());
             }
         }
@@ -686,6 +692,12 @@ impl Sim {
             .cabin
             .take()
             .unwrap_or_else(|| Cabin::new(design, plan, self.ship.pods.len(), hatches));
+        if first && self.derelict {
+            // It leaked out long ago.
+            for i in 0..self.ship.pods.len() {
+                cabin.air.add(i, -1e6);
+            }
+        }
         let damaged = std::mem::take(&mut self.damaged) || first;
         if damaged {
             cabin.scan(&self.hull, plan);

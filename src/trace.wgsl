@@ -9,20 +9,22 @@ struct View {
     // The other ship: its pivot seen from here and whether it exists, turn from
     // here to there, sun in its axes, own pivot there and slot of this ship.
     link:array<vec4f,4>,
-    frame: vec4f, far:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,41>, // dimensions, history length, lamps; cfg and sys of the other ship
+    frame: vec4f, far:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,52>, // dimensions, history length, lamps; cfg and sys of the other ship
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
     lit:array<vec4f,7>, // one bit per tile
     box_lo:vec4f, box_hi:vec4f,
     panels:array<vec4f,48>, // corner and material, column direction, row direction
-    guns:array<vec4f,24>, // pivot and intact, orientation, pulse
+    guns:array<vec4f,36>, // pivot and intact, orientation, then pulse, start, end and shape of the barrels
     sys:vec4f, // radiator glow, loose items, floodlights
     items:array<vec4f,144>, // center and half width, rotation, color
     lamps:array<vec4f,8>, // position, direction
     far_lit:array<vec4f,7>,
     glow:vec4f, // sparks
     sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
+    feeds:array<vec4f,7>, // working screens, one bit per tile
+    monitors:array<vec4f,35>, // screens at the desk in use, five rows each. See main.rs
 }
 const DIM=vec3u(448,448,512);
 @group(0) @binding(0) var<uniform> cam: View;
@@ -36,6 +38,11 @@ const DIM=vec3u(448,448,512);
 var<private> deck:u32=0u;
 // Distance to what this pixel shows.
 var<private> depth:f32=1e6;
+// Brightness of the screen this pixel is seen on, or 0 if seen directly.
+var<private> feed:f32=0.;
+// Ray this pixel is seen along. A camera has its own.
+var<private> ray_o:vec3f;
+var<private> ray_d:vec3f;
 const BRICKS=200704u;
 fn slot()->u32{let s=u32(cam.link[3].w);return select(s,1u-s,deck==1u);}
 fn sunlight()->vec3f{return select(cam.sun.xyz,cam.link[2].xyz,deck==1u);}
@@ -109,12 +116,16 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
     let ray=transpose(basis)*d;
     let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
     let eye=transpose(basis)*(o-pivot.xyz);
-    let slide=max(0.,cam.guns[3u*g+2u].x-.38)*28.;
+    let make=cam.guns[3u*g+2u];
+    let slide=max(0.,make.x-.38)*28.;
+    // Railgun, chain gun, beam cutter and torpedo tubes: spacing and half sizes.
+    let apart=array<f32,4>(7.,3.2,6.,7.)[u32(make.w)];
+    let thick=array<vec2f,4>(vec2f(1.9,1.7),vec2f(1.3,1.3),vec2f(1.1,2.6),vec2f(4.5,4.5))[u32(make.w)];
     for(var k=0;k<2;k++){
         let side=select(-1.,1.,k==1);
-        let local=eye-vec3f(side*7.,-4.,0.);
-        let a=(vec3f(-1.9,-1.7,33.-slide)-local)*inv;
-        let b=(vec3f(1.9,1.7,89.-slide)-local)*inv;
+        let local=eye-vec3f(side*apart,-4.,0.);
+        let a=(vec3f(-thick,make.y-slide)-local)*inv;
+        let b=(vec3f(thick,make.z-slide)-local)*inv;
         let lo=min(a,b);let hi=max(a,b);
         let t=max(lo.x,max(lo.y,lo.z));
         if(t>0. && t<h.t && t<min(hi.x,min(hi.y,hi.z))){
@@ -122,6 +133,13 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
             let n=basis*(-sign(ray)*axis(lo,t));
             var m=select(3u,9u,abs(p.x)<.5||abs(p.y)<.5);
             if(fract((p.z+slide)*.12)<.09){m=11u;}
+            if(make.w==1.){m=select(3u,4u,fract(p.z*.1)<.3);}
+            if(make.w==2.){m=select(3u,9u,fract(p.z*.16)<.45);}
+            if(make.w==3.){
+                // Open at the front.
+                m=select(1u,5u,fract(p.z*.05)<.15);
+                if(p.z>make.z-.1&&max(abs(p.x),abs(p.y))<3.4){m=22u;}
+            }
             h=Hit(o+d*t,n,m,t);
         }
     }
@@ -259,7 +277,7 @@ fn albedo(h:Hit)->vec3f{
         case 3u:{return vec3f(.105,.126,.15)*grain;}
         case 4u:{return vec3f(.023,.025,.029)*grain;}
         case 5u:{return vec3f(.74,.083,.018)*grain;}
-        case 8u:{return vec3f(.008,.026,.041);}
+        case 8u,28u,29u:{return vec3f(.008,.026,.041);}
         case 6u:{return vec3f(.11);}
         case 9u:{return vec3f(.63,.27,.09)*grain;}
         default:{return vec3f(.8);}
@@ -382,7 +400,7 @@ fn sky(local:vec3f)->vec3f{
     let t=f32(star&65535u)/65535.;
     let disk=max(dot(local,cam.sun.xyz),0.);
     var col=vec3f(select(0.,.035+pow(t,10.),(star>>16u)<180u))+vec3f(1.,.97,.89)*(select(0.,100.,disk>.999989)+.36*pow(disk,3300.));
-    // Distant banded giant, visible through the window and any new hull openings.
+    // Distant banded giant, visible on the screens and through any opening.
     let sun=world(cam.sun.xyz);
     let center=vec3f(6400,-5000,-16600);
     let to=center-o;
@@ -396,6 +414,36 @@ fn sky(local:vec3f)->vec3f{
     }
     return col;
 }
+// Whether the screen at p has a picture.
+fn picture(p:vec3f)->bool{
+    if(cam.cfg.x==0.){
+        // The stock ship.
+        return ((u32(cam.feeds[0].x)>>select(0u,1u,p.x>200.))&1u)>0u;
+    }
+    let t=vec3i(floor(p/64.));
+    if(any(t<vec3i(0))||any(t>=vec3i(7,7,8))){return false;}
+    let i=u32(t.x+7*(t.y+7*t.z));
+    return ((u32(cam.feeds[i/64u][(i/16u)%4u])>>(i%16u))&1u)>0u;
+}
+// Lines across a screen. They fade out where they would be finer than the pixels,
+// and when zoomed in on.
+fn raster(h:Hit,d:vec3f)->f32{
+    let v=select(h.p.y,h.p.z,abs(h.n.y)>.5);
+    let pixel=2.*h.t*cam.forward.w/cam.frame.y;
+    let show=smoothstep(.012,.04,pixel)*(1.-smoothstep(.12,.3,pixel));
+    return 1.-.2*show*step(.5,fract(v*2.));
+}
+// Which of the screens at the helm p is on, and where from its top left corner.
+fn monitor(p:vec3f)->vec3f{
+    for(var i=0u;i<7u;i++){
+        let c=cam.monitors[5u*i];
+        if(c.w<.5){continue;}
+        let a=cam.monitors[5u*i+1u];let b=cam.monitors[5u*i+2u];
+        let r=p-c.xyz;let u=dot(r,a.xyz);let v=dot(r,b.xyz);
+        if(u>=0.&&u<a.w&&v>=0.&&v<b.w&&abs(dot(r,cross(a.xyz,b.xyz)))<1.6){return vec3f(u,v,f32(i));}
+    }
+    return vec3f(0.,0.,-1.);
+}
 fn render(eye:vec3f,way:vec3f)->vec3f{
     var o=eye;var d=way;
     let above=cam.cfg.w>0.&&eye.y>cam.cfg.w;
@@ -404,6 +452,42 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         o+=d*((cam.cfg.w-eye.y)/d.y);
     }
     var h=trace(o,d,1e5);
+    var past=0.;
+    if(h.m==28u&&picture(h.p-h.n*.01)){
+        // Carry on from the far side of the armor, nine cells on. That is the
+        // view from there, and it lines up with the guns and the marks.
+        feed=raster(h,d);
+        let jump=9.05/max(.05,abs(dot(d,h.n)));
+        o=h.p+d*jump;past=h.t+jump;
+        h=trace(o,d,1e5);
+    }else if(h.m==29u){
+        let at=monitor(h.p);
+        if(at.z<0.){return vec3f(.004);}
+        let i=u32(at.z);
+        if(at.y<1.){
+            // One line of text, a cell to the letter.
+            let word=ui[13536u+i*40u+u32(at.x)];
+            if(word!=0u){
+                guide=600.;
+                let q=vec2u(fract(at.xy)*8.);
+                let ink=((ui[(word&127u)*2u+q.y/4u]>>(8u*(q.y%4u)+q.x))&1u)>0u;
+                let style=word/256u;
+                if(style==3u){return select(vec3f(.04,.82,.58),vec3f(.008,.016,.02),ink);}
+                if(style==5u){return select(vec3f(.093,.028,.016),vec3f(1.45,.32,.065),ink);}
+                return select(vec3f(.014,.095,.105),vec3f(.24,1.6,1.1),ink);
+            }
+        }
+        if(cam.monitors[5u*i].w>1.5){
+            // Carry on from the camera instead.
+            feed=raster(h,d);
+            let lens=cam.monitors[5u*i+3u];
+            let w=cam.monitors[5u*i+1u].w;let t=cam.monitors[5u*i+2u].w;
+            let q=vec2f(2.*at.x-w,t-2.*at.y)/t*lens.w;
+            o=lens.xyz;d=normalize(turn(cam.monitors[5u*i+4u],vec3f(q,-1.)));
+            ray_o=o;ray_d=d;
+            h=trace(o,d,1e5);
+        }
+    }
     if(cam.link[0].w>0.){
         // The other hull, in its own axes. Lighting there works the same way.
         let there=cam.link[3].xyz+turn(cam.link[1],o-cam.link[0].xyz);
@@ -412,17 +496,22 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         let h2=mainHull(there,ray,h.t);
         if(h2.m!=0u){h=h2;o=there;d=ray;}else{deck=0u;}
     }
-    depth=select(h.t,1e6,h.m==0u);
+    depth=select(past+h.t,1e6,h.m==0u);
     // Material sliced by the cutaway reads as a flat plan.
     if(above&&h.m!=0u&&h.t<.01){guide=730.;return albedo(h)*1.1+vec3f(.05,.02,.01);}
     if(h.m==0u){return sky(d);}
     if((h.m>=15u&&h.m<=18u)||h.m==26u||h.m==27u){guide=600.;return panel(h);}
+    if(h.m==28u||h.m==29u){
+        // No signal.
+        guide=640.;
+        return vec3f(.006,.009,.011)*(.6+.8*f32(hash(u32(h.p.y*4.))&255u)/255.);
+    }
     let base=albedo(h);
     guide=f32(min(h.m,27u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     let direct=solar(h,-d,true);
     if(direct.r>0.){guide+=256.;}
     var color=direct+cabin(h,-d)+flood(h)+emission(h);
-    if(cam.frame.w>0.){
+    if(cam.frame.w>0.&&feed==0.){
         let aim=max(0.,dot(way,cam.forward.xyz));
         color+=base*pow(aim,22.)*max(0.,dot(-d,h.n))*1100./(350.+h.t*h.t);
     }
@@ -468,20 +557,21 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     seed=hash(i+u32(cam.frame.z)*198491317u);
     let uv=(2.*(vec2f(id.xy)+select(vec2f(.5),vec2f(rand(),rand()),cam.frame.z>0.))-cam.frame.xy)/cam.frame.y;
     let d=normalize(cam.forward.xyz+cam.forward.w*(uv.x*cam.right.xyz-uv.y*cam.up.xyz));
+    ray_o=cam.eye.xyz;ray_d=d;
     var sample_color=render(cam.eye.xyz,d);
     deck=0u;
     // Fire and tracers are drawn as soft lines in front of whatever is behind.
     for(var k=0u;k<u32(cam.glow.x);k++){
         let a=cam.sparks[2u*k];let b=cam.sparks[2u*k+1u];
-        let u=b.xyz-a.xyz;let w=cam.eye.xyz-a.xyz;
-        let uu=dot(u,u);let ud=dot(u,d);let uw=dot(u,w);let dw=dot(d,w);
+        let u=b.xyz-a.xyz;let w=ray_o-a.xyz;
+        let uu=dot(u,u);let ud=dot(u,ray_d);let uw=dot(u,w);let dw=dot(ray_d,w);
         let flat=uu-ud*ud;
         var s=0.;
         if(flat>1e-3*uu&&uu>0.){s=clamp((uw-ud*dw)/flat,0.,1.);}
-        let q=a.xyz+u*s-cam.eye.xyz;
-        let t=dot(q,d);
+        let q=a.xyz+u*s-ray_o;
+        let t=dot(q,ray_d);
         if(t<=0.||t>depth+a.w){continue;}
-        let off=q-d*t;
+        let off=q-ray_d*t;
         // Never thinner than a pixel or so.
         let wide=max(a.w,t*.0022);
         let g=exp(-dot(off,off)/(wide*wide))*abs(b.w)*min(1.,a.w*a.w/(wide*wide)+.25);
@@ -498,6 +588,10 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     }
     if(cam.tool.x>0. && uv.y>0. && uv.y<.98 && abs(uv.x-uv.y*.78)<.005){
         guide=710.;sample_color=select(vec3f(5.,.2,.012),vec3f(.01,1.9,.83),cam.tool.y>0.);
+    }
+    if(feed>0.){
+        let grey=dot(sample_color,vec3f(.3,.6,.1));
+        sample_color=(mix(vec3f(grey),sample_color,.8)*vec3f(.86,1.02,1.06)+vec3f(.004,.013,.016))*feed;
     }
     if(cam.num.w>0.){
         // Television picture from a torpedo.

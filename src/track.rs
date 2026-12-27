@@ -124,9 +124,10 @@ impl Sim {
     }
     /// Contact nearest the middle of the view, if any is close to it.
     pub fn sighted(&self) -> Option<Blip> {
-        let ahead = self.basis()[0];
+        let (eye, turn, _) = self.sight()?;
+        let ahead = turn * Vec3::NEG_Z;
         let off = |b: &Blip| {
-            let to = self.local(b.pos) - self.pos;
+            let to = self.local(b.pos) - eye;
             // Anything large only has to be touched.
             to.angle_between(ahead)
                 - crate::maths::asin((b.size * 20. / to.length().max(1.)).min(1.)) * 0.7
@@ -174,10 +175,15 @@ impl Sim {
         }
         self.follow = !self.follow;
         self.flight.free = false;
-        self.notify(if self.follow {
-            "NOSE FOLLOWS TARGET"
-        } else {
-            "NOSE RELEASED"
+        // Whichever side the pilot is looking out of, for a broadside.
+        self.flight.bow = self.outlook() * Vec3::NEG_Z;
+        let side = self.watching().filter(|_| self.on_screens());
+        let side = side.map(|i| self.ship.pods[i].facing);
+        let side = crate::parts::SIDES.iter().find(|s| Some(s.1) == side);
+        self.notify(match side.filter(|s| s.0 != "fore") {
+            _ if !self.follow => "NOSE RELEASED".to_owned(),
+            Some(s) => format!("{} SIDE FOLLOWS TARGET", s.0.to_uppercase()),
+            None => "NOSE FOLLOWS TARGET".to_owned(),
         });
     }
     /// Drop a lock on something that is gone, and tell the helm what to match.
@@ -191,8 +197,8 @@ impl Sim {
         self.flight.reference = target.map_or(Vec3::ZERO, |b| b.velocity);
         if let Some(b) = target.filter(|_| self.follow) {
             let f = &mut self.flight;
-            let way = f.attitude.inverse() * (b.pos - f.pos).normalize_or(f.attitude * Vec3::NEG_Z);
-            f.goal = Some((f.attitude * Quat::from_rotation_arc(Vec3::NEG_Z, way)).normalize());
+            let way = f.attitude.inverse() * (b.pos - f.pos).normalize_or(f.attitude * f.bow);
+            f.goal = Some((f.attitude * Quat::from_rotation_arc(f.bow, way)).normalize());
         }
     }
     /// Speed over whatever X would match, in metres per second and ship axes.

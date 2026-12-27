@@ -146,9 +146,9 @@ impl Volume {
         if ray == Vec3::ZERO {
             return None;
         }
-        let inv = ray
-            .to_array()
-            .map(|x| if x.abs() < 1e-8 { 1e20 } else { 1. / x });
+        // Nearly along an axis counts as along it, whichever way it leans.
+        let ray = Vec3::select(ray.abs().cmplt(Vec3::splat(1e-8)), Vec3::ZERO, ray);
+        let inv = ray.to_array().map(|x| if x == 0. { 1e20 } else { 1. / x });
         let cross = |o: Vec3| {
             let a = -o * Vec3::from(inv);
             let b = (DIM.as_vec3() - o) * Vec3::from(inv);
@@ -207,6 +207,16 @@ mod tests {
             Some(Vec3::splat(4.5))
         );
         assert_eq!(v.pick(Vec3::splat(-1.), Vec3::Z), None);
+    }
+    /// A direction a hair off an axis used to miss everything.
+    #[test]
+    fn nearly_axial_pick() {
+        let mut v = Volume::empty();
+        v.set(IVec3::splat(40), 1);
+        for lean in [-5e-9, -0., 0., 5e-9] {
+            let hit = v.pick(Vec3::new(-20., 40.4, 40.4), Vec3::new(1., 0., lean));
+            assert_eq!(hit, Some(Vec3::splat(40.5)), "{lean}");
+        }
     }
     #[test]
     fn restore() {
@@ -286,14 +296,17 @@ impl Volume {
     }
 }
 pub mod airlock;
+pub mod arm;
 pub mod breach;
-pub mod duel;
+pub mod camera;
+pub mod coop;
 pub mod editor;
 pub mod encounter;
 pub mod foam;
 pub mod fracture;
 pub mod gunnery;
 pub mod hatch;
+pub mod haul;
 pub mod items;
 pub mod life;
 pub mod locker;
@@ -302,6 +315,7 @@ pub mod modules;
 pub mod net;
 pub mod parts;
 pub mod pressure;
+pub mod salvage;
 pub mod suit;
 pub mod systems;
 pub mod thrust;

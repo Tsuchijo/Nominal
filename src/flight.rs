@@ -41,6 +41,10 @@ pub struct Flight {
     pub goal: Option<Quat>,
     /// Zoom of the pilot's view. The mark stays inside it.
     pub finesse: f32,
+    /// Turn from ship axes to the pilot's picture. Steering is relative to it.
+    pub view: Quat,
+    /// Side of the ship that is kept toward a target.
+    pub bow: Vec3,
 }
 /// Farthest the pilot can point ahead of the nose, in radians.
 const LEAD: f32 = 0.5;
@@ -89,6 +93,8 @@ impl Default for Flight {
             damp: false,
             goal: None,
             finesse: 1.,
+            view: Quat::IDENTITY,
+            bow: Vec3::NEG_Z,
         }
     }
 }
@@ -104,7 +110,8 @@ impl Flight {
             } else if i.brake {
                 -self.spin().clamp_length_max(1.45 * dt)
             } else {
-                Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt).clamp_length_max(2. * dt)
+                self.view
+                    * Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt).clamp_length_max(2. * dt)
                     * Vec3::new(1.05, 0.95, 1.65)
             };
             self.omega += self.attitude * turn;
@@ -144,10 +151,11 @@ impl Flight {
             (if e.w < 0. { -e } else { e }).to_scaled_axis()
         };
         let moved = i.turn != [0.; 2];
+        let (view, back) = (self.view, self.view.inverse());
         if moved || i.roll != 0. {
             let goal = self.goal.unwrap_or(self.attitude);
-            let goal = goal * Quat::from_rotation_y(-i.turn[0]) * Quat::from_rotation_x(-i.turn[1]);
-            let mut e = away(goal);
+            let by = Quat::from_rotation_y(-i.turn[0]) * Quat::from_rotation_x(-i.turn[1]);
+            let mut e = back * away(goal * (view * by * back));
             if moved {
                 // Never so far ahead that the mark leaves the window.
                 let far = e.truncate().length();
@@ -158,8 +166,9 @@ impl Flight {
             }
             if i.roll != 0. {
                 // Rolling lasts as long as the key is down.
-                e.z = stop.z.clamp(-1.5, 1.5);
+                e.z = (back * stop).z.clamp(-1.5, 1.5);
             }
+            let e = view * e;
             self.goal = Some((self.attitude * Quat::from_scaled_axis(e)).normalize());
         } else if self.goal.is_none() && spin.length() < 0.02 {
             self.goal = Some(self.attitude);
@@ -177,7 +186,8 @@ impl Flight {
         let fast = (2. * brake * e.abs()).map(f32::sqrt);
         let mut want = e.signum() * fast.min(e.abs() * 3.).min(Vec3::splat(TURN));
         if i.roll != 0. {
-            want.z = i.roll * TURN;
+            let axis = view * Vec3::Z;
+            want += axis * (i.roll * TURN - axis.dot(want));
         }
         (want - spin) / dt
     }
@@ -236,7 +246,7 @@ impl Flight {
             -(inverse * self.omega) / dt
         } else {
             // Slow ships take a moment to follow the mouse, but do not forget it.
-            self.pending += Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt * 1.6);
+            self.pending += self.view * Vec3::new(-i.turn[1], -i.turn[0], i.roll * dt * 1.6);
             self.pending / dt
         };
         let turn = turn.clamp(-down, up);

@@ -19,6 +19,8 @@ pub const ARM: f32 = 0.7;
 const TURN: f32 = 1.5;
 /// Range of point defense, in metres.
 pub const GUARD: f32 = 90.;
+/// It covers a cone 60 degrees to every side of straight up. This is the cosine.
+const COVER: f32 = 0.5;
 /// Seconds between launches.
 const RELOAD: f32 = 4.;
 /// The nose fuse sets it off this far short of a hull, in cells, so that the
@@ -145,13 +147,17 @@ impl Sim {
     }
     /// Eye position and view for drawing, in cells of the current ship.
     pub fn eye(&self) -> (Vec3, Quat) {
-        match self.guiding() {
-            Some(t) => (
-                self.local(t.pos + t.rotation * Vec3::NEG_Z * 0.7),
-                self.flight.attitude.inverse() * t.rotation,
-            ),
-            None => (self.pos, self.head),
-        }
+        // With screens the television picture is on one of those.
+        let nose = self.nose().filter(|_| !self.on_screens());
+        nose.unwrap_or((self.pos, self.head))
+    }
+    /// The view from the torpedo being steered.
+    pub fn nose(&self) -> Option<(Vec3, Quat)> {
+        let t = self.guiding()?;
+        Some((
+            self.local(t.pos + t.rotation * Vec3::NEG_Z * 0.7),
+            self.flight.attitude.inverse() * t.rotation,
+        ))
     }
     pub(crate) fn steer(&mut self, turn: [f32; 2]) {
         let id = self.id;
@@ -190,7 +196,11 @@ impl Sim {
             self.notify(if pod.loading > 0. {
                 "LOADING A TORPEDO"
             } else {
-                "TUBES EMPTY  /  NO TORPEDOES IN A MAGAZINE"
+                if g.outside {
+                    "TUBES EMPTY  /  LOAD TORPEDOES BY HAND AT THE PORT"
+                } else {
+                    "TUBES EMPTY  /  NO TORPEDOES IN A MAGAZINE"
+                }
             });
             return;
         }
@@ -204,8 +214,14 @@ impl Sim {
         } else {
             -1.
         };
-        let start = g.pivot + g.base * Vec3::new(15.5 * side, -4., -60.);
-        let out = g.base * Vec3::NEG_Z;
+        // Tubes on the hull turn with the sight. Those in a room are fixed.
+        let (base, tube) = if g.outside {
+            (g.orientation(), Vec3::new(7. * side, -4., -46.))
+        } else {
+            (g.base, Vec3::new(15.5 * side, -4., -60.))
+        };
+        let start = g.pivot + base * tube;
+        let out = base * Vec3::NEG_Z;
         let clear = !self.hull.solid_at(start, 3.6)
             && self.hull.pick_within(start, out, 60.).is_none()
             && !self.other_blocks(self.link(), start);
@@ -213,7 +229,7 @@ impl Sim {
             self.notify("TUBE OBSTRUCTED");
             return;
         }
-        let (base, aim) = (g.base, g.orientation());
+        let aim = g.orientation();
         self.guns[k].cooldown = RELOAD;
         let pod = self.guns[k].pod;
         self.ship.pods[pod].rounds -= 1.;
@@ -408,8 +424,7 @@ impl Sim {
             .filter(|(_, to)| {
                 let (far, d) = (to.length(), to.normalize_or_zero());
                 far < GUARD * 20.
-                    // The barrels dip a little below the horizon.
-                    && d.dot(normal) > -0.1
+                    && d.dot(normal) > COVER
                     && self.hull.pick_within(muzzle, d, far).is_none()
             })
             .min_by(|a, b| a.1.length().total_cmp(&b.1.length()))

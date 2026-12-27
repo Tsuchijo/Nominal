@@ -1,4 +1,6 @@
 COMMAND_DECK 0 0 0 0
+HUB 0 0 -1 0
+LOCKER_ROOM 1 0 -1 1
 HOLD 0 0 3 0
 LOADING_BAY 0 0 5 2
 REACTOR_HEAVY 1 0 5 0
@@ -17,11 +19,17 @@ LIFE_SUPPORT -1 0 1 1 0
 @RADIATOR 0 0 4 down 0 0
 @RADIATOR 1 0 4 down 0 0
 @SOLAR 1 0 3 up 0 0
-@RCS_HEAVY 0 0 0 up 0 0
-@RCS_HEAVY 1 0 0 down 0 0
-@RCS_HEAVY 0 0 0 port 0 0
-@RCS_HEAVY 1 0 0 starboard 0 0
+@RCS_HEAVY 0 0 -1 up 0 0
+@RCS_HEAVY 1 0 -1 down 0 0
+@RCS_HEAVY 0 0 -1 port 0 0
+@RCS_HEAVY 1 0 -1 starboard 0 0
 @RCS_HEAVY -1 0 5 up 0 0
 @RCS_HEAVY 2 0 5 down 0 0
 @RCS_HEAVY -1 0 5 port 0 0
 @RCS_HEAVY 2 0 5 starboard 0 0
+@CAMERA 1 0 -1 up 0 0
+@CAMERA_DOME -1 0 3 port 0 0
+@CAMERA_DOME 2 0 3 starboard 0 0
+@CAMERA_DOME 1 0 1 up 0 0
+@CAMERA_DOME 0 0 1 down 0 0
+@CAMERA -1 0 5 port 1 1

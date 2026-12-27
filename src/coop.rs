@@ -1,30 +1,13 @@
-//! Two people, a ship each. Both computers run the whole simulation and trade
+//! Two people on one ship. Both computers run the whole simulation and trade
 //! nothing but controls, so everything here has to come out the same on both:
-//! the same frames in the same order always give the same battle.
+//! the same frames in the same order always give the same shift.
 use crate::{
-    encounter::{Crew, Vessel},
     flight::Input,
-    modules::System,
-    parts::Design,
-    ship::{Device, Role},
-    sim::{Mode, Sim, Tool, DT},
+    ship::Role,
+    sim::{Mode, Sim, Tool},
     track::Target,
 };
-use glam::{Quat, Vec3};
-/// Metres between the ships at the start.
-pub const APART: f32 = 240.;
-/// Seconds a ship has to be helpless before it has lost. Long enough to reset a
-/// breaker.
-pub const GRACE: f32 = 10.;
-#[derive(Default)]
-pub struct Duel {
-    /// How long each ship has been unable to fly or shoot.
-    pub down: [f32; 2],
-    /// Set once it is decided. None inside means neither ship is left.
-    pub over: Option<Option<usize>>,
-    /// It was decided by somebody running out of air.
-    pub blackout: bool,
-}
+use glam::Vec3;
 /// Things people do once rather than hold down.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Action {
@@ -49,6 +32,8 @@ pub enum Action {
     /// Zoom, or the width of the cut.
     Wheel(f32),
     Refill,
+    /// J: sell the load and go home.
+    Jump,
 }
 /// What one person did during one tick.
 #[derive(Clone, Default)]
@@ -83,6 +68,7 @@ impl Frame {
                 Action::Cycle(n) => (11, n as f32),
                 Action::Wheel(n) => (12, n),
                 Action::Refill => (13, 0.),
+                Action::Jump => (14, 0.),
             };
             out.push(tag);
             out.extend(f32::to_le_bytes(value));
@@ -127,6 +113,7 @@ impl Frame {
                 11 => Action::Cycle(v as i8),
                 12 => Action::Wheel(v),
                 13 => Action::Refill,
+                14 => Action::Jump,
                 _ => return None,
             })
         });
@@ -143,25 +130,6 @@ pub fn mix(start: u64, bytes: &[u8]) -> u64 {
     })
 }
 impl Sim {
-    /// Both ships facing each other, with a crew member aboard each. The first
-    /// is in front, and stays there between ticks on both computers.
-    pub fn duel(designs: [&Design; 2]) -> Self {
-        let [mut a, mut b] = designs.map(Self::from_design);
-        for s in [&mut a, &mut b] {
-            s.message = "TAKE THE HELM   /   THE ENEMY IS DEAD AHEAD".into();
-        }
-        a.flight.pos = Vec3::Z * APART * 0.5;
-        b.flight.pos = Vec3::NEG_Z * APART * 0.5;
-        b.flight.attitude = Quat::from_rotation_y(std::f32::consts::PI);
-        b.id = 1;
-        b.slot = 1;
-        b.mine = false;
-        b.name = "ENEMY SHIP";
-        a.mate = Some(Box::new(Crew::from(&b)));
-        a.other = Some(Box::new(Vessel::from(b)));
-        a.duel = Some(Duel::default());
-        a
-    }
     /// Whether the trigger is being ignored until it is let go.
     pub fn latched(&self) -> bool {
         self.latched
@@ -170,17 +138,21 @@ impl Sim {
     pub fn each_player(&mut self, f: impl FnMut(&mut Self)) {
         self.each_crew(f)
     }
-    /// One tick of a duel.
-    pub fn step_duel(&mut self, frames: [&Frame; 2]) {
+    /// One tick with controls for both people, the first of them in front.
+    pub fn step_both(&mut self, frames: [&Frame; 2]) {
         for f in frames {
-            for a in &f.actions {
-                self.act(*a);
+            // Nobody does anything after blacking out.
+            if self.crew.lost {
+                self.input = Input::default();
+            } else {
+                for a in &f.actions {
+                    self.act(*a);
+                }
+                self.input = f.input;
             }
-            self.input = f.input;
             self.swap_crew();
         }
         self.tick();
-        self.judge();
     }
     pub fn act(&mut self, a: Action) {
         let on_foot = self.mode == Mode::Suit;
@@ -217,6 +189,8 @@ impl Sim {
             Action::Lock | Action::Follow => {}
             Action::Lamp => self.flash = !self.flash,
             Action::Snap => self.snap_zoom(),
+            Action::Draw(n) if self.on_screens() => self.watch(n.max(1) as usize - 1),
+            Action::Draw(6..) => {}
             Action::Draw(n) => self.draw_tool(match n {
                 2 => Tool::Laser,
                 3 => Tool::Foam,
@@ -227,63 +201,18 @@ impl Sim {
             Action::Cycle(n) if nav => self.cycle(n as i32),
             Action::Cycle(_) => {}
             Action::Wheel(n) if on_foot && self.tool == Tool::Laser => {
-                self.radius = (self.radius + n).clamp(2., 17.)
+                self.radius = (self.radius + n).clamp(1.5, 5.)
             }
             Action::Wheel(n) => self.magnify(n * 0.16),
-            // A debug shortcut has no place in a fight.
-            Action::Refill if self.duel.is_none() => self.refill(),
+            // A debug shortcut, with no place on the job.
+            Action::Refill if self.job.is_none() => self.refill(),
             Action::Refill => {}
+            Action::Jump => self.jump(),
         }
         // The press that takes a gun must be let go before it can fire.
         if on_foot && self.mode != Mode::Suit {
             self.latched = true;
         }
-    }
-    /// Whether this ship can still do anything to win: fly, or shoot.
-    pub fn able(&self) -> bool {
-        let ship = &self.ship;
-        let power = ship.supply && !ship.tripped;
-        let helm = ship
-            .pods
-            .iter()
-            .any(|p| p.spec.role == Role::Bridge && p.terminal);
-        let moves = ship.live(Device::Propulsion) || ship.live(Device::Rcs);
-        let armed = self.guns.iter().any(|g| {
-            let p = &ship.pods[g.pod];
-            p.terminal
-                && ship.live_at(g.device(), p.spec.id)
-                && (power || g.kind == System::Chaingun)
-                && (g.kind == System::Beam
-                    || p.rounds >= 1.
-                    || self.reserve(g.pod).next().is_some())
-        });
-        armed || power && helm && moves && ship.live(Device::Guidance)
-    }
-    fn judge(&mut self) {
-        let Some(mut d) = self.duel.take() else {
-            return;
-        };
-        if d.over.is_none() {
-            let here = (self.slot, self.able());
-            let there = self.visit(|s| (s.slot, s.able()));
-            for (slot, able) in std::iter::once(here).chain(there) {
-                d.down[slot] = if able { 0. } else { d.down[slot] + DT };
-            }
-            let mut fainted = [false; 2];
-            self.each_crew(|s| fainted[s.id] = s.crew.lost);
-            d.blackout = fainted != [false; 2];
-            let beaten = if d.blackout {
-                fainted
-            } else {
-                d.down.map(|t| t >= GRACE)
-            };
-            d.over = match beaten {
-                [false, false] => None,
-                [true, true] => Some(None),
-                [a, _] => Some(Some(a as usize)),
-            };
-        }
-        self.duel = Some(d);
     }
     /// Fingerprint of everything that matters. Both computers compare theirs, so
     /// that a difference is noticed before it is argued about. Take it with the
@@ -295,6 +224,10 @@ impl Sim {
         for b in &self.debris.bodies {
             add(&b.pos.to_array());
             add(&b.rotation.to_array());
+            add(&[b.cells as f32, b.rest.is_some() as u8 as f32]);
+        }
+        if let Some(j) = &self.job {
+            add(&[j.number as f32, j.bank, j.fees]);
         }
         for t in &self.ordnance.torpedoes {
             add(&t.pos.to_array());
@@ -317,16 +250,20 @@ impl Sim {
                 Some(_) => 2.,
             };
             add(&[role, lock, s.foam.left as f32, s.weld.left as f32]);
-            add(&[s.crew.gasping, s.crew.suited as u8 as f32]);
+            add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);
             add(&[s.pressure().unwrap_or(-1.)]);
         });
         let ships = [
-            Some((&self.flight, &self.hull, &self.ship, &self.items)),
+            Some((&self.flight, &self.hull, &self.ship, &self.items, &self.arm)),
             self.other
                 .as_ref()
-                .map(|o| (&o.flight, &o.hull, &o.ship, &o.items)),
+                .map(|o| (&o.flight, &o.hull, &o.ship, &o.items, &o.arm)),
         ];
-        for (f, hull, ship, items) in ships.into_iter().flatten() {
+        for (f, hull, ship, items, arm) in ships.into_iter().flatten() {
+            if let Some(a) = arm {
+                add(&a.at.to_array());
+                add(&a.turn.to_array());
+            }
             add(&f.pos.to_array());
             add(&f.velocity.to_array());
             add(&f.omega.to_array());

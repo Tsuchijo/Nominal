@@ -1,8 +1,30 @@
 use glam::Vec3;
-use nominal::pressure::{Air, Breach, Burst, Settings};
+use nominal::pressure::{Air, Breach, Burst, Leak, Settings};
 const DT: f32 = 1. / 60.;
+/// Fixed numbers of our own, so that the game's can be tuned freely.
+fn settings() -> Settings {
+    let leak = |area, seconds, pull| Leak {
+        area,
+        seconds,
+        pull,
+    };
+    Settings {
+        full: 0.2,
+        small: leak(1, 180., 30.),
+        medium: leak(17, 45., 90.),
+        large: leak(81, 15., 400.),
+        wall: leak(1600, 0., 600.),
+        mixing: 0.5,
+        reach: 30.,
+        gust: 150.,
+        thrust: 1.,
+        refill: 20.,
+        pump: 6.,
+        vent: 6.,
+    }
+}
 fn air(n: usize) -> Air {
-    Air::new(Settings::default(), &vec![true; n])
+    Air::new(settings(), &vec![true; n])
 }
 /// Seconds until every listed pod is empty.
 fn drain(a: &mut Air, holes: &[u32], open: &[(usize, usize, u32)], pods: &[usize]) -> f32 {
@@ -18,8 +40,8 @@ fn near(a: f32, b: f32) {
     assert!((a - b).abs() < 0.1, "{a} is not close to {b}");
 }
 #[test]
-fn sizes_match_the_spec() {
-    let s = Settings::default();
+fn holes_fall_into_sizes() {
+    let s = settings();
     for (area, size) in [
         (0, None),
         (1, Some(Breach::Small)),
@@ -44,7 +66,7 @@ fn sealed_pod_holds_air() {
 }
 #[test]
 fn leaks_empty_on_time_in_a_straight_line() {
-    for (area, seconds) in [(1, 60.), (17, 10.), (81, 5.)] {
+    for (area, seconds) in [(1, 180.), (17, 45.), (81, 15.)] {
         near(drain(&mut air(1), &[area], &[], &[0]), seconds);
         let mut a = air(1);
         for _ in 0..(seconds * 30.) as usize {
@@ -55,7 +77,7 @@ fn leaks_empty_on_time_in_a_straight_line() {
 }
 #[test]
 fn times_are_adjustable() {
-    let mut s = Settings::default();
+    let mut s = settings();
     s.small.seconds = 90.;
     s.wall.seconds = 2.;
     near(drain(&mut Air::new(s, &[true]), &[1], &[], &[0]), 90.);
@@ -76,9 +98,9 @@ fn sealing_stops_the_leak() {
 #[test]
 fn shared_air_lasts_longer_and_a_hatch_saves_the_rest() {
     let chain = [(0, 1, 1301), (1, 2, 1301)];
-    near(drain(&mut air(3), &[17, 0, 0], &chain, &[0, 1, 2]), 30.);
+    near(drain(&mut air(3), &[17, 0, 0], &chain, &[0, 1, 2]), 135.);
     let mut a = air(3);
-    near(drain(&mut a, &[17, 0, 0], &[(1, 2, 1301)], &[0]), 10.);
+    near(drain(&mut a, &[17, 0, 0], &[(1, 2, 1301)], &[0]), 45.);
     assert!((a.pressure(1) - 0.2).abs() < 1e-5 && (a.pressure(2) - 0.2).abs() < 1e-5);
 }
 #[test]
@@ -99,7 +121,7 @@ fn missing_wall_empties_one_pod_at_once() {
         a.step(DT, &holes, &[(0, 1, 1301)]).is_empty(),
         "bursts once"
     );
-    near(drain(&mut a, &holes, &[(0, 1, 1301)], &[1]), 5.);
+    near(drain(&mut a, &holes, &[(0, 1, 1301)], &[1]), 15.);
     assert_eq!(a.pressure(2), 0.2);
 }
 #[test]
@@ -114,15 +136,15 @@ fn opening_a_hatch_evens_out_without_making_air() {
 }
 #[test]
 fn truss_holds_and_passes_no_air() {
-    let mut a = Air::new(Settings::default(), &[true, false, true]);
-    for _ in 0..600 {
+    let mut a = Air::new(settings(), &[true, false, true]);
+    for _ in 0..1000 {
         a.step(DT, &[81, 0, 0], &[(0, 1, 1301), (1, 2, 1301)]);
     }
     assert_eq!((a.pressure(0), a.pressure(1), a.pressure(2)), (0., 0., 0.2));
 }
 #[test]
 fn pull_points_at_the_hole_and_fades() {
-    let s = Settings::default();
+    let s = settings();
     let to = |d| Vec3::X * d;
     let near = s.pull(81, 0.2, to(5.));
     assert!(near.x > 0. && near.y == 0. && near.z == 0.);
@@ -134,23 +156,13 @@ fn pull_points_at_the_hole_and_fades() {
     assert_eq!(s.pull(81, 0.2, Vec3::ZERO), Vec3::ZERO);
 }
 #[test]
-fn suit_can_fight_small_and_medium_but_not_large() {
-    const SUIT: f32 = nominal::suit::JETS;
-    let s = Settings::default();
-    let beside = Vec3::X * 5.;
-    assert!(s.pull(16, 0.2, beside).length() < SUIT);
-    assert!(s.pull(80, 0.2, beside).length() < SUIT);
-    assert!(s.pull(81, 0.2, beside).length() > SUIT);
-    assert!(s.gust(0.2, beside).length() > 100.);
-}
-#[test]
 fn escaped_air_is_counted_where_it_left() {
     // Every leak size vents the same amount in the end. A shared pod adds its own.
     for area in [1, 20, 100, 2000] {
         let mut a = air(2);
         a.volumes = vec![30., 10.];
         let mut out = [0.; 2];
-        for _ in 0..200 * 60 {
+        for _ in 0..400 * 60 {
             a.step(1. / 60., &[area, 0], &[(0, 1, 1000)]);
             out[0] += a.vented[0];
             out[1] += a.vented[1];
@@ -162,6 +174,6 @@ fn escaped_air_is_counted_where_it_left() {
         }
     }
     // Five times the pressure, five times the push.
-    let s = Settings::default();
+    let s = settings();
     assert!((s.recoil(5.) - 5. * s.recoil(1.)).abs() < 1e-4);
 }

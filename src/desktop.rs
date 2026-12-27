@@ -1,7 +1,7 @@
 //! Window events translate to pilot inputs. No game rules in the window loop.
 use super::*;
 use nominal::{
-    duel::{Action, Frame},
+    coop::{Action, Frame},
     editor::{Act, Hit, Line, PALETTE_WIDTH, PALETTE_X},
     flight::Input,
     net::{Event, Net, PORT},
@@ -41,11 +41,19 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
     diagnostics::note("Starting window loop");
     EventLoop::new().unwrap().run_app(&mut client).unwrap();
 }
-/// The game starts in a warship with a gun, torpedoes and somebody to use them on.
-fn opening() -> Sim {
-    let text = nominal::parts::PRESETS.iter().find(|p| p.0 == "GUNSHIP");
+/// The ship everyone starts with.
+fn tug() -> nominal::parts::Design {
+    let text = nominal::parts::PRESETS
+        .iter()
+        .find(|p| p.0 == "SALVAGE TUG");
     let design = text.and_then(|p| nominal::parts::Design::from_text(p.1));
-    Sim::from_design(&design.expect("the gunship")).with_raider()
+    design.expect("the tug")
+}
+/// A first job alone.
+fn work(design: &nominal::parts::Design) -> Sim {
+    let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let seed = clock.map_or(1, |t| t.as_millis() as u32);
+    Sim::salvage(design, seed, 1, false)
 }
 struct Client {
     width: u32,
@@ -66,9 +74,9 @@ struct Client {
     wheel: f32,
     /// Another player, or the search for one.
     net: Option<Net>,
-    /// Pressed since the last tick of a duel.
+    /// Pressed since the last tick with a friend.
     actions: Vec<Action>,
-    /// When F2 was pressed during a fight. A second press means it.
+    /// When F2 was pressed on a job with a friend. A second press means it.
     leaving: Option<Instant>,
     /// What the command line asked for.
     lobby: Option<Option<String>>,
@@ -108,7 +116,7 @@ fn act(e: &mut Editor, a: Act) -> After {
     }
     After::Stay
 }
-/// Do something now, or in a duel leave it for the next tick.
+/// Do something now, or with a friend leave it for the next tick.
 fn act_on(s: &mut Sim, a: Action, queue: Option<&mut Vec<Action>>) {
     match queue {
         Some(q) => q.push(a),
@@ -122,7 +130,6 @@ impl Client {
         };
         let mut game = app.world_mut().resource_mut::<Game>();
         let design = game.sim.home().0.cloned().unwrap_or_else(editor::load);
-        game.sim.duel = None;
         game.yard = Some(Editor::new(design));
         game.sim.help = false;
         game.sim.paused = false;
@@ -144,7 +151,7 @@ impl Client {
     fn open_lobby(&mut self, host: bool) {
         // The same key again gives up.
         if self.net.take().is_some() {
-            self.say("LEFT THE DUEL");
+            self.say("LEFT THE CREW");
             return;
         }
         self.net = if host {
@@ -173,18 +180,20 @@ impl Client {
         let old = net.note().to_owned();
         let events = net.poll();
         if net.note() != old {
-            diagnostics::note(&format!("Duel: {}", net.note()));
+            diagnostics::note(&format!("Crew: {}", net.note()));
         }
         let mut back = None;
         for e in events {
             match e {
-                Event::Begin(designs) => {
-                    diagnostics::note("Duel begins");
-                    let own = &designs[net.me()];
-                    if let Err(why) = editor::save(own) {
-                        diagnostics::note(&format!("Could not save the ship: {why}"));
+                Event::Begin(design, seed) => {
+                    diagnostics::note("Job begins");
+                    // Only the host's own ship is worth keeping.
+                    if net.me() == 0 {
+                        if let Err(why) = editor::save(&design) {
+                            diagnostics::note(&format!("Could not save the ship: {why}"));
+                        }
                     }
-                    let mut sim = Sim::duel([&designs[0], &designs[1]]);
+                    let mut sim = Sim::salvage(&design, seed, 1, true);
                     if net.me() == 1 {
                         sim.swap_crew();
                     }
@@ -201,17 +210,22 @@ impl Client {
                     cursor(window, true);
                 }
                 Event::Ended(why) | Event::Lost(why) => {
-                    diagnostics::note(&format!("Duel: {why}"));
+                    diagnostics::note(&format!("Crew: {why}"));
                     back = Some(why);
                 }
             }
         }
-        // A design that changed after it was offered no longer counts.
         if let Some(e) = game.yard.as_ref().filter(|_| net.linked()) {
-            if self.eager && !net.is_ready() && e.design.ready().is_ok() {
+            if net.me() == 1 {
+                // A guest comes along on whatever the host flies.
+                if !net.is_ready() {
+                    net.set_ready(Some(&tug()));
+                }
+            } else if self.eager && !net.is_ready() && e.design.ready().is_ok() {
                 self.eager = false;
                 net.set_ready(Some(&e.design));
             } else if net.is_ready() && !net.offers(&e.design) {
+                // A design that changed after it was offered no longer counts.
                 net.set_ready(None);
             }
         }
@@ -227,9 +241,9 @@ impl Client {
             self.net = None;
             game.notes.clear();
         }
-        let fighting = game.sim.duel.is_some() && game.yard.is_none();
+        let together = game.sim.mate.is_some() && game.yard.is_none();
         if let Some(why) = back {
-            if fighting {
+            if together {
                 self.open_yard();
             }
             self.say(why);
@@ -377,20 +391,24 @@ impl Client {
                 self.open_lobby(host);
                 return;
             }
-            // With a friend connected, launching waits for both.
+            // With a friend connected, both go.
             After::Fly if self.net.as_ref().is_some_and(Net::linked) => {
                 let net = self.net.as_mut().unwrap();
+                if net.me() == 1 {
+                    e.message = "THE HOST LAUNCHES   /   YOU GO ALONG".into();
+                    return;
+                }
                 let offer = (!net.is_ready()).then_some(&e.design);
                 net.set_ready(offer);
                 return;
             }
             After::Fly | After::Stock if self.net.is_some() => {
                 self.net = None;
-                e.message = "LEFT THE DUEL   /   AGAIN TO FLY ALONE".into();
+                e.message = "LEFT THE CREW   /   AGAIN TO FLY ALONE".into();
                 return;
             }
-            After::Fly => Sim::from_design(&e.design).with_raider(),
-            After::Stock => Sim::default().with_raider(),
+            After::Fly => work(&e.design),
+            After::Stock => work(&tug()),
         };
         if let Err(why) = editor::save(&e.design) {
             diagnostics::note(&format!("Could not save the ship: {why}"));
@@ -450,7 +468,7 @@ impl ApplicationHandler for Client {
         if self.pending.is_some() && !self.failed && matches!(event, WindowEvent::RedrawRequested) {
             let w = self.pending.as_ref().unwrap().clone();
             let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut app = setup(Some(w.clone()), self.width, opening());
+                let mut app = setup(Some(w.clone()), self.width, work(&tug()));
                 app.world_mut().resource_mut::<Game>().sim.help = true;
                 diagnostics::note("Submitting first frame");
                 app.update();
@@ -487,7 +505,7 @@ impl ApplicationHandler for Client {
             return;
         };
         let mut game = app.world_mut().resource_mut::<Game>();
-        let fighting = self.net.as_ref().is_some_and(Net::fighting);
+        let together = self.net.as_ref().is_some_and(Net::playing);
         if let WindowEvent::KeyboardInput { event: key, .. } = &event {
             let pressed = key.state.is_pressed() && !key.repeat;
             if pressed && key.physical_key == PhysicalKey::Code(K::F10) {
@@ -498,16 +516,15 @@ impl ApplicationHandler for Client {
                 && game.yard.is_none()
                 && matches!(key.physical_key, PhysicalKey::Code(K::F2 | K::KeyB))
             {
-                if fighting {
-                    // B is too close to the other keys to end a fight with.
+                if together {
+                    // B is too close to the other keys to leave with.
                     if key.physical_key != PhysicalKey::Code(K::F2) {
                         return;
                     }
-                    let decided = game.sim.duel.as_ref().is_some_and(|d| d.over.is_some());
                     let sure = self.leaving.is_some_and(|t| t.elapsed().as_secs() < 3);
-                    if !decided && !sure {
+                    if !sure {
                         self.leaving = Some(Instant::now());
-                        game.sim.notify("PRESS F2 AGAIN TO END THE FIGHT");
+                        game.sim.notify("PRESS F2 AGAIN TO END THE JOB FOR BOTH");
                         return;
                     }
                     self.net.as_mut().unwrap().leave();
@@ -582,14 +599,9 @@ impl ApplicationHandler for Client {
                                 let on = if game.leak_vision { "ON" } else { "OFF" };
                                 game.sim.notify(format!("LEAK VISION   /   {on}"));
                             }
-                            K::F5 | K::F6 if !fighting => {
-                                let next = if k == K::F5 {
-                                    s.rebuild()
-                                } else {
-                                    let (design, buffered) = s.home();
-                                    Sim::build(design.is_none() && !buffered)
-                                };
-                                game.replace(next.with_raider());
+                            K::F5 if !together => {
+                                let design = s.home().0.cloned();
+                                game.replace(work(&design.unwrap_or_else(tug)));
                             }
                             K::KeyP => {
                                 drop(game);
@@ -615,15 +627,17 @@ impl ApplicationHandler for Client {
                                     K::KeyT => Action::Lock,
                                     K::KeyH => Action::Follow,
                                     K::KeyL => Action::Lamp,
+                                    K::KeyJ => Action::Jump,
                                     K::F9 => Action::Refill,
                                     K::Digit1 => Action::Draw(1),
                                     K::Digit2 => Action::Draw(2),
                                     K::Digit3 => Action::Draw(3),
                                     K::Digit4 => Action::Draw(4),
                                     K::Digit5 => Action::Draw(5),
+                                    K::Digit6 => Action::Draw(6),
                                     _ => return,
                                 };
-                                act_on(s, action, fighting.then_some(&mut self.actions));
+                                act_on(s, action, together.then_some(&mut self.actions));
                             }
                         }
                     }
@@ -639,12 +653,12 @@ impl ApplicationHandler for Client {
                     self.wheel += n;
                     if self.wheel.abs() >= 1. {
                         let by = Action::Cycle(-self.wheel.signum() as i8);
-                        act_on(s, by, fighting.then_some(&mut self.actions));
+                        act_on(s, by, together.then_some(&mut self.actions));
                         self.wheel = 0.;
                     }
                 } else if self.grab {
                     let by = Action::Wheel(n);
-                    act_on(s, by, fighting.then_some(&mut self.actions));
+                    act_on(s, by, together.then_some(&mut self.actions));
                 }
             }
             WindowEvent::MouseInput {
@@ -659,7 +673,7 @@ impl ApplicationHandler for Client {
                     cursor(window, true);
                     self.turn = [0.; 2]
                 } else if button == MouseButton::Middle {
-                    act_on(s, Action::Snap, fighting.then_some(&mut self.actions));
+                    act_on(s, Action::Snap, together.then_some(&mut self.actions));
                 } else if matches!(button, MouseButton::Left | MouseButton::Right) {
                     let action = if button == MouseButton::Left {
                         self.held = true;
@@ -667,7 +681,7 @@ impl ApplicationHandler for Client {
                     } else {
                         Action::Secondary
                     };
-                    act_on(s, action, fighting.then_some(&mut self.actions));
+                    act_on(s, action, together.then_some(&mut self.actions));
                 }
             }
             WindowEvent::MouseInput {
@@ -703,17 +717,9 @@ impl ApplicationHandler for Client {
                             && (self.held || s.mode == Mode::Suit && key(K::KeyF) > 0.),
                         turn,
                     };
-                    let Some(net) = self.net.as_mut().filter(|n| n.fighting()) else {
+                    let Some(net) = self.net.as_mut().filter(|n| n.playing()) else {
                         self.turn = [0.; 2];
                         s.step(input);
-                        if s.crew.lost {
-                            let mut next = s.rebuild().with_raider();
-                            next.notify("YOU BLACKED OUT   /   STARTING OVER");
-                            next.remaining = 6.;
-                            game.replace(next);
-                            self.accum = 0.;
-                            break;
-                        }
                         continue;
                     };
                     // Asked for only once per tick, however long that takes.
@@ -727,7 +733,7 @@ impl ApplicationHandler for Client {
                     });
                     let (tick, delay) = net.clock();
                     if moved && tick % 600 == 0 {
-                        diagnostics::note(&format!("Duel tick {tick}, delay {delay}"));
+                        diagnostics::note(&format!("Tick {tick}, delay {delay}"));
                     }
                     if !moved {
                         // Nothing to catch up on once their controls arrive.

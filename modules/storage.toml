@@ -98,3 +98,29 @@ at = [20, 16, -4]
 count = [3, 1, 5]
 step = [12, 0, 18]
 holds = ["SUPPLIES", "AMMO", "PLATES", "PLATES", "FOAM", "FOAM"]
+
+# Three wide, two high and three long, without a front wall. There is no air in
+# it, so go through a bay lock. The floor holds on to scrap that drifts in slowly.
+[[module]]
+id = "HANGAR"
+name = "SALVAGE HANGAR"
+group = "STORAGE"
+note = "OPEN BAY, 9 M WIDE. ITS MAGNETS AND HOPPERS KEEP SCRAP"
+shape = "hangar"
+size = [3, 2, 3]
+ports = ["aft@1,1,2", "aft@1,0,2"]
+clear = [
+  "fore", "fore@1,0,0", "fore@2,0,0", "fore@0,1,0", "fore@1,1,0", "fore@2,1,0",
+]
+hold = [-24, -24, -20, 152, 88, 152]
+stats = { mass = 4, scrap = 40 }
+
+[[module]]
+id = "BAY_LOCK"
+name = "BAY LOCK"
+group = "STORAGE"
+note = "AIRLOCK FOR A HANGAR IN FRONT. TWO SUIT LOCKERS"
+shape = "room"
+ports = ["fore", "up", "aft"]
+fixtures = ["bay lock"]
+stats = { mass = 1 }

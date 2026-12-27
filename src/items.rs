@@ -151,6 +151,14 @@ impl Sim {
     /// Where the item in hand would go.
     pub fn offer(&self) -> Option<Offer> {
         let item = &self.items[self.carry?];
+        // A port takes what fits its weapon, and only while someone aims at it.
+        let port = self.aimed_port().map(|g| (g, &self.ship.pods[g]));
+        if let Some((g, p)) = port {
+            let room = p.rounds < p.stats.get(Stat::Rounds).floor();
+            if item.spec().feeds.contains(&p.system) && p.terminal && room {
+                return Some(Offer::Load(g));
+            }
+        }
         if let Some(i) = self.free_slot(item.spec().size) {
             return Some(Offer::Stow(i));
         }
@@ -159,6 +167,7 @@ impl Sim {
             let mut pods = self.ship.pods.iter().enumerate();
             let gun = pods.position(|(i, p)| {
                 (i == room || p.host == Some(room))
+                    && p.mount.port.is_none()
                     && item.spec().feeds.contains(&p.system)
                     && p.terminal
                     && p.rounds < p.stats.get(Stat::Rounds).floor()
@@ -174,6 +183,22 @@ impl Sim {
             return Some(Offer::Restock);
         }
         Some(Offer::LetGo)
+    }
+    /// Weapon whose loading port is under the crosshair and within reach.
+    pub fn aimed_port(&self) -> Option<usize> {
+        if self.mode != Mode::Suit {
+            return None;
+        }
+        let hit = self.hull.pick(self.pos, self.basis()[0])?;
+        if self.pos.distance(hit) > REACH + 14. {
+            return None;
+        }
+        self.ship.pods.iter().position(|p| {
+            let port = p.mount.port;
+            port.is_some_and(|(a, b)| {
+                hit.cmpge(a.as_vec3() - 2.).all() && hit.cmple(b.as_vec3() + 3.).all()
+            })
+        })
     }
     /// Take, stow, load or let go. False when there is nothing to handle.
     pub fn handle(&mut self) -> bool {
@@ -258,12 +283,14 @@ impl Sim {
             .then_some(i)
         })
     }
-    /// Hoists bring cases from the magazines to weapons that have room for one.
+    /// Hoists bring cases from the magazines to point defense, and to guns that
+    /// have a room of their own. The rest are loaded by hand.
     pub(crate) fn supply(&mut self) {
         for g in 0..self.ship.pods.len() {
             let p = &self.ship.pods[g];
             let most = p.stats.get(Stat::Rounds).floor();
-            if most < 1. || p.rounds >= most || !p.connected || !p.terminal {
+            let by_hand = p.host.is_some() && p.system.weapon();
+            if by_hand || most < 1. || p.rounds >= most || !p.connected || !p.terminal {
                 continue;
             }
             // A full case tops up a gun that is nearly out.

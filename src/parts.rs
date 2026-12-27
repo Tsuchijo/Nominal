@@ -1,7 +1,7 @@
 //! A ship design: hull modules on a tile grid, and equipment on their
 //! hardpoints. Knows where things may go, but nothing about voxels.
 pub use crate::modules::{across, TILE};
-use crate::modules::{find, slot_half, Class, Hardpoint, Module, Port, Store, System, CASES};
+use crate::modules::{find, slot_half, Class, Hardpoint, Module, Port, Stat, Store, System, CASES};
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::collections::HashMap;
 /// The largest ship, in tiles. The hull volume is exactly this big.
@@ -270,9 +270,18 @@ impl Design {
     pub fn with(&self, system: System) -> usize {
         self.modules().filter(|m| m.system == system).count()
     }
+    /// Weapons on the hull.
+    fn armed(&self) -> usize {
+        let all = self.gear.iter().filter(|g| g.module.system.weapon());
+        all.count()
+    }
     fn allows(&self, m: Module) -> Result<(), &'static str> {
         if self.with(m.system) >= m.system.limit() {
             return Err("NO MORE OF THIS KIND ALLOWED");
+        }
+        // Each has a screen and a key at the weapons station.
+        if m.mount.is_some() && m.system.weapon() && self.armed() >= crate::camera::MOST {
+            return Err("SIX WEAPONS IS THE MOST");
         }
         Ok(())
     }
@@ -335,6 +344,13 @@ impl Design {
             return Err("THIS DOCKS TO A PORT");
         };
         let h = self.hardpoint(&g).ok_or("NO HARDPOINT HERE")?;
+        let host = self.parts.iter().find(|p| p.tiles().any(|t| t == g.tile));
+        if g.module.system.weapon()
+            && g.module.stats(0).get(Stat::Rounds) > 0.
+            && !host.is_some_and(|p| p.module.walkable)
+        {
+            return Err("NEEDS A ROOM BEHIND IT TO LOAD FROM");
+        }
         if size > h.size {
             return Err("NEEDS A LARGER HARDPOINT");
         }
@@ -412,6 +428,14 @@ impl Design {
         }
         if self.attached().contains(&false) {
             return Err("RECONNECT THE LOOSE PARTS");
+        }
+        // The old one-tile bridge has a view of its own.
+        let blind = |p: &Part| p.module.fixtures.iter().any(|f| *f == "command deck");
+        if self.with(System::Camera) == 0 && self.parts.iter().any(blind) {
+            return Err("ADD A CAMERA SO THE PILOT CAN SEE");
+        }
+        if self.armed() > 0 && self.with(System::WeaponsStation) == 0 {
+            return Err("ADD A WEAPONS STATION TO WORK THE GUNS");
         }
         Ok(())
     }
@@ -539,11 +563,12 @@ pub fn tray(center: IVec3, size: crate::modules::Size) -> Bounds {
     )
 }
 /// Example ships for the yard.
-pub const PRESETS: [(&str, &str); 6] = [
+pub const PRESETS: [(&str, &str); 7] = [
     ("SCOUT", include_str!("../ships/scout.txt")),
     ("RING RUNNER", include_str!("../ships/ring_runner.txt")),
     ("GUNSHIP", include_str!("../ships/gunship.txt")),
     ("FREIGHTER", include_str!("../ships/freighter.txt")),
     ("COMPASS", include_str!("../ships/compass.txt")),
     ("RAIDER", include_str!("../ships/raider.txt")),
+    ("SALVAGE TUG", include_str!("../ships/tug.txt")),
 ];

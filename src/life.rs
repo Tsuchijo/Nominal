@@ -151,8 +151,9 @@ impl Sim {
             for (fed, r) in cabin.fed.iter_mut().zip(&reach) {
                 *fed |= r;
             }
+            // No use blowing air out of an open outer hatch.
             let rooms: Vec<usize> = (0..reach.len())
-                .filter(|&i| reach[i] && cabin.valves[i] && !cabin.held(i))
+                .filter(|&i| reach[i] && cabin.valves[i] && !cabin.held(i) && !cabin.ajar(i).1)
                 .collect();
             let gone: Vec<bool> = rooms.iter().map(|&i| cabin.open(i)).collect();
             let used = cabin.air.fill(DT, &rooms, &gone);

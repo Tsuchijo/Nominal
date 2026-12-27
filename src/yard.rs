@@ -211,6 +211,10 @@ pub fn assemble(design: &Design) -> Built {
                 add(Device::Tube, "TORPEDOES", 4, draw, true);
                 circuits.last_mut().unwrap().row += 3;
             }
+            System::Arm => {
+                add(Device::Arm, "ROBOT ARM", 4, draw, true);
+                circuits.last_mut().unwrap().row += 6;
+            }
             System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
             System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
             System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
@@ -221,6 +225,9 @@ pub fn assemble(design: &Design) -> Built {
             | System::Reactor
             | System::Battery
             | System::Tank
+            | System::Camera
+            | System::ArmStation
+            | System::WeaponsStation
             | System::Solar => {}
         }
         if module.mount.is_none() && module.walkable {
@@ -247,7 +254,10 @@ pub fn assemble(design: &Design) -> Built {
             System::Reactor => Role::Distribution,
             System::Engine => Role::Engine,
             System::Battery => Role::Storage,
-            System::Railgun | System::Chaingun | System::Beam | System::Torpedo => Role::Weapons,
+            System::ArmStation => Role::Arm,
+            System::WeaponsStation => Role::Weapons,
+            // Weapons outside are worked from a station.
+            s if s.weapon() && module.mount.is_none() => Role::Weapons,
             _ => Role::Link,
         };
         let spec = PodSpec {
@@ -265,6 +275,7 @@ pub fn assemble(design: &Design) -> Built {
         p.stats = stats;
         p.fuel = stats.get(Stat::Fuel);
         p.rounds = stats.get(Stat::Rounds).floor();
+        p.price = module.price;
         p
     };
     for (i, part) in design.parts.iter().enumerate() {
@@ -296,7 +307,12 @@ pub fn assemble(design: &Design) -> Built {
         let tall = own[..part.module.enclosed().len()]
             .iter()
             .any(|t| t.with_y(part.at.y) == part.at && t.y != part.at.y);
-        let hub = trunk_hub(part.at, tall || vertical(part.at, &joints));
+        let hub = if part.module.shape == Shape::Hangar {
+            let deck = own.iter().map(|t| t.y).min().unwrap_or(0);
+            trunk_hub(part.at.with_y(deck), false)
+        } else {
+            trunk_hub(part.at, tall || vertical(part.at, &joints))
+        };
         mount.feed = (hub - 1, hub + 1);
         let front = pen.basis.apply(IVec3::NEG_Z);
         let axis = normal_axis(front);
@@ -314,6 +330,12 @@ pub fn assemble(design: &Design) -> Built {
         let mut p = pod(i as u16, part.module, part.run, mount);
         p.center = own.iter().map(|t| middle(*t).as_vec3()).sum::<Vec3>() / own.len() as f32;
         p.facing = front;
+        let place = |(a, b): (IVec3, IVec3)| {
+            let (a, b) = (pen.cell(a), pen.cell(b));
+            (a.min(b), a.max(b))
+        };
+        p.core = part.module.core.map(place);
+        p.hold = part.module.hold.map(place);
         wire(i as u16, part.module, &p.stats, front);
         pods.push(p);
     }
@@ -322,7 +344,11 @@ pub fn assemble(design: &Design) -> Built {
         collar(&mut v, c, j.dir, j.open, j.class);
         let axis = normal_axis(j.dir);
         if j.open {
-            hatches.push(Hatch::sized(c, axis, j.class).shut(&mut v));
+            let mut h = Hatch::sized(c, axis, j.class).shut(&mut v);
+            // There is no air on the other side of the door to a hangar.
+            let bay = |i: usize| design.parts[i].module.shape == Shape::Hangar;
+            h.outer = bay(j.parts.0) || bay(j.parts.1);
+            hatches.push(h);
         }
         let side = IVec3::ONE - j.dir;
         seams.push(Seam {
@@ -338,6 +364,17 @@ pub fn assemble(design: &Design) -> Built {
         let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
         // Reserved tiles hold nozzles and the like, not wiring.
         let own = &own[..part.module.enclosed().len()];
+        if part.module.shape == Shape::Hangar {
+            let ways = joints.iter().filter_map(|j| {
+                if j.parts.0 == i {
+                    Some((j.tile, j.dir))
+                } else {
+                    (j.parts.1 == i).then_some((j.tile + j.dir, -j.dir))
+                }
+            });
+            bay_copper(&mut v, own, ways);
+            continue;
+        }
         for &t in own {
             let mut dirs: Vec<IVec3> = own
                 .iter()
@@ -405,9 +442,36 @@ pub fn assemble(design: &Design) -> Built {
         let mut p = pod(id, g.module, g.run, mount);
         let (lo, hi) = g.bounds(&h);
         p.bounds = Some((lo + shift * TILE, hi + shift * TILE));
+        p.core = p.bounds;
+        p.hold = g.module.hold.map(|(a, b)| {
+            let (a, b) = (at + g.basis().apply(a), at + g.basis().apply(b));
+            (a.min(b), a.max(b))
+        });
         p.center = (lo + hi + 1).as_vec3() * 0.5 + (shift * TILE).as_vec3();
         p.normal = g.dir;
         p.facing = g.basis().apply(IVec3::NEG_Z);
+        if g.module.system == System::Camera {
+            // A dome looks straight out. The others look along the hull.
+            let out = if g.module.id == "CAMERA_DOME" {
+                p.facing = g.dir;
+                IVec3::new(0, 10, 0)
+            } else {
+                IVec3::new(0, 4, -8)
+            };
+            let eye = (at + g.basis().apply(out)).as_vec3() + 0.5;
+            p.view = (eye, crate::camera::level(p.facing.as_vec3()));
+        }
+        if g.module.system.weapon() {
+            let dome = at + g.dir * crate::gunnery::DOME;
+            p.mount.seat = dome.as_vec3() + 0.5;
+            // On a side it looks straight out, and along the hull elsewhere.
+            let way = if g.dir.y == 0 { g.dir } else { p.facing };
+            p.mount.facing = crate::camera::level(way.as_vec3());
+            if p.rounds > 0. {
+                p.mount.port = port(pen.v, at, g.dir, &places);
+            }
+        }
+        p.aim = g.dir.as_vec3();
         p.host = host;
         wire(id, g.module, &p.stats, p.facing);
         pods.push(p);
@@ -448,6 +512,13 @@ pub fn assemble(design: &Design) -> Built {
     }
     let mut ship = Ship::wire(pods, circuits, seams, anchor);
     ship.tiles = tiles;
+    for p in &mut ship.pods {
+        if matches!(p.system, System::PointDefense | System::Camera)
+            || p.bounds.is_some() && p.system.weapon()
+        {
+            p.whole = p.cells_left(&v);
+        }
+    }
     ship.inspect(&v);
     ship.solve(0.);
     let center = center_of_mass(&v);
@@ -460,6 +531,55 @@ pub fn assemble(design: &Design) -> Built {
         center,
         spawn,
     }
+}
+/// Half the width of a loading port.
+const PORT: i32 = 5;
+/// Draws the hatch that a weapon on the skin at `at` is loaded through, on the
+/// inside of the same wall. None if there is no clear patch of wall.
+fn port(
+    v: &mut Volume,
+    at: IVec3,
+    out: IVec3,
+    places: &[(Slot, Option<usize>)],
+) -> Option<(IVec3, IVec3)> {
+    let mut spots: Vec<(i32, i32)> = (-3..=3)
+        .flat_map(|a| (-3..=3).map(move |b| (a * 6, b * 6)))
+        .collect();
+    // As near to straight behind the weapon as there is room.
+    spots.sort_by_key(|(a, b)| (a * a + b * b, *a, *b));
+    let patch = || (-PORT..=PORT).flat_map(|a| (-PORT..=PORT).map(move |b| (a, b)));
+    for (x, y) in spots {
+        // Inward from the skin to the first open cell.
+        let c = at + across(out, 0, x, y);
+        let deep = (1..16).find(|n| v.get(c - out * *n) == 0);
+        let Some(deep) = deep.filter(|n| *n > 1) else {
+            continue;
+        };
+        let face = c - out * deep;
+        let clear = patch().all(|(a, b)| {
+            let q = face + across(out, 0, a, b);
+            v.get(q + out) != 0 && (0..14).all(|n| v.get(q - out * n) == 0)
+        });
+        let stored = places.iter().any(|(s, _)| {
+            let half = crate::modules::slot_half(s.size) + PORT;
+            let to = (s.pos.floor().as_ivec3() - face).abs();
+            to.max_element() < half + 2
+        });
+        if !clear || stored {
+            continue;
+        }
+        for (a, b) in patch() {
+            let m = match (a.abs().max(b.abs()), a) {
+                (PORT, _) => 5,
+                (_, 0) => 11,
+                _ => 4,
+            };
+            v.set(face + across(out, 0, a, b), m);
+        }
+        let side = across(out, 0, PORT, PORT).abs();
+        return Some((face - side, face + side));
+    }
+    None
 }
 fn normal_axis(dir: IVec3) -> usize {
     (0..3).find(|&k| dir[k] != 0).unwrap()
@@ -510,6 +630,39 @@ fn copper(v: &mut Volume, tile: IVec3, dirs: &[IVec3], tube: bool) {
         }
     }
 }
+/// Wiring under the floor of a hangar, and up the walls to its doors.
+fn bay_copper(v: &mut Volume, own: &[IVec3], ways: impl Iterator<Item = (IVec3, IVec3)>) {
+    let deck = own.iter().map(|t| t.y).min().unwrap_or(0);
+    let mut run = |a: IVec3, b: IVec3| {
+        let (lo, hi) = (a.min(b), a.max(b));
+        v.rect((lo - 1).into(), (hi + 1).into(), 9);
+        v.rect(lo.into(), hi.into(), 13);
+    };
+    let low = IVec3::NEG_Y * 22;
+    for &t in own.iter().filter(|t| t.y == deck) {
+        for d in [IVec3::X, IVec3::Z] {
+            if own.contains(&(t + d)) {
+                run(middle(t) + low, middle(t + d) + low);
+            }
+        }
+    }
+    for (t, d) in ways {
+        if d.y != 0 {
+            // Where every riser is, straight up from the deck.
+            let corner = middle(t.with_y(deck)) + low;
+            let side = corner + IVec3::X * 20;
+            let foot = side + IVec3::Z * 20;
+            run(corner, side);
+            run(side, foot);
+            run(foot, middle(t) + IVec3::new(20, d.y * 32, 20));
+            continue;
+        }
+        let (foot, top) = (middle(t.with_y(deck)) + low, middle(t) + low);
+        run(foot, foot + d * 22);
+        run(foot + d * 22, top + d * 22);
+        run(top + d * 22, top + d * 31);
+    }
+}
 fn collar(v: &mut Volume, c: IVec3, dir: IVec3, open: bool, class: Class) {
     for a in -27..=27 {
         for b in -27..=27 {
@@ -549,6 +702,7 @@ fn shell(p: &mut Pen, module: Module) {
         Shape::Tube | Shape::Shaft => tubes(p, module),
         Shape::Truss => truss(p),
         Shape::Room => room(p, module.size),
+        Shape::Hangar => hangar(p, module.size),
         Shape::None => {}
     }
     // Mint rings mark every place another part can dock. Mating covers them.
@@ -638,6 +792,72 @@ fn room(p: &mut Pen, n: IVec3) {
                 };
                 p.dot(x, y, z, m);
             }
+        }
+    }
+}
+/// A thin ribbed bay covering `n` tiles, with no wall in front.
+fn hangar(p: &mut Pen, n: IVec3) {
+    let far = (n - 1) * TILE;
+    let local = |q: i32| (q + 32).rem_euclid(TILE) - 32;
+    for z in -30..=far.z + 28 {
+        for y in -28..=far.y + 28 {
+            for x in -28..=far.x + 28 {
+                let e = IVec3::new(
+                    (-28 - x).max(x - 28 - far.x),
+                    (-28 - y).max(y - 28 - far.y),
+                    z - 28 - far.z,
+                );
+                let f = e
+                    .max_element()
+                    .max((e.x + e.y + 8) * 7 / 10)
+                    .max((e.y + e.z + 8) * 7 / 10)
+                    .max((e.x + e.z + 8) * 7 / 10);
+                if !(-4..=0).contains(&f) {
+                    continue;
+                }
+                let (lx, ly, lz) = (local(x), local(y), local(z));
+                let lip = z < -24;
+                let rib = |a: i32| (a.abs() - 16).abs() < 2;
+                // Every wall has ribs both ways across it.
+                let ribs = [(e.x, ly, lz), (e.y, lx, lz), (e.z, lx, ly)]
+                    .iter()
+                    .any(|w| w.0 >= -4 && (rib(w.1) || rib(w.2)));
+                let floor = -28 - y;
+                let m = if lip {
+                    if (x + y).rem_euclid(12) < 6 {
+                        5
+                    } else {
+                        4
+                    }
+                } else if floor == -4 {
+                    // The magnets, set in a plain deck.
+                    match (lx.abs(), lz.abs()) {
+                        (8..=12, 6..=14) | (24..=28, 6..=14) => 9,
+                        (7..=13, 5..=15) | (23..=29, 5..=15) => 4,
+                        _ if lx.abs() == 31 || lz.abs() == 31 => 3,
+                        _ => 2,
+                    }
+                } else if f > -2 {
+                    if ribs {
+                        2
+                    } else {
+                        1
+                    }
+                } else if ribs && f > -4 {
+                    3
+                } else {
+                    continue;
+                };
+                p.dot(x, y, z, m);
+            }
+        }
+    }
+    // Light strips along the walls, where the lamps are.
+    for y in 0..n.y {
+        let y = y * TILE + 11;
+        for (x, d) in [(-24, 1), (far.x + 24, -1)] {
+            p.rect([x, y - 2, -18], [x + d, y + 2, far.z + 18], 4);
+            p.rect([x + 2 * d, y - 1, -16], [x + 2 * d, y + 1, far.z + 16], 6);
         }
     }
 }
@@ -781,13 +1001,42 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     for f in &module.fixtures {
         fixture(p, f, &mut m);
     }
+    if module.shape == Shape::Hangar {
+        // Hoppers against the back wall for whatever has been cut small.
+        let z = (module.size.z - 1) * TILE;
+        p.rect([-22, -23, z + 2], [22, 6, z + 24], 5);
+        p.rect([-20, -20, z + 1], [20, 4, z + 22], 0);
+        p.rect([-20, -20, z + 21], [20, 4, z + 22], 4);
+        for x in [-8, 7] {
+            p.rect([x, -20, z + 2], [x + 1, 4, z + 22], 4);
+        }
+        p.rect([-22, 7, z + 2], [22, 8, z + 3], 11);
+        let (a, b) = (
+            p.cell(IVec3::new(-22, -23, z + 1)),
+            p.cell(IVec3::new(22, 8, z + 24)),
+        );
+        m.hopper = Some((a.min(b), a.max(b)));
+    }
     let has = |f: &str| module.fixtures.iter().any(|g| g == f);
+    if has("bay lock") {
+        // Clear of the riser in the far corner.
+        let (a, b) = (
+            p.cell(IVec3::new(16, -1, -20)),
+            p.cell(IVec3::new(20, 9, -16)),
+        );
+        p.rect([16, -1, -20], [20, 9, -16], 4);
+        p.rect([16, 5, -20], [20, 7, -16], 11);
+        p.rect([16, 1, -20], [20, 3, -16], 5);
+        m.switch = Some((a.min(b), a.max(b)));
+    }
     let spots: &[(i32, i32)] = if has("helm") {
         &[(19, 19)]
     } else if has("command deck") {
         &[(-19, 91)]
     } else if has("airlock") {
         &[(-19, 19)]
+    } else if has("bay lock") {
+        &[(-19, 19), (-19, -19)]
     } else if has("lockers") {
         &[(-19, -15), (-19, -5), (-19, 5), (-19, 15)]
     } else {
@@ -831,17 +1080,9 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
     match name {
         "helm" | "railgun" | "tubes" => {
             let gun = name != "helm";
-            // Glazed front with a low console, so the crew looks out over it.
-            for x in -21i32..=21 {
-                for y in -13i32..=21 {
-                    if x.abs() + y.abs() > 34 {
-                        continue;
-                    }
-                    let frame = !gun && matches!(x.abs(), 9 | 10);
-                    p.rect([x, y, -30], [x, y, -24], 0);
-                    p.dot(x, y, -26, if frame { 4 } else { 10 });
-                }
-            }
+            // An armored front with a picture of the outside over a low console.
+            let low = if name == "tubes" { -12 } else { -24 };
+            m.plate = Some(front(p, &[(-19, 19)], [-8, 16], [-22, 22], low));
             p.rect([-19, -23, -23], [19, -10, -14], 3);
             p.rect([-20, -19, -14], [22, -8, -14], 4);
             let id = if gun { 18 } else { 15 };
@@ -853,71 +1094,97 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.lever = Some(grip(p, [19, -13, -13], IVec3::Z, IVec3::X, g, false));
             m.seat = p.point(Vec3::new(0.5, 2.5, if gun { 0.5 } else { 4.5 }));
             if name == "railgun" {
-                // Barbette plates around the glazing.
+                // Barbette plates around the armor.
                 for x in [-24, 23] {
                     p.rect([x, -20, -30], [x + 1, 20, -25], 5);
                 }
             }
         }
         "command deck" => {
-            // Glass across both tiles. The captain sits in the middle of it.
-            const C: i32 = 32;
-            for x in -48i32..=48 {
-                for y in -11i32..=19 {
-                    let frame = matches!(x.abs(), 17 | 18 | 34 | 35);
-                    p.rect([C + x, y, -30], [C + x, y, -24], 0);
-                    p.dot(C + x, y, -26, if frame { 4 } else { 10 });
-                }
-            }
-            p.rect([C - 44, -23, -23], [C + 40, -13, -15], 3);
-            p.rect([C - 44, -12, -23], [C + 40, -12, -16], 4);
+            // The captain sits to starboard of the forward hatch, facing a wall
+            // of screens. There are no windows.
+            const C: i32 = 54;
+            m.monitors = Some(monitors(p, C, true));
+            p.rect([C - 30, -23, -23], [C + 30, -13, -15], 3);
+            p.rect([C - 30, -12, -23], [C + 30, -12, -16], 4);
             p.rect([C - 20, -19, -14], [C + 22, -8, -14], 4);
             p.rect([C - 16, -18, -13], [C + 15, -9, -13], 15);
-            m.panel = display(p, 15, [16., -8., -12.], Vec3::X);
+            m.panel = display(p, 15, [C as f32 - 16., -8., -12.], Vec3::X);
             m.console = Some(p.cell(IVec3::new(C, -13, -18)));
             // Far enough back to take in the chair.
-            m.reach = turned(p, IVec3::new(18, 22, 36));
+            m.reach = turned(p, IVec3::new(18, 22, 30));
             m.lever = Some(grip(p, [C + 19, -13, -13], IVec3::Z, IVec3::X, 19, false));
-            m.seat = p.point(Vec3::new(32.5, 2.5, 6.5));
-            m.spawn = Some(p.point(Vec3::new(32.5, 2.5, 48.5)));
+            m.seat = p.point(Vec3::new(C as f32 + 0.5, 2.5, 2.5));
+            m.spawn = Some(p.point(Vec3::new(30.5, 2.5, 24.5)));
             // Captain's chair.
-            p.rect([C - 2, -23, 4], [C + 2, -15, 9], 4);
-            p.rect([C - 7, -14, 0], [C + 7, -13, 13], 3);
-            p.rect([C - 6, -12, 1], [C + 6, -12, 12], 5);
-            p.rect([C - 7, -12, 13], [C + 7, 3, 15], 3);
-            p.rect([C - 5, -10, 12], [C + 5, 2, 12], 5);
-            p.rect([C - 4, 4, 13], [C + 4, 7, 15], 4);
+            p.rect([C - 2, -23, 0], [C + 2, -15, 5], 4);
+            p.rect([C - 7, -14, -4], [C + 7, -13, 9], 3);
+            p.rect([C - 6, -12, -3], [C + 6, -12, 8], 5);
+            p.rect([C - 7, -12, 9], [C + 7, 3, 11], 3);
+            p.rect([C - 5, -10, 8], [C + 5, 2, 8], 5);
+            p.rect([C - 4, 4, 9], [C + 4, 7, 11], 4);
             for s in [-1, 1] {
-                p.rect([C + s * 8, -14, 5], [C + s * 9, -8, 7], 4);
-                p.rect([C + s * 8, -8, 1], [C + s * 10, -7, 12], 3);
+                p.rect([C + s * 8, -14, 1], [C + s * 9, -8, 3], 4);
+                p.rect([C + s * 8, -8, -3], [C + s * 10, -7, 8], 3);
             }
-            // Navigator to starboard, facing a radar on the wall.
-            p.rect([85, -13, -18], [89, 17, 21], 3);
-            p.rect([83, -12, -16], [84, 15, 19], 4);
-            p.rect([82, -10, -14], [82, 13, 17], 26);
-            p.rect([75, -23, -18], [89, -15, 21], 3);
-            p.rect([74, -14, -18], [84, -14, 21], 4);
+            // Navigator behind the captain, facing a radar on the starboard wall.
+            p.rect([85, -13, 0], [89, 17, 39], 3);
+            p.rect([83, -12, 2], [84, 15, 37], 4);
+            p.rect([82, -10, 4], [82, 13, 35], 26);
+            p.rect([75, -23, 0], [89, -15, 39], 3);
+            p.rect([74, -14, 0], [84, -14, 39], 4);
             for k in 0..6 {
                 p.rect(
-                    [76, -13, k * 6 - 15],
-                    [79, -13, k * 6 - 12],
+                    [76, -13, k * 6 + 3],
+                    [79, -13, k * 6 + 6],
                     if k == 2 { 5 } else { 11 },
                 );
             }
-            p.rect([59, -23, -1], [63, -15, 4], 4);
-            p.rect([54, -14, -5], [67, -13, 9], 3);
-            p.rect([55, -12, -4], [66, -12, 8], 11);
-            p.rect([51, -14, -5], [53, 3, 9], 3);
-            p.rect([54, -10, -3], [54, 2, 7], 11);
-            let ends = [Vec3::new(50., -24., -19.), Vec3::new(90., 18., 22.)].map(|q| p.point(q));
-            m.nav = display(p, 26, [82., 14., -14.], Vec3::Z).map(|panel| Nav {
+            p.rect([59, -23, 17], [63, -15, 22], 4);
+            p.rect([54, -14, 13], [67, -13, 27], 3);
+            p.rect([55, -12, 14], [66, -12, 26], 11);
+            p.rect([51, -14, 13], [53, 3, 27], 3);
+            p.rect([54, -10, 15], [54, 2, 25], 11);
+            let ends = [Vec3::new(50., -24., 12.), Vec3::new(90., 18., 40.)].map(|q| p.point(q));
+            m.nav = display(p, 26, [82., 14., 4.], Vec3::Z).map(|panel| Nav {
                 panel,
-                console: p.cell(IVec3::new(86, 0, 2)),
-                seat: p.point(Vec3::new(61.5, 2.5, 2.5)),
+                console: p.cell(IVec3::new(86, 0, 20)),
+                seat: p.point(Vec3::new(61.5, 2.5, 20.5)),
                 facing: (p.basis.quat() * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2))
                     .normalize(),
                 area: (ends[0].min(ends[1]), ends[0].max(ends[1])),
             });
+        }
+        "arm station" => {
+            // One large screen over a desk with two hand controllers.
+            m.monitors = Some(monitors(p, 0, false));
+            p.rect([-22, -23, -23], [22, -13, -15], 3);
+            p.rect([-22, -12, -23], [22, -12, -15], 4);
+            p.rect([-10, -11, -18], [10, -11, -15], 11);
+            p.rect([-15, -11, -17], [-13, -7, -15], 5);
+            m.console = Some(p.cell(IVec3::new(0, -13, -19)));
+            m.reach = turned(p, IVec3::new(24, 32, 14));
+            m.lever = Some(grip(p, [14, -12, -14], IVec3::Z, IVec3::X, 21, false));
+            m.seat = p.point(Vec3::new(0.5, 2.5, 2.5));
+            p.rect([-2, -23, 4], [2, -15, 8], 4);
+            p.rect([-7, -14, 0], [7, -13, 12], 3);
+            p.rect([-6, -12, 1], [6, -12, 11], 5);
+            p.rect([-7, -12, 12], [7, 3, 14], 3);
+        }
+        "weapons station" => {
+            // The view of one gun, with those of all six around it.
+            m.monitors = Some(sights(p));
+            p.rect([-22, -23, -23], [22, -13, -18], 3);
+            p.rect([-22, -12, -23], [22, -12, -18], 4);
+            p.rect([-9, -11, -20], [9, -11, -18], 11);
+            m.console = Some(p.cell(IVec3::new(0, -13, -21)));
+            m.reach = turned(p, IVec3::new(24, 32, 20));
+            m.lever = Some(grip(p, [14, -12, -17], IVec3::Z, IVec3::X, 21, false));
+            m.seat = p.point(Vec3::new(0.5, 2.5, -6.5));
+            p.rect([-2, -23, -2], [2, -15, 2], 4);
+            p.rect([-7, -14, -5], [7, -13, 5], 3);
+            p.rect([-6, -12, -4], [6, -12, 4], 5);
+            p.rect([-7, -12, 5], [7, 3, 7], 3);
         }
         "reactor" => {
             p.rect([-26, -15, -22], [-18, 15, 22], 3);
@@ -1048,6 +1315,88 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
         }
         _ => {}
     }
+}
+/// One screen on the forward wall, from its lower left corner.
+fn screen(p: &mut Pen, x: i32, y: i32, w: i32, h: i32) -> crate::camera::Monitor {
+    p.rect(
+        [x, y, -23],
+        [x + w - 1, y + h - 1, -23],
+        crate::camera::MATERIAL,
+    );
+    crate::camera::Monitor {
+        corner: p.point(Vec3::new(x as f32, (y + h) as f32, -22.)),
+        across: p.basis.vector(Vec3::X),
+        down: p.basis.vector(Vec3::NEG_Y),
+        size: glam::Vec2::new(w as f32, h as f32),
+    }
+}
+/// The gunner's screens. Smaller than the captain's, and closer.
+fn sights(p: &mut Pen) -> [crate::camera::Monitor; crate::camera::SCREENS] {
+    p.rect([-19, -7, -23], [19, 12, -23], 4);
+    let mut out = [screen(p, -9, -4, 19, 13); crate::camera::SCREENS];
+    for k in 0..crate::camera::MOST {
+        let x = if k < 3 { -18 } else { 11 };
+        out[k + 1] = screen(p, x, 6 - 6 * (k as i32 % 3), 8, 5);
+    }
+    out
+}
+/// The captain's screens, `c` cells across: a large one level with the seat and
+/// three small ones either side, if there is room for those.
+fn monitors(p: &mut Pen, c: i32, sides: bool) -> [crate::camera::Monitor; crate::camera::SCREENS] {
+    let edge = if sides { 30 } else { 20 };
+    p.rect([c - edge, -10, -23], [c + edge, 14, -23], 4);
+    let main = screen(p, c - 18, -8, 37, 21);
+    let small = |k: usize| (if k < 3 { c - 29 } else { c + 21 }, 8 - 8 * (k as i32 % 3));
+    let mut out = [main; crate::camera::SCREENS];
+    for k in 0..crate::camera::MOST {
+        if !sides {
+            out[k + 1].size = glam::Vec2::ZERO;
+            continue;
+        }
+        let (x, y) = small(k);
+        out[k + 1] = screen(p, x, y, 9, 5);
+    }
+    out
+}
+/// Extra plate over the forward wall of a room, `wide` from side to side and up
+/// from `low`, and screens on the inside of it. The wall itself stays whole.
+/// Returns the corners of the armor, screens included.
+fn front(
+    p: &mut Pen,
+    screens: &[(i32, i32)],
+    [bottom, top]: [i32; 2],
+    wide: [i32; 2],
+    low: i32,
+) -> (IVec3, IVec3) {
+    for k in 0..3 {
+        for x in wide[0] + k..=wide[1] - k {
+            for y in (low + k).max(k - 24)..=24 - k {
+                let q = p.cell(IVec3::new(x, y, -29 - k));
+                let wall = p.cell(IVec3::new(x, y, -28));
+                if p.v.get(q) != 0 || p.v.get(wall) == 0 {
+                    continue;
+                }
+                let seam = (x + 64) % 16 == 0 || y == 0;
+                p.v.set(q, if k < 2 || seam { 3 } else { 1 });
+            }
+        }
+    }
+    for &(a, b) in screens {
+        p.rect([a - 2, bottom - 2, -23], [b + 2, top + 2, -22], 4);
+        p.rect([a, bottom, -22], [b, top, -22], 0);
+        p.rect([a, bottom, -23], [b, top, -23], crate::ship::FEED);
+        p.dot(b, top + 1, -22, 11);
+        // The camera it shows.
+        let c = (a + b) / 2;
+        p.rect([c - 4, 15, -31], [c + 4, 20, -31], 4);
+        p.rect([c - 2, 16, -31], [c, 19, -31], 8);
+        p.rect([c + 2, 17, -31], [c + 3, 18, -31], 5);
+    }
+    let (a, b) = (
+        p.cell(IVec3::new(wide[0], -24, -31)),
+        p.cell(IVec3::new(wide[1], 24, -22)),
+    );
+    (a.min(b), a.max(b))
 }
 fn nozzle(p: &mut Pen) {
     for z in 26i32..=92 {

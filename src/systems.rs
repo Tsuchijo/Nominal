@@ -139,11 +139,20 @@ impl Ship {
         out
     }
 }
-/// Point defense: seconds to bear on a target, between shots, and how far off
-/// a shot may go, in radians.
-const SPIN_UP: f32 = 0.4;
-const GUARD_CYCLE: f32 = 0.05;
-const GUARD_SPREAD: f32 = 0.012;
+/// Point defense: how fast the turret swings in radians per second, how closely
+/// it must bear before it counts as on target, and how long it then takes to
+/// open fire.
+const SWING: f32 = 1.1;
+const BEARING: f32 = 0.05;
+const SETTLE: f32 = 0.6;
+/// Seconds it takes to notice a change of course. Weaving stays ahead of it.
+const NOTICE: f32 = 0.6;
+/// How much wider it shoots, in radians, for each metre per second sideways by
+/// which its guess is out.
+const DODGE: f32 = 0.01;
+/// Seconds between shots, and how far off one may go in radians.
+const GUARD_CYCLE: f32 = 0.08;
+const GUARD_SPREAD: f32 = 0.014;
 impl Sim {
     /// Direction of the sun in ship axes.
     pub fn sun(&self) -> Vec3 {
@@ -184,6 +193,9 @@ impl Sim {
             if i.slot.is_some() {
                 bulk.add(i.mass(), i.pos);
             }
+        }
+        for (mass, at) in self.cargo() {
+            bulk.add(mass, at);
         }
         self.mass = bulk.mass;
         let (center, inertia) = (bulk.center(), bulk.inertia());
@@ -279,6 +291,7 @@ impl Sim {
                 System::PointDefense if live(ship, Device::PointDefense, i) => 1.,
                 System::LifeSupport if live(ship, Device::LifeSupport, i) => 1.,
                 System::Torpedo if live(ship, Device::Tube, i) => 1.,
+                System::Arm if live(ship, Device::Arm, i) => 1.,
                 _ => 0.,
             };
             let idle = if p.system == System::Reactor && p.running() {
@@ -333,7 +346,8 @@ impl Sim {
         }
     }
     /// Point defense fires at torpedoes from other ships while its circuit is
-    /// on. It aims ahead of them, and they can still dodge.
+    /// on. The turret has to come round and settle first, and it aims by a guess
+    /// at the course that lags behind the real one.
     pub fn defend(&mut self) {
         for i in 0..self.ship.pods.len() {
             let p = &self.ship.pods[i];
@@ -347,11 +361,39 @@ impl Sim {
                 && self.ship.live_at(Device::PointDefense, id))
             .then(|| self.threat(muzzle, normal))
             .flatten();
+            let swing = |aim: Vec3, to: Vec3| {
+                let d = to - aim;
+                (aim + d.clamp_length_max(SWING * DT)).normalize_or(to)
+            };
             let Some(j) = target else {
-                self.ship.pods[i].timer = SPIN_UP;
+                let p = &mut self.ship.pods[i];
+                p.timer = SETTLE;
+                p.mark = None;
+                p.aim = swing(p.aim, normal);
                 continue;
             };
+            let from = self.global(muzzle);
+            let own = self.drift(from);
+            let turn = self.flight.attitude;
+            let t = &self.ordnance.torpedoes[j];
+            let (serial, seen, to) = (t.id, t.velocity, t.pos - from);
             let p = &mut self.ship.pods[i];
+            let course = match p.mark {
+                Some((n, v)) if n == serial => v + (seen - v) * (DT / NOTICE),
+                _ => seen,
+            };
+            p.mark = Some((serial, course));
+            let mut lead = to;
+            for _ in 0..2 {
+                lead = to + (course - own) * (lead.length() / SHELL);
+            }
+            let way = turn.inverse() * lead.normalize_or_zero();
+            p.aim = swing(p.aim, way);
+            if p.aim.distance(way) > BEARING {
+                p.timer = SETTLE;
+                continue;
+            }
+            let fooled = (seen - course).reject_from(to).length();
             p.timer -= DT;
             if p.timer > 0. {
                 continue;
@@ -359,15 +401,8 @@ impl Sim {
             p.timer += GUARD_CYCLE;
             p.rounds -= 1.;
             let dry = p.rounds < 1.;
-            let from = self.global(muzzle);
-            let own = self.drift(from);
-            let t = &self.ordnance.torpedoes[j];
-            let (to, rush) = (t.pos - from, t.velocity - own);
-            let mut lead = to;
-            for _ in 0..2 {
-                lead = to + rush * (lead.length() / SHELL);
-            }
-            let aim = self.scatter(lead.normalize_or_zero(), GUARD_SPREAD);
+            let aim = turn * p.aim;
+            let aim = self.scatter(aim, GUARD_SPREAD + DODGE * fooled);
             let mut shot = Shot::shell(from, own + aim * SHELL, self.slot);
             shot.quiet = true;
             // Shells burst just past the target, so strays do not travel on.

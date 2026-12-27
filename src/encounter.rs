@@ -34,6 +34,7 @@ vessel! {
     autopilot: bool,
     shell: Vec<IVec3>,
     cracked: f32,
+    wear: std::collections::BTreeMap<usize, f32>,
     guns: Vec<crate::gunnery::Turret>,
     design: Option<Design>,
     mass: f32,
@@ -55,11 +56,17 @@ vessel! {
     flight: Flight,
     lock: Option<crate::track::Target>,
     follow: bool,
+    /// The robot arm, if the ship has one.
+    arm: Option<crate::arm::Arm>,
+    /// Pieces put away in the hoppers.
+    bin: Vec<crate::salvage::Worth>,
+    /// A wreck: no power, no air, and nobody's.
+    derelict: bool,
 }
 macro_rules! crew {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
         /// Everything that belongs to one crew member. Sim holds the one it is
-        /// being run or drawn for, and in a duel the other waits in `mate`.
+        /// being run or drawn for, and a second person waits in `mate`.
         pub struct Crew {
             /// Ship they are on, and what is left in their sprayer.
             pub slot: usize,
@@ -92,11 +99,17 @@ crew! {
     weld: crate::weld::Weld,
     crew: crate::locker::Crew,
     carry: Option<usize>,
+    /// The piece they have hold of.
+    grab: Option<crate::haul::Grab>,
+    sawing: f32,
     assist: bool,
     footing: crate::suit::Footing,
     radius: f32,
     beam: f32,
+    torch: f32,
     glance: [f32; 2],
+    /// Which camera is on the large screen at the helm.
+    camera: usize,
     zoom: f32,
     power: f32,
     outlook: (Mode, bool),
@@ -132,6 +145,9 @@ impl Link {
 #[derive(Clone, Copy, Debug)]
 pub struct Strike {
     pub other: bool,
+    /// Loose piece that was hit instead of a ship. `at` is then in cells of the
+    /// ship it came from.
+    pub body: Option<u32>,
     /// Cells of the ship that was hit, and the direction in its axes.
     pub at: Vec3,
     pub dir: Vec3,
@@ -187,8 +203,7 @@ impl Sim {
         std::mem::swap(&mut self.foam.left, &mut o.foam.left);
         self.other = Some(o);
     }
-    /// Swap crew members who are on the same ship, along with which of the ships
-    /// is called whose.
+    /// Swap crew members who are on the same ship.
     fn change_places(&mut self) {
         let Some(mut m) = self.mate.take() else {
             return;
@@ -196,10 +211,6 @@ impl Sim {
         self.relieve(&mut m);
         std::mem::swap(&mut self.foam.left, &mut m.spray);
         self.mate = Some(m);
-        if let Some(o) = &mut self.other {
-            std::mem::swap(&mut self.name, &mut o.name);
-            std::mem::swap(&mut self.mine, &mut o.mine);
-        }
     }
     /// See everything as the other crew member, from their ship. Twice brings
     /// back exactly what there was.
@@ -303,7 +314,7 @@ impl Sim {
         }
     }
     /// Move over to the other ship for good, with whatever is in hand.
-    pub(crate) fn board(&mut self) {
+    pub fn board(&mut self) {
         // Finish checking the ship being left.
         self.inspect_weld();
         let Some(link) = self.link() else { return };
@@ -355,6 +366,7 @@ impl Sim {
         let hit = |other, v: &Volume, o: Vec3, dir: Vec3, far| {
             v.pick_within(o, dir, far).map(|at| Strike {
                 other,
+                body: None,
                 at,
                 dir,
                 range: at.distance(o),
@@ -368,7 +380,7 @@ impl Sim {
             .or(near)
     }
     /// Mass in tonnes and inverse inertia in ship axes.
-    fn heft(&self) -> (f32, Mat3) {
+    pub(crate) fn heft(&self) -> (f32, Mat3) {
         if self.mass > 0. {
             return (self.mass, self.flight.inertia.inverse());
         }

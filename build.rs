@@ -1,5 +1,5 @@
 //! Embeds every file in modules/, so adding one needs no code change. Also
-//! numbers the build by its sources, since a duel needs the same one twice.
+//! numbers the build by its sources, since playing together needs the same one twice.
 use std::{env, fmt::Write, fs, path::Path};
 fn main() {
     println!("cargo:rerun-if-changed=modules");

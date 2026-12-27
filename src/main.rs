@@ -28,13 +28,17 @@ struct Game {
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
 }
-/// Wreckage, torpedoes from both ships and the other crew member.
-const BODIES: usize = 25 + 5 * (nominal::fracture::LIMIT + 2 * nominal::torpedo::SALVO + 1);
+/// Wreckage, torpedoes from both ships, the other crew member and the robot arm.
+const BODIES: usize = 25 + 5 * (nominal::fracture::LIMIT + 2 * nominal::torpedo::SALVO + 1 + 3);
 const PANELS: usize = 16;
-const GUNS: usize = 8;
+const GUNS: usize = 2 * nominal::camera::MOST;
 const SPARKS: usize = 64;
 /// Rows of the View uniform in trace.wgsl.
-const ROWS: usize = EFFECTS + 8 + 2 * SPARKS;
+const ROWS: usize = MONITORS + 5 * nominal::camera::SCREENS;
+/// Screens at the helm: corner and state, two sides, camera, and its turn.
+const MONITORS: usize = FEEDS + 7;
+/// Which tiles have working screens.
+const FEEDS: usize = EFFECTS + 8 + 2 * SPARKS;
 /// Lights of the other ship, then sparks.
 const EFFECTS: usize = SYSTEMS + 1 + 3 * ITEMS + 2 * LAMPS;
 /// Rows after the ones above: cfg, mid, num, seven of lights and two of frame.
@@ -56,12 +60,15 @@ fn glow(coolant: f32) -> f32 {
     (g * g * 40.).round() / 40.
 }
 /// Sixteen tiles to a float, which holds that many bits exactly.
-fn lights(ship: &nominal::ship::Ship, a: &mut [[f32; 4]]) {
+fn mark(ship: &nominal::ship::Ship, a: &mut [[f32; 4]], on: impl Fn(u16) -> bool) {
     for (i, &pod) in ship.tiles.iter().enumerate() {
-        if pod != u16::MAX && ship.live(Device::Light(pod)) {
+        if pod != u16::MAX && on(pod) {
             a[i / 64][i / 16 % 4] += (1 << (i % 16)) as f32;
         }
     }
+}
+fn lights(ship: &nominal::ship::Ship, a: &mut [[f32; 4]]) {
+    mark(ship, a, |pod| ship.live(Device::Light(pod)));
 }
 impl Game {
     /// Fireballs, tracers, motor flames and fragments. A count, then two rows each.
@@ -126,6 +133,10 @@ impl Game {
         let hulls = [
             Some((old.slot, &old.hull)),
             old.other.as_ref().map(|o| (o.slot, &o.hull)),
+            // A wreck that fell apart is still up there.
+            old.job
+                .as_ref()
+                .and_then(|j| Some((1, &**j.husk.as_ref()?))),
         ];
         let renew = |slot: usize, hull: &mut nominal::Volume| match hulls
             .iter()
@@ -211,13 +222,14 @@ impl Game {
             },
         };
         // Rails of the guns on both ships, in cells of this one.
-        let mut guns: Vec<(Vec3, glam::Quat, bool, f32)> = Vec::new();
+        let mut guns: Vec<(Vec3, glam::Quat, bool, [f32; 4])> = Vec::new();
         let rails = |guns: &[nominal::gunnery::Turret], ship: &nominal::ship::Ship| {
             guns.iter()
-                .filter(|g| !g.tube())
+                // Tubes in a torpedo room are part of the hull.
+                .filter(|g| g.outside || !g.tube())
                 .map(|g| {
                     let intact = ship.pods[g.pod].terminal;
-                    (g.pivot, g.orientation(), intact, g.pulse)
+                    (g.pivot, g.orientation(), intact, g.barrel())
                 })
                 .collect::<Vec<_>>()
         };
@@ -236,7 +248,7 @@ impl Game {
             panels.len().min(PANELS) as f32,
             guns.len().min(GUNS) as f32,
             frame.map_or(0., |f| if f.2 { 1. } else { 2. }),
-            s.guiding().is_some() as u8 as f32,
+            (s.guiding().is_some() && !s.on_screens()) as u8 as f32,
         ];
         lights(&s.ship, &mut a[3..10]);
         if let Some((lo, hi, _)) = frame {
@@ -248,11 +260,11 @@ impl Game {
             a[FIXED + 1 + 3 * i] = p.across.extend(0.).into();
             a[FIXED + 2 + 3 * i] = p.down.extend(0.).into();
         }
-        for (i, (pivot, aim, intact, pulse)) in guns.into_iter().take(GUNS).enumerate() {
+        for (i, (pivot, aim, intact, barrel)) in guns.into_iter().take(GUNS).enumerate() {
             let j = FIXED + 3 * PANELS + 3 * i;
             a[j] = pivot.extend(intact as u8 as f32).into();
             a[j + 1] = aim.into();
-            a[j + 2] = [pulse, 0., 0., 0.];
+            a[j + 2] = barrel;
         }
         let a = &mut a[SYSTEMS - BODIES..];
         let mut near: Vec<_> = s
@@ -324,7 +336,10 @@ impl Game {
         a[3] = u.extend(0.).into();
         a[4] = (q.inverse() * Vec3::new(1., 0.95, 0.35).normalize())
             .extend(
-                if s.bay().is_some() && self.yard.is_none() && s.guiding().is_none() {
+                if s.bay().is_some()
+                    && self.yard.is_none()
+                    && (s.guiding().is_none() || s.on_screens())
+                {
                     1.
                 } else {
                     0.36
@@ -369,13 +384,42 @@ impl Game {
             lights(&o.ship, &mut a[EFFECTS..]);
         }
         self.sparks(&mut a[EFFECTS + 7..]);
+        for (k, m) in s.monitors().into_iter().flatten().enumerate() {
+            if m.size.x < 1. {
+                continue;
+            }
+            let row = &mut a[MONITORS + 5 * k..];
+            row[1] = m.across.extend(m.size.x).into();
+            row[2] = m.down.extend(m.size.y).into();
+            // Dark, unless there is a camera and it works.
+            row[0] = m.corner.extend(1.).into();
+            if let Some((eye, turn)) = s.shown(k).and_then(|f| s.sees(f.1)) {
+                let zoom = if k == 0 && s.on_screens() {
+                    s.power
+                } else {
+                    1.
+                };
+                row[0][3] = 2.;
+                row[3] = eye.extend(nominal::editor::LENS / zoom).into();
+                row[4] = turn.into();
+            }
+        }
+        if s.design.is_some() {
+            mark(&s.ship, &mut a[FEEDS..], |pod| s.ship.picture(pod as usize));
+        } else {
+            // The stock ship has two, for the helm and the gun.
+            for (role, bit) in [(Role::Bridge, 1.), (Role::Weapons, 2.)] {
+                let pod = s.ship.pods.iter().position(|p| p.spec.role == role);
+                a[FEEDS][0] += pod.map_or(0., |i| s.ship.picture(i) as u8 as f32 * bit);
+            }
+        }
         a[17] = [width as f32, height as f32, 0., s.flash as u8 as f32];
         let gun = s.gunner().map(|k| &s.guns[k]);
         a[23] = [0., 0., gun.map_or(0., |g| g.pulse), 0.];
         a[24] = [
             s.beam,
             0.,
-            (s.mode == Mode::Console(Role::Weapons)) as u8 as f32,
+            (s.mode == Mode::Console(Role::Weapons) && !s.on_screens()) as u8 as f32,
             gun.is_some_and(|g| s.ship.pods[g.pod].terminal) as u8 as f32,
         ];
         let bodies = s.debris.bodies.iter().map(|b| {
@@ -400,7 +444,24 @@ impl Game {
             let center = pos - rot * nominal::suit::EYE;
             (center, rot, nominal::suit::SIZE, offset)
         });
-        for (i, (center, rot, size, offset)) in bodies.chain(flying).chain(mate).enumerate() {
+        // The arm of either ship. Its models come after the suit.
+        let limbs = s.arm.as_ref().map(nominal::arm::Arm::limbs).or_else(|| {
+            let o = s.other.as_ref()?;
+            let link = nominal::encounter::Link::new(&o.flight, &s.flight);
+            let limbs = o.arm.as_ref()?.limbs();
+            Some(limbs.map(|(p, q)| (link.point(p), link.turn * q)))
+        });
+        let boom = nominal::torpedo::model().len() + nominal::suit::figure().len();
+        let hand = boom + nominal::arm::boom().len();
+        let limbs = limbs.into_iter().flat_map(|l| {
+            use nominal::arm::{HAND, TUBE};
+            let sorts = [(TUBE, boom), (TUBE, boom), (HAND, hand)];
+            l.into_iter()
+                .zip(sorts)
+                .map(|((p, q), (size, offset))| (p, q, size, offset))
+        });
+        let all = bodies.chain(flying).chain(mate).chain(limbs);
+        for (i, (center, rot, size, offset)) in all.enumerate() {
             a[23][3] = (i + 1) as f32;
             let j = 25 + 5 * i;
             a[j] = center.extend((offset / 4) as f32).into();
@@ -431,6 +492,101 @@ fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
     .insert_resource(gpu)
     .add_systems(Update, renderer::draw);
     app
+}
+/// Offscreen poses on a salvage job: the start, a friend on the deck, the arm at
+/// work with its desk, the hangar empty and in use, a piece in hand, the ship from
+/// outside, and the payout.
+fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
+    *s = Sim::salvage(design, 7, 1, view == "mate");
+    s.hull.refresh();
+    s.other.as_mut().unwrap().hull.refresh();
+    let look = |s: &mut Sim, at: Vec3, to: Vec3| {
+        s.mode = Mode::Suit;
+        s.pos = at;
+        let d = (to - at).normalize();
+        s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+            * glam::Quat::from_rotation_x(d.y.asin());
+    };
+    let step = |s: &mut Sim, n: usize| {
+        for _ in 0..n {
+            s.step(Default::default());
+        }
+    };
+    let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
+    let floor = bay.0.y as f32;
+    let middle = (bay.0 + bay.1).as_vec3() * 0.5;
+    if matches!(view, "arm" | "bay-work" | "grab" | "report") {
+        // The engines come off, and one of them is parked in the bay.
+        let o = s.other.as_mut().unwrap();
+        o.hull.rect([0, 0, 440], [447, 447, 442], 0);
+        s.visit(|s| s.fracture());
+        // The heaviest one goes last, where the views below look for it.
+        s.debris.bodies.sort_by_key(|b| b.cells);
+        let last = s.debris.bodies.len() - 1;
+        let half = s.debris.bodies[last].size.y as f32 * 0.5;
+        let at = Vec3::new(middle.x, floor + half.min(100.) + 1., middle.z - 20.);
+        let pos = s.global(at);
+        let b = &mut s.debris.bodies[last];
+        b.pos = pos;
+        b.rotation = glam::Quat::IDENTITY;
+        b.velocity = Vec3::ZERO;
+        step(s, 60);
+    }
+    match view {
+        "job" => {
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+        }
+        "mate" => {
+            let deck = s.ship.pods[0].center;
+            s.pos = deck + Vec3::new(-14., 6., 28.);
+            let m = s.mate.as_mut().unwrap();
+            m.pos = deck + Vec3::new(4., 6., -4.);
+            m.head = glam::Quat::from_rotation_y(2.6);
+        }
+        "arm" | "arm-desk" => {
+            let desk = s.ship.pods.iter().position(|p| p.spec.role == Role::Arm);
+            let desk = desk.expect("an arm station");
+            let seat = s.ship.pods[desk].mount.seat;
+            if view == "arm" {
+                s.station = desk;
+                s.pos = seat;
+                s.mode = Mode::Console(Role::Arm);
+            } else {
+                look(s, seat + Vec3::new(8., 6., 16.), seat - Vec3::Z * 30.);
+            }
+        }
+        "bay" | "bay-work" => {
+            let at = Vec3::new(middle.x - 50., floor + 60., bay.1.z as f32 - 30.);
+            s.crew.suited = true;
+            look(s, at, middle + Vec3::new(10., -30., -160.));
+        }
+        "grab" => {
+            s.crew.suited = true;
+            let b = s.debris.bodies.last().unwrap();
+            let c = s.local(b.pos);
+            let at = Vec3::new(c.x + 10., floor + 40., c.z + b.size.z as f32 * 0.5 + 34.);
+            look(s, at, c.with_y(floor + 24.));
+            s.click();
+        }
+        "report" => {
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            s.act(nominal::coop::Action::Jump);
+            s.act(nominal::coop::Action::Jump);
+        }
+        _ => {
+            let c = s.flight.pivot;
+            look(
+                s,
+                c + Vec3::new(330., 60., -380.),
+                c + Vec3::new(0., -30., -20.),
+            );
+        }
+    }
+    if view != "report" {
+        step(s, 2);
+    }
 }
 /// Offscreen poses for ships built in the yard.
 fn custom_view(
@@ -487,33 +643,14 @@ fn custom_view(
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
-        // A duel: looking out at the enemy, their suit beside you, and the end.
-        "duel" | "mate" | "duel-over" => {
-            let mut next = Sim::duel([&design, &design]);
-            std::mem::swap(s, &mut next);
-            s.hull.refresh();
-            s.other.as_mut().unwrap().hull.refresh();
-            if view == "mate" {
-                let deck = s.ship.pods[0].center;
-                s.pos = deck + Vec3::new(-14., 6., 28.);
-                let m = s.mate.as_mut().unwrap();
-                m.slot = 0;
-                m.pos = deck + Vec3::new(4., 6., -4.);
-                m.head = glam::Quat::from_rotation_y(2.6);
-            } else {
-                s.pos = s.ship.pods[0].mount.seat;
-                s.mode = Mode::Console(Role::Bridge);
-                s.set_lock(Some(nominal::track::Target::Ship));
-            }
-            if view == "duel-over" {
-                s.duel.as_mut().unwrap().over = Some(Some(1));
-            }
-        }
+        // On the job. See the function for what each shows.
+        "job" | "mate" | "arm" | "arm-desk" | "bay" | "bay-work" | "grab" | "wreck-tug"
+        | "report" => job_view(s, &design, view),
         // The shipyard while a friend is connected.
         "lobby" => {
             game.notes = vec![
-                (3, "YOU: BUILDING    FRIEND: READY    PING 4 MS".into()),
-                (4, "BUILD A SHIP, THEN PRESS ENTER WHEN READY".into()),
+                (3, "YOUR FRIEND IS HERE    PING 4 MS".into()),
+                (4, "YOU BOTH FLY THIS SHIP. PRESS ENTER TO LAUNCH".into()),
             ];
             game.yard = Some(Editor::new(design));
             game.show_yard();
@@ -562,10 +699,7 @@ fn custom_view(
             if view == "zoom" {
                 let g = &s.guns[0];
                 o.flight.pos = s.flight.attitude * (g.base * Vec3::NEG_Z) * 150.;
-                s.pos = g.pivot;
-                s.head = g.orientation();
-                s.station = g.pod;
-                s.mode = Mode::Console(Role::Weapons);
+                s.take_gun(0);
             } else {
                 o.flight.pos = Vec3::new(6., 3., -150.);
                 s.pos = s.ship.pods[0].mount.seat;
@@ -578,13 +712,38 @@ fn custom_view(
                 s.step(Default::default());
             }
         }
+        // The desk seen from behind, the guns from outside, and a loading port.
+        "guns" => {
+            let is = |p: &nominal::ship::Pod| p.system == System::WeaponsStation;
+            let i = s.ship.pods.iter().position(is).expect("a station");
+            let m = s.ship.pods[i].mount;
+            s.pos = m.seat + m.facing * Vec3::new(9., 5., 22.);
+            s.head = m.facing * glam::Quat::from_rotation_y(0.25);
+        }
+        "turrets" | "port" => {
+            let wide = view == "turrets";
+            let g = s
+                .guns
+                .iter()
+                .position(|g| g.outside && (wide || !g.automatic()));
+            let g = &s.guns[g.expect("a weapon outside")];
+            let p = &s.ship.pods[g.pod];
+            let to = if wide {
+                s.pos = g.pivot + Vec3::new(50., 45., -95.);
+                g.pivot
+            } else {
+                let (a, b) = p.mount.port.expect("a port");
+                let at = (a + b + 1).as_vec3() * 0.5;
+                s.pos = at - p.normal.as_vec3() * 30. + Vec3::new(6., 0., 9.);
+                at
+            };
+            let way = (to - s.pos).normalize();
+            s.head = nominal::camera::level(way);
+        }
         "power" => near(s, Role::Distribution),
         "engine" => near(s, Role::Engine),
         "rail" => {
-            s.pos = s.guns[0].pivot;
-            s.head = s.guns[0].orientation();
-            s.station = s.guns[0].pod;
-            s.mode = Mode::Console(Role::Weapons);
+            s.take_gun(0);
         }
         // Looking at the raider from the bridge or from just outside its airlock,
         // or halfway through a torpedo run.
@@ -615,9 +774,7 @@ fn custom_view(
                         c.requested &= c.device != Device::PointDefense;
                     }
                 }
-                s.pos = s.guns[tube].pivot;
-                s.station = s.guns[tube].pod;
-                s.mode = Mode::Console(Role::Weapons);
+                s.take_gun(tube);
                 s.fire();
                 let steps = match view {
                     "tv" => 100,
@@ -693,10 +850,7 @@ fn custom_view(
             let far = if view == "guard" { 80. } else { 24. };
             let there = out * far - Vec3::Y * if view == "guard" { 12. } else { 0. };
             o.flight.pos = there;
-            s.station = s.guns[k].pod;
-            s.pos = s.guns[k].pivot;
-            s.head = s.guns[k].orientation();
-            s.mode = Mode::Console(Role::Weapons);
+            s.take_gun(k);
             if matches!(view, "slug" | "guard") {
                 s.fire();
             }
@@ -876,6 +1030,20 @@ fn custom_view(
                     ..Default::default()
                 });
             }
+        }
+        // The armored bow, and the helm with a camera shot away.
+        "bow" => {
+            s.pos = s.ship.pods[0].center + Vec3::new(-90., 40., -210.);
+            let d = (s.ship.pods[0].center - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+        }
+        "no-signal" => {
+            let c = s.ship.pods[s.cameras()[0]].center;
+            s.hull.cut(c, c, 12.);
+            s.fracture();
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
         }
         "hull" | "split" | "hot" => {
             if view == "hot" {

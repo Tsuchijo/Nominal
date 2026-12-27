@@ -1,0 +1,540 @@
+//! Moving pieces of ship around: by hand, by the robot arm, and into the holds
+//! that keep them. Pieces also bump into hulls and each other here.
+use crate::{
+    encounter::Strike,
+    flight::Flight,
+    fracture::Body,
+    modules::{Shape, Stat},
+    sim::{Mode, Sim, Tool, DT},
+    Volume, DIM,
+};
+use glam::{IVec3, Quat, Vec3};
+/// Arm's length, in cells.
+const REACH: f32 = 52.;
+/// What one person can push, in kN, and twist, in kNm.
+const FORCE: f32 = 2.;
+const TWIST: f32 = 2.;
+/// Farthest a piece may trail behind the hands, in cells.
+const SLIP: f32 = 60.;
+/// Fastest anything is pulled along, in m/s, and turned, in radians per second.
+const HASTE: f32 = 3.;
+const SPIN: f32 = 1.2;
+/// The widest piece the hoppers take, in cells. 2.2 m.
+pub const MOUTH: i32 = 44;
+/// How fast a piece may still move for magnets to catch it, in m/s, and the
+/// seconds that takes.
+const CATCH: f32 = 1.2;
+const SETTLE: f32 = 0.5;
+/// How a crew member has hold of a piece: which one, and where its middle is and
+/// how it is turned as they see it.
+#[derive(Clone, Copy, Debug)]
+pub struct Grab {
+    pub id: u32,
+    off: Vec3,
+    turn: Quat,
+}
+/// Something being pulled, in space.
+#[derive(Clone, Copy, Debug)]
+pub struct Load {
+    pub pos: Vec3,
+    pub rotation: Quat,
+    velocity: Vec3,
+    spin: Vec3,
+    mass: f32,
+    inertia: f32,
+}
+impl Load {
+    pub(crate) fn mass(&self) -> f32 {
+        self.mass
+    }
+}
+impl From<&Body> for Load {
+    fn from(b: &Body) -> Self {
+        Self {
+            pos: b.pos,
+            rotation: b.rotation,
+            velocity: b.velocity,
+            spin: b.spin,
+            mass: b.mass().max(0.01),
+            inertia: b.inertia(),
+        }
+    }
+}
+/// Impulse and twist for one tick that bring a load to a place and an angle,
+/// moving along with whatever holds it.
+pub(crate) fn pull(
+    l: &Load,
+    goal: (Vec3, Quat),
+    lead: (Vec3, Vec3),
+    most: (f32, f32),
+) -> (Vec3, Vec3) {
+    let want = lead.0 + ((goal.0 - l.pos) * 4.).clamp_length_max(HASTE);
+    let kick = (want - l.velocity) * l.mass * 0.25;
+    let mut off = goal.1 * l.rotation.inverse();
+    if off.w < 0. {
+        off = -off;
+    }
+    let err = Vec3::new(off.x, off.y, off.z) * 2.;
+    let want = lead.1 + (err * 4.).clamp_length_max(SPIN);
+    let twist = (want - l.spin) * l.inertia * 0.25;
+    (
+        kick.clamp_length_max(most.0 * DT),
+        twist.clamp_length_max(most.1 * DT),
+    )
+}
+impl Body {
+    /// Close enough, as if it were a ball of the same size.
+    pub(crate) fn inertia(&self) -> f32 {
+        self.mass().max(0.01) * self.radius() * self.radius() * 0.25 + 1e-3
+    }
+    /// An impulse on its middle and a twist, in kN s and kNm s.
+    pub(crate) fn push(&mut self, kick: Vec3, twist: Vec3) {
+        self.velocity += kick / self.mass().max(0.01);
+        self.spin = (self.spin + twist / self.inertia()).clamp_length_max(6.);
+    }
+    /// The middle in cells of a ship, and the turn against it.
+    fn seen(&self, f: &Flight) -> (Vec3, Quat) {
+        self.relative(f)
+    }
+}
+/// Where two things overlap: a place in space, the way out for the first, and
+/// how deep it is in metres.
+struct Touch {
+    at: Vec3,
+    out: Vec3,
+    deep: f32,
+}
+/// Follow points of one thing into the cells of another. `solid` says whether a
+/// cell is taken and `middle` is the middle of the first.
+fn touch(
+    points: impl Iterator<Item = Vec3>,
+    solid: impl Fn(IVec3) -> bool,
+    middle: Vec3,
+) -> Option<(Vec3, Vec3, f32)> {
+    let (mut sum, mut n, mut out) = (Vec3::ZERO, 0, Vec3::ZERO);
+    for p in points {
+        let c = p.floor().as_ivec3();
+        if !solid(c) {
+            continue;
+        }
+        sum += p;
+        n += 1;
+        for a in IVec3::AXES {
+            let (up, down) = (!solid(c + a * 5), !solid(c - a * 5));
+            out += a.as_vec3()
+                * match (up, down) {
+                    (true, false) => 1.,
+                    (false, true) => -1.,
+                    // A thin wall. Out is the side the rest of it is on.
+                    (true, true) => 0.5 * (middle - p).dot(a.as_vec3()).signum(),
+                    _ => 0.,
+                };
+        }
+        if n >= 60 {
+            break;
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let at = sum / n as f32;
+    let out = out.normalize_or((middle - at).normalize_or(Vec3::Y));
+    let deep = (1..=8)
+        .find(|k| !solid((at + out * *k as f32).floor().as_ivec3()))
+        .unwrap_or(8);
+    Some((at, out, deep as f32))
+}
+/// A piece against a hull.
+fn against(b: &Body, hull: &Volume, f: &Flight) -> Option<Touch> {
+    let (center, turn) = b.seen(f);
+    let far = b.radius() * 20.;
+    if center.cmplt(Vec3::splat(-far)).any() || center.cmpgt(DIM.as_vec3() + far).any() {
+        return None;
+    }
+    let points = b.skin.iter().map(|s| center + turn * *s);
+    let (at, out, deep) = touch(points, |c| hull.get(c) != 0, center)?;
+    Some(Touch {
+        at: f.pos + f.attitude * ((at - f.pivot) * 0.05),
+        out: f.attitude * out,
+        deep: deep * 0.05,
+    })
+}
+/// Impulse that stops two things from moving into each other, with some friction.
+/// `ease` is how easily the pair gives way along a direction.
+fn bounce(rush: Vec3, out: Vec3, ease: f32) -> Vec3 {
+    let hit = -rush.dot(out);
+    if hit <= 0. {
+        return Vec3::ZERO;
+    }
+    let push = 1.15 * hit / ease;
+    let slide = rush + out * hit;
+    out * push - (slide / ease).clamp_length_max(push * 0.3)
+}
+impl Sim {
+    /// This ship as something to be pulled.
+    pub(crate) fn as_load(&mut self) -> Load {
+        let (mass, inverse) = self.heft();
+        let easy = (inverse.x_axis.x + inverse.y_axis.y + inverse.z_axis.z) / 3.;
+        let f = &self.flight;
+        Load {
+            pos: f.pos,
+            rotation: f.attitude,
+            velocity: f.velocity,
+            spin: f.omega,
+            mass,
+            inertia: 1. / easy.max(1e-9),
+        }
+    }
+    /// Push and twist this ship about its middle.
+    pub(crate) fn wrench(&mut self, kick: Vec3, twist: Vec3) {
+        let inverse = self.heft().1;
+        if kick != Vec3::ZERO {
+            self.shove(self.flight.pos, kick);
+        }
+        let f = &mut self.flight;
+        f.omega += f.attitude * (inverse * (f.attitude.inverse() * twist));
+    }
+    /// First thing a cutter or a gripper meets: either ship, or a loose piece.
+    pub fn reach(&self, o: Vec3, d: Vec3, far: f32) -> Option<Strike> {
+        let hull = self.strike(o, d, far);
+        let mut near = hull.map_or(far, |h| h.range);
+        let mut best = hull;
+        for b in &self.debris.bodies {
+            let (center, turn) = b.relative(&self.flight);
+            let to = center - o;
+            let along = to.dot(d).clamp(0., near);
+            if (to - d * along).length() > b.radius() * 20. {
+                continue;
+            }
+            let back = turn.inverse();
+            let (from, way) = (b.middle() + back * (o - center), back * d);
+            if let Some(at) = self.debris.pick(b, from, way, near) {
+                let range = at.distance(from);
+                if range < near {
+                    near = range;
+                    best = Some(Strike {
+                        other: false,
+                        body: Some(b.id),
+                        at,
+                        dir: way,
+                        range,
+                    });
+                }
+            }
+        }
+        best
+    }
+    /// Loose piece under the crosshair, within reach.
+    pub fn aimed_piece(&self) -> Option<usize> {
+        let hit = self.reach(self.pos, self.basis()[0], REACH)?;
+        self.debris.find(hit.body?)
+    }
+    /// Take a piece off its magnets, and out of anyone's hands.
+    pub(crate) fn free_piece(&mut self, id: u32) {
+        let Some(i) = self.debris.find(id) else {
+            return;
+        };
+        let b = &mut self.debris.bodies[i];
+        b.rest = None;
+        b.settling = 0.;
+        let drop = |g: &mut Option<Grab>| {
+            if g.is_some_and(|g| g.id == id) {
+                *g = None;
+            }
+        };
+        drop(&mut self.grab);
+        if let Some(m) = &mut self.mate {
+            drop(&mut m.grab);
+        }
+        let gone = |a: &mut Option<crate::arm::Arm>| {
+            if let Some(a) = a {
+                let held = a.hold.map(|h| h.what);
+                if held == Some(crate::arm::Held::Piece(id)) {
+                    a.hold = None;
+                }
+            }
+        };
+        gone(&mut self.arm);
+        if let Some(o) = &mut self.other {
+            gone(&mut o.arm);
+        }
+    }
+    /// Take hold of the piece ahead, put away the one in hand, or let go of it.
+    /// False if there is nothing to do.
+    pub(crate) fn work_piece(&mut self) -> bool {
+        if let Some(g) = self.grab {
+            if self.hopper_ahead().is_some() {
+                match self.hopper_takes(g.id) {
+                    Ok(()) => self.stow(g.id),
+                    // Keep hold of it.
+                    Err(why) => self.notify(why),
+                }
+                return true;
+            }
+            self.grab = None;
+            self.notify("LET GO");
+            return true;
+        }
+        let Some(i) = self.aimed_piece() else {
+            return false;
+        };
+        let id = self.debris.bodies[i].id;
+        self.free_piece(id);
+        let b = &self.debris.bodies[i];
+        let (center, turn) = b.relative(&self.flight);
+        let back = self.head.inverse();
+        self.grab = Some(Grab {
+            id,
+            off: back * (center - self.pos),
+            turn: (back * turn).normalize(),
+        });
+        let name = self.describe(&self.debris.bodies[i]);
+        self.notify(name);
+        true
+    }
+    /// Pod whose hoppers the crew member is facing, within reach of the piece.
+    pub fn hopper_ahead(&self) -> Option<usize> {
+        let d = self.basis()[0];
+        let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
+        self.ship.pods.iter().position(|p| {
+            let Some((lo, hi)) = p.mount.hopper else {
+                return false;
+            };
+            let (a, b) = (
+                (lo.as_vec3() - 4. - self.pos) * inv,
+                (hi.as_vec3() + 5. - self.pos) * inv,
+            );
+            let near = a.min(b).max_element();
+            near < a.max(b).min_element() && near < 110.
+        })
+    }
+    /// Tonnes in the hoppers and the most they take.
+    pub fn hoppers(&self) -> (f32, f32) {
+        let pods = self.ship.pods.iter().filter(|p| p.connected);
+        (
+            self.bin.iter().map(|w| w.tonnes).fold(0., |a, b| a + b),
+            pods.map(|p| p.stats.get(Stat::Scrap))
+                .fold(0., |a, b| a + b),
+        )
+    }
+    pub fn hopper_takes(&self, id: u32) -> Result<(), &'static str> {
+        let b = self
+            .debris
+            .find(id)
+            .map(|i| &self.debris.bodies[i])
+            .ok_or("NOTHING IN HAND")?;
+        if b.size.max_element() > MOUTH {
+            return Err("TOO BIG FOR THE HOPPERS   /   CUT IT DOWN TO 2.2 M");
+        }
+        let (now, most) = self.hoppers();
+        if now + b.mass() > most {
+            return Err("THE HOPPERS ARE FULL   /   LEAVE IT ON THE FLOOR");
+        }
+        Ok(())
+    }
+    /// Put a piece in the hoppers for good.
+    fn stow(&mut self, id: u32) {
+        self.free_piece(id);
+        self.appraise();
+        let i = self.debris.find(id).expect("a piece");
+        let worth = self.debris.remove(i).worth.unwrap_or_default();
+        self.notify(format!("STOWED   /   {}", self.price_tag(&worth)));
+        self.bin.push(worth);
+    }
+    /// Pull the piece in a crew member's hands along.
+    fn step_grab(&mut self) {
+        let Some(g) = self.grab else { return };
+        let Some(i) = self.debris.find(g.id) else {
+            self.grab = None;
+            return;
+        };
+        if self.mode != Mode::Suit || self.tool != Tool::Hands || self.crew.lost {
+            self.grab = None;
+            return;
+        }
+        let goal = self.pos + self.head * g.off;
+        let (center, _) = self.debris.bodies[i].relative(&self.flight);
+        if center.distance(goal) > SLIP {
+            self.grab = None;
+            self.notify("LOST YOUR GRIP");
+            return;
+        }
+        let f = &self.flight;
+        let goal = (
+            self.global(goal),
+            (f.attitude * self.head * g.turn).normalize(),
+        );
+        let own = f.attitude * self.velocity * 0.05;
+        let lead = (self.drift(goal.0) + own, f.omega);
+        let b = &mut self.debris.bodies[i];
+        let (kick, twist) = pull(&Load::from(&*b), goal, lead, (FORCE, TWIST));
+        b.push(kick, twist);
+    }
+    /// How much a piece in hand slows somebody down.
+    pub(crate) fn burden(&self) -> f32 {
+        let held = self.grab.and_then(|g| self.debris.find(g.id));
+        held.map_or(1., |i| {
+            let m = self.debris.bodies[i].mass();
+            (1.2 / (0.8 + m)).clamp(0.25, 1.)
+        })
+    }
+    /// Keep clamped pieces in their place on this ship.
+    pub(crate) fn carry_pieces(&mut self) {
+        let f = &self.flight;
+        for b in &mut self.debris.bodies {
+            let Some((slot, at, turn)) = b.rest else {
+                continue;
+            };
+            if slot != self.slot {
+                continue;
+            }
+            b.pos = f.pos + f.attitude * ((at - f.pivot) * 0.05);
+            b.rotation = (f.attitude * turn).normalize();
+            b.velocity = f.velocity + f.omega.cross(b.pos - f.pos);
+            b.spin = f.omega;
+        }
+    }
+    /// Mass clamped to this ship and in its hoppers, and where, in cells.
+    pub(crate) fn cargo(&self) -> impl Iterator<Item = (f32, Vec3)> + '_ {
+        let hopper = self.ship.pods.iter().find_map(|p| p.mount.hopper);
+        let stowed: f32 = self.bin.iter().map(|w| w.tonnes).sum();
+        let bin = hopper.map(|(a, b)| (stowed, (a + b).as_vec3() * 0.5));
+        let held = self.debris.bodies.iter().filter_map(|b| {
+            let (slot, at, _) = b.rest?;
+            (slot == self.slot).then(|| (b.mass(), at))
+        });
+        held.chain(bin)
+    }
+    /// Magnets slow a piece that drifts into a hold, and then keep it.
+    fn step_magnets(&mut self) {
+        let holds: Vec<(Vec3, Vec3)> = self
+            .ship
+            .pods
+            .iter()
+            // Rooms have no console of their own to lose.
+            .filter(|p| p.connected && (p.terminal || p.bounds.is_none()))
+            .filter_map(|p| p.hold)
+            .map(|(a, b)| (a.as_vec3(), b.as_vec3() + 1.))
+            .collect();
+        if holds.is_empty() {
+            return;
+        }
+        let mut busy = vec![self.grab.map(|g| g.id)];
+        busy.push(self.mate.as_ref().and_then(|m| m.grab).map(|g| g.id));
+        let arms = [
+            self.arm.as_ref(),
+            self.other.as_ref().and_then(|o| o.arm.as_ref()),
+        ];
+        busy.extend(arms.into_iter().flatten().map(|a| match a.hold?.what {
+            crate::arm::Held::Piece(id) => Some(id),
+            _ => None,
+        }));
+        let f = &self.flight;
+        for b in self.debris.bodies.iter_mut().filter(|b| b.rest.is_none()) {
+            let (center, turn) = b.relative(f);
+            let inside = holds
+                .iter()
+                .any(|h| center.cmpge(h.0).all() && center.cmple(h.1).all());
+            if !inside || busy.contains(&Some(b.id)) {
+                b.settling = 0.;
+                continue;
+            }
+            let own = f.velocity + f.omega.cross(b.pos - f.pos);
+            b.velocity += (own - b.velocity) * 2.5 * DT;
+            b.spin += (f.omega - b.spin) * 2.5 * DT;
+            if b.velocity.distance(own) > CATCH {
+                b.settling = 0.;
+                continue;
+            }
+            b.settling += DT;
+            if b.settling >= SETTLE {
+                b.rest = Some((self.slot, center, turn));
+            }
+        }
+    }
+    /// Pieces against this ship.
+    fn bump_hull(&mut self) {
+        for i in 0..self.debris.bodies.len() {
+            let b = &self.debris.bodies[i];
+            if b.rest.is_some() {
+                continue;
+            }
+            let Some(t) = against(b, &self.hull, &self.flight) else {
+                continue;
+            };
+            let rush = b.drift(t.at) - self.drift(t.at);
+            let (mass, inertia) = (b.mass().max(0.01), b.inertia());
+            let arm = t.at - b.pos;
+            let ease = 1. / mass + arm.cross(t.out).length_squared() / inertia + 1. / self.heft().0;
+            let kick = bounce(rush, t.out, ease);
+            let b = &mut self.debris.bodies[i];
+            b.pos += t.out * t.deep * 0.4;
+            b.push(kick, arm.cross(kick));
+            if kick != Vec3::ZERO {
+                self.shove(t.at, -kick);
+            }
+        }
+    }
+    /// Pieces against each other.
+    fn bump_pieces(&mut self) {
+        let n = self.debris.bodies.len();
+        for i in 0..n {
+            for j in i + 1..n {
+                let (a, b) = (&self.debris.bodies[i], &self.debris.bodies[j]);
+                let fixed = (a.rest.is_some(), b.rest.is_some());
+                if fixed == (true, true) || a.pos.distance(b.pos) > a.radius() + b.radius() {
+                    continue;
+                }
+                // The smaller one's points against the larger one's cells.
+                let (k, m) = if a.cells < b.cells { (i, j) } else { (j, i) };
+                let (a, b) = (&self.debris.bodies[k], &self.debris.bodies[m]);
+                let turn = (b.rotation.inverse() * a.rotation).normalize();
+                let center = b.back(a.pos);
+                let points = a.skin.iter().map(|s| center + turn * *s);
+                let solid = |c: IVec3| self.debris.cell(b, c) != 0;
+                let Some((at, out, deep)) = touch(points, solid, center) else {
+                    continue;
+                };
+                let (at, out) = (b.point(at), b.rotation * out);
+                let give = |b: &Body| {
+                    if b.rest.is_some() {
+                        return 0.;
+                    }
+                    let arm = at - b.pos;
+                    1. / b.mass().max(0.01) + arm.cross(out).length_squared() / b.inertia()
+                };
+                let (ga, gb) = (give(a), give(b));
+                let kick = bounce(a.drift(at) - b.drift(at), out, ga + gb);
+                let step = out * deep * 0.05 * 0.4;
+                for (n, sign, share) in [(k, 1., ga), (m, -1., gb)] {
+                    let b = &mut self.debris.bodies[n];
+                    if b.rest.is_none() {
+                        let arm = at - b.pos;
+                        b.pos += step * sign * share / (ga + gb);
+                        b.push(kick * sign, arm.cross(kick) * sign);
+                    }
+                }
+            }
+        }
+    }
+    /// One tick of everything that is not part of a ship any more.
+    pub(crate) fn step_haul(&mut self) {
+        self.debris.settle(DT);
+        self.step_hold();
+        self.visit(|s| s.step_hold());
+        self.each_crew(|s| s.step_grab());
+        self.bump_hull();
+        self.visit(|s| s.bump_hull());
+        self.bump_pieces();
+        self.step_magnets();
+        self.visit(|s| s.step_magnets());
+        self.appraise();
+    }
+    /// Whether the crew is in a hangar.
+    pub fn in_hangar(&self) -> bool {
+        let part = |i: usize| self.design.as_ref()?.parts.get(i);
+        self.bay()
+            .and_then(part)
+            .is_some_and(|p| p.module.shape == Shape::Hangar)
+    }
+}

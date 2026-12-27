@@ -96,35 +96,36 @@ fn a_suit_keeps_you_off_the_controls_but_not_the_tools() {
     assert_eq!(s.mode, Mode::Console(Role::Bridge));
 }
 #[test]
-fn thirty_seconds_without_air() {
+fn nobody_lasts_long_without_air() {
     let mut s = scout();
     let c = s.ship.pods[0].center + 0.5;
     s.pos = c;
-    step(&mut s, 60 * 40);
+    step(&mut s, 60 * 5);
     assert_eq!(s.crew.left(), None, "the cabin is fine");
     // Outside, without a suit.
     s.pos = c + Vec3::Y * 60.;
     let out = s.pos;
-    step(&mut s, 60 * 20);
+    let breath = (BREATH * 60.) as usize;
+    step(&mut s, breath / 2);
     assert!(!s.crew.lost);
     let left = s.crew.left().unwrap();
-    assert!((left - (BREATH - 20.)).abs() < 0.2, "{left}");
+    assert!((left - BREATH * 0.5).abs() < 0.2, "{left}");
     // Back inside in time.
     s.pos = c;
-    step(&mut s, 60 * 8);
+    step(&mut s, breath);
     assert_eq!(s.crew.left(), None);
     s.pos = out;
-    step(&mut s, 60 * 31);
+    step(&mut s, breath + 60);
     assert!(s.crew.lost);
     // With one on there is no hurry.
     let mut s = scout();
     change(&mut s);
     s.pos = out;
-    step(&mut s, 60 * 120);
+    step(&mut s, breath + 60);
     assert!(!s.crew.lost && s.crew.left().is_none());
     // Fine aboard the stock ship, which has no air model.
     let mut s = Sim::default();
-    step(&mut s, 60 * 40);
+    step(&mut s, breath + 60);
     assert!(!s.crew.lost);
 }
 #[test]
@@ -132,9 +133,9 @@ fn walking_off_stops_the_change() {
     let mut s = scout();
     at_locker(&mut s);
     s.click();
-    step(&mut s, 60);
+    step(&mut s, 5);
     s.pos = s.ship.pods[2].center + 0.5;
-    step(&mut s, 60 * 6);
+    step(&mut s, (CHANGE * 60.) as usize + 60);
     assert!(!s.crew.suited && s.crew.changing.is_none());
 }
 #[test]

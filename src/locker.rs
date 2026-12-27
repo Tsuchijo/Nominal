@@ -10,21 +10,43 @@ use glam::{IVec3, Vec3};
 pub const CHANGE: f32 = 5.;
 /// Seconds without air before the crew member blacks out for good.
 pub const BREATH: f32 = 30.;
+/// Seconds of oxygen in a full suit, and how much quicker it fills up again
+/// where there is air.
+pub const TANK: f32 = 240.;
+const TOPUP: f32 = 24.;
+/// Seconds left when the suit gives a warning.
+pub const RESERVE: f32 = 60.;
 /// Pressure needed to stay awake without a suit, in atmospheres.
 pub const THIN: f32 = 0.1;
 /// Getting your breath back is this much quicker than losing it.
 const RECOVER: f32 = 3.;
 /// Farthest from the locker while changing, in cells.
 const REACH: f32 = 50.;
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub struct Crew {
     pub suited: bool,
+    /// Seconds of oxygen left in the suit.
+    pub tank: f32,
     /// Seconds spent changing, and the locker being used.
     pub changing: Option<(f32, Vec3)>,
     /// Seconds without air.
     pub gasping: f32,
     /// Blacked out. The scene should start over.
     pub lost: bool,
+    /// Seconds since then.
+    pub out: f32,
+}
+impl Default for Crew {
+    fn default() -> Self {
+        Self {
+            suited: false,
+            tank: TANK,
+            changing: None,
+            gasping: 0.,
+            lost: false,
+            out: 0.,
+        }
+    }
 }
 impl Crew {
     /// Seconds left before blacking out, while short of air.
@@ -84,7 +106,20 @@ impl Sim {
                 });
             }
         }
-        if self.crew.suited || self.breathable() {
+        if self.crew.lost {
+            return;
+        }
+        let air = self.breathable();
+        if air {
+            self.crew.tank = (self.crew.tank + DT * TOPUP).min(TANK);
+        } else if self.crew.suited {
+            let old = self.crew.tank;
+            self.crew.tank = (old - DT).max(0.);
+            if old > RESERVE && self.crew.tank <= RESERVE {
+                self.notify("SUIT OXYGEN LOW   /   ONE MINUTE LEFT");
+            }
+        }
+        if air || self.crew.suited && self.crew.tank > 0. {
             self.crew.gasping = (self.crew.gasping - DT * RECOVER).max(0.);
         } else {
             self.crew.gasping += DT;

@@ -49,6 +49,8 @@ stats! {
     // Fuel used when working flat out.
     Burn "burn" "BURN" "KG/S" 0.12 false;
     Rounds "rounds" "ROUNDS" "" 0.10 true;
+    // Loose scrap its hoppers take.
+    Scrap "scrap" "HOPPER" "T" 0.0 true;
 }
 const COUNT: usize = STATS.len();
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -120,18 +122,33 @@ pub enum System {
     PointDefense,
     Floodlight,
     LifeSupport,
+    Camera,
+    /// The robot arm outside, and the desk it is worked from.
+    Arm,
+    ArmStation,
+    /// The desk that works the guns outside.
+    WeaponsStation,
 }
 impl System {
+    /// Something a gunner aims.
+    pub fn weapon(self) -> bool {
+        matches!(
+            self,
+            System::Railgun | System::Chaingun | System::Beam | System::Torpedo
+        )
+    }
     /// Screens, guns and lamps have a fixed amount of room in the shader.
     pub fn limit(self) -> usize {
         match self {
-            System::Helm => 1,
+            System::Helm | System::Arm | System::ArmStation => 1,
+            System::WeaponsStation => 2,
             System::Reactor => 3,
             System::Engine => 8,
             System::Railgun | System::Floodlight => 4,
             // Shares its console screen with the guns.
             System::Torpedo | System::Beam => 2,
             System::Chaingun => 4,
+            System::Camera => crate::camera::MOST,
             _ => usize::MAX,
         }
     }
@@ -146,11 +163,13 @@ pub enum Shape {
     Tube,
     Shaft,
     Truss,
+    /// A large bay without a front wall. Never holds air.
+    Hangar,
 }
 impl Shape {
     /// Cells from the tile center to the outer surface.
     pub fn surface(self) -> i32 {
-        if self == Shape::Room {
+        if matches!(self, Shape::Room | Shape::Hangar) {
             28
         } else {
             24
@@ -272,6 +291,10 @@ struct Raw {
     stats: HashMap<String, f32>,
     #[serde(default)]
     spread: HashMap<String, f32>,
+    #[serde(default)]
+    price: f32,
+    core: Option<[i32; 6]>,
+    hold: Option<[i32; 6]>,
 }
 #[derive(Debug)]
 pub struct Spec {
@@ -294,6 +317,12 @@ pub struct Spec {
     pub fixed: bool,
     /// Crew can pass through.
     pub walkable: bool,
+    /// Credits a salvage yard pays for it in working order, and the cells that
+    /// have to be in one piece. Equipment counts whole.
+    pub price: f32,
+    pub core: Option<(IVec3, IVec3)>,
+    /// Space in which magnets catch and hold loose scrap.
+    pub hold: Option<(IVec3, IVec3)>,
     /// Only for ships that already have it. Left out of the parts list.
     pub retired: bool,
     pub fixtures: Vec<String>,
@@ -398,7 +427,7 @@ pub fn catalog() -> &'static Catalog {
         let mut all = Catalog::read(&files);
         all.print = files
             .iter()
-            .fold(0, |h, f| crate::duel::mix(h, f.1.as_bytes()));
+            .fold(0, |h, f| crate::coop::mix(h, f.1.as_bytes()));
         all
     })
 }
@@ -437,7 +466,8 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 13] = [
+pub const FIXTURES: [&str; 16] = [
+    "weapons station",
     "helm",
     "command deck",
     "railgun",
@@ -451,6 +481,8 @@ pub const FIXTURES: [&str; 13] = [
     "cargo door",
     "scrubber",
     "lockers",
+    "arm station",
+    "bay lock",
 ];
 fn side(name: &str) -> Result<IVec3, String> {
     Ok(match name {
@@ -525,10 +557,11 @@ fn build(raw: Raw) -> Result<Spec, String> {
     if size.cmplt(IVec3::ONE).any() || size.element_product() > 32 {
         return Err("size must be 1 or more each way".into());
     }
-    if size != IVec3::ONE && raw.shape != Shape::Room && raw.shape != Shape::Tube {
-        return Err("only rooms and tubes can cover several tiles".into());
+    let hangar = raw.shape == Shape::Hangar;
+    if size != IVec3::ONE && !hangar && !matches!(raw.shape, Shape::Room | Shape::Tube) {
+        return Err("only rooms, tubes and hangars can cover several tiles".into());
     }
-    if size.y != 1 {
+    if size.y != 1 && !hangar {
         return Err("modules are one deck high".into());
     }
     if raw.id.is_empty()
@@ -544,8 +577,10 @@ fn build(raw: Raw) -> Result<Spec, String> {
     let mut tiles = Vec::new();
     if raw.mount.is_none() {
         for z in 0..size.z {
-            for x in 0..size.x {
-                tiles.push(IVec3::new(x, 0, z));
+            for y in 0..size.y {
+                for x in 0..size.x {
+                    tiles.push(IVec3::new(x, y, z));
+                }
             }
         }
         for t in &raw.reserve {
@@ -597,7 +632,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         (None, None) => {
             for &t in &tiles[..size.element_product() as usize] {
                 for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
-                    let arm = raw.shape != Shape::Room
+                    let arm = !matches!(raw.shape, Shape::Room | Shape::Hangar)
                         && (ports.iter().any(|p| (p.tile, p.dir) == (t, d))
                             || tiles.contains(&(t + d)));
                     if tiles.contains(&(t + d)) || clear.contains(&(t + d)) || arm {
@@ -605,7 +640,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
                     }
                     let size = match raw.shape {
                         Shape::Room if d.y != 0 => Size::Large,
-                        Shape::Truss => Size::Large,
+                        Shape::Truss | Shape::Hangar => Size::Large,
                         _ => Size::Medium,
                     };
                     faces.push((t, d, size));
@@ -675,6 +710,10 @@ fn build(raw: Raw) -> Result<Spec, String> {
             return Err(format!("too wide for its mount, keep within {hi} cells"));
         }
     }
+    let span = |b: [i32; 6]| {
+        let (p, q) = (IVec3::from_slice(&b[..3]), IVec3::from_slice(&b[3..]));
+        (p.min(q), p.max(q))
+    };
     let mut usual = Stats::default();
     for s in STATS {
         usual.set(s.stat, s.spread);
@@ -703,6 +742,9 @@ fn build(raw: Raw) -> Result<Spec, String> {
         clear,
         hardpoints,
         fixed: raw.fixed,
+        price: raw.price,
+        core: raw.core.map(span),
+        hold: raw.hold.map(span),
         walkable: !raw.open,
         retired: raw.retired,
         fixtures: raw.fixtures,

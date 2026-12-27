@@ -3,7 +3,14 @@
 use crate::{brick_origin, flight::Flight, Volume, BRICKS, CELLS, DIM};
 use glam::{IVec3, Quat, Vec3};
 use std::collections::HashMap;
-pub const LIMIT: usize = 32;
+/// Most pieces at once. The shader has room for this many.
+pub const LIMIT: usize = 40;
+/// Fewer cells than this are swarf, and vanish.
+const CRUMB: usize = 32;
+/// Points on the surface of a piece that are tested for collisions.
+const SKIN: usize = 420;
+/// Seconds after a cut before a piece is checked for coming apart.
+const PAUSE: f32 = 0.12;
 pub const BUDGET: usize = 64 * 1024 * 1024;
 pub struct Body {
     /// Tells the sensors which piece this is.
@@ -19,8 +26,51 @@ pub struct Body {
     pub cells: usize,
     /// Slot of the ship it came from.
     pub owner: usize,
+    /// Clamped to the ship in this slot, at a place and angle in its axes.
+    pub rest: Option<(usize, Vec3, Quat)>,
+    /// Seconds spent coming to rest in a hold.
+    pub(crate) settling: f32,
+    /// What it would fetch. Worked out again whenever it changes.
+    pub worth: Option<crate::salvage::Worth>,
+    /// Points on the surface, in cells from the middle.
+    pub(crate) skin: Vec<Vec3>,
+    /// Seconds until it is checked for coming apart, after a cut.
+    pub(crate) cracked: f32,
+}
+/// How the cells of a ship sat in space when a piece of it came loose: a cell,
+/// where that is, which way the ship was turned, and how that place moved.
+struct Setting {
+    cell: Vec3,
+    at: Vec3,
+    turn: Quat,
+    velocity: Vec3,
+    spin: Vec3,
 }
 impl Body {
+    /// Middle of the piece, in cells of the ship it came from. Those never change,
+    /// however often it is cut.
+    pub fn middle(&self) -> Vec3 {
+        self.origin.as_vec3() + self.size.as_vec3() * 0.5
+    }
+    /// From cells of the ship it came from to a place in space, and back.
+    pub fn point(&self, cell: Vec3) -> Vec3 {
+        self.pos + self.rotation * ((cell - self.middle()) * 0.05)
+    }
+    pub fn back(&self, at: Vec3) -> Vec3 {
+        self.middle() + self.rotation.inverse() * (at - self.pos) * 20.
+    }
+    /// Velocity of a place on it.
+    pub fn drift(&self, at: Vec3) -> Vec3 {
+        self.velocity + self.spin.cross(at - self.pos)
+    }
+    /// Tonnes.
+    pub fn mass(&self) -> f32 {
+        self.cells as f32 / crate::systems::DENSITY
+    }
+    /// Distance from the middle to the farthest corner, in metres.
+    pub fn radius(&self) -> f32 {
+        self.size.as_vec3().length() * 0.025
+    }
     pub fn relative(&self, f: &Flight) -> (Vec3, Quat) {
         (
             f.pivot + f.attitude.inverse() * (self.pos - f.pos) * 20.,
@@ -39,7 +89,13 @@ impl Default for Debris {
     fn default() -> Self {
         Self {
             bodies: Vec::new(),
-            packed: [crate::torpedo::model(), crate::suit::figure()].concat(),
+            packed: [
+                crate::torpedo::model(),
+                crate::suit::figure(),
+                crate::arm::boom(),
+                crate::arm::hand(),
+            ]
+            .concat(),
             dirty: true,
         }
     }
@@ -163,21 +219,281 @@ impl Debris {
     /// Make room for a piece by dropping smaller ones. False if it cannot fit.
     fn make_room(&mut self, cells: usize, need: usize) -> bool {
         while self.bodies.len() >= LIMIT || self.packed.len() + need > BUDGET {
-            let small = (0..self.bodies.len()).min_by_key(|i| self.bodies[*i].cells);
+            // Never something worth keeping, or already stowed.
+            let kept = |b: &Body| b.rest.is_some() || b.worth.as_ref().is_some_and(|w| w.finds());
+            let small = (0..self.bodies.len())
+                .filter(|i| !kept(&self.bodies[*i]))
+                .min_by_key(|i| self.bodies[*i].cells);
             let Some(i) = small.filter(|i| self.bodies[*i].cells < cells) else {
                 return false;
             };
-            let b = self.bodies.remove(i);
-            let n = bytes(b.size);
-            self.packed.drain(b.offset..b.offset + n);
-            for later in self.bodies.iter_mut().filter(|l| l.offset > b.offset) {
-                later.offset -= n;
-            }
+            self.remove(i);
         }
         true
     }
+    pub(crate) fn remove(&mut self, i: usize) -> Body {
+        let b = self.bodies.remove(i);
+        let n = bytes(b.size);
+        self.packed.drain(b.offset..b.offset + n);
+        for later in self.bodies.iter_mut().filter(|l| l.offset > b.offset) {
+            later.offset -= n;
+        }
+        self.dirty = true;
+        b
+    }
+    pub fn find(&self, id: u32) -> Option<usize> {
+        self.bodies.iter().position(|b| b.id == id)
+    }
+    /// Material at a cell of the ship the piece came from.
+    pub fn cell(&self, b: &Body, p: IVec3) -> u8 {
+        let a = p - b.origin;
+        if a.cmplt(IVec3::ZERO).any() || a.cmpge(b.size).any() {
+            return 0;
+        }
+        self.packed[b.offset + (a.x + b.size.x * (a.y + b.size.y * a.z)) as usize]
+    }
+    /// Whether the piece has anything within `r` cells of a place, in cells of
+    /// the ship it came from.
+    pub fn solid_at(&self, b: &Body, p: Vec3, r: f32) -> bool {
+        let lo = (p - r).floor().as_ivec3().max(b.origin);
+        let hi = (p + r).floor().as_ivec3().min(b.origin + b.size - 1);
+        (lo.z..=hi.z).any(|z| {
+            (lo.y..=hi.y).any(|y| {
+                (lo.x..=hi.x).any(|x| {
+                    let c = IVec3::new(x, y, z);
+                    let a = c.as_vec3();
+                    self.cell(b, c) != 0 && p.distance_squared(p.clamp(a, a + 1.)) < r * r
+                })
+            })
+        })
+    }
+    /// First cell a ray meets, all in cells of the ship the piece came from.
+    pub fn pick(&self, b: &Body, o: Vec3, d: Vec3, far: f32) -> Option<Vec3> {
+        let d = d.map(|v| if v.abs() < 1e-7 { 1e-7 } else { v });
+        let inv = d.recip();
+        let low = b.origin.as_vec3();
+        let (a, z) = ((low - o) * inv, (low + b.size.as_vec3() - o) * inv);
+        let mut t = a.min(z).max_element().max(0.);
+        let end = a.max(z).min_element().min(far);
+        let ahead = Vec3::select(d.cmpge(Vec3::ZERO), Vec3::ONE, Vec3::ZERO);
+        for _ in 0..1500 {
+            if t > end {
+                break;
+            }
+            let p = (o + d * t + d.signum() * 1e-3).floor();
+            if self.cell(b, p.as_ivec3()) != 0 {
+                return Some(p + 0.5);
+            }
+            t = ((p + ahead - o) * inv).min_element().max(t + 1e-4);
+        }
+        None
+    }
+    /// Take a capsule out of a piece. Places are in cells of the ship it came
+    /// from. Returns how many cells went.
+    pub fn cut(&mut self, i: usize, start: Vec3, end: Vec3, r: f32) -> usize {
+        let b = &mut self.bodies[i];
+        let d = end - start;
+        let lo = (start.min(end) - r).floor().as_ivec3().max(b.origin);
+        let hi = (start.max(end) + r)
+            .ceil()
+            .as_ivec3()
+            .min(b.origin + b.size - 1);
+        let mut n = 0;
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let p = IVec3::new(x, y, z);
+                    let a = p - b.origin;
+                    let k = b.offset + (a.x + b.size.x * (a.y + b.size.y * a.z)) as usize;
+                    if self.packed[k] == 0 {
+                        continue;
+                    }
+                    let q = p.as_vec3() + 0.5 - start;
+                    let t = (q.dot(d) / d.length_squared().max(1e-6)).clamp(0., 1.);
+                    if (q - d * t).length_squared() <= r * r {
+                        self.packed[k] = 0;
+                        n += 1;
+                    }
+                }
+            }
+        }
+        if n > 0 {
+            self.dirty = true;
+            b.cells -= n;
+            b.worth = None;
+            if b.cracked <= 0. {
+                b.cracked = PAUSE;
+            }
+        }
+        n
+    }
+    /// Look for pieces that recent cuts have parted.
+    pub(crate) fn settle(&mut self, dt: f32) {
+        let mut due = Vec::new();
+        for b in self.bodies.iter_mut().filter(|b| b.cracked > 0.) {
+            b.cracked -= dt;
+            if b.cracked <= 0. {
+                due.push(b.id);
+            }
+        }
+        for id in due {
+            if let Some(i) = self.find(id) {
+                self.part(i);
+            }
+        }
+    }
+    /// Split a piece into whatever no longer hangs together. The largest part
+    /// keeps its number.
+    fn part(&mut self, i: usize) {
+        let b = &self.bodies[i];
+        let (size, base) = (b.size, b.offset);
+        let volume = (size.x * size.y * size.z) as usize;
+        let step = [1, size.x, size.x * size.y];
+        let mut left: Vec<bool> = self.packed[base..base + volume]
+            .iter()
+            .map(|m| *m != 0)
+            .collect();
+        let spot = |k: usize| {
+            let k = k as i32;
+            IVec3::new(k % size.x, k / size.x % size.y, k / (size.x * size.y))
+        };
+        let mut groups: Vec<Vec<u32>> = Vec::new();
+        for start in 0..volume {
+            if !left[start] {
+                continue;
+            }
+            left[start] = false;
+            let mut group = vec![start as u32];
+            let mut next = 0;
+            while next < group.len() {
+                let k = group[next] as usize;
+                next += 1;
+                let p = spot(k);
+                for axis in 0..3 {
+                    for (inside, by) in [
+                        (p[axis] > 0, -step[axis]),
+                        (p[axis] + 1 < size[axis], step[axis]),
+                    ] {
+                        let q = (k as i32 + by) as usize;
+                        if inside && left[q] {
+                            left[q] = false;
+                            group.push(q as u32);
+                        }
+                    }
+                }
+            }
+            groups.push(group);
+        }
+        groups.sort_by_key(|g| (std::cmp::Reverse(g.len()), g[0]));
+        let whole = groups.len() == 1;
+        let b = self.remove_shell(i, whole);
+        let Some((mut old, cells)) = b else { return };
+        if whole {
+            // Nothing came off, but the outside has changed.
+            let all: Vec<IVec3> = groups[0].iter().map(|k| spot(*k as usize)).collect();
+            old.skin = skin(&all, old.size);
+            self.bodies.insert(i, old);
+            return;
+        }
+        let mut id = Some(old.id);
+        for g in groups {
+            let list: Vec<(IVec3, u8)> = g
+                .iter()
+                .map(|k| (old.origin + spot(*k as usize), cells[*k as usize]))
+                .collect();
+            let setting = Setting {
+                cell: old.middle(),
+                at: old.pos,
+                turn: old.rotation,
+                velocity: old.velocity,
+                spin: old.spin,
+            };
+            // Cut apart, not blown apart.
+            if self.add(&list, setting, old.owner, 0.02) {
+                if let Some(id) = id.take() {
+                    let b = self.bodies.last_mut().unwrap();
+                    b.id = id;
+                    // The rest of it stays where it was clamped.
+                    b.rest = old.rest.map(|(slot, at, turn)| {
+                        let by = b.origin.as_vec3() + b.size.as_vec3() * 0.5 - old.middle();
+                        (slot, at + turn * by, turn)
+                    });
+                }
+            }
+        }
+    }
+    /// Take a piece out to change it, along with its cells unless it stays whole.
+    fn remove_shell(&mut self, i: usize, whole: bool) -> Option<(Body, Vec<u8>)> {
+        if whole {
+            return Some((self.bodies.remove(i), Vec::new()));
+        }
+        let b = &self.bodies[i];
+        let cells = self.packed[b.offset..b.offset + bytes(b.size)].to_vec();
+        Some((self.remove(i), cells))
+    }
+    /// Make a piece out of these cells of a ship. False if there is no room.
+    fn add(&mut self, g: &[(IVec3, u8)], from: Setting, owner: usize, kick: f32) -> bool {
+        let (lo, hi) = g
+            .iter()
+            .fold((g[0].0, g[0].0), |(a, b), p| (a.min(p.0), b.max(p.0)));
+        let size = hi - lo + 1;
+        let need = bytes(size);
+        if g.len() < CRUMB || !self.make_room(g.len(), need) {
+            return false;
+        }
+        let offset = self.packed.len();
+        self.packed.resize(offset + need, 0);
+        for (p, m) in g {
+            let a = *p - lo;
+            self.packed[offset + (a.x + size.x * (a.y + a.z * size.y)) as usize] = *m;
+        }
+        let local: Vec<IVec3> = g.iter().map(|p| p.0 - lo).collect();
+        let arm = from.turn * ((lo.as_vec3() + size.as_vec3() * 0.5 - from.cell) * 0.05);
+        self.bodies.push(Body {
+            id: crate::track::serial(),
+            origin: lo,
+            pos: from.at + arm,
+            rotation: from.turn,
+            velocity: from.velocity + from.spin.cross(arm) + arm.normalize_or_zero() * kick,
+            spin: from.spin,
+            size,
+            offset,
+            cells: g.len(),
+            owner,
+            rest: None,
+            settling: 0.,
+            worth: None,
+            skin: skin(&local, size),
+            cracked: 0.,
+        });
+        self.dirty = true;
+        true
+    }
+    /// Whether another piece of any likely size would fit.
+    pub(crate) fn has_room(&self) -> bool {
+        self.bodies.len() < LIMIT && self.packed.len() < BUDGET / 2
+    }
+    /// Turn what is left of a hull into one piece.
+    pub(crate) fn swallow(&mut self, v: &mut Volume, f: &Flight, owner: usize) {
+        let mut g = Vec::new();
+        for b in (0..BRICKS).filter(|b| v.counts[*b] > 0) {
+            for k in 0..CELLS {
+                let m = v.cells[b * CELLS + k];
+                if m != 0 {
+                    let k = k as i32;
+                    g.push((brick_origin(b) + IVec3::new(k % 8, k / 8 % 8, k / 64), m));
+                }
+            }
+        }
+        if g.is_empty() || !self.add(&g, setting(f), owner, 0.) {
+            return;
+        }
+        for (p, _) in g {
+            v.set(p, 0);
+        }
+    }
     pub fn step(&mut self, dt: f32) {
-        for b in &mut self.bodies {
+        for b in self.bodies.iter_mut().filter(|b| b.rest.is_none()) {
             b.pos += b.velocity * dt;
             b.rotation = (Quat::from_scaled_axis(b.spin * dt) * b.rotation).normalize();
         }
@@ -232,8 +548,18 @@ impl Debris {
         })
     }
     pub fn blocks(&self, f: &Flight, p: Vec3, r: f32) -> bool {
+        self.blocks_but(f, p, r, None)
+    }
+    /// The same, but for a piece that somebody has hold of.
+    pub fn blocks_but(&self, f: &Flight, p: Vec3, r: f32, held: Option<u32>) -> bool {
         self.bodies.iter().any(|b| {
+            if Some(b.id) == held {
+                return false;
+            }
             let (center, q) = b.relative(f);
+            if center.distance(p) > b.radius() * 20. + r {
+                return false;
+            }
             let eye = q.inverse() * (p - center) + b.size.as_vec3() * 0.5;
             let low = (eye - r).floor().as_ivec3().max(IVec3::ZERO);
             let high = (eye + r).floor().as_ivec3().min(b.size - 1);
@@ -252,42 +578,58 @@ impl Debris {
             false
         })
     }
-    pub fn split(&mut self, v: &mut Volume, f: &Flight, anchor: IVec3, owner: usize) {
-        let groups = loose(v, anchor);
-        for g in groups {
-            let (lo, hi) = g
-                .iter()
-                .fold((g[0], g[0]), |(a, b), &p| (a.min(p), b.max(p)));
-            let size = hi - lo + 1;
-            let need = bytes(size);
-            if g.len() >= 32 && self.make_room(g.len(), need) {
-                let offset = self.packed.len();
-                self.packed.resize(offset + need, 0);
-                for &p in &g {
-                    let a = p - lo;
-                    self.packed[offset + (a.x + size.x * (a.y + a.z * size.y)) as usize] = v.get(p);
-                }
-                let arm = f.attitude * ((lo.as_vec3() + size.as_vec3() * 0.5 - f.pivot) * 0.05);
-                let kick = arm.normalize_or_zero() * (0.24 + 3. / (g.len() as f32).sqrt());
-                self.bodies.push(Body {
-                    id: crate::track::serial(),
-                    origin: lo,
-                    pos: f.pos + arm,
-                    rotation: f.attitude,
-                    velocity: f.velocity + f.omega.cross(arm) + kick,
-                    spin: f.omega + Vec3::new(0.024, -0.036, 0.018),
-                    size,
-                    offset,
-                    cells: g.len(),
-                    owner,
-                });
-                self.dirty = true;
+    /// Turn everything that no longer hangs on `anchor` into pieces. Those of a
+    /// wreck barely drift apart, so that they can be caught.
+    pub fn split(&mut self, v: &mut Volume, f: &Flight, anchor: IVec3, owner: usize, gentle: bool) {
+        for g in loose(v, anchor) {
+            let list: Vec<_> = g.iter().map(|&p| (p, v.get(p))).collect();
+            let mut from = setting(f);
+            let mut kick = 0.05;
+            if !gentle {
+                kick = 0.24 + 3. / (g.len() as f32).sqrt();
+                from.spin += Vec3::new(0.024, -0.036, 0.018);
+            }
+            let fits = self.add(&list, from, owner, kick);
+            // Rather than vanish, a chunk of a wreck hangs on until there is room.
+            if gentle && !fits && g.len() >= CRUMB {
+                continue;
             }
             for p in g {
                 v.set(p, 0)
             }
         }
     }
+}
+fn setting(f: &Flight) -> Setting {
+    Setting {
+        cell: f.pivot,
+        at: f.pos,
+        turn: f.attitude,
+        velocity: f.velocity,
+        spin: f.omega,
+    }
+}
+/// Points spread over the outside of some cells, measured from the middle.
+fn skin(cells: &[IVec3], size: IVec3) -> Vec<Vec3> {
+    let at = |p: IVec3| (p.x + size.x * (p.y + size.y * p.z)) as usize;
+    let mut full = vec![false; (size.x * size.y * size.z) as usize];
+    for &p in cells {
+        full[at(p)] = true;
+    }
+    let bare = |p: &IVec3| {
+        IVec3::AXES.into_iter().flat_map(|a| [a, -a]).any(|d| {
+            let q = *p + d;
+            q.cmplt(IVec3::ZERO).any() || q.cmpge(size).any() || !full[at(q)]
+        })
+    };
+    let outside: Vec<IVec3> = cells.iter().copied().filter(bare).collect();
+    let skip = outside.len().div_ceil(SKIN).max(1);
+    let half = size.as_vec3() * 0.5;
+    outside
+        .iter()
+        .step_by(skip)
+        .map(|p| p.as_vec3() + 0.5 - half)
+        .collect()
 }
 #[cfg(test)]
 mod tests {

@@ -2,7 +2,7 @@
 //! from then on they trade ship designs and controls over one connection. Neither
 //! moves past a tick until it has the other's controls for it.
 use crate::{
-    duel::{mix, Frame},
+    coop::{mix, Frame},
     parts::Design,
     sim::{Sim, DT},
 };
@@ -53,8 +53,9 @@ impl Kind {
     }
 }
 pub enum Event {
-    /// Both are ready. Designs of the host and the guest.
-    Begin(Box<[Design; 2]>),
+    /// Both are ready. The host's ship, which both are on, and the number their
+    /// wrecks are made from.
+    Begin(Box<Design>, u32),
     /// Back to the shipyard, still connected.
     Ended(String),
     /// The connection is gone, or never came about.
@@ -170,7 +171,7 @@ enum Stage {
     Linked(Wire),
     Over,
 }
-/// A battle in progress.
+/// A shift in progress.
 struct Match {
     now: u32,
     delay: usize,
@@ -189,7 +190,7 @@ pub struct Net {
     round: u8,
     /// Designs of the host and the guest, once they are ready.
     ready: [Option<String>; 2],
-    battle: Option<Match>,
+    shift: Option<Match>,
     events: Vec<Event>,
     /// Address typed so far while looking for a host.
     pub address: String,
@@ -209,7 +210,7 @@ impl Net {
             met: false,
             round: 0,
             ready: [None, None],
-            battle: None,
+            shift: None,
             events: Vec::new(),
             address: String::new(),
             note: String::new(),
@@ -310,8 +311,8 @@ impl Net {
     pub fn linked(&self) -> bool {
         self.met && matches!(self.stage, Stage::Linked(_))
     }
-    pub fn fighting(&self) -> bool {
-        self.battle.is_some()
+    pub fn playing(&self) -> bool {
+        self.shift.is_some()
     }
     /// Crew member at this computer.
     pub fn me(&self) -> usize {
@@ -334,9 +335,9 @@ impl Net {
             w.send(kind, body);
         }
     }
-    /// Offer a ship for the next battle, or take the offer back.
+    /// Say that this side is ready, with the ship it has, or take that back.
     pub fn set_ready(&mut self, design: Option<&Design>) {
-        if !self.linked() || self.fighting() {
+        if !self.linked() || self.playing() {
             return;
         }
         let text = design.map(Design::to_text);
@@ -346,18 +347,15 @@ impl Net {
         let me = self.me();
         self.ready[me] = text;
     }
-    fn begin(&mut self, delay: usize) {
-        let designs = self.ready.each_ref().map(|t| {
-            let t = t.as_deref()?;
-            Design::from_text(t).filter(|d| d.ready().is_ok())
-        });
-        let [Some(a), Some(b)] = designs else {
+    fn begin(&mut self, delay: usize, seed: u32) {
+        let design = self.ready[0].as_deref().and_then(Design::from_text);
+        let Some(design) = design.filter(|d| d.ready().is_ok()) else {
             // The two sides no longer agree on what was offered.
-            self.finish("COULD NOT READ THE OTHER SHIP".into());
+            self.finish("COULD NOT READ THE HOST'S SHIP".into());
             return;
         };
         let blank = || std::iter::repeat_with(Frame::default).take(delay).collect();
-        self.battle = Some(Match {
+        self.shift = Some(Match {
             now: 0,
             delay,
             mine: blank(),
@@ -366,28 +364,28 @@ impl Net {
             checks: Default::default(),
             moved: Instant::now(),
         });
-        self.events.push(Event::Begin(Box::new([a, b])));
+        self.events.push(Event::Begin(Box::new(design), seed));
     }
-    /// Close this battle on both sides and get ready for the next.
+    /// Close this shift on both sides and get ready for the next.
     fn finish(&mut self, why: String) {
         self.send(Kind::End, &[self.round]);
         self.wrap_up(why);
     }
     fn wrap_up(&mut self, why: String) {
         self.round = self.round.wrapping_add(1);
-        self.battle = None;
+        self.shift = None;
         self.ready = [None, None];
         self.events.push(Event::Ended(why));
     }
-    /// Leave the battle, but stay connected.
+    /// Leave the shift, but stay connected.
     pub fn leave(&mut self) {
-        if self.fighting() {
-            self.finish("BACK IN THE SHIPYARD   /   ENTER WHEN READY FOR A REMATCH".into());
+        if self.playing() {
+            self.finish("BACK IN THE SHIPYARD   /   THE HOST PRESSES ENTER TO GO AGAIN".into());
         }
     }
     fn lose(&mut self, why: String) {
         self.stage = Stage::Over;
-        self.battle = None;
+        self.shift = None;
         self.events.push(Event::Lost(why));
     }
     /// Do whatever the network calls for. Never blocks.
@@ -496,10 +494,15 @@ impl Net {
             // The host decides, a moment after both are ready. A few round trips
             // tell how far ahead controls have to be sent.
             let both = self.ready.iter().all(Option::is_some);
-            if self.host && self.met && both && self.battle.is_none() && w.trips.len() > 3 {
+            if self.host && self.met && both && self.shift.is_none() && w.trips.len() > 3 {
                 let delay = ((w.trip() * 0.5 / DT).ceil() as usize + 1).clamp(2, 12);
-                self.send(Kind::Start, &[self.round, delay as u8]);
-                self.begin(delay);
+                // Different wrecks every time.
+                let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+                let seed = clock.map_or(1, |t| t.as_millis() as u32);
+                let mut out = vec![self.round, delay as u8];
+                out.extend(seed.to_le_bytes());
+                self.send(Kind::Start, &out);
+                self.begin(delay, seed);
             }
         }
     }
@@ -516,26 +519,27 @@ impl Net {
             return None;
         }
         let (&round, body) = body.split_first()?;
-        // Anything left over from an earlier battle.
+        // Anything left over from an earlier shift.
         if round != self.round {
             return Some(());
         }
         let them = 1 - self.me();
         match kind {
-            Kind::Ready if self.battle.is_none() => {
+            Kind::Ready if self.shift.is_none() => {
                 let text = std::str::from_utf8(body).ok()?;
                 let good = Design::from_text(text).is_some_and(|d| d.ready().is_ok());
                 self.ready[them] = good.then(|| text.to_owned());
             }
-            Kind::Start if !self.host && self.battle.is_none() => {
+            Kind::Start if !self.host && self.shift.is_none() => {
                 let delay = (*body.first()? as usize).clamp(2, 12);
-                self.begin(delay);
+                let seed = u32::from_le_bytes(body.get(1..5)?.try_into().ok()?);
+                self.begin(delay, seed);
             }
-            Kind::End if self.battle.is_some() => {
+            Kind::End if self.shift.is_some() => {
                 self.wrap_up("YOUR FRIEND WENT BACK TO THE SHIPYARD".into());
             }
             Kind::Frame => {
-                let m = self.battle.as_mut()?;
+                let m = self.shift.as_mut()?;
                 let (&lead, body) = body.split_first()?;
                 // Nobody can be further ahead than this.
                 if m.theirs.len() > 2 * m.delay + 2 {
@@ -545,7 +549,7 @@ impl Net {
                 m.lead[1] = lead as i8 as i32;
             }
             Kind::Check => {
-                let m = self.battle.as_mut()?;
+                let m = self.shift.as_mut()?;
                 let tick = u32::from_le_bytes(body.get(..4)?.try_into().ok()?);
                 let hash = u64::from_le_bytes(body.get(4..12)?.try_into().ok()?);
                 m.checks[1].push_back((tick, hash));
@@ -556,7 +560,7 @@ impl Net {
         Some(())
     }
     fn compare(&mut self) {
-        let Some(m) = &mut self.battle else { return };
+        let Some(m) = &mut self.shift else { return };
         while let (Some(a), Some(b)) = (m.checks[0].front(), m.checks[1].front()) {
             if a != b {
                 let tick = a.0;
@@ -573,19 +577,19 @@ impl Net {
     /// How fast to run. Whichever side is ahead eases off, so that neither keeps
     /// bumping into the end of the other's controls.
     pub fn pace(&self) -> f32 {
-        match &self.battle {
+        match &self.shift {
             Some(m) if m.lead[0] - m.lead[1] > 1 => 0.97,
             _ => 1.,
         }
     }
-    /// Ticks this battle has run, and how many of them controls are sent ahead.
+    /// Ticks this shift has run, and how many of them controls are sent ahead.
     pub fn clock(&self) -> (u32, usize) {
-        self.battle.as_ref().map_or((0, 0), |m| (m.now, m.delay))
+        self.shift.as_ref().map_or((0, 0), |m| (m.now, m.delay))
     }
-    /// Seconds since the battle last moved.
+    /// Seconds since the shift last moved.
     pub fn stalled(&self) -> f32 {
         let since = |m: &Match| m.moved.elapsed().as_secs_f32();
-        self.battle.as_ref().map_or(0., since)
+        self.shift.as_ref().map_or(0., since)
     }
     /// Run one tick, if the other side's controls for it are here. `sample` is
     /// asked for controls once per tick. The crew member at this computer is in
@@ -593,7 +597,7 @@ impl Net {
     pub fn advance(&mut self, sim: &mut Sim, sample: impl FnOnce() -> Frame) -> bool {
         let me = self.me();
         let round = self.round;
-        let Some(m) = &mut self.battle else {
+        let Some(m) = &mut self.shift else {
             return false;
         };
         let mut letter = None;
@@ -620,7 +624,7 @@ impl Net {
             if me == 1 {
                 sim.swap_crew();
             }
-            sim.step_duel(frames);
+            sim.step_both(frames);
             let check = (m.now % CHECK == 0).then(|| (m.now, sim.digest()));
             if me == 1 {
                 sim.swap_crew();
@@ -659,25 +663,18 @@ impl Net {
             }
             Stage::Linked(_) if !self.met => out.push((3, "CONNECTING".into())),
             Stage::Linked(w) => {
-                let say = |on: bool| if on { "READY" } else { "BUILDING" };
-                let (me, them) = (self.me(), 1 - self.me());
-                out.push((
-                    3,
-                    format!(
-                        "YOU: {}    FRIEND: {}    PING {:.0} MS",
-                        say(self.ready[me].is_some()),
-                        say(self.ready[them].is_some()),
-                        w.trip() * 1000.
-                    ),
-                ));
-                out.push((
-                    4,
-                    if self.ready[me].is_some() {
-                        "ANY CHANGE TO YOUR SHIP CANCELS READY".into()
-                    } else {
-                        "BUILD A SHIP, THEN PRESS ENTER WHEN READY".into()
-                    },
-                ));
+                let ping = w.trip() * 1000.;
+                out.push(if self.host {
+                    (3, format!("YOUR FRIEND IS HERE    PING {ping:.0} MS"))
+                } else {
+                    (3, format!("YOU ARE IN THE CREW    PING {ping:.0} MS"))
+                });
+                let go = match (self.host, self.is_ready()) {
+                    (true, true) => "WAITING FOR YOUR FRIEND",
+                    (true, false) => "YOU BOTH FLY THIS SHIP. PRESS ENTER TO LAUNCH",
+                    _ => "YOUR FRIEND PICKS THE SHIP AND LAUNCHES",
+                };
+                out.push((4, go.into()));
             }
             Stage::Over => {}
         }

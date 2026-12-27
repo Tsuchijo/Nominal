@@ -56,9 +56,9 @@ impl Default for Settings {
         };
         Self {
             full: 0.2,
-            small: leak(1, 60., 30.),
-            medium: leak(17, 10., 90.),
-            large: leak(81, 5., 400.),
+            small: leak(1, 180., 30.),
+            medium: leak(17, 45., 90.),
+            large: leak(81, 15., 400.),
             // An open doorway is up to 1509 cells and should count as large.
             wall: leak(1600, 0., 600.),
             mixing: 0.5,

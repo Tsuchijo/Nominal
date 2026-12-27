@@ -16,6 +16,8 @@ pub enum Role {
     Engine,
     Storage,
     Weapons,
+    /// The desk the robot arm is worked from.
+    Arm,
     /// The radar beside the helm. A second station in the helm's pod.
     Nav,
     /// Hallways and other parts without a station of their own.
@@ -103,6 +105,7 @@ pub enum Device {
     PointDefense,
     Floodlight,
     LifeSupport,
+    Arm,
 }
 pub struct Circuit {
     pub device: Device,
@@ -164,6 +167,15 @@ pub struct Mount {
     /// Corner cells of the pressure switch.
     pub switch: Option<(IVec3, IVec3)>,
     pub nav: Option<Nav>,
+    /// Corner cells of the scrap hoppers.
+    pub hopper: Option<(IVec3, IVec3)>,
+    /// Corner cells of the hatch inside the wall that a weapon is loaded at.
+    pub port: Option<(IVec3, IVec3)>,
+    /// Corner cells of the armor in front of a crewed station. The guns' barrels
+    /// pass through it.
+    pub plate: Option<(IVec3, IVec3)>,
+    /// Screens at the helm.
+    pub monitors: Option<[crate::camera::Monitor; crate::camera::SCREENS]>,
     /// Where a new crew starts, if not in the middle of the room.
     pub spawn: Option<Vec3>,
     pub seat: Vec3,
@@ -218,6 +230,19 @@ pub struct Pod {
     pub center: Vec3,
     /// Cells covered by equipment.
     pub bounds: Option<Bounds>,
+    /// Cells it had when built, for equipment that one good hit puts out.
+    pub whole: u32,
+    /// Where a camera's lens is and which way it looks, in ship axes.
+    pub view: (Vec3, Quat),
+    /// Which way a point defense turret points, in ship axes, and the torpedo it
+    /// follows with its guess at how that moves.
+    pub aim: Vec3,
+    pub mark: Option<(u32, Vec3)>,
+    /// What it is worth whole, and the cells that make it up.
+    pub price: f32,
+    pub core: Option<Bounds>,
+    /// Space in which it holds on to scrap.
+    pub hold: Option<Bounds>,
 }
 pub struct Ship {
     /// Pod index for each 64 cell tile of a yard-built ship. Empty for stock.
@@ -248,7 +273,7 @@ impl PodSpec {
     pub fn console(self) -> IVec3 {
         match self.role {
             Role::Bridge => IVec3::new(96, 54, 33),
-            Role::Storage | Role::Nav | Role::Link => self.battery(),
+            Role::Storage | Role::Nav | Role::Arm | Role::Link => self.battery(),
             Role::Weapons => IVec3::new(232, 51, 150),
             Role::Distribution => IVec3::new(72, 64, self.socket),
             Role::Engine => IVec3::new(96, 64, 282),
@@ -286,6 +311,7 @@ impl PodSpec {
                 m.panel = panel(15, Vec3::new(80., 56., 38.), Vec3::X);
                 m.lever = lever(IVec3::new(115, 51, 37), IVec3::Z, IVec3::X, 19);
                 m.lockers[0] = Some(LOCKER);
+                m.plate = Some((IVec3::new(66, 43, 16), IVec3::new(127, 86, 24)));
                 m.seat = Vec3::new(96., 66., 54.);
             }
             Role::Distribution => {
@@ -304,13 +330,57 @@ impl PodSpec {
                 m.lever = lever(IVec3::new(227, 51, 130), IVec3::NEG_X, IVec3::Z, 21);
                 m.seat = crate::gunnery::SEAT;
                 m.facing = Quat::from_rotation_y(-FRAC_PI_2);
+                m.plate = Some((IVec3::new(238, 47, 122), IVec3::new(244, 88, 178)));
             }
-            Role::Storage | Role::Nav | Role::Link => m.reach = Vec3::ZERO,
+            Role::Storage | Role::Nav | Role::Arm | Role::Link => m.reach = Vec3::ZERO,
         }
         m
     }
 }
+/// Screen cells showing what a camera sees on the other side of the armor.
+pub const FEED: u8 = 28;
+/// How much tougher the armor in front of a station is than the room behind it.
+const PLATE: f32 = 2.;
+/// Share of a delicate piece of equipment that can go before it stops working,
+/// and before it comes off its mount.
+const KNOCKED_OUT: f32 = 0.03;
+const TORN_OFF: f32 = 0.1;
+/// Share of the armored housing of a camera or a gun that can go before it does.
+const HOUSING: f32 = 0.35;
 impl Pod {
+    /// Cells left inside its bounds.
+    pub fn cells_left(&self, v: &Volume) -> u32 {
+        let box_of = self.bounds.map(cells).into_iter().flatten();
+        box_of.filter(|p| v.get(*p) != 0).count() as u32
+    }
+    fn lost(&self, v: &Volume) -> f32 {
+        1. - self.cells_left(v) as f32 / self.whole as f32
+    }
+    /// The layer it is bolted down by, once there is too little of it to hold.
+    pub fn torn_off(&self, v: &Volume) -> Option<Bounds> {
+        let (a, b) = self
+            .bounds
+            .filter(|_| self.whole > 0 && self.system == System::PointDefense)?;
+        if self.lost(v) <= TORN_OFF {
+            return None;
+        }
+        // Flatten the box to the two layers next to the hull.
+        let up = self.normal.abs();
+        let tall = (b - a) * up;
+        let thin = up.min(tall);
+        Some(if self.normal == up {
+            (a, b - tall + thin)
+        } else {
+            (a + tall - thin, b)
+        })
+    }
+    pub fn plated(&self, cell: IVec3) -> bool {
+        let (a, b) = match self.mount.plate {
+            Some(plate) => plate,
+            None => return false,
+        };
+        cell.cmpge(a).all() && cell.cmple(b).all()
+    }
     pub fn new(spec: PodSpec, mount: Mount) -> Self {
         Self {
             mount,
@@ -335,6 +405,13 @@ impl Pod {
             facing: IVec3::ZERO,
             center: Vec3::ZERO,
             bounds: None,
+            whole: 0,
+            view: (Vec3::ZERO, Quat::IDENTITY),
+            aim: Vec3::ZERO,
+            mark: None,
+            price: 0.,
+            core: None,
+            hold: None,
         }
     }
     /// Intact and not shut down.
@@ -342,7 +419,7 @@ impl Pod {
         self.terminal && self.online && self.fault.is_none()
     }
     pub fn faces(&self, p: Vec3) -> bool {
-        self.mount.panel.is_some()
+        (self.mount.panel.is_some() || self.mount.monitors.is_some())
             && self
                 .mount
                 .console
@@ -421,7 +498,9 @@ impl Ship {
                     add(Device::Boost, spec.id, "OVERDRIVE", 3., false)
                 }
                 Role::Distribution | Role::Storage => {}
-                Role::Weapons | Role::Nav | Role::Link => unreachable!("branch mounted"),
+                Role::Weapons | Role::Nav | Role::Arm | Role::Link => {
+                    unreachable!("branch mounted")
+                }
             }
             outfit(&mut v, spec);
             if i != 0 {
@@ -522,15 +601,32 @@ impl Ship {
             }
         }
     }
+    /// Equipment mounted outside the hull that covers a cell.
+    pub fn gear_at(&self, cell: IVec3) -> Option<usize> {
+        self.pods.iter().position(|q| {
+            q.bounds
+                .is_some_and(|(a, b)| cell.cmpge(a).all() && cell.cmple(b).all())
+        })
+    }
     /// Toughness of whatever covers `p`.
     pub fn toughness(&self, p: Vec3) -> f32 {
         let cell = p.floor().as_ivec3();
-        let gear = self.pods.iter().position(|q| {
-            q.bounds
-                .is_some_and(|(a, b)| cell.cmpge(a).all() && cell.cmple(b).all())
-        });
-        gear.or_else(|| self.tile_pod(p))
-            .map_or(1., |i| self.pods[i].stats.get(Stat::Toughness))
+        if let Some(i) = self.gear_at(cell) {
+            return self.pods[i].stats.get(Stat::Toughness);
+        }
+        let room = self.tile_pod(p);
+        let plain = room.map_or(1., |i| self.pods[i].stats.get(Stat::Toughness));
+        let plated = match room {
+            Some(i) => self.pods[i].plated(cell),
+            None => self.pods.iter().any(|q| q.plated(cell)),
+        };
+        plain * if plated { PLATE } else { 1. }
+    }
+    /// Whether a room's screens show anything. They need its console and power.
+    pub fn picture(&self, pod: usize) -> bool {
+        let p = &self.pods[pod];
+        let grid = self.supply && !self.tripped && p.connected;
+        p.terminal && p.fault.is_none() && (grid || p.pack && p.charge > 0.)
     }
     /// Pod whose tile contains `p`, on a yard-built ship.
     pub fn tile_pod(&self, p: Vec3) -> Option<usize> {
@@ -597,6 +693,14 @@ impl Ship {
             // Plain rooms have no console to lose.
             pod.terminal = intact(pod.mount.console)
                 || (pod.mount.console.is_none() && pod.system != System::None && pod.connected);
+            let most = if pod.system == System::Camera || pod.system.weapon() {
+                HOUSING
+            } else {
+                KNOCKED_OUT
+            };
+            if pod.whole > 0 && pod.lost(v) > most {
+                pod.terminal = false;
+            }
         }
     }
     pub fn reset(&mut self) {
@@ -750,7 +854,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
     }
     let z = s.socket;
     match s.role {
-        Role::Weapons | Role::Nav | Role::Link => unreachable!(),
+        Role::Weapons | Role::Nav | Role::Arm | Role::Link => unreachable!(),
         Role::Storage => {
             v.rect([117, 43, z - 17], [130, 80, z + 17], 3);
             for y in [48, 56, 64, 72] {
@@ -758,10 +862,11 @@ fn outfit(v: &mut Volume, s: PodSpec) {
             }
         }
         Role::Bridge => {
-            // Forward viewport is a layer of solid, optically clear cells.
+            // A screen on the back of solid armor.
             v.rect([84, 41, 19], [108, 42, 22], 3);
-            v.rect([66, 43, 16], [126, 86, 31], 0);
-            v.rect([66, 43, 24], [126, 86, 24], 10);
+            v.rect([66, 43, 25], [126, 86, 31], 0);
+            v.rect([66, 43, 16], [126, 86, 23], 3);
+            v.rect([66, 43, 24], [126, 86, 24], FEED);
             for x in [66, 78, 114, 126] {
                 v.rect([x, 43, 23], [x + 1, 86, 26], 4)
             }
@@ -787,7 +892,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
         }
     }
 }
-/// Starboard T adapter and a separate, glazed gun blister. Clear the old skin last.
+/// Starboard T adapter and a separate, armored gun blister. Clear the old skin last.
 fn branch(v: &mut Volume, s: PodSpec) {
     v.rect([128, 41, 127], [190, 87, 173], 3);
     v.rect([178, 31, 114], [244, 97, 186], 1);
@@ -801,8 +906,8 @@ fn branch(v: &mut Volume, s: PodSpec) {
     v.rect([189, 90, 161], [223, 92, 164], 7);
     v.rect([199, 45, 174], [209, 68, 181], 5);
     v.rect([201, 50, 173], [207, 64, 173], 11);
-    v.rect([238, 47, 122], [245, 88, 178], 0);
-    v.rect([241, 47, 122], [241, 88, 178], 10);
+    v.rect([238, 47, 122], [238, 88, 178], FEED);
+    v.rect([239, 47, 122], [244, 88, 178], 3);
     v.rect([228, 36, 128], [240, 55, 172], 3);
     v.rect([227, 46, 134], [227, 55, 165], 18);
     pull(v, s, false);
