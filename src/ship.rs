@@ -268,6 +268,8 @@ pub struct Ship {
     pub tiles: Vec<u16>,
     /// Emergency light of each tile that has one: its place in `tiles` and a cell.
     pub beacons: Vec<(usize, IVec3)>,
+    /// The grilles under the air pipes, by pod and the middle of each.
+    pub vents: Vec<(usize, IVec3)>,
     pub seams: Vec<Seam>,
     /// Cell that decides which fragment keeps the crew's reference frame.
     pub anchor: IVec3,
@@ -576,6 +578,7 @@ impl Ship {
         Self {
             tiles: Vec::new(),
             beacons: Vec::new(),
+            vents: Vec::new(),
             seams,
             anchor,
             pods,

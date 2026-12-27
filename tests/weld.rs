@@ -147,7 +147,12 @@ fn a_wide_hole_is_worked_from_the_edge() {
         let a = t as f32 * 0.01;
         s.pos = place;
         s.velocity = Vec3::ZERO;
-        look(&mut s, c + Vec3::new(26., a.cos() * 10., a.sin() * 10.));
+        let mut aim = c + Vec3::new(26., a.cos() * 10., a.sin() * 10.);
+        // The air vent on the ceiling loses a corner too.
+        if t > 60 * 180 {
+            aim = s.ship.vents[ROOM].1.as_vec3() + 0.5;
+        }
+        look(&mut s, aim);
         step(&mut s, 1, true);
         if t % 60 == 0 && wrong(&s, &whole) == 0 {
             println!("wide hole {} s", t / 60);

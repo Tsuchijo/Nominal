@@ -348,8 +348,14 @@ fn rooms_take_power_ports_inside() {
                 for (i, new) in s.hull.cells.iter().enumerate() {
                     let old = plain.hull.cells[i];
                     // It takes up free space only, flat against a wall. The
-                    // emergency light may have moved over for it.
-                    if old != *new && old != 0 && old != 12 && *new != 12 {
+                    // emergency light and the vent may have moved over for it.
+                    let (b, k) = (i / 512, i as i32 % 512);
+                    let at = nominal::brick_origin(b) + IVec3::new(k % 8, k / 8 % 8, k / 64);
+                    let vent = plain.ship.vents.iter().any(|(_, v)| {
+                        let d = at - *v;
+                        d.x.abs() <= 3 && d.z.abs() <= 3 && (0..12).contains(&d.y)
+                    });
+                    if old != *new && old != 0 && old != 12 && *new != 12 && !vent {
                         panic!("{} {rot} changes {old} to {new}", m.id);
                     }
                     copper += (old != *new && *new == 9) as i32;

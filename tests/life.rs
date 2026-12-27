@@ -311,3 +311,41 @@ fn doorways_have_air() {
         }
     }
 }
+/// Rooms that hold air have a vent, which hangs on the pipe and leaves it whole.
+#[test]
+fn rooms_with_air_have_vents() {
+    let (mut none, mut tried) = (Vec::new(), 0);
+    for m in nominal::modules::all().filter(|m| m.mount.is_none()) {
+        // Docked wherever it fits, since some rooms are open on their own.
+        let text = "BRIDGE 0 0 -2 0\nREACTOR 0 0 -1 0\nLIFE_SUPPORT 0 0 0 0\nHUB 0 0 1 0\n";
+        let mut d = Design::from_text(text).unwrap();
+        let spots = [[0, 0, 2], [0, 1, 1], [0, -1, 1], [1, 0, 1], [-1, 0, 1]];
+        let mut parts = spots.map(|at| Part::new(m.id, at, 0)).into_iter();
+        let Some(part) = parts.find(|p| d.fits(*p).is_ok()) else {
+            continue;
+        };
+        d.parts.push(part);
+        let mut s = Sim::from_design(&d);
+        let vents: Vec<_> = s.ship.vents.iter().filter(|v| v.0 == 4).copied().collect();
+        // An open hallway still has one, for when something is docked to it.
+        if !m.walkable || m.shape == nominal::modules::Shape::Hangar {
+            assert!(vents.is_empty(), "{}", m.id);
+            continue;
+        }
+        tried += 1;
+        if vents.is_empty() {
+            none.push(m.id);
+        }
+        for (_, p) in vents {
+            assert_ne!(s.hull.get(p), 0);
+            assert_eq!(s.hull.get(p - IVec3::Y), 0, "{} is blocked", m.id);
+            let c = nominal::parts::middle(p.div_euclid(IVec3::splat(64)));
+            assert!(is_pipe(&s, p.with_y(c.y + 23)), "{}", m.id);
+        }
+        s.fracture();
+        assert!(s.debris.bodies.is_empty(), "loose in {}", m.id);
+    }
+    assert!(tried > 20, "{tried}");
+    // The pipe is behind the ladder walls there.
+    assert_eq!(none, ["SHAFT"]);
+}

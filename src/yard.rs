@@ -557,6 +557,17 @@ pub fn assemble(design: &Design) -> Built {
         let end = *at + axes[0] * far.x + axes[1] * far.y + axes[2] * far.z;
         full.push((at.min(end), at.max(end)));
     }
+    let mut vents = Vec::new();
+    // Rooms that hold air get a vent in every tile, if there is space for one.
+    for (i, part) in design.parts.iter().enumerate() {
+        if !part.module.walkable || part.module.shape == Shape::Hangar {
+            continue;
+        }
+        let tiles = part.tiles().take(part.module.enclosed().len());
+        for t in tiles {
+            vents.extend(vent(&mut v, t + shift, &full).map(|c| (i, c)));
+        }
+    }
     for (i, host, (a, b), trunk) in ports {
         let part = &design.parts[host];
         let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
@@ -578,7 +589,7 @@ pub fn assemble(design: &Design) -> Built {
         }
         for t in own {
             let tile = (t.x + GRID.x * (t.y + GRID.y * t.z)) as usize;
-            beacons.extend(beacon(&mut v, *t, &places).map(|c| (tile, c)));
+            beacons.extend(beacon(&mut v, *t, &places, &vents).map(|c| (tile, c)));
         }
     }
     let piles = stacks
@@ -613,6 +624,7 @@ pub fn assemble(design: &Design) -> Built {
     let mut ship = Ship::wire(pods, circuits, seams, anchor);
     ship.tiles = tiles;
     ship.beacons = beacons;
+    ship.vents = vents;
     for p in &mut ship.pods {
         if matches!(p.system, System::PointDefense | System::Camera)
             || p.bounds.is_some() && p.system.weapon()
@@ -859,7 +871,12 @@ fn lead(
     Vec::new()
 }
 /// An emergency light on the ceiling, or else high up on a wall.
-fn beacon(v: &mut Volume, tile: IVec3, places: &[(Slot, Option<usize>)]) -> Option<IVec3> {
+fn beacon(
+    v: &mut Volume,
+    tile: IVec3,
+    places: &[(Slot, Option<usize>)],
+    vents: &[(usize, IVec3)],
+) -> Option<IVec3> {
     let c = middle(tile);
     let top = near(0)
         .into_iter()
@@ -871,9 +888,12 @@ fn beacon(v: &mut Volume, tile: IVec3, places: &[(Slot, Option<usize>)]) -> Opti
             [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
                 .map(|out| (IVec3::new(out.z, 0, out.x) * a + IVec3::Y * b, out))
         });
-    let (face, out) = top
-        .chain(sides)
-        .find_map(|(at, out)| Some((flat(v, places, c + at, out, 1)?, out)))?;
+    let (face, out) = top.chain(sides).find_map(|(at, out)| {
+        let face = flat(v, places, c + at, out, 1)?;
+        // Not on a vent.
+        let close = |(_, p): &(usize, IVec3)| (*p - face).abs().max_element() < 7;
+        (!vents.iter().any(close)).then_some((face, out))
+    })?;
     for (a, b) in (-1..=1).flat_map(|a| (-1..=1).map(move |b| (a, b))) {
         for n in 0..2 {
             v.set(face + across(out, n, a, b), crate::beacon::LAMP);
@@ -1072,6 +1092,66 @@ fn pipes(v: &mut Volume, tile: IVec3, dirs: &[IVec3], tube: bool) {
             run(start + top(0, 0), *d * 31 + top(0, 0));
         }
     }
+}
+/// A grille under the air pipe of a tile, as near to its middle as there is room
+/// for. The pipe goes on above it untouched. Returns the middle of the grille.
+fn vent(v: &mut Volume, tile: IVec3, full: &[(IVec3, IVec3)]) -> Option<IVec3> {
+    const HALF: i32 = 3;
+    let c = middle(tile);
+    let face = |at: IVec3| {
+        (-HALF..=HALF).flat_map(move |a| (-HALF..=HALF).map(move |b| at + IVec3::new(a, 0, b)))
+    };
+    // Nothing may be stored in it, or stand close below.
+    let clear = |v: &Volume, at: IVec3| {
+        let free = |q: IVec3| {
+            let mut all = full.iter();
+            !all.any(|(a, b)| q.cmpge(*a).all() && q.cmple(*b).all())
+        };
+        face(at).all(|q| {
+            (0..6).all(|n| v.get(q - IVec3::Y * n) == 0)
+                && (q.y..c.y + CEILING - 1).all(|y| free(q.with_y(y)))
+        })
+    };
+    let piped = |v: &Volume, at: IVec3| {
+        let up = at.with_y(c.y + CEILING);
+        let mut all = crate::ship::cells((up - 1, up + 1));
+        all.all(|q| matches!(v.get(q), PIPE | BAND))
+    };
+    // Right under the pipe, or as far down as it takes to get clear of a lining or
+    // a corner that the pipe runs behind.
+    let spots: Vec<IVec3> = near(0)
+        .into_iter()
+        .filter(|(a, b)| a.abs().max(b.abs()) <= 20)
+        .map(|(a, b)| c + IVec3::new(a, 0, b))
+        .filter(|p| piped(v, *p))
+        .collect();
+    let at = (12..CEILING - 1)
+        .rev()
+        .flat_map(|y| spots.iter().map(move |p| *p + IVec3::Y * y))
+        .find(|p| clear(v, *p))?;
+    // Its housing fills the gap up to the pipe.
+    for y in at.y + 1..c.y + CEILING - 1 {
+        for q in face(at.with_y(y)) {
+            if v.get(q) == 0 {
+                v.set(q, 1);
+            }
+        }
+    }
+    for q in face(at) {
+        let d = (q - at).abs();
+        let rim = d.x.max(d.z) == HALF;
+        v.set(
+            q,
+            if rim {
+                1
+            } else if d.z % 2 == 0 {
+                4
+            } else {
+                2
+            },
+        );
+    }
+    Some(at)
 }
 /// Pipes of a hangar only join what needs them: its doors and the oxygen station.
 /// They run down the walls beside those, and around the edge of the ceiling where
