@@ -298,6 +298,7 @@ impl Volume {
 pub mod airlock;
 pub mod arm;
 pub mod arms;
+pub mod beacon;
 pub mod body;
 pub mod bounty;
 pub mod breach;

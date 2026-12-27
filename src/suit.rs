@@ -35,8 +35,17 @@ const JUMP: f32 = 18.;
 const FALL: f32 = 100.;
 /// Climbing speed while holding on with X, in cells per second.
 const CLIMB: f32 = 30.;
+/// Speed of a push off a wall while floating, as a share of the usual pace.
+const KICK: f32 = 1.25;
 /// Steepest look up or down while standing, in radians.
 const TILT: f32 = 1.48;
+/// Drifting after a push off a wall, with the jets off.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Coast {
+    /// The keys of the push are still down.
+    Leaving,
+    Free,
+}
 /// Sense of down in a spinning ship.
 #[derive(Default, Clone, Copy)]
 pub struct Footing {
@@ -49,6 +58,7 @@ pub struct Footing {
     /// Pushed off and still rising.
     jumping: bool,
     told: bool,
+    coast: Option<Coast>,
     /// Where the crew member stands or holds on, while staying put.
     plant: Option<Vec3>,
 }
@@ -99,6 +109,9 @@ impl Sim {
         let least = if f.down.is_some() { SETTLE.1 } else { SETTLE.0 };
         let old = f.down;
         f.down = (f.pull.length() > least * G).then(|| f.pull.normalize());
+        if self.mode != Mode::Suit || self.gravity().is_some() {
+            self.footing.coast = None;
+        }
         if self.mode != Mode::Suit || self.gravity().is_none() {
             self.footing.grounded = false;
             self.footing.jumping = false;
@@ -221,6 +234,36 @@ impl Sim {
         }
         self.travel(ship);
     }
+    fn at_wall(&self) -> bool {
+        self.hull.solid_at(self.pos, RADIUS + 6.)
+    }
+    /// Whether the crew member holds on to something they could push off from.
+    pub fn braced(&self) -> bool {
+        self.mode == Mode::Suit
+            && self.input.brake
+            && self.gravity().is_none()
+            && self.footing.coast.is_none()
+            && self.at_wall()
+    }
+    /// Whether they drift freely after pushing off.
+    pub fn coasting(&self) -> bool {
+        self.mode == Mode::Suit && self.footing.coast.is_some()
+    }
+    /// Push off the wall in hand, straight along the view. True if they went.
+    fn kick(&mut self, speed: f32) -> bool {
+        let way = self.head * Vec3::NEG_Z;
+        // A little way along is enough to tell the wall from the open.
+        if (1..=8).any(|k| self.hull.solid_at(self.pos + way * k as f32, RADIUS)) {
+            if self.remaining <= 0. {
+                self.notify("LOOK AWAY FROM THE WALL TO PUSH OFF");
+            }
+            return false;
+        }
+        self.velocity = way * speed * KICK;
+        self.footing.plant = None;
+        self.footing.coast = Some(Coast::Leaving);
+        true
+    }
     /// Look around and move without any up or down.
     fn float(&mut self, i: Input, speed: f32, lift: Vec3) {
         let w = self.flight.spin();
@@ -247,10 +290,20 @@ impl Sim {
             * Quat::from_rotation_x(-i.turn[1])
             * Quat::from_rotation_z(i.roll * DT * 1.75))
         .normalize();
+        let idle = i.axes == Vec3::ZERO && !i.brake;
+        self.footing.coast = match self.footing.coast {
+            Some(Coast::Leaving) if idle => Some(Coast::Free),
+            Some(Coast::Free) if !idle => None,
+            c => c,
+        };
+        let push = i.brake && i.axes.y > 0. && self.id < crate::body::FOE;
+        if self.footing.coast.is_some() || push && self.at_wall() && self.kick(speed) {
+            return;
+        }
         let stick = self.head * i.axes.clamp_length_max(1.);
         let still = w.cross(r) * (along - 1.);
         if i.brake {
-            let holding = self.hull.solid_at(self.pos, RADIUS + 6.);
+            let holding = self.at_wall();
             // A grip does not slip. Jets give way a little.
             let (goal, hold, most) = if holding {
                 (self.stay(w != Vec3::ZERO), lift * DT, GRIP)
@@ -297,6 +350,7 @@ impl Sim {
                 let mut q = self.pos;
                 q[axis] += travel[axis] / count;
                 if self.hull.solid_at(q, RADIUS) || (!caught && loose(self, q)) {
+                    self.footing.coast = None;
                     let hit = self.velocity[axis].abs();
                     self.velocity[axis] = 0.;
                     travel[axis] = 0.;

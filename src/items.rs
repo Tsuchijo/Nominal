@@ -79,6 +79,7 @@ pub enum Offer {
     Load(usize),
     Refill,
     Restock,
+    Rewire,
     /// Rounds for a hand weapon.
     Rearm,
     /// Patch up a wound, and put on an oxygen pack.
@@ -155,6 +156,7 @@ impl Sim {
         match t {
             Tool::Foam => self.foam.left = item.fill.unwrap_or(crate::foam::FULL),
             Tool::Weld => self.weld.left = item.fill.unwrap_or(crate::weld::FULL),
+            Tool::Wire => self.wire.left = item.fill.unwrap_or(crate::weld::SPOOL),
             _ => self.arms.take(t, item.fill),
         }
         self.notify(format!("{name} ON YOUR BELT   /   {} TO USE IT", place + 2));
@@ -178,6 +180,7 @@ impl Sim {
         item.fill = match self.tool {
             Tool::Foam => Some(self.foam.left),
             Tool::Weld => Some(self.weld.left),
+            Tool::Wire => Some(self.wire.left),
             t => self.arms.left(t),
         };
         self.notify(format!("{} STOWED", item.spec().name));
@@ -280,6 +283,9 @@ impl Sim {
         if item.spec().plate && self.has(Tool::Weld) && self.weld.left < crate::weld::FULL {
             return Some(Offer::Restock);
         }
+        if item.spec().wire && self.has(Tool::Wire) && self.wire.left < crate::weld::SPOOL {
+            return Some(Offer::Rewire);
+        }
         if item.spec().arms && self.short_of_rounds() {
             return Some(Offer::Rearm);
         }
@@ -357,6 +363,11 @@ impl Sim {
                 self.remove_item(i);
                 self.weld.left = crate::weld::FULL;
                 self.notify("WELDER RESTOCKED");
+            }
+            Offer::Rewire => {
+                self.remove_item(i);
+                self.wire.left = crate::weld::SPOOL;
+                self.notify("WIRING TOOL REFILLED");
             }
             Offer::Rearm => {
                 self.remove_item(i);

@@ -24,7 +24,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
 8. **Break it down.** Put on a suit at a white locker, then go down through the BAY LOCK under the bridge. It works like an airlock, with buttons on both sides. Tools are not on you: take a LASER CUTTER and a MOUNT SAW from the TOOL RACK on the starboard wall of the hangar, which has two of each. The saw takes thrusters, radiators, cameras and other equipment off the outside of a wreck, or off a chunk of it, in one piece: aim at one and hold the button for a second. The laser slices up the rest. Hold and sweep. It only cuts scrap, never your own ship. See [Tools](#tools). Aim at a part to see whether it still works. One that has lost more than a tenth of itself is ruined.
 9. **Put it away.** With hands out (1), click a loose piece to take hold and click again to let go. This works anywhere, indoors or out. Heavy pieces are slow to get moving and slow to stop. Pieces up to 2.8 m go into the COMPACTOR at the back of the hangar: face it and click. It presses scrap into cubes of 1 t, which come out on its tray, and packs each working part into a green crate that keeps its price. Click a cube to pick it up, then click in one of the two pens beside the hangar walls to stack it. Things go on top of each other, five high, and you always take the top one. When the tray is full the compactor waits. Cubes and crates are items like any other, so they go in every medium slot too, such as those of a CARGO RACK. SCRAP RACKS and the CARGO CAGE from the yard stack 27 each. Big pieces can stay on the hangar floor or on the SCRAP RACKS on the outside.
 
-   An OXYGEN STATION, with two mint lamps, is on the back wall of the hangar under the upper door. Stay within 3 m of it and your suit fills up in a few seconds.
+   An OXYGEN STATION, with two mint lamps, is on the back wall of the hangar under the upper door. Stay within 3 m of it and your suit fills up in a few seconds. It hangs off the air pipes, so a cut pipe between it and life support stops it.
 10. **Go home and sell.** The top right shows what is secured so far. The ring marked WAY HOME takes you back to the station the same way. What the ship holds comes along, and the rest of the wreck is given up. Fly in beside the station, close to your BERTH, and the clamps do the rest. They also refuel and recharge the ship. Then carry your scrap over to the open bay of the SCRAP BUYER, which is right by the mouth of your hangar. Stack cubes and crates in the pens there, or push large pieces in and leave them on the deck. Click SELL at the terminal on the back wall. An indoor lock leads from there back to the hall, where new contracts are up.
 
 | What it pays | |
@@ -86,6 +86,7 @@ These rules apply to ships from the yard. The stock ship flies as before.
 - **Thrusters** An RCS cluster pushes both ways along the surface it sits on. The helm has flywheels that turn the ship slowly without fuel.
 - **Heat** Reactors, engines, thrusters and guns heat up, and coolant carries heat to the radiators. Radiators glow and work better when hot. Anything above 120 °C shuts down until it cools to 95 °C. An evaporator burns fuel for extra cooling and starts switched off.
 - **Toughness** Tough modules take shallower and narrower cuts. Armor slabs protect the hull below.
+- **Power ports** A POWER PORT goes on the inner side wall of a room, one on each side where there is space and no door. Press V to cut the decks away and point at the wall. They are for tools and devices to come. Look at one to see whether it is live.
 - **Power** Solar wings work only when they face the sun. Each kind of equipment has its own row on the breaker panel.
 
 ### Flying
@@ -138,22 +139,26 @@ Holes in the hull let the air out, and pull you and anything loose toward them. 
 
 With a FOAM SPRAYER in hand, hold the mouse button to spray foam. It sticks to the edge of a hole and swells into lumps that pile up over the gap and the wall around it. A patch stays until you cut it out. Work around the rim of a large hole, since there is nothing to catch foam in the middle. Any hole can be closed, but wide ones take far more foam. Escaping air drags the spray along, and foam that misses shrivels up. A full sprayer holds 120 globs. To refill the one on your belt, take a foam canister from an airlock or storage room and click again.
 
-A life support room refills every docked room with oxygen made from fuel, which costs next to nothing. It fills one empty room in about 20 seconds, or several more slowly, and in a single room keeps up with a small or medium leak but not a large one. White air pipes with mint bands run along the ceiling of the ship from room to room, as the copper trunk does along the floor, and pass through every docked door frame. They come with docking. A broken pipe cuts off every room beyond it unless there is another way around, and the panel marks those rooms CUT. The welder rebuilds pipes, but foam does not. Touch a room on its panel to open or shut that valve. The panel marks rooms with too little oxygen, and an alarm sounds on the visor if life support is damaged, switched off or out of power or fuel.
+A life support room refills every docked room with oxygen made from fuel, which costs next to nothing. It fills one empty room in about 20 seconds, or several more slowly, and in a single room keeps up with a small or medium leak but not a large one. White air pipes with mint bands run along the ceiling of the ship from room to room, as the copper trunk does along the floor, and pass through every docked door frame. They come with docking. A broken pipe cuts off every room beyond it unless there is another way around, and the panel marks those rooms CUT. The welder rebuilds pipes, but foam does not. Touch a room on its panel to open or shut that valve. The panel marks rooms with too little oxygen, and an alarm shows on the visor if life support is damaged, switched off or out of power or fuel.
 
 You start without a suit. Click a white locker to put one on or take it off, which takes 5 seconds. They are on the command deck, in airlocks and in the locker room, which has four along with foam and hull plates. Ship controls do not work in a suit, but tools do. Without a suit you last 30 seconds where there is no air, then black out and are pulled back aboard, for a fee. Getting back into air restores your breath. A suit holds four minutes of oxygen, shown on the visor. It is used only where there is no air to breathe, and refills in about ten seconds where there is. When it runs out you have the same 30 seconds.
 
+Every room has a red emergency light. All of them flash during a fire, when the main breaker trips or when life support goes down, and a single one when its room leaks or runs low on air. They need no power, but can be shot away.
+
 Airlocks and loading bays have a pressure switch, a black box with a mint and a red stripe in the corner by the inner hatch. There is a button for it outside each of the hatches too, so you can get a lock ready before you reach it. Click any of them to pump the air out, and again to let it back in. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. Using it is optional. You can open the outer hatch at full pressure and let the air rush out with you.
 
-Foam only keeps the air in. To rebuild what was there, take a WELDER in hand, stay within 2.5 m and hold the mouse button on the damage. The welder works inward from sound metal, replaces foam as it goes and brings back consoles and machinery, but not cut wiring. A hole 90 cm across takes about 30 seconds and half the plate in a full welder. Hull plates from small and large storage rooms refill it.
+Foam only keeps the air in. To rebuild what was there, take a WELDER in hand, stay within 2.5 m and hold the mouse button on the damage. The welder works inward from sound metal, replaces foam as it goes and brings back consoles and machinery, but not cut wiring. That takes a WIRING TOOL, which works the same way on cut copper and lays about 20 cells a second. A WIRE SPOOL from any storage room refills it. A hole 90 cm across takes about 30 seconds and half the plate in a full welder. Hull plates from small and large storage rooms refill it.
+
+To cross a room without your jets, hold X at a wall, look where you want to go and press Space. You drift in a straight line until you touch something, press a move key or press X again. In spin gravity Space jumps instead.
 
 ### Tools
 
-You start with nothing on you. Every tool is an object that lies in a storage slot somewhere: LASER CUTTER, MOUNT SAW, FOAM SPRAYER, WELDER, FIRE EXTINGUISHER, PISTOL and SHOTGUN. The lockers of the command deck, behind the bridge, have two sprayers and two welders along with foam and hull plates. A TOOL RACK in the hangar has two lasers and two saws. Locker rooms add a sprayer and a welder. Every ship leaves port with at least one of each tool.
+You start with nothing on you. Every tool is an object that lies in a storage slot somewhere: LASER CUTTER, MOUNT SAW, FOAM SPRAYER, WELDER, WIRING TOOL, FIRE EXTINGUISHER, PISTOL and SHOTGUN. The lockers of the command deck, behind the bridge, have two sprayers and two welders along with foam and hull plates. A TOOL RACK in the hangar has two lasers and two saws. Locker rooms add a sprayer and a welder. Every ship leaves port with at least one of each tool.
 
 - Your belt holds two tools. With empty hands, click a tool to put it on your belt.
 - Press 2 or 3 to take one of the two in hand, and 1 or right click to empty your hands. You use one at a time.
 - To change tools, put one back first. With it in hand, face an empty slot and press R. Any free slot will do, so it can take the place of a box.
-- A sprayer, welder, extinguisher or gun keeps what is left in it, so the one you put away half empty is still half empty.
+- A sprayer, welder, wiring tool, extinguisher or gun keeps what is left in it, so the one you put away half empty is still half empty.
 - You need empty hands to carry boxes, move scrap or load a gun. Taking a tool in hand lets go of what you hold.
 
 The bottom left of the visor shows your hands and both places on the belt. Tools stay where you leave them. A ship from the yard comes with a new set.
@@ -219,7 +224,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | Mouse, arrows | Look, point the ship or aim gun |
 | WASD, Space / C | Forward, left, back, right, up / down |
 | Q / E | Roll |
-| X | Brake, hold on, or climb with WASD in spin gravity. At the helm, match speed with the lock |
+| X | Brake, hold on, or climb with WASD in spin gravity. While floating, hold X at a wall and press Space to push off the way you look. At the helm, match speed with the lock |
 | Shift, Z | Faster suit movement, toggle suit stabilization. At the helm, Z toggles drift damping |
 | T, H | At a console: lock on or let go, keep the nose on the lock |
 | R | At the helm: free spin. On foot: put the tool in hand into the empty slot ahead |
@@ -252,7 +257,7 @@ Suits carry two tools and one object at a time. Wrecks have no crew, power or ai
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

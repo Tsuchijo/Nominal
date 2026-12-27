@@ -8,6 +8,7 @@ groups = [
 # It has no windows and docks on every side, so it belongs inside the ship.
 [[module]]
 id = "COMMAND_DECK"
+inside = ["small port 0 -4", "small starboard@1,0,1 0 -4"]
 name = "COMMAND DECK"
 group = "SYSTEMS"
 note = "HELM AND QUARTERS. NO WINDOWS, SO BUILD AROUND IT"
@@ -84,6 +85,7 @@ step = [12, 11, 0]
 # The one-tile bridge that ships had before. Still loads, but is not offered.
 [[module]]
 id = "BRIDGE"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "BRIDGE"
 group = "SYSTEMS"
 note = "HELM. ALWAYS FACES FORWARD"
@@ -99,6 +101,7 @@ stats = { mass = 3, draw = 2, battery = 72, discharge = 4, gyro = 60, heat = 0.4
 
 [[module]]
 id = "REACTOR"
+inside = ["small starboard 0 -4"]
 name = "REACTOR"
 group = "SYSTEMS"
 note = "MAIN POWER. RUNS HOT AND SIPS FUEL"
@@ -129,6 +132,7 @@ stats = { mass = 17, toughness = 1.8, power = 18, heat = 12, burn = 2, fuel = 1.
 
 [[module]]
 id = "ENGINE"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "MAIN ENGINE"
 group = "SYSTEMS"
 note = "PUSHES AWAY FROM ITS NOZZLE. FACES ANY WAY"
@@ -175,6 +179,7 @@ stats = { mass = 9, battery = 180, discharge = 6, heat = 0.6 }
 # One desk for every weapon on the hull. See src/gunnery.rs.
 [[module]]
 id = "WEAPONS_STATION"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "WEAPONS STATION"
 group = "DEFENSE"
 note = "AIMS AND FIRES EVERY GUN ON THE HULL BY CAMERA. KEYS 1 TO 6 PICK ONE"
@@ -189,6 +194,7 @@ stats = { mass = 4, toughness = 1.2, battery = 90, discharge = 8 }
 # saved with them.
 [[module]]
 id = "RAILGUN"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "RAILGUN"
 group = "SYSTEMS"
 note = "PUNCHES A NARROW HOLE THROUGH SEVERAL WALLS"
@@ -204,6 +210,7 @@ spread = { rounds = 0 }
 
 [[module]]
 id = "CHAINGUN"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "CHAIN GUN"
 group = "SYSTEMS"
 note = "HOLD TO FIRE. SHREDS EQUIPMENT AND TORPEDOES"
@@ -219,6 +226,7 @@ spread = { rounds = 0 }
 
 [[module]]
 id = "BEAM_CUTTER"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "BEAM CUTTER"
 group = "SYSTEMS"
 note = "CUTS ANYTHING WITHIN 30 M. HUGE DRAW, VERY HOT"
@@ -233,6 +241,7 @@ stats = { mass = 8, toughness = 1.2, shot = 22, battery = 60, discharge = 6, hea
 
 [[module]]
 id = "TORPEDO_ROOM"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "TORPEDO ROOM"
 group = "SYSTEMS"
 note = "TV GUIDED. SHRAPNEL AGAINST LIGHT HULLS"
@@ -291,6 +300,7 @@ draw = [
 
 [[module]]
 id = "ARM_STATION"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "ARM STATION"
 group = "SYSTEMS"
 note = "WORKS THE ROBOT ARM THROUGH A CAMERA AT ITS WRIST"

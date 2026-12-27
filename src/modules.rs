@@ -128,6 +128,8 @@ pub enum System {
     ArmStation,
     /// The desk that works the guns outside.
     WeaponsStation,
+    /// A power port on an inner wall, for tools and devices.
+    Socket,
 }
 impl System {
     /// Something a gunner aims.
@@ -366,13 +368,13 @@ impl Spec {
         }
         out
     }
-    /// Equipment that is also of use on the inside of a hangar.
+    /// Equipment that is also of use on the inside of a hangar, or only there.
     pub fn indoors(&self) -> bool {
         let wide = self.bounds.0.abs().max(self.bounds.1.abs());
         self.mount.is_some()
             && matches!(
                 self.system,
-                System::None | System::Camera | System::Floodlight
+                System::None | System::Camera | System::Floodlight | System::Socket
             )
             && wide.x.max(wide.z) <= INDOORS
     }
@@ -414,6 +416,9 @@ pub struct ItemSpec {
     /// Refills the welder.
     #[serde(default)]
     pub plate: bool,
+    /// Refills the wiring tool.
+    #[serde(default)]
+    pub wire: bool,
     /// Rounds for hand weapons.
     #[serde(default)]
     pub arms: bool,
@@ -712,9 +717,12 @@ fn build(raw: Raw) -> Result<Spec, String> {
                 })
         })
         .collect();
-    if !raw.inside.is_empty() && !hangar {
-        return Err("only hangars have hardpoints inside".into());
-    }
+    // How far the inner side of a wall is from the middle of its tile.
+    let depth = match raw.shape {
+        Shape::Hangar => HANGAR_WALL,
+        Shape::Room => 23,
+        _ => 19,
+    };
     for text in &raw.inside {
         let w: Vec<&str> = text.split_whitespace().collect();
         let [size, wall, a, b] = w[..] else {
@@ -741,7 +749,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
                 "large" => Size::Large,
                 _ => return Err(format!("unknown hardpoint size {size:?}")),
             },
-            cell: across(dir, -HANGAR_WALL, a, b),
+            cell: across(dir, -depth, a, b),
         });
     }
     for f in &raw.fixtures {

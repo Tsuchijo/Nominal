@@ -112,6 +112,8 @@ pub struct Cabin {
     told: Vec<Option<Breach>>,
     /// Pods that every plant is still piped to. Empty for the rest.
     pub(crate) piped: Vec<Vec<bool>>,
+    /// Pods whose oxygen station is still piped to a plant.
+    pub(crate) hosed: Vec<bool>,
     /// Pressure switch of each pod that has one.
     pub(crate) locks: Vec<Option<crate::airlock::Lock>>,
     /// Life support valve of each pod, true when open.
@@ -235,6 +237,7 @@ impl Cabin {
             gone: vec![false; GRID.element_product() as usize],
             told: vec![None; pods],
             piped: Vec::new(),
+            hosed: Vec::new(),
             valves: vec![true; pods],
             fed: vec![false; pods],
             alarm: None,

@@ -1,6 +1,7 @@
 # Parts of the station the crew works from. The yard does not offer these.
 [[module]]
 id = "CONCOURSE"
+inside = ["small port 0 -4", "small starboard@1,0,0 0 -4"]
 name = "CONCOURSE"
 group = "STATION"
 note = "THE STATION'S MAIN HALL"
@@ -29,6 +30,7 @@ draw = [
 
 [[module]]
 id = "CONTRACT_OFFICE"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "CONTRACTS"
 group = "STATION"
 note = "WHERE WRECKS ARE HANDED OUT"
@@ -40,6 +42,7 @@ stats = { mass = 2 }
 
 [[module]]
 id = "SHIPYARD_OFFICE"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "SHIPYARD"
 group = "STATION"
 note = "OVERLOOKS THE BERTH. SHIPS ARE BUILT AND FITTED OUT FROM HERE"

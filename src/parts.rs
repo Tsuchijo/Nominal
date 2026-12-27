@@ -331,6 +331,10 @@ impl Design {
         if !next.small_enough() {
             return Err(LARGE);
         }
+        let port = |g: &&Gear| g.module.system == System::Socket;
+        if next.gear.iter().filter(port).any(|g| next.doorway(g)) {
+            return Err("A POWER PORT IS IN THE WAY");
+        }
         let me = self.parts.len();
         if !self.parts.is_empty()
             && !next
@@ -341,6 +345,15 @@ impl Design {
             return Err(LONELY);
         }
         Ok(())
+    }
+    /// Whether another part is docked where equipment stands inside.
+    fn doorway(&self, g: &Gear) -> bool {
+        let out = -g.dir;
+        let faces = |j: Joint| [(j.tile, j.dir), (j.tile + j.dir, -j.dir)];
+        self.joints()
+            .into_iter()
+            .flat_map(faces)
+            .any(|f| f == (g.tile, out))
     }
     pub fn fits_gear(&self, g: Gear) -> Result<(), &'static str> {
         self.allows(g.module)?;
@@ -368,6 +381,17 @@ impl Design {
         let own = g.bounds(&h);
         if g.inside() && !g.module.indoors() {
             return Err("THIS ONLY WORKS OUTSIDE");
+        }
+        let socket = g.module.system == System::Socket;
+        if socket && !g.inside() {
+            return Err("THIS GOES ON A WALL INSIDE A ROOM");
+        }
+        let bay = host.is_some_and(|p| p.module.shape == crate::modules::Shape::Hangar);
+        if g.inside() && !bay && !socket {
+            return Err("ONLY POWER PORTS GO INSIDE A ROOM");
+        }
+        if socket && self.doorway(&g) {
+            return Err("THERE IS A DOOR IN THIS WALL");
         }
         let owners = self.owners();
         let outside = !g.inside();

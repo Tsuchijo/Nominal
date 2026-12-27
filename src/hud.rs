@@ -665,16 +665,24 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         h.center(51, 3, " HOLD TO SPRAY THE EDGE OF A HOLE ");
                     }
                 } else if s.tool == Tool::Weld {
-                    let n = s.weld.percent();
+                    let (n, t) = s.progress();
                     let style = if n < 20 { 2 } else { 4 };
                     h.line(78, 53, style, &format!(" PLATE {n} % "));
                     if s.weld.arc.is_some() && s.weld.todo > 0 {
-                        let t = s.weld.seconds();
                         h.center(51, 3, &format!(" WELDING   {t} S LEFT "));
                     } else if s.weld.arc.is_some() {
                         h.center(51, 3, " CLEARING FOAM ");
                     } else if n > 0 {
                         h.center(51, 3, " HOLD TO REBUILD DAMAGE ");
+                    }
+                } else if s.tool == Tool::Wire {
+                    let (n, t) = s.progress();
+                    let style = if n < 20 { 2 } else { 4 };
+                    h.line(78, 53, style, &format!(" WIRE {n} % "));
+                    if s.wire.arc.is_some() && s.wire.todo > 0 {
+                        h.center(51, 3, &format!(" WIRING   {t} S LEFT "));
+                    } else if n > 0 {
+                        h.center(51, 3, " HOLD ON CUT COPPER TO REPAIR IT ");
                     }
                 } else if let Some(m) = s.weapon() {
                     let r = s.arms.rounds(s.tool);
@@ -730,6 +738,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::LetGo => " LET GO ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
                         Offer::Restock => " RESTOCK WELDER ".to_owned(),
+                        Offer::Rewire => " REFILL WIRING TOOL ".to_owned(),
                         Offer::Rearm => " TAKE THE ROUNDS ".to_owned(),
                         Offer::Heal if s.patient() == Some(s.id) => {
                             " PATCH YOURSELF UP ".to_owned()
@@ -787,6 +796,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
                 let act = if s.crew.suited { "TAKE OFF" } else { "PUT ON" };
                 h.center(51, 3, &format!(" {act} SUIT "));
+            } else if let Some(pod) = s.aimed_socket() {
+                if s.socket_live(pod) {
+                    h.center(51, 4, " POWER PORT   /   LIVE ");
+                } else {
+                    h.center(51, 2, " POWER PORT   /   NO POWER ");
+                }
             } else if let Some(pod) = s.aimed_switch() {
                 let fills = s.switch_fills(pod);
                 h.center(
@@ -837,7 +852,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let t = s.crew.tank.ceil() as u32;
                 let low = s.crew.tank <= nominal::locker::RESERVE;
                 let filling = s.at_oxygen() && s.crew.tank < nominal::locker::TANK;
-                let more = if filling { "  FILLING " } else { "" };
+                let cut = s.near_oxygen().is_some_and(|p| s.hose_cut(p));
+                let more = match (filling, cut) {
+                    (true, _) => "  FILLING ",
+                    (_, true) => "  STATION PIPE CUT ",
+                    _ => "",
+                };
                 let text = format!(" SUIT OXYGEN {}:{:02} {more}", t / 60, t % 60);
                 let style = match (low, filling) {
                     (_, true) => 3,
@@ -1071,14 +1091,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.center(10, 2, &format!(" {what}   /   {left:.0} S LEFT "));
     }
     if let Some(why) = s.alarm().filter(|_| s.bay().is_some()) {
-        // Flashes about once a second.
-        if s.timer % 1. < 0.65 {
-            h.center(
-                8,
-                2,
-                &format!(" ALARM   /   LIFE SUPPORT DOWN   /   {why} "),
-            );
-        }
+        h.center(
+            8,
+            2,
+            &format!(" ALARM   /   LIFE SUPPORT DOWN   /   {why} "),
+        );
+    }
+    if s.coasting() {
+        h.center(47, 4, " COASTING   /   ANY MOVE KEY OR X TO STOP ");
+    } else if s.braced() {
+        h.center(47, 4, " SPACE   PUSH OFF THE WAY YOU LOOK ");
     }
     track(&mut h, s);
     body(&mut h, s);
@@ -1500,6 +1522,7 @@ fn tool_name(t: nominal::sim::Tool) -> &'static str {
         Tool::Foam => "FOAM",
         Tool::Saw => "SAW",
         Tool::Weld => "WELDER",
+        Tool::Wire => "WIRING TOOL",
         Tool::Pistol => "PISTOL",
         Tool::Shotgun => "SHOTGUN",
         Tool::Extinguisher => "EXTINGUISHER",

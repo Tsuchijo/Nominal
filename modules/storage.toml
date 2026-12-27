@@ -2,6 +2,7 @@
 # A small slot takes small items. Larger slots also take anything smaller.
 [[module]]
 id = "LOADING_BAY"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "LOADING BAY"
 group = "STORAGE"
 note = "WIDE OUTER DOOR. CARGO PORT AFT, CREW PORTS AT THE SIDES"
@@ -25,10 +26,11 @@ size = "small"
 at = [-18, -12, -12]
 count = [2, 3, 3]
 step = [36, 12, 12]
-holds = ["AMMO", "AMMO", "AMMO", "PLATES", "FOAM", "PLATES", "FOAM"]
+holds = ["AMMO", "AMMO", "AMMO", "PLATES", "FOAM", "PLATES", "FOAM", "WIRE"]
 
 [[module]]
 id = "STORAGE_MEDIUM"
+inside = ["small port 0 -4"]
 name = "MEDIUM STORAGE"
 group = "STORAGE"
 note = "TWO TILES. 10 MEDIUM SLOTS, FOR CASES, CRATES AND SCRAP CUBES"
@@ -46,7 +48,7 @@ size = "medium"
 at = [12, -10, -10]
 count = [1, 2, 5]
 step = [0, 20, 21]
-holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO"]
+holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "WIRE"]
 
 [[module]]
 id = "MAGAZINE"
@@ -66,6 +68,7 @@ holds = ["SLUGS", "SLUGS", "SLUGS", "SLUGS", "SHELLS", "SHELLS", "SHELLS", "TORP
 
 [[module]]
 id = "HOLD"
+inside = ["small port 0 -4", "small starboard@1,0,0 0 -4"]
 name = "LARGE STORAGE"
 group = "STORAGE"
 note = "2 X 2 TILES. STACKS 24 ITEMS UNDER A SHELF OF 15 SMALL SLOTS"
@@ -91,7 +94,7 @@ size = "small"
 at = [20, 16, -4]
 count = [3, 1, 5]
 step = [12, 0, 18]
-holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "AMMO"]
+holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "AMMO", "WIRE"]
 
 # Three wide, two high and three long, without a front wall. There is no air in
 # it, so go through a bay lock. The floor holds on to scrap that drifts in slowly.
@@ -135,6 +138,7 @@ stats = { mass = 4, scrap = 40 }
 
 [[module]]
 id = "BAY_LOCK"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "BAY LOCK"
 group = "STORAGE"
 note = "AIRLOCK FOR A HANGAR IN FRONT. TWO SUIT LOCKERS"

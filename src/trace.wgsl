@@ -25,6 +25,7 @@ struct View {
     sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
     feeds:array<vec4f,7>, // working screens, one bit per tile
     monitors:array<vec4f,35>, // screens at the desk in use, five rows each. See main.rs
+    beacons:array<vec4f,7>, // emergency lights that are lit, one bit per tile
 }
 const DIM=vec3u(448,448,512);
 @group(0) @binding(0) var<uniform> cam: View;
@@ -267,6 +268,7 @@ fn albedo(h:Hit)->vec3f{
         // Air pipes, and the bands on them.
         case 30u:{return vec3f(.8,.8,.77)*grain;}
         case 31u:{return vec3f(.03,.42,.27)*grain;}
+        case 12u:{return vec3f(.32,.015,.01);}
         case 23u:{return vec3f(.8);}
         case 24u:{return vec3f(.17,.15,.14)*grain;}
         case 25u:{
@@ -298,8 +300,16 @@ fn zone(p:vec3f)->vec4f{
     for(var i=0u;i<4u;i++){if(p.z<cam.pod[i].x){return cam.pod[i];}}
     return vec4f(0);
 }
+// Whether the emergency light of the tile at p is lit.
+fn alert(p:vec3f)->f32{
+    let t=vec3i(floor(p/64.));
+    if(deck==1u||cam.cfg.x==0.||any(t<vec3i(0))||any(t>=vec3i(7,7,8))){return 0.;}
+    let i=u32(t.x+7*(t.y+7*t.z));
+    return f32((u32(cam.beacons[i/64u][(i/16u)%4u])>>(i%16u))&1u);
+}
 fn emission(h:Hit)->vec3f{
     let m=h.m;
+    if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
     if(m>=30u||m==25u){return vec3f(0);}
     if(m==24u){return vec3f(1.5,.26,.03)*plant().x;}
     if(m==23u){return vec3f(6.,5.8,5.2)*plant().z;}
@@ -346,12 +356,12 @@ fn cabin(h:Hit,v:vec3f)->vec3f{
         if(mag.y>max(mag.x,mag.z)){side=vec3f(0,sign(off.y),0);}
         for(var i=0;i<2;i++){
             let lamp=tile+side*f32(i)*64.+vec3f(.5,11.5,.5);
-            let on=zone(lamp).y;
+            let on=zone(lamp).y;let red=alert(lamp);
             let delta=lamp-h.p;let l=normalize(delta);
             let nl=dot(h.n,l);
-            if(on==0.||nl<=0.){continue;}
+            if(on+red==0.||nl<=0.){continue;}
             if(trace(h.p+h.n*.012,l,length(delta)-.1).m==0u){
-                sum+=vec3f(.95,.93,.88)*albedo(h)*nl*330./(230.+dot(delta,delta));
+                sum+=(vec3f(.95,.93,.88)*on+vec3f(1.3,.05,.03)*red)*albedo(h)*nl*330./(230.+dot(delta,delta));
             }
         }
         return sum;

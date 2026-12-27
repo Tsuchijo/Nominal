@@ -110,6 +110,25 @@ mass = 0.01
 color = [0.25, 0.28, 0.32]
 tool = "weld"
 
+# Puts back cut copper, and the wire it uses up.
+[[item]]
+id = "WIRER"
+name = "WIRING TOOL"
+size = "small"
+width = 7
+mass = 0.01
+color = [0.6, 0.24, 0.07]
+tool = "wire"
+
+[[item]]
+id = "WIRE"
+name = "WIRE SPOOL"
+size = "small"
+width = 8
+mass = 0.05
+color = [0.7, 0.32, 0.1]
+wire = true
+
 [[item]]
 id = "PISTOL"
 name = "PISTOL"

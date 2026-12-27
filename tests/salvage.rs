@@ -702,7 +702,7 @@ fn every_item_has_a_use() {
     for i in &nominal::modules::catalog().items {
         let sells = ["SCRAP_CUBE", "PART_CRATE"].contains(&i.id.as_str());
         let used = !i.feeds.is_empty() || i.foam || i.plate || i.tool.is_some();
-        let used = used || i.arms || i.heals || i.oxygen || i.charge;
+        let used = used || i.arms || i.heals || i.oxygen || i.charge || i.wire;
         assert!(used || sells, "{}", i.name);
     }
 }
@@ -723,6 +723,38 @@ fn working_parts_are_crated() {
     assert!(before >= price && price > 0.9 * SCRAP);
 }
 /// Suits fill up beside the station in the hangar, and not elsewhere in it.
+/// The station hangs off the same pipe as the doors, and the open front has none.
+#[test]
+fn the_oxygen_station_needs_its_pipe() {
+    use nominal::{
+        life::{BAND, PIPE},
+        parts::{Design, PRESETS},
+    };
+    let text = PRESETS.iter().find(|p| p.0 == "SALVAGE TUG").unwrap().1;
+    let mut s = Sim::from_design(&Design::from_text(text).unwrap());
+    s.step(Default::default());
+    let k = s.ship.pods.iter().position(|p| p.mount.hose.is_some());
+    let k = k.expect("a hangar");
+    let (lo, hi) = s.ship.pods[k].mount.oxygen.unwrap();
+    s.pos = ((lo + hi).as_vec3() * 0.5).with_z(lo.z as f32 - 20.);
+    assert!(s.near_oxygen() == Some(k) && s.at_oxygen());
+    let c = s.ship.pods[k].center;
+    let front = (0..60).any(|z| {
+        let p = Vec3::new(c.x, c.y + 55., c.z - 30. - z as f32);
+        matches!(s.hull.get(p.as_ivec3()), PIPE | BAND)
+    });
+    assert!(!front, "a pipe across the front");
+    let (a, b) = s.ship.pods[k].mount.hose.unwrap();
+    let at = (a + b).as_vec3() * 0.5 + 0.5;
+    s.hull.cut(at, at + 0.1, 3.);
+    s.fracture();
+    s.step(Default::default());
+    assert!(s.hose_cut(k) && !s.at_oxygen());
+    assert!(s
+        .valves()
+        .iter()
+        .all(|v| v.supply != nominal::life::Supply::Cut));
+}
 #[test]
 fn the_hangar_has_oxygen() {
     let mut s = job();

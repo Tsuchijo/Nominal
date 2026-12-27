@@ -7,7 +7,7 @@ use nominal::{
     coop::Action,
     items::Item,
     modules::{all, catalog, find, item, Shape, Size, System},
-    parts::{Design, Gear, PRESETS, SIDES},
+    parts::{rotate, Design, Gear, Part, PRESETS, SIDES},
     sim::{Sim, Tool},
 };
 fn preset(name: &str) -> Sim {
@@ -306,9 +306,85 @@ fn the_yard_reaches_inside() {
     e.remove();
     assert!(e.design.gear.is_empty());
 }
+/// Rooms have places too, but only for power ports.
 #[test]
-fn only_hangars_have_an_inside() {
-    for m in all().filter(|m| m.shape != Shape::Hangar) {
-        assert!(m.hardpoints.iter().all(|h| !h.inside()), "{}", m.id);
+fn rooms_take_power_ports_inside() {
+    let mut n = 0;
+    for m in all().filter(|m| m.mount.is_none() && m.shape != Shape::Hangar) {
+        for h in m.hardpoints.iter().filter(|h| h.inside()) {
+            for rot in [0, 1, 4, 12] {
+                if m.fixed && rot != 0 {
+                    continue;
+                }
+                let mut d = Design {
+                    parts: vec![Part::new(m.id, [0; 3], rot)],
+                    gear: Vec::new(),
+                };
+                let h = d.parts[0]
+                    .hardpoints()
+                    .find(|q| q.inside() && q.slot == h.slot && q.dir == rotate(h.dir, rot))
+                    .unwrap();
+                let g = gear("POWER_PORT", &h);
+                assert!(d.fits_gear(gear("FLOODLIGHT", &h)).is_err());
+                assert_eq!(d.fits_gear(g), Ok(()), "{} {rot}", m.id);
+                let plain = Sim::from_design(&d);
+                d.gear.push(g);
+                let s = Sim::from_design(&d);
+                let (a, b) = s.ship.pods[1].bounds.unwrap();
+                for (i, new) in s.hull.cells.iter().enumerate() {
+                    let old = plain.hull.cells[i];
+                    // It takes up free space only, flat against a wall. The
+                    // emergency light may have moved over for it.
+                    if old != *new && old != 0 && old != 12 && *new != 12 {
+                        panic!("{} {rot} changes {old} to {new}", m.id);
+                    }
+                }
+                let back = (a + b) / 2 - h.dir;
+                assert_ne!(s.hull.get(back), 0, "{} {rot} hangs loose", m.id);
+                n += 1;
+            }
+        }
     }
+    assert!(n > 60, "{n}");
+}
+#[test]
+fn doors_and_power_ports_keep_apart() {
+    let text = "BRIDGE 0 0 0 0\nHUB 0 0 1 0\nREACTOR 0 0 2 0\n";
+    let mut d = Design::from_text(text).unwrap();
+    let side = |d: &Design| {
+        let mut all = d.parts[1].hardpoints();
+        all.find(|h| h.inside() && h.dir == IVec3::NEG_X).unwrap()
+    };
+    let g = gear("POWER_PORT", &side(&d));
+    let hall = Part::new("HALLWAY", [1, 0, 1], 1);
+    let mut docked = d.clone();
+    assert_eq!(docked.fits(hall), Ok(()));
+    docked.parts.push(hall);
+    assert_eq!(docked.fits_gear(g), Err("THERE IS A DOOR IN THIS WALL"));
+    d.gear.push(g);
+    assert_eq!(Design::from_text(&d.to_text()), Some(d.clone()));
+    assert_eq!(d.fits(hall), Err("A POWER PORT IS IN THE WAY"));
+    let outside = d.parts[1].hardpoints().find(|h| !h.inside()).unwrap();
+    assert!(d.fits_gear(gear("POWER_PORT", &outside)).is_err());
+}
+/// With the deck above cut away, the mouse finds the walls of a room.
+#[test]
+fn the_yard_puts_ports_in_rooms() {
+    use nominal::editor::{Act, Editor, Ghost};
+    let text = "BRIDGE 0 0 0 0\nHUB 0 0 1 0\nREACTOR 0 0 2 0\n";
+    let mut e = Editor::new(Design::from_text(text).unwrap());
+    e.show("POWER_PORT");
+    e.orbit(0.3, 0.35);
+    let find = |e: &mut Editor| {
+        (0..14400).any(|n| {
+            let (x, y) = (n % 120 - 60, n / 120 - 60);
+            e.aim(Some([x as f32 / 60., y as f32 / 60.]));
+            matches!(e.ghost, Some(Ok(Ghost::Gear(g))) if g.inside())
+        })
+    };
+    assert!(!find(&mut e), "closed from above");
+    e.act(Act::Cut);
+    assert!(find(&mut e));
+    e.place();
+    assert_eq!(e.design.gear.len(), 1, "{}", e.message);
 }

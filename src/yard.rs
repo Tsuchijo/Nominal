@@ -233,7 +233,8 @@ pub fn assemble(design: &Design) -> Built {
             | System::Camera
             | System::ArmStation
             | System::WeaponsStation
-            | System::Solar => {}
+            | System::Solar
+            | System::Socket => {}
         }
         if module.mount.is_none() && module.walkable {
             let mw = match module.system {
@@ -327,13 +328,8 @@ pub fn assemble(design: &Design) -> Built {
             trunk_hub(part.at, tall || vertical(part.at, &joints))
         };
         mount.feed = (hub - 1, hub + 1);
-        let hub = if part.module.shape == Shape::Hangar {
-            // Without the reserved tiles in front of it.
-            let (lo, hi) = span(&own[..part.module.enclosed().len()]);
-            middle(IVec3::new(lo.x, hi.y, lo.z)) + IVec3::new(-22, CEILING, 0)
-        } else {
-            pipe_hub(part.at, tall || vertical(part.at, &joints))
-        };
+        // A hangar gets its own once the pipes are laid.
+        let hub = pipe_hub(part.at, tall || vertical(part.at, &joints));
         mount.air = (hub - 1, hub + 1);
         let front = pen.basis.apply(IVec3::NEG_Z);
         let axis = normal_axis(front);
@@ -394,7 +390,8 @@ pub fn assemble(design: &Design) -> Built {
                 }
             });
             bay_copper(&mut v, own, ways.clone());
-            bay_pipes(&mut v, own, ways);
+            let m = &mut pods[i].mount;
+            bay_pipes(&mut v, own, ways, m, Basis::of(part.rot).apply(IVec3::Z));
             continue;
         }
         for &t in own {
@@ -422,6 +419,9 @@ pub fn assemble(design: &Design) -> Built {
             ..*p
         };
         for h in p.hardpoints() {
+            if h.inside() && p.module.shape != Shape::Hangar {
+                continue;
+            }
             if h.inside() {
                 // Brackets on the wall, which is not flat enough to mark.
                 let n: i32 = if h.size == Size::Large { 20 } else { 11 };
@@ -464,7 +464,7 @@ pub fn assemble(design: &Design) -> Built {
             at,
             basis: g.basis(),
         };
-        if g.inside() {
+        if g.inside() && g.module.system != System::Socket {
             // Packing between it and the ribs of the wall.
             let (lo, hi) = g.module.bounds;
             pen.rect([lo.x, -2, lo.z], [hi.x, -1, hi.z], 3);
@@ -523,6 +523,18 @@ pub fn assemble(design: &Design) -> Built {
         pods.push(p);
     }
     buttons(&mut v, &hatches, &tiles, &mut pods, &places);
+    let mut beacons = Vec::new();
+    for part in &design.parts {
+        let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
+        let own = &own[..part.module.enclosed().len()];
+        if !part.module.walkable {
+            continue;
+        }
+        for t in own {
+            let tile = (t.x + GRID.x * (t.y + GRID.y * t.z)) as usize;
+            beacons.extend(beacon(&mut v, *t, &places).map(|c| (tile, c)));
+        }
+    }
     let piles = stacks
         .into_iter()
         .map(|(at, axes, n, tray)| Pile::new(at, axes, n, tray, &v))
@@ -554,6 +566,7 @@ pub fn assemble(design: &Design) -> Built {
     }
     let mut ship = Ship::wire(pods, circuits, seams, anchor);
     ship.tiles = tiles;
+    ship.beacons = beacons;
     for p in &mut ship.pods {
         if matches!(p.system, System::PointDefense | System::Camera)
             || p.bounds.is_some() && p.system.weapon()
@@ -662,6 +675,63 @@ fn buttons(
             }
         }
     }
+}
+/// First wall from `from` against `out`, if a patch of it reaching `half` cells to
+/// each side is flat and nothing is in front. Gives the free cell on it. Nearer
+/// than a wall can be there is only furniture, and farther an opening.
+fn flat(
+    v: &Volume,
+    places: &[(Slot, Option<usize>)],
+    from: IVec3,
+    out: IVec3,
+    half: i32,
+) -> Option<IVec3> {
+    let deep = (0..=28).find(|n| v.get(from - out * *n) != 0)?;
+    if deep < 18 {
+        return None;
+    }
+    let face = from - out * (deep - 1);
+    let mut patch = (-half..=half).flat_map(|a| (-half..=half).map(move |b| (a, b)));
+    let clear = patch.all(|(a, b)| {
+        let q = face + across(out, 0, a, b);
+        matches!(v.get(q - out), 1..=4) && (0..8).all(|n| v.get(q + out * n) == 0)
+    });
+    let stored = places.iter().any(|(s, _)| {
+        let to = (s.pos.floor().as_ivec3() - face).abs();
+        to.max_element() < crate::modules::slot_half(s.size) + half + 2
+    });
+    (clear && !stored).then_some(face)
+}
+/// Places on a wall, nearest first to (0, `level`).
+fn near(level: i32) -> Vec<(i32, i32)> {
+    let mut all: Vec<(i32, i32)> = (-24..=24)
+        .flat_map(|a| (-24..=24).map(move |b| (a, b)))
+        .collect();
+    all.sort_by_key(|(a, b)| (a * a + (b - level).pow(2), *a, *b));
+    all
+}
+/// An emergency light on the ceiling, or else high up on a wall.
+fn beacon(v: &mut Volume, tile: IVec3, places: &[(Slot, Option<usize>)]) -> Option<IVec3> {
+    let c = middle(tile);
+    let top = near(0)
+        .into_iter()
+        .map(|(a, b)| (IVec3::new(a, 0, b), IVec3::NEG_Y));
+    let sides = near(18)
+        .into_iter()
+        .filter(|(_, b)| *b > 4)
+        .flat_map(|(a, b)| {
+            [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z]
+                .map(|out| (IVec3::new(out.z, 0, out.x) * a + IVec3::Y * b, out))
+        });
+    let (face, out) = top
+        .chain(sides)
+        .find_map(|(at, out)| Some((flat(v, places, c + at, out, 1)?, out)))?;
+    for (a, b) in (-1..=1).flat_map(|a| (-1..=1).map(move |b| (a, b))) {
+        for n in 0..2 {
+            v.set(face + across(out, n, a, b), crate::beacon::LAMP);
+        }
+    }
+    Some(face)
 }
 /// Half the width of a loading port.
 const PORT: i32 = 5;
@@ -855,30 +925,99 @@ fn pipes(v: &mut Volume, tile: IVec3, dirs: &[IVec3], tube: bool) {
         }
     }
 }
-/// Pipes of a hangar go around the edge of its ceiling, clear of whatever hangs
-/// from the middle, and down the walls beside its doors.
-fn bay_pipes(v: &mut Volume, own: &[IVec3], ways: impl Iterator<Item = (IVec3, IVec3)>) {
+/// Pipes of a hangar only join what needs them: its doors and the oxygen station.
+/// They run down the walls beside those, and around the edge of the ceiling where
+/// walls differ, clear of whatever hangs from the middle. `aft` is the way its back
+/// wall faces.
+fn bay_pipes(
+    v: &mut Volume,
+    own: &[IVec3],
+    ways: impl Iterator<Item = (IVec3, IVec3)>,
+    mount: &mut Mount,
+    aft: IVec3,
+) {
     let (lo, hi) = span(own);
     let a = middle(lo.with_y(hi.y)) + IVec3::new(-22, CEILING, -22);
     let b = middle(hi) + IVec3::new(22, CEILING, 22);
-    for (x, z) in [(a.x, b.z), (b.x, a.z)] {
-        pipe(v, a, IVec3::new(x, a.y, z));
-        pipe(v, b, IVec3::new(x, a.y, z));
-    }
+    // Where each of them meets the edge of the ceiling.
+    let mut ends = Vec::new();
     for (t, d) in ways {
-        if d.y != 0 {
+        let door = middle(t) + IVec3::Y * CEILING;
+        let mouth = if d.y != 0 {
             let end = middle(t) + DROP + IVec3::Y * d.y * 32;
             let top = end.with_y(a.y);
             pipe(v, end, top);
             pipe(v, top, top.with_x(a.x));
-            continue;
-        }
-        let door = middle(t) + IVec3::Y * CEILING;
-        let side = d * 22 + IVec3::new(d.z.abs(), 0, d.x.abs()) * 24;
-        pipe(v, door + d * 31, door + d * 22);
-        pipe(v, door + d * 22, door + side);
-        pipe(v, door + side, (door + side).with_y(a.y));
+            ends.push(top.with_x(a.x));
+            end - IVec3::Y * d.y * 3
+        } else {
+            let foot = door + d * 22 + sideways(d) * 24;
+            pipe(v, door + d * 31, door + d * 22);
+            pipe(v, door + d * 22, foot);
+            pipe(v, foot, foot.with_y(a.y));
+            ends.push(foot.with_y(a.y));
+            door + d * 28
+        };
+        mount.air = (mouth - 1, mouth + 1);
     }
+    if let Some((p, q)) = mount.oxygen {
+        let c = (p + q) / 2;
+        let t = c.div_euclid(IVec3::splat(TILE));
+        // Out of its side and up the wall, or straight up if it lies on its back.
+        let (start, foot) = if aft.y == 0 {
+            let s = sideways(aft);
+            let wall = c * (IVec3::ONE - aft.abs()) + (middle(t) + aft * 22) * aft.abs();
+            let start = wall + s * ((q - p).dot(s) / 2 + 2);
+            let foot = wall * (IVec3::ONE - s) + (middle(t) + s * 24) * s;
+            (start, foot)
+        } else {
+            let start = c.with_y(q.y + 2).min(c.with_y(a.y));
+            (start, start)
+        };
+        pipe(v, start, foot);
+        let top = foot.with_y(a.y);
+        pipe(v, foot, top);
+        let edge = if aft.y == 0 { top } else { top.with_x(a.x) };
+        pipe(v, top, edge);
+        ends.push(edge);
+        mount.hose = Some((start - 1, start + 1));
+    }
+    // Around the edge from one to the next, leaving out the longest stretch.
+    let (w, d) = (b.x - a.x, b.z - a.z);
+    let along = |p: IVec3| match p - a {
+        q if q.z == 0 => q.x,
+        q if q.x == w => w + q.z,
+        q if q.z == d => 2 * w + d - q.x,
+        q => 2 * (w + d) - q.z,
+    };
+    let spot = |s: i32| {
+        a + match s.rem_euclid(2 * (w + d)) {
+            s if s <= w => IVec3::new(s, 0, 0),
+            s if s <= w + d => IVec3::new(w, 0, s - w),
+            s if s <= 2 * w + d => IVec3::new(2 * w + d - s, 0, d),
+            s => IVec3::new(0, 0, 2 * (w + d) - s),
+        }
+    };
+    let mut at: Vec<i32> = ends.into_iter().map(along).collect();
+    at.sort_unstable();
+    at.dedup();
+    let next = |k: usize| at.get(k + 1).copied().unwrap_or(at[0] + 2 * (w + d));
+    let Some(gap) = (0..at.len()).max_by_key(|k| next(*k) - at[*k]) else {
+        return;
+    };
+    for k in (0..at.len()).filter(|k| *k != gap) {
+        let mut stops = vec![at[k], next(k)];
+        let corners = [w, w + d, 2 * w + d];
+        stops.extend(corners.into_iter().filter(|c| (at[k]..next(k)).contains(c)));
+        stops.sort_unstable();
+        for w in stops.windows(2) {
+            pipe(v, spot(w[0]), spot(w[1]));
+        }
+    }
+}
+/// Along a wall that faces `d`, level with the deck.
+fn sideways(d: IVec3) -> IVec3 {
+    IVec3::new(d.z.abs(), 0, d.x.abs())
 }
 /// Smallest and largest tile of a part.
 fn span(own: &[IVec3]) -> (IVec3, IVec3) {

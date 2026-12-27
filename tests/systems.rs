@@ -159,7 +159,9 @@ fn equipment_is_sound() {
                     n += 1;
                 }
             }
-            if host != "HALLWAY" && m.system.limit() > 4 {
+            // Power ports need a wall with a room behind it.
+            let bare = host == "TRUSS" && m.system == System::Socket;
+            if host != "HALLWAY" && m.system.limit() > 4 && !bare {
                 assert!(n > 0, "{m:?} never fits a {host}");
             }
             let mut s = Sim::from_design(&d);

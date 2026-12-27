@@ -46,7 +46,7 @@ Hull modules also have:
 | `ports` | Where other parts dock, such as `"aft"` or `"port@0,0,1"` for another tile. `"cargo:aft"` makes a cargo port |
 | `clear` | Tiles that must stay empty, such as the space in front of a gun |
 | `hardpoints` | Such as `["large up", "medium port"]`. Leave out to get one set on every free face |
-| `inside` | Places on the inner walls of a hangar, such as `"large port@0,1,0 0 -21"`: size, wall, then how far off the middle of the tile. That is along z and up on the sides, x and up at the back, and x and z on the ceiling. Add new ones at the end, since saved ships count them |
+| `inside` | Places on the inner walls, such as `"large port@0,1,0 0 -21"`: size, wall, then how far off the middle of the tile. That is along z and up on the sides, x and up at the back, and x and z on the ceiling. In a hangar they take storage, cameras and lights, and in other rooms only power ports. Add new ones at the end, since saved ships count them |
 | `fixed` | `true` if it may not be turned or tipped |
 | `open` | `true` if crew cannot pass through |
 | `retired` | `true` to hide it from the parts list while old ships can still use it |

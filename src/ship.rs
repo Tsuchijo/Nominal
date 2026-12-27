@@ -173,6 +173,8 @@ pub struct Mount {
     pub buttons: [Option<(IVec3, IVec3)>; 4],
     /// Corner cells of an oxygen station.
     pub oxygen: Option<(IVec3, IVec3)>,
+    /// Box of cells where the air pipe reaches it.
+    pub hose: Option<(IVec3, IVec3)>,
     /// Corner cells of the compactor.
     pub hopper: Option<(IVec3, IVec3)>,
     /// Corner cells of the hatch inside the wall that a weapon is loaded at.
@@ -262,6 +264,8 @@ pub struct Pod {
 pub struct Ship {
     /// Pod index for each 64 cell tile of a yard-built ship. Empty for stock.
     pub tiles: Vec<u16>,
+    /// Emergency light of each tile that has one: its place in `tiles` and a cell.
+    pub beacons: Vec<(usize, IVec3)>,
     pub seams: Vec<Seam>,
     /// Cell that decides which fragment keeps the crew's reference frame.
     pub anchor: IVec3,
@@ -568,6 +572,7 @@ impl Ship {
     pub fn wire(pods: Vec<Pod>, circuits: Vec<Circuit>, seams: Vec<Seam>, anchor: IVec3) -> Self {
         Self {
             tiles: Vec::new(),
+            beacons: Vec::new(),
             seams,
             anchor,
             pods,

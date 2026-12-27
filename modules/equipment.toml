@@ -207,6 +207,24 @@ draw = [
   { box = [-4, 7, -4, 4, 11, -4], m = "flood" },
 ]
 
+# For tools and devices to come. Goes on the inner wall of a room, where the room
+# lists a place for it under `inside`, or in a hangar.
+[[module]]
+id = "POWER_PORT"
+name = "POWER PORT"
+group = "UTILITY"
+note = "POWER FOR TOOLS AND DEVICES. GOES ON A SIDE WALL INSIDE. PRESS V TO SEE IN"
+system = "socket"
+mount = "small"
+price = 100
+stats = { mass = 0.02 }
+draw = [
+  { box = [-2, 0, -2, 2, 0, 2], m = "orange" },
+  { box = [-2, 0, -2, -2, 0, -2], m = "black", mirror = "xz" },
+  { box = [-1, 0, -1, 1, 0, 1], m = "white" },
+  { box = [0, 0, -1, 0, 0, 1], m = "black" },
+]
+
 [[module]]
 id = "RACK"
 name = "CARGO RACK"

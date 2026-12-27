@@ -13,7 +13,7 @@ struct View {
 @group(0) @binding(2) var<storage,read_write> output_pixels:array<u32>;
 @group(0) @binding(3) var<storage,read> hud:array<u32>;
 struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
-struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, alarm and lack of air
+struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, unused and lack of air
     marks:vec4f, mark:array<vec4f,8>, arc:vec4f } // count; place, kind, size or angle; welding arc
 @group(0) @binding(4) var<uniform> leaks:Leaks;
 fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
@@ -78,14 +78,6 @@ fn ache(p:vec2u,rgb:vec3f)->vec3f{
     let q=(vec2f(p)+.5)/cam.frame.xy*2.-1.;
     let edge=smoothstep(.35,1.35,length(q));
     return mix(rgb,vec3f(.55,.01,.01)*(.4+.6*rgb.r),edge*k*.85);
-}
-// Red light around the edge of the visor while an alarm is on.
-fn warning(p:vec2u,rgb:vec3f)->vec3f{
-    if(leaks.info.z==0.){return rgb;}
-    let q=abs((vec2f(p)+.5)/cam.frame.xy*2.-1.);
-    let edge=smoothstep(.72,1.05,max(q.x,q.y));
-    let beat=.5+.5*sin(leaks.info.y*6.2831853);
-    return mix(rgb,vec3f(1.,.07,.04),edge*(.12+.4*beat));
 }
 // The glare of the welder, with a few sparks. It flickers quickly.
 fn glare(p:vec2u,rgb:vec3f)->vec3f{
@@ -211,5 +203,5 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let x=(sum/weight+halo*.00074)*cam.sun.w;
     let mapped=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),vec3f(0),vec3f(1));
     let srgb=select(mapped*12.92,1.055*pow(mapped,vec3f(1./2.4))-.055,mapped>vec3f(.0031308));
-    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,leak_vision(id.xy,glare(id.xy,warning(id.xy,faint(id.xy,ache(id.xy,srgb))))))),1.));
+    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,leak_vision(id.xy,glare(id.xy,faint(id.xy,ache(id.xy,srgb)))))),1.));
 }

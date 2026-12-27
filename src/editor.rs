@@ -538,11 +538,12 @@ impl Editor {
         let within = best.and_then(|h: Hover| self.look_in(h, eye, ray, ceiling));
         within.or(best)
     }
-    /// What the mouse is on inside a hangar, seen through its open front or with
+    /// What the mouse is on inside a hangar or room, seen through its open front or with
     /// the deck above cut away.
     fn look_in(&self, over: Hover, eye: Vec3, ray: Vec3, ceiling: f32) -> Option<Hover> {
         let p = self.design.parts[over.part];
-        if over.gear.is_some() || p.module.shape != crate::modules::Shape::Hangar {
+        let bay = p.module.shape == crate::modules::Shape::Hangar;
+        if over.gear.is_some() || !p.hardpoints().any(|h| h.inside()) {
             return None;
         }
         let into = |t: IVec3| {
@@ -572,6 +573,7 @@ impl Editor {
         let free = p
             .hardpoints()
             .filter(|h| h.inside() && self.module().indoors() && !taken(h))
+            .filter(|_| bay || self.module().system == System::Socket)
             .filter(|h| ray.dot(h.dir.as_vec3()) < 0.)
             .filter_map(|h| Some((h, None, meets(plate(&h))?)));
         fitted

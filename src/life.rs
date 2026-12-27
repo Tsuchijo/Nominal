@@ -57,6 +57,8 @@ pub struct Valve {
 impl Cabin {
     /// Follow the pipes from every plant after damage.
     pub(crate) fn check_pipes(&mut self, hull: &Volume, ship: &Ship) {
+        self.hosed = vec![false; ship.pods.len()];
+        let hosed = &mut self.hosed;
         self.piped = ship
             .pods
             .iter()
@@ -65,6 +67,10 @@ impl Cabin {
                     return Vec::new();
                 }
                 let net = spread(plant.mount.air, |p| matches!(hull.get(p), PIPE | BAND));
+                for (p, h) in ship.pods.iter().zip(hosed.iter_mut()) {
+                    let hose = p.mount.hose.into_iter().flat_map(cells);
+                    *h |= hose.into_iter().any(|c| net.contains(&c));
+                }
                 let joined = |p: &Pod| cells(p.mount.air).any(|c| net.contains(&c));
                 ship.pods.iter().map(joined).collect()
             })

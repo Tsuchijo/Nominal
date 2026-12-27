@@ -39,7 +39,9 @@ const PANELS: usize = 16;
 const GUNS: usize = 2 * nominal::camera::MOST;
 const SPARKS: usize = 64;
 /// Rows of the View uniform in trace.wgsl.
-const ROWS: usize = MONITORS + 5 * nominal::camera::SCREENS;
+const ROWS: usize = BEACONS + 7;
+/// Emergency lights that are lit.
+const BEACONS: usize = MONITORS + 5 * nominal::camera::SCREENS;
 /// Screens at the helm: corner and state, two sides, camera, and its turn.
 const MONITORS: usize = FEEDS + 7;
 /// Which tiles have working screens.
@@ -279,15 +281,13 @@ impl Game {
         let mut a = [[0.; 4]; LEAK_ROWS];
         let s = &self.sim;
         a[0][1] = time;
-        let alarm = s.alarm().is_some() && s.bay().is_some() && self.yard.is_none();
-        a[0][2] = alarm as u8 as f32;
         let h = &s.crew.health;
         let out = if s.crew.lost { 1. } else { 0. };
         let gasp = s.crew.gasping / nominal::locker::BREATH;
         a[0][3] = gasp.max(h.strain.min(1.)).max(h.daze * 0.8).max(out);
         let hurt = h.pain.max(if h.burning || h.bare { 0.6 } else { 0. });
         a[MARKS_AT][1] = hurt.max((0.5 - h.part(nominal::body::Part::Torso)) * 1.2);
-        if let Some(p) = s.weld.arc.filter(|_| self.yard.is_none()) {
+        if let Some(p) = s.weld.arc.or(s.wire.arc).filter(|_| self.yard.is_none()) {
             a[LEAK_ROWS - 1] = p.extend(1.).into();
         }
         if self.overlay && self.yard.is_none() && !s.help {
@@ -569,6 +569,11 @@ impl Game {
             for (role, bit) in [(Role::Bridge, 1.), (Role::Weapons, 2.)] {
                 let pod = s.ship.pods.iter().position(|p| p.spec.role == role);
                 a[FEEDS][0] += pod.map_or(0., |i| s.ship.picture(i) as u8 as f32 * bit);
+            }
+        }
+        if self.yard.is_none() {
+            for i in s.flashing() {
+                a[BEACONS + i / 64][i / 16 % 4] += (1 << (i % 16)) as f32;
             }
         }
         a[17] = [width as f32, height as f32, 0., s.flash as u8 as f32];
@@ -1438,6 +1443,63 @@ fn custom_view(
             let d = (c + Vec3::new(0., 20., -20.) - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
                 * glam::Quat::from_rotation_x(d.y.asin());
+        }
+        // A power port, copper being mended, and a room with the breaker tripped.
+        "outlet" => {
+            let mut pods = s.ship.pods.iter();
+            let port = pods.find(|p| p.system == System::Socket);
+            let port = port.expect("no power port");
+            let to = port.center;
+            s.pos = to + port.normal.as_vec3() * 26. + Vec3::Y * 5.;
+            let d = (to - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+        }
+        "wire" | "wire-cut" => {
+            let c = s.ship.pods[1].center.floor() + 0.5;
+            let at = c + Vec3::new(14., -22., 0.);
+            s.hull.cut(at - Vec3::X * 5., at + Vec3::X * 5., 4.);
+            s.fracture();
+            s.tool = nominal::sim::Tool::Wire;
+            s.belt[0] = Some(s.tool);
+            let place = c + Vec3::new(4., -2., 10.);
+            let d = (at - place).normalize();
+            let head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+            for k in 0..150 {
+                (s.pos, s.head, s.velocity) = (place, head, Vec3::ZERO);
+                s.step(nominal::flight::Input {
+                    trigger: view == "wire" && k > 0,
+                    brake: true,
+                    ..Default::default()
+                });
+            }
+        }
+        // Holding on to a wall, about to push off across the room.
+        "push" => {
+            let c = s.ship.pods[1].center + 0.5;
+            s.pos = c - Vec3::X * 17.;
+            s.head = glam::Quat::from_rotation_y(-1.9) * glam::Quat::from_rotation_x(-0.1);
+            for _ in 0..20 {
+                s.step(nominal::flight::Input {
+                    brake: true,
+                    ..Default::default()
+                });
+            }
+            s.remaining = 0.;
+        }
+        "alert" | "alert-off" => {
+            s.ship.tripped = true;
+            s.pos = s.ship.pods[1].center + Vec3::new(6., -6., 18.);
+            s.head = glam::Quat::from_rotation_y(0.35) * glam::Quat::from_rotation_x(0.35);
+            for _ in 0..200 {
+                let on = !s.flashing().is_empty();
+                if on == (view == "alert") && s.timer > 1. {
+                    break;
+                }
+                s.step(Default::default());
+                s.velocity = Vec3::ZERO;
+            }
         }
         // Partway through rebuilding a foamed hole beside the helm.
         "weld" => {

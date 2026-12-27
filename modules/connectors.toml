@@ -1,6 +1,7 @@
 # Passages. Tubes open an arm to every port.
 [[module]]
 id = "HALLWAY"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "HALLWAY"
 group = "CONNECTORS"
 note = "STRAIGHT CONNECTOR"
@@ -20,6 +21,7 @@ fixtures = ["windows"]
 
 [[module]]
 id = "CORNER"
+inside = ["small port 0 -4"]
 name = "CORNER"
 group = "CONNECTORS"
 note = "90 DEGREE CONNECTOR"
@@ -28,6 +30,7 @@ ports = ["fore", "starboard"]
 
 [[module]]
 id = "TEE"
+inside = ["small port 0 -4"]
 name = "TEE"
 group = "CONNECTORS"
 note = "THREE WAY CONNECTOR"
@@ -44,6 +47,7 @@ ports = ["fore", "aft", "starboard", "port"]
 
 [[module]]
 id = "SHAFT"
+inside = ["small port -4 -4", "small starboard -4 -4"]
 name = "SHAFT"
 group = "CONNECTORS"
 note = "PASSES THROUGH A DECK"
@@ -52,6 +56,7 @@ ports = ["up", "down"]
 
 [[module]]
 id = "LIFT"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "LIFT"
 group = "CONNECTORS"
 note = "FORE, AFT, UP AND DOWN"
@@ -60,6 +65,7 @@ ports = ["fore", "aft", "up", "down"]
 
 [[module]]
 id = "HUB"
+inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "HUB"
 group = "CONNECTORS"
 note = "PORTS ON ALL SIX SIDES"
@@ -77,6 +83,7 @@ ports = ["aft", "fore"]
 
 [[module]]
 id = "CUPOLA"
+inside = ["small port 11 -4", "small starboard 11 -4"]
 name = "CUPOLA"
 group = "ROOMS"
 note = "GLASS OBSERVATION ROOM"
@@ -87,6 +94,7 @@ fixtures = ["cupola"]
 
 [[module]]
 id = "AIRLOCK"
+inside = ["small port -11 -4", "small starboard -11 -4"]
 name = "AIRLOCK"
 group = "ROOMS"
 note = "OUTER HATCH FOR SPACEWALKS"

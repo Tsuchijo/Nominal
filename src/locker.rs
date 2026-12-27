@@ -99,15 +99,28 @@ impl Sim {
     /// Near enough to an oxygen station for its hose. Suits fill up there by
     /// themselves.
     pub fn at_oxygen(&self) -> bool {
-        self.mode == Mode::Suit
-            && self.ship.pods.iter().any(|p| {
-                let near = p.mount.oxygen.filter(|_| p.connected);
-                near.is_some_and(|(lo, hi)| {
-                    let at = self.pos.clamp(lo.as_vec3(), hi.as_vec3() + 1.);
-                    let there = !matches!(self.hull.get((lo + hi) / 2), 0 | 14);
-                    there && self.pos.distance(at) < NEAR
-                })
+        self.near_oxygen().is_some_and(|p| !self.hose_cut(p))
+    }
+    /// Whether the station has lost its pipe to life support. On a ship without
+    /// any it runs on what it holds.
+    pub fn hose_cut(&self, pod: usize) -> bool {
+        let mut pods = self.ship.pods.iter();
+        let plant = pods.any(|p| p.system == crate::modules::System::LifeSupport);
+        let cabin = self.cabin.as_ref().filter(|_| plant);
+        cabin.is_some_and(|c| c.hosed.get(pod) == Some(&false))
+    }
+    /// Pod of a whole oxygen station within reach, piped or not.
+    pub fn near_oxygen(&self) -> Option<usize> {
+        let mut pods = self.ship.pods.iter();
+        let near = pods.position(|p| {
+            let near = p.mount.oxygen.filter(|_| p.connected);
+            near.is_some_and(|(lo, hi)| {
+                let at = self.pos.clamp(lo.as_vec3(), hi.as_vec3() + 1.);
+                let there = !matches!(self.hull.get((lo + hi) / 2), 0 | 14);
+                there && self.pos.distance(at) < NEAR
             })
+        });
+        near.filter(|_| self.mode == Mode::Suit)
     }
     /// Refuse to work the ship's controls in a suit.
     pub(crate) fn clumsy(&mut self) -> bool {

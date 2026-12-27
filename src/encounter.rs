@@ -101,6 +101,7 @@ crew! {
     tool: crate::sim::Tool,
     belt: [Option<crate::sim::Tool>; 2],
     weld: crate::weld::Weld,
+    wire: crate::weld::Weld,
     crew: crate::locker::Crew,
     carry: Option<usize>,
     /// The piece they have hold of.
@@ -478,6 +479,7 @@ impl Sim {
         let steps = [Vec3::X, Vec3::Y, Vec3::Z].map(|a| link.turn * a);
         let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         let (mut sum, mut n) = (Vec3::ZERO, 0);
+        let mut met = Vec::new();
         'all: for &b in &self.shell {
             let p = link.point(b.as_vec3() + 4.);
             if p.cmplt(Vec3::splat(-7.)).any() || p.cmpgt(DIM.as_vec3() + 7.).any() {
@@ -503,6 +505,7 @@ impl Sim {
                     lo = lo.min(q);
                     hi = hi.max(q);
                     sum += q;
+                    met.push(q);
                     n += 1;
                     if n > 3000 {
                         break 'all;
@@ -524,11 +527,21 @@ impl Sim {
         let speed = |f: &Flight| f.velocity + f.omega.cross(at - f.pos);
         let rush = speed(&self.flight) - speed(&o.flight);
         let mut out = of * normal;
+        // How much would still overlap after backing out either way. That settles it
+        // unless both are the same.
+        let deep = normal * size[axis].min(12.);
+        let stuck = |by: Vec3| {
+            let all = met.iter().map(|q| (*q + by).floor().as_ivec3());
+            all.filter(|p| o.hull.get(*p) != 0).count() as f32
+        };
+        let better = stuck(-deep) - stuck(deep);
         // Which side they came from. Once they bounce the speed says the opposite,
         // so go by the first moment of the contact for as long as it lasts.
         let side = if self.slot == 0 { 1. } else { -1. };
         let known = self.touch.1 * side;
-        let lean = if self.touch.0 > 0. && known.dot(out).abs() > 0.6 {
+        let lean = if better != 0. {
+            better
+        } else if self.touch.0 > 0. && known.dot(out).abs() > 0.6 {
             known.dot(out)
         } else if rush.dot(out).abs() > 0.05 {
             -rush.dot(out)
