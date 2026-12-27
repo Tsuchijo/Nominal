@@ -1,6 +1,6 @@
 # Ship systems spec: power, data and life support
 
-Draft for review. Pressure, leaks and airflow work on yard-built ships, in `src/pressure.rs` and `src/breach.rs`. Life support refills pods, in `src/life.rs`. Power networks, diagnostics, data and pairing are not started. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
+Draft for review. Pressure, leaks and airflow work on yard-built ships, in `src/pressure.rs` and `src/breach.rs`. Life support refills pods, in `src/life.rs`. Air pipes, power ports, emergency lights, the back slot and emergency life support are built too. Separate power networks, diagnostics, data and pairing are not started. Heat, radiators and exterior equipment are already in the game. Items marked **Proposed** are suggestions that still need a yes.
 
 ## Doors
 
@@ -56,9 +56,9 @@ Leaks use fixed times instead of real flow rates. Pressure falls in a straight l
 
 | Breach | Time to empty a full pod | Proposed size, in 5 cm cells of open area |
 | --- | --- | --- |
-| Small | 60 s | Up to 16, about a 20 cm round hole |
-| Medium | 10 s | 17 to 80, up to about 50 cm round |
-| Large | 5 s | 81 to 1,599, big enough to fit through, including an open door |
+| Small | 180 s | Up to 16, about a 20 cm round hole |
+| Medium | 45 s | 17 to 80, up to about 50 cm round |
+| Large | 15 s | 81 to 1,599, big enough to fit through, including an open door |
 | Missing wall | Instant | 1,600 or more, about two thirds of one wall |
 
 Under these sizes the smallest cutter setting makes a small breach. A clean railgun hole and the largest cutter setting are both large.
@@ -87,19 +87,57 @@ Built. It is a standard one-tile room with its own oxygen tank.
 
 - One plant fills an empty pod in 20 seconds. Several pods share that output, so they fill more slowly.
 - It draws ship fuel for the oxygen, about 3.4 kg per room. The cost is not meant to hurt. The urgent repair is the punishment.
-- It keeps feeding pods that leak. That beats a small leak, but not a medium or large one.
+- It keeps feeding pods that leak. When it has only that pod to fill, it beats a small or medium leak, but not a large one.
 - Each pod has a manual valve on the panel. Automatic shutoff could be a later upgrade.
 - The panel warns of an O2 fault in any pod below 0.15 atm.
 - If it is damaged, switched off, or out of power or fuel, it stops and an alarm trips. Air already aboard stays good.
 - Players never place air lines. They come with docking.
 - Pipes run along the ceiling of the ship, white with mint bands, and can be broken. Everything beyond the break is cut off unless there is another way around. The repair tool rebuilds them. Foam does not.
-- Later: a small backup for one room, once equipment can be mounted indoors.
+- Vents hang under the pipes in rooms people use. They are only for looks.
+- Emergency life support, below, is the backup.
+
+## Power ports
+
+Built, in `src/beacon.rs` and `src/yard.rs`.
+
+- A port is small equipment that the player adds in the shipyard, on the side wall of a room or in a hangar. No room comes with one.
+- A thin copper wire joins it to the trunk of its room. Cutting the wire kills the port, and the repair tool brings it back.
+- It is live while the ship has power, or while its room has a charged battery.
+- Emergency life support is the only device so far. Devices do not add to the load on the ship yet.
+
+### Consoles as devices
+
+**Proposed**, not started. Consoles would be fitted to a port like emergency life support, in three steps:
+
+1. Wall screens for power, engines and life support. These control the whole ship today, so they need no pairing.
+2. A screen of its own for each console, then pairing, so that a console can run one chosen device.
+3. The seated stations: helm, weapons and robot arm. They need a chair, several screens and floor space, so they need a larger mount than a port.
+
+Rules to go with it:
+
+- The machinery stays in its room. Only the controls move.
+- The reactor keeps a breaker handle of its own. A tripped breaker turns off every port without a battery behind it, so a breaker console on a port could not turn the power back on.
+- Built-in consoles stay for now, so existing ships keep working.
+
+## Emergency life support
+
+Built, in `src/backup.rs`.
+
+- It is worn on the back and fitted to a power port. It becomes part of the hull there, so it can be shot apart.
+- It fills its own room, and others only through open doors. Rooms open to space or pumped out are left out.
+- A tank lasts 10 minutes divided by the number of rooms it is filling. It drains only while a room is short of air. Tanks can be swapped.
+- It has half the output of a plant, and leaves rooms that a plant feeds alone.
+- Units and tanks are in small storage, the hold and the locker room.
+
+## Emergency lights
+
+Built. Every pod people can enter has a red light with its own cell, so it works without power until it is shot away. It flashes for a fire, a tripped breaker, lost life support, or low air in that room.
 
 ## Airlock pressure switch
 
 Built, in airlocks and loading bays.
 
-- Pumping out a full room takes 6 seconds, and so does filling it. Both are in `Settings`.
+- Pumping out a full room takes 1.5 seconds, and so does filling it. Both are in `Settings`. It was 6 seconds before, and which to keep is still open.
 - The air goes into a tank and comes back from it. The tank starts with one room of air and holds two.
 - The pump needs power. Letting air in does not. If the tank runs out, life support does the rest.
 - Life support leaves a room alone while it is pumped out.
@@ -111,9 +149,14 @@ Built. The crew start without a suit, and lockers are on the command deck, in ai
 
 - Changing takes 5 seconds, next to the locker.
 - Ship controls do not work in a suit, so wearing one all the time is not an option. Hatches and tools work either way.
+- A suit holds 4 minutes of oxygen. It fills up again where there is air, and faster beside an oxygen station.
 - Below 0.1 atm without a suit, the player has 30 seconds. This is generous for testing.
 - Blacking out restarts the scene for now.
 - Outside repairs in a suit are allowed.
+
+## Back slot
+
+Built, in `src/pack.rs`. Besides two tools and an object in hand, the crew carry one thing on the back: a hull plate, a breaching charge or emergency life support. 4 uses it. R with empty hands puts it away.
 
 ## Heavy repairs
 
@@ -150,11 +193,16 @@ Exterior equipment now exists. It sits on small, medium and large hardpoints, an
 2. Diagnostics chain and the bridge status screen
 3. Screens per console, with color
 4. Data cables, passthroughs and pairing
-5. Life support that refills pods (done)
+5. Consoles as power port devices. The wall screens do not depend on the steps above and can come first
+
+Life support that refills pods is done.
 
 ## Open questions
 
 1. Is wiring done in the shipyard, in flight, or both? **Proposed:** both, starting in the shipyard.
 2. Does a new ship work without any wiring? **Proposed:** yes. The helm and engines start wired, and the player can change it.
-3. Should suits have limited oxygen? For now they are unlimited. Without one the player lasts 30 seconds in low air, then the scene restarts.
-4. Do the two stock ships get these systems, or only yard-built ships? **Proposed:** yard-built only at first.
+3. Airlock time: 1.5 or 6 seconds?
+4. Should doors have data ports on all four sides? Left and right do not line up between rooms that are rolled differently. **Proposed:** yes.
+5. Should the crew use up the air in a room? For now a sealed room lasts forever.
+6. Should emergency life support drain all the time, or only while it fills a room, as now?
+7. Do the two stock ships get these systems, or only yard-built ships? **Proposed:** yard-built only at first.
