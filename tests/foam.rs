@@ -176,3 +176,25 @@ fn foam_does_not_bury_the_crew() {
     }
     assert!(!s.hull.solid_at(s.pos, 5.));
 }
+/// Foam finds the damage without perfect aim: beside a hole, and straight through the
+/// middle of one that is 1 m across. The middle of a larger one catches nothing.
+#[test]
+fn foam_finds_the_rim() {
+    let held = |radius: f32, off: f32| {
+        let (mut s, c) = ready();
+        hole(&mut s, c, radius);
+        let place = s.pos;
+        for t in 0..180 {
+            s.pos = place;
+            s.velocity = Vec3::ZERO;
+            look(&mut s, c + Vec3::new(26., off * 0.6, off * 0.8));
+            step(&mut s, 1, t < 60);
+        }
+        let cells = s.hull.cells.iter().filter(|c| **c == 14).count();
+        cells as f32 / ((FULL - s.foam.left) * nominal::foam::SWELL) as f32
+    };
+    assert!(held(7., 0.) > 0.5 && held(10., 0.) > 0.5, "the middle");
+    assert!(held(10., 20.) > 0.3, "half a metre beside it");
+    assert_eq!(held(14., 0.), 0., "nothing to hold on to");
+    assert_eq!(held(4., 28.), 0., "too far away");
+}

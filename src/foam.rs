@@ -1,8 +1,8 @@
 //! Sealing foam. The sprayer throws globs that fly like anything else that is
-//! loose, so escaping air drags them along. A glob that touches the edge of a
-//! hole sticks, swells into a lump and stays for good. Lumps pile up across the
+//! loose, so escaping air drags them along. A glob that lands near a hole, or flies
+//! through one near its rim, sticks there, swells into a lump and stays for good. Lumps pile up across the
 //! hole and over the wall around it, whatever shape the hull had there. Nothing
-//! limits the size of a patch except the foam it takes. A glob that lands away
+//! limits the size of a patch except the foam it takes. A glob that lands far
 //! from any damage shrivels up and is gone.
 use crate::{
     flight::{Input, Motion},
@@ -25,8 +25,10 @@ const SPEED: f32 = 170.;
 const SPREAD: f32 = 0.035;
 /// Cells a glob fills each tick while it swells.
 const PACE: u32 = 4;
-/// How close to a hole a glob must land to run into it, in cells.
-const CREEP: i32 = 8;
+/// How close to a hole a glob must land to run into it, in cells, and how close to
+/// the rim it must be to catch there on its way through.
+const CREEP: i32 = 16;
+const RIM: i32 = 8;
 /// Seconds before a glob in flight dries up, and how long a miss clings.
 const LIFE: f32 = 4.;
 const CLING: f32 = 0.6;
@@ -125,7 +127,7 @@ impl Sim {
         SIDES.iter().any(|d| self.hull.get(c + *d) != 0)
     }
     /// The nearest damage a glob at `p` can creep to through open space.
-    fn foothold(&self, p: Vec3) -> Option<IVec3> {
+    fn foothold(&self, p: Vec3, reach: i32) -> Option<IVec3> {
         let start = p.floor().as_ivec3();
         let mut queue = vec![start];
         let mut seen = HashSet::from([start]);
@@ -138,7 +140,7 @@ impl Sim {
             }
             for d in SIDES {
                 let q = c + d;
-                if (q - start).abs().element_sum() <= CREEP
+                if (q - start).abs().element_sum() <= reach
                     && self.hull.get(q) == 0
                     && seen.insert(q)
                 {
@@ -224,8 +226,12 @@ impl Sim {
         for _ in 0..n as usize {
             g.pos += travel / n;
             // A section adrift counts too, so foam can catch it.
-            if self.hull.solid_at(g.pos, 1.5) || self.debris.blocks(&self.flight, g.pos, 1.5) {
-                if let Some(c) = self.foothold(g.pos) {
+            let hit =
+                self.hull.solid_at(g.pos, 1.5) || self.debris.blocks(&self.flight, g.pos, 1.5);
+            let through = !hit && self.missing(g.pos.floor().as_ivec3());
+            if hit || through {
+                let reach = if hit { CREEP } else { RIM };
+                if let Some(c) = self.foothold(g.pos, reach) {
                     self.foam.shots += 1;
                     self.foam.swells.push(Swell {
                         at: c.as_vec3() + 0.5,
@@ -234,6 +240,9 @@ impl Sim {
                         edge: vec![c],
                     });
                     return false;
+                }
+                if through {
+                    continue;
                 }
                 g.missed = true;
                 g.life = CLING;
