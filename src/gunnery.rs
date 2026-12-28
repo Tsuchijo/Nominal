@@ -36,6 +36,10 @@ const SLICE_RADIUS: f32 = 2.4;
 const SLICE_STEP: f32 = 2.5;
 /// Seconds of holding still before it burns on into whatever is behind.
 const DWELL: f32 = 0.3;
+/// Harm to somebody that a slice goes through, wall and all, and for each second
+/// in the open beam.
+const SLASH: f32 = 1.2;
+const SCORCH: f32 = 4.;
 /// How far from a torpedo a round still kills it, in metres.
 const NEAR_MISS: f32 = 0.5;
 /// The same for the small shells of point defense.
@@ -400,6 +404,8 @@ impl Sim {
         let (id, draw) = (pod.spec.id, pod.stats.get(Stat::Shot));
         self.ship.set_load(Device::Beam, id, draw);
         let (line, hit) = self.sweep(k, last, (muzzle, dir));
+        let far = hit.map_or(BEAM_REACH, |h| h.range);
+        self.scorch(line, far, SCORCH * DT);
         let link = self.link();
         self.guns[k].line = Some(link.map_or(line, |l| (l.point(line.0), l.turn * line.1)));
         let way = hit.map_or(dir, |h| (line.0 + line.1 * h.range - muzzle).normalize());
@@ -472,7 +478,8 @@ impl Sim {
         let gap = cut.distance(aim.0 + aim.1 * deep);
         if gap < SLICE_STEP {
             if let Some(hit) = now.filter(|_| self.guns[k].cooldown <= 0.) {
-                self.slice(hit);
+                let deep = self.slice(hit);
+                self.scorch(aim, hit.range + deep, SLASH);
                 self.guns[k].cooldown = DWELL;
                 return (aim, now);
             }
@@ -483,7 +490,8 @@ impl Sim {
             let t = j as f32 / n as f32;
             let line = (last.0.lerp(aim.0, t), last.1.lerp(aim.1, t).normalize());
             if let Some(hit) = self.beam_hit(line) {
-                self.slice(hit);
+                let deep = self.slice(hit);
+                self.scorch(line, hit.range + deep, SLASH);
                 self.guns[k].cooldown = DWELL;
                 return (line, Some(hit));
             }
@@ -503,8 +511,21 @@ impl Sim {
             None => "HULL",
         }
     }
-    /// Cut straight through whatever was hit.
-    fn slice(&mut self, hit: Strike) {
+    /// Burn everyone in the way of the beam except whoever aims it.
+    fn scorch(&mut self, line: (Vec3, Vec3), far: f32, harm: f32) {
+        let end = line.0 + line.1 * far;
+        for (who, part, _) in self.people_on(line.0, end, SLICE_RADIUS) {
+            if who == self.id {
+                continue;
+            }
+            self.wound(who, part, harm, true, "THE BEAM CUTTER");
+            if who >= crate::body::FOE {
+                self.tell(self.id, "HIT");
+            }
+        }
+    }
+    /// Cut straight through whatever was hit. Returns how deep it went.
+    fn slice(&mut self, hit: Strike) -> f32 {
         // Begin a little early, or slivers are left standing on rounded edges.
         let edge = hit.at - hit.dir * 8.;
         if let Some(i) = hit.body.and_then(|id| self.debris.find(id)) {
@@ -519,7 +540,7 @@ impl Sim {
                 }
             }
             self.debris.cut(i, edge, end, SLICE_RADIUS);
-            return;
+            return end.distance(hit.at);
         }
         self.aboard(hit.other, |s| {
             let mut left = SLICE;
@@ -546,7 +567,8 @@ impl Sim {
                 s.hull.cut(from, last, SLICE_RADIUS);
             }
             s.crack();
-        });
+            last.distance(hit.at)
+        })
     }
     /// Turn a direction by up to `most` radians.
     pub(crate) fn scatter(&mut self, d: Vec3, most: f32) -> Vec3 {

@@ -23,6 +23,12 @@ const SIDES: [IVec3; 6] = [
     IVec3::Z,
     IVec3::NEG_Z,
 ];
+/// Seconds between measuring holes that are being repaired.
+const REST: f32 = 0.2;
+/// Measuring takes longer the more is missing, so a wreck is measured less often:
+/// this many missing cells for each second between, up to a limit.
+const PACE: f32 = 40_000.;
+const LONGEST: f32 = 2.;
 fn slot(tile: IVec3) -> Option<usize> {
     (tile.cmpge(IVec3::ZERO).all() && tile.cmplt(GRID).all())
         .then(|| (tile.x + GRID.x * (tile.y + GRID.y * tile.z)) as usize)
@@ -37,9 +43,9 @@ fn bricks(slot: usize) -> impl Iterator<Item = IVec3> {
     (0..512).map(move |b| base + IVec3::new(b % 8, b / 8 % 8, b / 64) * 8)
 }
 /// A set of cells that takes memory only for the tiles it touches.
-struct Cells(Vec<Option<Box<[u64; 4096]>>>);
+pub(crate) struct Cells(Vec<Option<Box<[u64; 4096]>>>);
 impl Cells {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(vec![None; GRID.element_product() as usize])
     }
     fn split(p: IVec3) -> Option<(usize, usize, u64)> {
@@ -47,12 +53,12 @@ impl Cells {
         let i = (q.x + TILE * (q.y + TILE * q.z)) as usize;
         slot(p >> 6).map(|t| (t, i / 64, 1 << (i % 64)))
     }
-    fn has(&self, p: IVec3) -> bool {
+    pub(crate) fn has(&self, p: IVec3) -> bool {
         Self::split(p)
             .is_some_and(|(t, i, bit)| self.0[t].as_ref().is_some_and(|b| b[i] & bit != 0))
     }
     /// True when `p` is inside the grid and was not in the set yet.
-    fn add(&mut self, p: IVec3) -> bool {
+    pub(crate) fn add(&mut self, p: IVec3) -> bool {
         let Some((t, i, bit)) = Self::split(p) else {
             return false;
         };
@@ -60,6 +66,16 @@ impl Cells {
         let new = *word & bit == 0;
         *word |= bit;
         new
+    }
+    /// Take these out again, but keep the memory for the next search.
+    fn forget(&mut self, cells: &[IVec3]) {
+        for p in cells {
+            if let Some((t, i, bit)) = Self::split(*p) {
+                if let Some(b) = &mut self.0[t] {
+                    b[i] &= !bit;
+                }
+            }
+        }
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -126,6 +142,14 @@ pub struct Cabin {
     pub(crate) alarm: Option<&'static str>,
     /// Pods being vented into space, or kept empty that way.
     pub(crate) dump: Vec<bool>,
+    /// Repairs that the holes have not been measured for. A welder lays a few cells
+    /// at a time, and measuring a wreck takes milliseconds.
+    mended: bool,
+    /// Seconds since they were measured, and how long that should last.
+    since: f32,
+    rest: f32,
+    /// Times the holes have been measured.
+    pub(crate) scans: u32,
     /// Page of the valve panel.
     pub(crate) page: usize,
 }
@@ -247,6 +271,10 @@ impl Cabin {
             backup: vec![false; pods],
             dump: vec![false; pods],
             alarm: None,
+            mended: false,
+            since: 0.,
+            rest: 0.,
+            scans: 0,
             page: 0,
         }
     }
@@ -267,8 +295,10 @@ impl Cabin {
             pocket: Cells::new(),
             room: Cells::new(),
             cut_off: Cells::new(),
+            seen: Cells::new(),
         };
         let mut holes = Vec::new();
+        let mut missing = 0;
         // A section that tore away needs no tracing. All of it is a hole.
         for t in 0..self.owner.len() {
             let left: u32 = if self.built[t] == 0 {
@@ -300,14 +330,18 @@ impl Cabin {
                     continue;
                 }
                 for c in 0..CELLS as i32 {
+                    if hull.cells[i + c as usize] != 0 || plan[i + c as usize] == 0 {
+                        continue;
+                    }
                     let p = corner + IVec3::new(c % 8, c / 8 % 8, c / 64);
                     if self.missing(hull, plan, p) && seen.add(p) {
-                        self.trace(hull, plan, p, &mut seen, &mut space, &mut holes);
+                        missing += self.trace(hull, plan, p, &mut seen, &mut space, &mut holes);
                     }
                 }
             }
         }
         self.holes = holes;
+        self.rest = (missing as f32 / PACE).clamp(REST, LONGEST);
     }
     /// Direction from what is left of the ship out through a missing tile.
     fn away(&self, hull: &Volume, t: usize) -> Vec3 {
@@ -326,7 +360,8 @@ impl Cabin {
     fn missing(&self, hull: &Volume, plan: &[u8], p: IVec3) -> bool {
         crate::inside(p) && plan[index(p)] != 0 && hull.get(p) == 0 && !self.inside.has(p)
     }
-    /// Follow one group of missing cells and note where it leads.
+    /// Follow one group of missing cells and note where it leads. Returns how many
+    /// there are.
     fn trace(
         &self,
         hull: &Volume,
@@ -335,7 +370,7 @@ impl Cabin {
         seen: &mut Cells,
         space: &mut Space,
         holes: &mut Vec<Hole>,
-    ) {
+    ) -> usize {
         let mut group = vec![start];
         let mut next = 0;
         let mut outer = Cells::new();
@@ -380,7 +415,7 @@ impl Cabin {
             }
         }
         if mouths == 0 {
-            return;
+            return group.len();
         }
         for (pod, mouth, flow) in inner {
             let out = flow.as_vec3().normalize_or_zero();
@@ -425,6 +460,7 @@ impl Cabin {
                 layer = deeper;
             }
         }
+        group.len()
     }
     /// Open area of every hatch that moved, or all of them after damage.
     fn check_doors(
@@ -571,6 +607,8 @@ struct Space {
     pocket: Cells,
     room: Cells,
     cut_off: Cells,
+    /// What the search under way has seen. Empty between searches.
+    seen: Cells,
 }
 impl Space {
     /// Whether cabin air at `start` is part of the room, rather than a bubble
@@ -583,20 +621,23 @@ impl Space {
             return false;
         }
         let mut found = vec![start];
-        let mut seen = Cells::new();
-        seen.add(start);
+        self.seen.add(start);
         let mut next = 0;
-        while next < found.len() && found.len() < 1500 {
+        let mut big = false;
+        while next < found.len() && !big {
             let p = found[next];
             next += 1;
             for d in SIDES {
                 let q = p + d;
-                if c.inside.has(q) && hull.get(q) == 0 && seen.add(q) {
+                if c.inside.has(q) && hull.get(q) == 0 && self.seen.add(q) {
                     found.push(q);
+                    // Next to what is known to be the room is the room.
+                    big |= self.room.has(q);
                 }
             }
+            big |= found.len() >= 1500;
         }
-        let big = next < found.len() || found.iter().any(|p| self.room.has(*p));
+        self.seen.forget(&found);
         let set = if big {
             &mut self.room
         } else {
@@ -615,8 +656,7 @@ impl Space {
             return false;
         }
         let mut found = vec![start];
-        let mut seen = Cells::new();
-        seen.add(start);
+        self.seen.add(start);
         let mut next = 0;
         let mut out = false;
         while next < found.len() && !out {
@@ -629,11 +669,12 @@ impl Space {
                     out = true;
                     break;
                 }
-                if plan[index(q)] == 0 && hull.get(q) == 0 && !c.inside.has(q) && seen.add(q) {
+                if plan[index(q)] == 0 && hull.get(q) == 0 && !c.inside.has(q) && self.seen.add(q) {
                     found.push(q);
                 }
             }
         }
+        self.seen.forget(&found);
         let set = if out {
             &mut self.outside
         } else {
@@ -690,6 +731,17 @@ fn flood(
     true
 }
 impl Sim {
+    /// Some of a hole was filled. The holes are measured again soon.
+    pub(crate) fn patched(&mut self) {
+        match &mut self.cabin {
+            Some(c) => c.mended = true,
+            None => self.damaged = true,
+        }
+    }
+    /// How often the holes have been measured.
+    pub fn scans(&self) -> u32 {
+        self.cabin.as_ref().map_or(0, |c| c.scans)
+    }
     /// Cabin pressure where the crew member is, in atmospheres. None on ships
     /// without air.
     pub fn pressure(&self) -> Option<f32> {
@@ -740,8 +792,16 @@ impl Sim {
                 cabin.air.add(i, -1e6);
             }
         }
-        let damaged = std::mem::take(&mut self.damaged) || first;
+        cabin.since += DT;
+        // New damage counts at once, except on what is mostly holes already.
+        let hurt = self.damaged && cabin.since >= cabin.rest - REST;
+        let mended = cabin.mended && cabin.since >= cabin.rest;
+        let damaged = first || hurt || mended;
         if damaged {
+            self.damaged = false;
+            cabin.mended = false;
+            cabin.since = 0.;
+            cabin.scans += 1;
             cabin.scan(&self.hull, plan);
             cabin.check_pipes(&self.hull, &self.ship);
         }

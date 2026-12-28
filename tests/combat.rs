@@ -6,6 +6,7 @@ use nominal::{
     body::{Around, Frame, Health, Part, Posture, FOE, PARTS, STAND},
     fire::STARVE,
     flight::Input,
+    foe::Duty,
     gunnery::Shot,
     items::Offer,
     modules::{catalog, System},
@@ -448,6 +449,50 @@ fn enemies_know_the_way() {
         }
         s.id = own;
     });
+}
+/// With nothing to do they drift from room to room, rather than hang in one place.
+#[test]
+fn idle_enemies_wander() {
+    let mut s = calm();
+    let marine = |s: &Sim| {
+        let all = s.foes.iter();
+        let mut all = all.filter(|f| f.mind.duty == Duty::Marine && !f.person.crew.lost);
+        all.next().expect("a marine").person.pos
+    };
+    let mut rooms = std::collections::BTreeSet::new();
+    for _ in 0..90 {
+        step(&mut s, 60);
+        let at = marine(&s);
+        rooms.extend(s.visit(|s| s.ship.tile_pod(at)).unwrap());
+    }
+    assert!(rooms.len() > 2, "only in {rooms:?}");
+}
+/// The beam goes through people as well as through the walls around them.
+#[test]
+fn the_beam_cutter_kills_them() {
+    for inside in [true, false] {
+        let mut s = supplied(Sim::hunt(&design("SALVAGE TUG"), 7, 0, false));
+        s.truce = 1e9;
+        let k = s.guns.iter().position(|g| g.kind == System::Beam).unwrap();
+        // The pilot, or one of them out in the open beyond the hull.
+        let at = s.foes[0].person.pos;
+        let out = Vec3::Y * if inside { 0. } else { 60. };
+        alone(&mut s, at + out);
+        s.foes[0].person.crew.suited = true;
+        let way = s.flight.attitude * s.guns[k].base * Vec3::NEG_Z;
+        let there = s.global(s.guns[k].pivot) + way * 23.;
+        let here = s.visit(|s| s.global(at + out)).unwrap();
+        s.other.as_mut().unwrap().flight.pos += there - here;
+        s.take_gun(k);
+        let i = Input {
+            trigger: true,
+            ..Default::default()
+        };
+        let dead = |s: &Sim| s.foes[0].person.crew.lost;
+        assert!(until(&mut s, i, 5, dead), "inside {inside}: {}", s.message);
+        assert_eq!(s.foes[0].person.crew.health.cause, "THE BEAM CUTTER");
+        assert!(!s.crew.lost);
+    }
 }
 #[test]
 fn enemies_find_and_shoot_boarders() {

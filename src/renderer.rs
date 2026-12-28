@@ -311,6 +311,14 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.queue
             .write_buffer(&gpu.pieces, 0, &game.sim.debris.packed);
         game.sim.debris.dirty = false;
+        game.sim.debris.touched = None;
+        gpu.frame = 0;
+    }
+    if let Some((from, to)) = game.sim.debris.touched.take() {
+        let packed = &game.sim.debris.packed;
+        let (from, to) = (from / 4 * 4, to.next_multiple_of(4).min(packed.len()));
+        gpu.queue
+            .write_buffer(&gpu.pieces, from as u64, &packed[from..to]);
         gpu.frame = 0;
     }
     gpu.queue

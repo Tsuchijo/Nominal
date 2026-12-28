@@ -202,8 +202,8 @@ impl Sim {
                 .tack(&mut self.hull, &self.flight, &fresh, self.slot);
         }
         let caught = self.debris.bodies.len() < bodies;
-        // Leaks are measured every tick. Wiring and mass can wait for the end.
-        self.damaged = true;
+        // Leaks are measured as it lands. Wiring and mass can wait for the end.
+        self.patched();
         if caught || self.foam.swells.is_empty() {
             self.survey();
         }

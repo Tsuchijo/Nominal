@@ -60,6 +60,8 @@ const PATIENCE: f32 = 3.5;
 const TUBES: f32 = 22.;
 /// Seconds after arriving before anyone opens fire.
 pub const TRUCE: f32 = 8.;
+/// Seconds before they look again for a way to where there was none.
+const RETRY: f32 = 8.;
 /// Seconds to load a gun by hand.
 const LOADING: f32 = 6.;
 /// Spacing of the places a route can go through, in cells.
@@ -82,6 +84,9 @@ pub struct Mind {
     think: f32,
     /// Seconds without getting anywhere.
     stuck: f32,
+    /// Places there was no way to, and seconds until they try those again.
+    cut_off: Vec<Vec3>,
+    retry: f32,
     /// Where they last saw somebody, and how long ago.
     seen: Option<(Vec3, f32)>,
     /// Seconds with somebody in view, and into a burst.
@@ -266,6 +271,10 @@ impl Sim {
         self.beam = (self.beam - DT).max(0.);
         f.wait -= DT;
         f.tubes -= DT;
+        f.retry -= DT;
+        if f.retry <= 0. {
+            f.cut_off.clear();
+        }
         let limp = self.crew.lost || self.crew.health.out();
         self.input = if limp || self.trip().is_some() {
             f.alert = 0.;
@@ -428,37 +437,52 @@ impl Sim {
     /// Drift from room to room.
     fn wait_about(&mut self, f: &mut Mind) -> Input {
         self.arm_up();
-        if f.goal.is_none() && f.think <= 0. {
+        if f.goal.is_none() {
+            f.think -= DT;
+            if f.think > 0. {
+                return Input {
+                    brake: true,
+                    ..Default::default()
+                };
+            }
             let rooms = self.ship.pods.iter().filter(|p| p.bounds.is_none());
             let rooms: Vec<Vec3> = rooms
                 .filter(|p| !p.wrecked && p.hold.is_none())
                 .map(|p| p.center + 0.5)
                 .collect();
             let n = noise(self.ordnance.roll()) * rooms.len() as f32;
-            f.goal = rooms.get(n as usize).copied();
+            // `go` has to find the way there, so leave the goal to it.
+            let i = match rooms.get(n as usize) {
+                Some(at) => self.go(f, *at),
+                None => Input::default(),
+            };
+            if f.goal.is_none() {
+                f.think = 1.;
+            }
+            return Input {
+                axes: i.axes * 0.5,
+                ..i
+            };
+        }
+        let i = self.go(f, f.goal.unwrap());
+        if f.goal.is_none() {
+            // There. Stay for a while.
             f.think = 3. + 6. * noise(self.ordnance.roll());
         }
-        match f.goal {
-            Some(at) => {
-                let i = self.go(f, at);
-                Input {
-                    axes: i.axes * 0.5,
-                    ..i
-                }
-            }
-            None => {
-                f.think -= DT;
-                Input {
-                    brake: true,
-                    ..Default::default()
-                }
-            }
+        Input {
+            axes: i.axes * 0.5,
+            ..i
         }
     }
     /// What an engineer sees to: fires, then holes, then guns to load.
     fn tend(&mut self, f: &mut Mind) -> Input {
         let near = |at: &Vec3| at.distance_squared(self.pos);
-        let fire = self.fires.iter().map(|x| x.pos);
+        // What they cannot get to is left for now.
+        let cut_off = f.cut_off.clone();
+        let way = |at: &Vec3| {
+            at.distance(self.pos) < 60. || !cut_off.iter().any(|c| c.distance(*at) < 24.)
+        };
+        let fire = self.fires.iter().map(|x| x.pos).filter(way);
         let fire = fire.min_by(|a, b| near(a).total_cmp(&near(b)));
         let plain = |at: Vec3| {
             let to = at - self.pos;
@@ -484,6 +508,7 @@ impl Sim {
         let holes = holes.filter(|h| h.radius > 0.);
         let hole = holes
             .map(|h| h.at)
+            .filter(way)
             .min_by(|a, b| near(a).total_cmp(&near(b)));
         if let Some(at) = hole {
             self.tool = Tool::Weld;
@@ -522,6 +547,14 @@ impl Sim {
     }
     /// Head for a place aboard, through whatever hatches lie on the way.
     fn go(&mut self, f: &mut Mind, at: Vec3) -> Input {
+        // Looking for a way is slow, so not every tick for a place without one.
+        if f.cut_off.iter().any(|c| c.distance(at) < 24.) {
+            f.goal = None;
+            return Input {
+                brake: true,
+                ..Default::default()
+            };
+        }
         let moved = f.goal.is_none_or(|g| g.distance(at) > 24.);
         f.think -= DT;
         if moved || f.path.is_empty() && f.think <= 0. || f.stuck > 1.5 {
@@ -530,6 +563,12 @@ impl Sim {
             f.goal = Some(at);
             f.path = self.route(self.pos, at);
             f.from = None;
+            if f.path.is_empty() {
+                if f.cut_off.is_empty() {
+                    f.retry = RETRY;
+                }
+                f.cut_off.push(at);
+            }
         }
         while f.path.first().is_some_and(|p| p.distance(self.pos) < 5.) {
             f.from = Some(f.path.remove(0));

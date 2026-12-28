@@ -83,7 +83,10 @@ impl Body {
 pub struct Debris {
     pub bodies: Vec<Body>,
     pub packed: Vec<u8>,
+    /// The whole atlas has changed.
     pub dirty: bool,
+    /// Bytes that cuts have changed since it was last drawn, from and to.
+    pub touched: Option<(usize, usize)>,
 }
 /// Bytes at the start of the atlas that hold the models of moving things: a
 /// torpedo, two kinds of people, the arm, and what people hold.
@@ -107,6 +110,7 @@ impl Default for Debris {
             ]
             .concat(),
             dirty: true,
+            touched: None,
         }
     }
 }
@@ -354,7 +358,13 @@ impl Debris {
             }
         }
         if n > 0 {
-            self.dirty = true;
+            // Only the layers that were cut. The atlas can be tens of megabytes,
+            // and a beam cuts every tick.
+            let layer = (b.size.x * b.size.y) as usize;
+            let from = b.offset + (lo.z - b.origin.z) as usize * layer;
+            let to = b.offset + (hi.z - b.origin.z + 1) as usize * layer;
+            let (x, y) = self.touched.unwrap_or((from, to));
+            self.touched = Some((x.min(from), y.max(to)));
             b.cells -= n;
             b.worth = None;
             if b.cracked <= 0. {

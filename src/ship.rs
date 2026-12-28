@@ -7,6 +7,7 @@ use crate::{
     Volume,
 };
 
+use crate::breach::Cells;
 use glam::{IVec3, Quat, Vec3};
 use std::{collections::HashSet, f32::consts::FRAC_PI_2};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -501,10 +502,25 @@ pub struct Row {
     pub drive: bool,
 }
 /// Conductor cells reachable through copper from `feed`.
-fn energize(v: &Volume, feed: (IVec3, IVec3)) -> HashSet<IVec3> {
-    spread(feed, |p| matches!(v.get(p), 9 | 13))
+fn energize(v: &Volume, feed: (IVec3, IVec3)) -> Cells {
+    flood(feed, |p| matches!(v.get(p), 9 | 13))
 }
-/// Cells of one kind that hang together, starting from those in `feed`.
+/// Cells of one kind that hang together, starting from those in `feed`. Damage
+/// needs this many times a second.
+pub(crate) fn flood(feed: (IVec3, IVec3), kind: impl Fn(IVec3) -> bool) -> Cells {
+    let mut seen = Cells::new();
+    let mut stack: Vec<IVec3> = cells(feed).filter(|p| kind(*p) && seen.add(*p)).collect();
+    while let Some(p) = stack.pop() {
+        for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
+            let q = p + d;
+            if kind(q) && seen.add(q) {
+                stack.push(q);
+            }
+        }
+    }
+    seen
+}
+/// The same as a list.
 pub(crate) fn spread(feed: (IVec3, IVec3), kind: impl Fn(IVec3) -> bool) -> HashSet<IVec3> {
     let mut stack: Vec<IVec3> = cells(feed).filter(|p| kind(*p)).collect();
     let mut seen: HashSet<IVec3> = stack.iter().copied().collect();
@@ -742,9 +758,8 @@ impl Ship {
             .filter(|p| p.mount.core.is_some())
             .map(|p| (intact(p.mount.core), p.mount.feed))
             .collect();
-        let touches =
-            |net: &HashSet<IVec3>, feed: (IVec3, IVec3)| cells(feed).any(|p| net.contains(&p));
-        let mut bus = HashSet::new();
+        let touches = |net: &Cells, feed: (IVec3, IVec3)| cells(feed).any(|p| net.has(p));
+        let mut bus = Cells::new();
         let mut best = None;
         for &(alive, feed) in &sources {
             if best.is_some() && touches(&bus, feed) {

@@ -54,6 +54,8 @@ impl Dirty {
         v
     }
 }
+/// Cuts that can be undone.
+const UNDO: usize = 8;
 pub struct Volume {
     pub cells: Vec<u8>,
     pub counts: Vec<u32>,
@@ -130,6 +132,10 @@ impl Volume {
         }
         let n = edits.len();
         if n > 0 {
+            // Only the latest can be undone. A long fight makes thousands.
+            if self.history.len() == UNDO {
+                self.history.remove(0);
+            }
             self.history.push(edits)
         }
         n
@@ -217,6 +223,15 @@ mod tests {
             let hit = v.pick(Vec3::new(-20., 40.4, 40.4), Vec3::new(1., 0., lean));
             assert_eq!(hit, Some(Vec3::splat(40.5)), "{lean}");
         }
+    }
+    #[test]
+    fn long_fights_do_not_pile_up_undo() {
+        let mut v = scene::build();
+        for i in 0..40 {
+            let p = Vec3::new(96., 64., 40. + 5. * i as f32);
+            assert!(v.cut(p - Vec3::X * 60., p + Vec3::X * 60., 2.) > 0);
+        }
+        assert_eq!(v.history.len(), UNDO);
     }
     #[test]
     fn restore() {

@@ -5,7 +5,7 @@
 use crate::{
     breach::Cabin,
     modules::System,
-    ship::{cells, spread, Device, Pod, Ship},
+    ship::{cells, flood, Device, Pod, Ship},
     sim::{Sim, DT},
     systems::Fault,
     Volume,
@@ -72,12 +72,12 @@ impl Cabin {
                 if plant.system != System::LifeSupport {
                     return Vec::new();
                 }
-                let net = spread(plant.mount.air, |p| matches!(hull.get(p), PIPE | BAND));
+                let net = flood(plant.mount.air, |p| matches!(hull.get(p), PIPE | BAND));
                 for (p, h) in ship.pods.iter().zip(hosed.iter_mut()) {
                     let hose = p.mount.hose.into_iter().flat_map(cells);
-                    *h |= hose.into_iter().any(|c| net.contains(&c));
+                    *h |= hose.into_iter().any(|c| net.has(c));
                 }
-                let joined = |p: &Pod| cells(p.mount.air).any(|c| net.contains(&c));
+                let joined = |p: &Pod| cells(p.mount.air).any(|c| net.has(c));
                 ship.pods.iter().map(joined).collect()
             })
             .collect();

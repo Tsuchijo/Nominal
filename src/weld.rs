@@ -163,7 +163,7 @@ impl Sim {
             self.hull.set(c.to, c.material);
             self.ship.mend(c.to);
             w.worked = true;
-            self.damaged = true;
+            self.patched();
         }
     }
     /// Take back a cell that has nowhere to go.
@@ -295,7 +295,7 @@ impl Sim {
             }
             w.cleared = true;
             w.worked = true;
-            self.damaged = true;
+            self.patched();
             return;
         }
         if blocked {

@@ -162,6 +162,45 @@ fn the_plate_on_the_back_becomes_the_hull() {
     step(&mut s, 60, false);
     assert_eq!(s.weld.out, 0.);
 }
+/// Measuring the holes of a wreck takes milliseconds, so not after every pass.
+#[test]
+fn holes_are_not_measured_again_for_every_pass() {
+    let (mut s, _, _) = ready(5.);
+    step(&mut s, 30, false);
+    let before = s.scans();
+    step(&mut s, 60, true);
+    let n = s.scans() - before;
+    assert!((1..=6).contains(&n), "{n} times in a second");
+    weld(&mut s);
+    step(&mut s, 30, false);
+    assert_eq!(area(&s), 0);
+    // Damage does not wait.
+    let before = s.scans();
+    s.fracture();
+    step(&mut s, 1, false);
+    assert_eq!(s.scans(), before + 1);
+}
+/// The more of a ship is missing, the less often: the crew of a wreck can weld for
+/// minutes, and every cut makes measuring it slower.
+#[test]
+fn a_wreck_is_measured_less_often() {
+    let (mut s, _, c) = ready(5.);
+    let count = |s: &mut Sim| {
+        let before = s.scans();
+        for _ in 0..240 {
+            s.fracture();
+            step(s, 1, false);
+        }
+        s.scans() - before
+    };
+    assert_eq!(count(&mut s), 240);
+    for n in -3..=3 {
+        let at = c + Vec3::Z * 8. * n as f32;
+        s.hull.cut(at - Vec3::X * 60., at + Vec3::X * 60., 24.);
+    }
+    let n = count(&mut s);
+    assert!((2..=24).contains(&n), "{n} times in four seconds");
+}
 #[test]
 fn a_wide_hole_is_worked_from_the_edge() {
     let (mut s, whole, c) = ready(17.);
