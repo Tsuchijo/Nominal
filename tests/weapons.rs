@@ -31,6 +31,7 @@ fn gear(id: &str, tile: IVec3, dir: IVec3) -> Gear {
         slot: 0,
         turn: 0,
         run: 0,
+        stock: None,
     }
 }
 fn gun(s: &Sim, kind: System) -> usize {

@@ -34,6 +34,8 @@ pub fn center_of_mass(v: &Volume) -> Vec3 {
     }
     (sum / mass.max(1.)).as_vec3()
 }
+/// What the life support built into a helm draws, in MW.
+const HELM_AIR: f32 = 0.1;
 /// Draws in part-local cells.
 struct Pen<'a> {
     v: &'a mut Volume,
@@ -165,7 +167,13 @@ pub fn assemble(design: &Design) -> Built {
         };
         let draw = stats.get(Stat::Draw);
         match module.system {
-            System::Helm => add(Device::Guidance, "GUIDANCE", 1, draw, true),
+            System::Helm => {
+                add(Device::Guidance, "GUIDANCE", 1, draw, true);
+                if stats.get(Stat::Rooms) > 0. {
+                    add(Device::LifeSupport, "LIFE SUPPORT", 1, HELM_AIR, true);
+                    circuits.last_mut().unwrap().row += 1;
+                }
+            }
             System::LifeSupport => {
                 add(Device::LifeSupport, "LIFE SUPPORT", 1, draw, true);
                 circuits.last_mut().unwrap().row += 1;
@@ -318,11 +326,7 @@ pub fn assemble(design: &Design) -> Built {
         pen.drawing(part.module);
         let mut shelves = pen.shelves(part.module);
         if part.stock.is_some() {
-            let kinds = part.cases().into_iter().zip(CASES);
-            let mut cases = kinds.flat_map(|(n, id)| (0..n).map(move |_| item(id)));
-            for (_, held) in &mut shelves {
-                *held = cases.next().flatten();
-            }
+            stock_up(&mut shelves, part.cases());
         }
         places.extend(shelves);
         for &(at, n) in &part.module.piles {
@@ -508,9 +512,15 @@ pub fn assemble(design: &Design) -> Built {
         eyes.extend(crate::sensors::hang(&mut v, *i, own, &kept));
     }
     // Equipment goes on over the finished skin.
+    // What stands inside comes first, so that the loading hatches of weapons find
+    // whatever is left of the walls.
     let fitted = design.gear.iter();
     let fitted = fitted.filter_map(|g| Some((*g, design.hardpoint(g)?)));
-    for (g, h) in design.built().chain(fitted) {
+    let mut fitted: Vec<_> = design.built().chain(fitted).enumerate().collect();
+    fitted.sort_by_key(|(_, (g, _))| !g.loose());
+    let first = pods.len();
+    let mut extra: Vec<(usize, Pod)> = Vec::new();
+    for (k, (g, h)) in fitted {
         let at = middle(g.tile + shift) + h.cell;
         // Where a room lies on its side, the trunk or an air pipe may run right
         // under what is on its walls. It carries on through.
@@ -538,11 +548,24 @@ pub fn assemble(design: &Design) -> Built {
             let (lo, hi) = g.module.bounds;
             pen.rect([lo.x, -2, lo.z], [hi.x, -1, hi.z], 3);
         }
+        let (mid, frame) = g.frame(at);
+        let mut mount = fit(
+            &mut Pen {
+                v: pen.v,
+                at: mid,
+                basis: frame,
+            },
+            g.module,
+        );
         pen.drawing(g.module);
+        let mut shelves = pen.shelves(g.module);
         for (c, m) in lines {
             pen.v.set(c, m);
         }
-        places.extend(pen.shelves(g.module));
+        if g.stock.is_some() {
+            stock_up(&mut shelves, crate::parts::cases(g.module, g.stock));
+        }
+        places.extend(shelves);
         for &(p, n) in &g.module.piles {
             let tray = match g.module.system {
                 System::Crafter => Tray::Made,
@@ -554,12 +577,15 @@ pub fn assemble(design: &Design) -> Built {
             .parts
             .iter()
             .position(|p| p.tiles().any(|t| t == g.tile));
-        let mount = Mount {
-            console: Some(at),
-            feed: host.map_or((at, at), |i| pods[i].mount.feed),
-            ..Default::default()
-        };
-        let id = pods.len() as u16;
+        mount.console = mount.console.or(Some(at));
+        mount.feed = host.map_or((at, at), |i| pods[i].mount.feed);
+        if let Some(i) = host.filter(|_| g.inside()) {
+            mount.air = pods[i].mount.air;
+        }
+        if g.module.stats(0).get(Stat::Battery) > 0. {
+            mount.battery = mount.battery.or(mount.console);
+        }
+        let id = (first + k) as u16;
         let mut p = pod(id, g.module, g.run, mount);
         p.bounds = Some((lo + shift * TILE, hi + shift * TILE));
         p.core = p.bounds;
@@ -595,8 +621,11 @@ pub fn assemble(design: &Design) -> Built {
         p.aim = g.dir.as_vec3();
         p.host = host;
         wire(id, g.module, &p.stats, p.facing);
-        pods.push(p);
+        extra.push((k, p));
     }
+    extra.sort_by_key(|e| e.0);
+    pods.extend(extra.into_iter().map(|e| e.1));
+    christen(design, &mut pods);
     buttons(&mut v, &hatches, &tiles, &mut pods, &places);
     // Every port gets a wire of its own, so look at the trunk before any are laid.
     let ports: Vec<_> = pods
@@ -620,13 +649,6 @@ pub fn assemble(design: &Design) -> Built {
         let far = *n * crate::press::CUBE - 1;
         let end = *at + axes[0] * far.x + axes[1] * far.y + axes[2] * far.z;
         full.push((at.min(end), at.max(end)));
-    }
-    // Nothing in the way of the energy plugs.
-    for s in pods
-        .iter()
-        .flat_map(|p| p.mount.plugs.into_iter().flatten())
-    {
-        full.push(s.front());
     }
     let mut vents = Vec::new();
     // Rooms that hold air get a vent in every tile, if there is space for one.
@@ -732,6 +754,45 @@ pub fn assemble(design: &Design) -> Built {
         piles,
         center,
         spawn,
+    }
+}
+/// Plain rooms go by what is in them, so that lists of rooms can be told apart.
+fn christen(design: &Design, pods: &mut [Pod]) {
+    for (i, part) in design.parts.iter().enumerate() {
+        if !part.module.roomy() || part.module.system != System::None {
+            continue;
+        }
+        let inside = |p: &&Pod| p.host == Some(i) && p.inside && p.system != System::Socket;
+        let rank = |p: &&Pod| match p.system {
+            System::Reactor => 0,
+            System::LifeSupport => 1,
+            System::WeaponsStation | System::ArmStation | System::DroneStation => 2,
+            System::Magazine => 3,
+            System::Battery => 4,
+            System::Tank => 5,
+            _ if p.mount.lockers[0].is_some() => 6,
+            _ => 7,
+        };
+        let main = pods.iter().filter(inside).min_by_key(rank);
+        let name = main.map(|p| match rank(&p) {
+            0 => "REACTOR ROOM",
+            4 => "BATTERY ROOM",
+            5 => "FUEL ROOM",
+            7 if p.system == System::None => "STORAGE",
+            7 => part.module.name,
+            _ => p.spec.name,
+        });
+        if let Some(name) = name {
+            pods[i].spec.name = name;
+        }
+    }
+}
+/// Fill the places of a magazine with so many cases of each kind.
+fn stock_up(shelves: &mut [(Slot, Option<usize>)], cases: [u8; 3]) {
+    let kinds = cases.into_iter().zip(CASES);
+    let mut cases = kinds.flat_map(|(n, id)| (0..n).map(move |_| item(id)));
+    for (_, held) in shelves {
+        *held = cases.next().flatten();
     }
 }
 /// Pressure switches on the far side of every hatch of an airlock, beside the
@@ -1716,38 +1777,6 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
         }
     }
     let has = |f: &str| module.fixtures.iter().any(|g| g == f);
-    // A bank of energy plugs, over the breaker panel or behind a large vessel.
-    let n = crate::plugs::count(&module.stats(0));
-    let mut plug = |p: &mut Pen, k: usize, at: [i32; 3], across: IVec3, out: IVec3| {
-        let s = crate::plugs::Socket {
-            base: p.cell(at.into()),
-            across: p.basis.apply(across),
-            up: p.basis.apply(IVec3::Y),
-            out: p.basis.apply(out),
-        };
-        s.draw(Some(crate::plugs::FULL), p.v);
-        m.plugs[k] = Some(s);
-    };
-    if has("reactor") {
-        p.rect([-26, 16, -22], [-18, 23, 22], 3);
-        p.rect([-17, 16, -22], [-17, 23, 22], 4);
-        // A full row leaves a gap at one end, for the air vent.
-        let aside = if n > 3 { 4 } else { 0 };
-        for (k, z) in crate::plugs::row(n).enumerate() {
-            plug(p, k, [-17, 19, aside - z], IVec3::NEG_Z, IVec3::X);
-        }
-    }
-    if has("large reactor") {
-        p.rect([8, -23, 50], [56, -5, 55], 3);
-        p.rect([8, -22, 56], [56, -6, 56], 4);
-        for (k, x) in crate::plugs::row(n.div_ceil(2)).enumerate() {
-            for (j, y) in [-11, -19].into_iter().enumerate() {
-                if 2 * k + j < n {
-                    plug(p, 2 * k + j, [32 + x, y, 56], IVec3::X, IVec3::Z);
-                }
-            }
-        }
-    }
     if has("bay lock") {
         // Clear of the riser in the far corner.
         let (a, b) = (
@@ -1888,8 +1917,8 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
         "arm station" => {
             // One large screen over a desk with two hand controllers.
             m.monitors = Some(monitors(p, 0, false));
-            p.rect([-22, -23, -23], [22, -13, -15], 3);
-            p.rect([-22, -12, -23], [22, -12, -15], 4);
+            p.rect([-19, -23, -23], [19, -13, -15], 3);
+            p.rect([-19, -12, -23], [19, -12, -15], 4);
             p.rect([-10, -11, -18], [10, -11, -15], 11);
             p.rect([-15, -11, -17], [-13, -7, -15], 5);
             m.console = Some(p.cell(IVec3::new(0, -13, -19)));
@@ -1905,8 +1934,8 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             // The view of one gun, with those of all six around it. Drones are
             // flown from the same desk.
             m.monitors = Some(sights(p));
-            p.rect([-22, -23, -23], [22, -13, -18], 3);
-            p.rect([-22, -12, -23], [22, -12, -18], 4);
+            p.rect([-19, -23, -23], [19, -13, -18], 3);
+            p.rect([-19, -12, -23], [19, -12, -18], 4);
             p.rect([-9, -11, -20], [9, -11, -18], 11);
             m.console = Some(p.cell(IVec3::new(0, -13, -21)));
             m.reach = turned(p, IVec3::new(24, 32, 20));
@@ -2022,6 +2051,57 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.panel = display(p, 27, [-15., 12., 14.], Vec3::NEG_Z);
             m.console = Some(p.cell(IVec3::new(-20, 0, 0)));
             m.reach = turned(p, IVec3::new(16, 16, 24));
+        }
+        "reactor unit" | "life unit" => {
+            // A cabinet with a screen, over what it is there for.
+            let (id, pump) = if name == "life unit" {
+                (27, true)
+            } else {
+                (16, false)
+            };
+            p.rect([-18, -23, -23], [18, 23, -18], 3);
+            p.rect([-18, -6, -17], [18, 22, -17], 4);
+            p.rect([-16, -4, -16], [15, 19, -16], id);
+            p.rect([-18, 23, -17], [18, 23, -17], 11);
+            m.panel = display(p, id, [-16., 20., -15.], Vec3::X);
+            m.console = Some(p.cell(IVec3::new(0, 8, -18)));
+            m.reach = turned(p, IVec3::new(24, 24, 14));
+            for x in -17i32..=17 {
+                for (y, z) in (-4i32..=4).flat_map(|y| (-4i32..=4).map(move |z| (y, z))) {
+                    let r = y * y + z * z;
+                    if r > 18 {
+                        continue;
+                    }
+                    let c = match (pump, x.abs()) {
+                        // Oxygen bottles end to end.
+                        (true, 5..=6) => 4,
+                        (true, 9..=10) => 11,
+                        (true, _) => 1,
+                        // The vessel, with a flange at both ends.
+                        (false, 15..) => 5,
+                        (false, _) if x % 6 == 0 && r > 8 => 11,
+                        _ => 3,
+                    };
+                    p.dot(x, y - 16, z - 18, c);
+                }
+            }
+            if !pump {
+                m.core = Some(p.cell(IVec3::new(1, -16, -18)));
+                m.lever = Some(grip(p, [14, -9, -16], IVec3::Z, IVec3::X, 20, true));
+            }
+        }
+        "suit lockers" => {
+            for (k, x) in [-6, 6].into_iter().enumerate() {
+                let (a, b) = (
+                    p.cell(IVec3::new(x - 4, -13, -23)),
+                    p.cell(IVec3::new(x + 4, 11, -16)),
+                );
+                p.rect([x - 4, -13, -23], [x + 4, 11, -16], 1);
+                p.rect([x - 4, -13, -23], [x + 4, -13, -16], 4);
+                p.rect([x - 4, -5, -23], [x + 4, -4, -16], 11);
+                p.rect([x - 3, 0, -16], [x + 3, 6, -16], 8);
+                m.lockers[k] = Some((a.min(b), a.max(b)));
+            }
         }
         "drive" => {
             p.rect([-23, -23, 15], [23, 20, 25], 3);
@@ -2260,7 +2340,7 @@ fn sights(p: &mut Pen) -> [crate::camera::Monitor; crate::camera::SCREENS] {
 /// The captain's screens, `c` cells across: a large one level with the seat and
 /// three small ones either side, if there is room for those.
 fn monitors(p: &mut Pen, c: i32, sides: bool) -> [crate::camera::Monitor; crate::camera::SCREENS] {
-    let edge = if sides { 30 } else { 20 };
+    let edge = if sides { 30 } else { 19 };
     p.rect([c - edge, -10, -23], [c + edge, 14, -23], 4);
     let main = screen(p, c - 18, -8, 37, 21);
     let small = |k: usize| (if k < 3 { c - 29 } else { c + 21 }, 8 - 8 * (k as i32 % 3));

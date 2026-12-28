@@ -184,8 +184,7 @@ impl Sim {
         let pods = &self.ship.pods;
         let of = |r: Role| {
             let all = pods.iter().enumerate();
-            all.filter(move |(_, p)| p.spec.role == r && p.bounds.is_none())
-                .map(|(i, _)| i)
+            all.filter(move |(_, p)| p.spec.role == r).map(|(i, _)| i)
         };
         let helm = of(Role::Bridge).next();
         let guns: Vec<usize> = of(Role::Weapons).collect();
@@ -404,7 +403,7 @@ impl Sim {
         let works = |i: usize| pods[i].terminal && !pods[i].wrecked;
         let of = |r: Role| {
             (0..pods.len())
-                .filter(move |i| pods[*i].spec.role == r && pods[*i].bounds.is_none())
+                .filter(move |i| pods[*i].spec.role == r)
                 .filter(|i| works(*i))
         };
         // A station that is gone needs nobody.
@@ -750,7 +749,7 @@ impl Sim {
     /// The nearest wire, pipe or console aboard that is shot through.
     fn broken_part(&self, cut_off: &[Vec3]) -> Option<Vec3> {
         let mut pods: Vec<_> = self.ship.pods.iter().collect();
-        pods.retain(|p| p.bounds.is_none() && !p.wrecked && p.scars > 0.);
+        pods.retain(|p| (p.bounds.is_none() || p.inside) && !p.wrecked && p.scars > 0.);
         let far = |c: Vec3| c.distance_squared(self.pos);
         pods.sort_by(|a, b| far(a.center).total_cmp(&far(b.center)));
         pods.into_iter().find_map(|p| {

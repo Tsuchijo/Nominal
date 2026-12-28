@@ -156,7 +156,7 @@ fn berth(port: Side, own: Side) -> (Vec3, Quat) {
 /// A place that stays where it is, with everything running.
 pub(crate) fn installation(text: &str, name: &'static str) -> Sim {
     let design = Design::read(text).expect("a place to build");
-    let mut s = Sim::from_design(&design);
+    let mut s = Sim::furnish(&design, false);
     s.name = name;
     s.mine = false;
     s.slot = 1;
@@ -391,10 +391,7 @@ impl Sim {
         self.coolant = 20.;
         self.fires.clear();
         for i in &mut self.items {
-            // Energy plugs wear out for good.
-            if !i.spec().plug {
-                (i.fill, i.wire) = (None, None);
-            }
+            (i.fill, i.wire) = (None, None);
         }
         for u in &mut self.units {
             u.left = crate::backup::TANK;
@@ -544,7 +541,7 @@ impl Sim {
                 if more > 0 {
                     return more;
                 }
-                let seat = p.bounds.is_none() && strap(p.spec.role);
+                let seat = strap(p.spec.role);
                 seat as usize + p.mount.nav.is_some() as usize
             })
             .sum();

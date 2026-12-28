@@ -156,12 +156,7 @@ fn board_and_steal_the_raider() {
     assert!(home.mine && home.flight.velocity.length() < 1e-3);
     // A reset still brings back your own ship.
     let fresh = s.rebuild();
-    assert!(fresh
-        .design
-        .unwrap()
-        .parts
-        .iter()
-        .any(|p| p.module.id == "WEAPONS_STATION"));
+    assert!(fresh.design.unwrap().with(System::WeaponsStation) > 0);
 }
 #[test]
 fn carried_things_come_along() {

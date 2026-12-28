@@ -186,8 +186,6 @@ pub struct Mount {
     pub hose: Option<(IVec3, IVec3)>,
     /// Middle of a drone in its cradle, and which way that is turned.
     pub cradle: Option<(Vec3, Quat)>,
-    /// Where the plugs of a reactor go.
-    pub plugs: [Option<crate::plugs::Socket>; crate::plugs::MOST],
     /// Corner cells of the compactor.
     pub hopper: Option<(IVec3, IVec3)>,
     /// Corner cells of the hatch inside the wall that a weapon is loaded at.
@@ -245,8 +243,6 @@ pub struct Pod {
     pub temp: f32,
     pub fault: Option<Fault>,
     pub rounds: f32,
-    /// Seconds flat out left in each energy plug of a reactor. See plugs.rs.
-    pub plugs: [Option<f32>; crate::plugs::MOST],
     pub timer: f32,
     /// Seconds spent bringing up the next case of ammunition.
     pub loading: f32,
@@ -441,7 +437,6 @@ impl Pod {
     }
     pub fn new(spec: PodSpec, mount: Mount) -> Self {
         Self {
-            plugs: mount.plugs.map(|s| s.map(|_| crate::plugs::FULL)),
             mount,
             spec,
             charge: spec.capacity,

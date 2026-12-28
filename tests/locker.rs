@@ -154,9 +154,12 @@ fn the_locker_room_holds_four_suits() {
         let mut pods = s.ship.pods.iter();
         pods.position(|p| p.spec.name == name).expect("aboard")
     };
-    let k = room(&s, "LOCKER ROOM");
-    let (c, lockers) = (s.ship.pods[k].center + 0.5, s.ship.pods[k].mount.lockers);
-    for (lo, hi) in lockers.map(|l| l.expect("four of them")) {
+    let k = room(&s, "SUIT LOCKERS");
+    let c = s.ship.pods[k].center + 0.5;
+    let own = s.ship.pods.iter().filter(|p| p.host == Some(k));
+    let lockers: Vec<_> = own.flat_map(|p| p.mount.lockers).flatten().collect();
+    assert_eq!(lockers.len(), 4);
+    for (lo, hi) in lockers {
         let to = (lo + hi + 1).as_vec3() * 0.5;
         s.pos = c;
         look(&mut s, to);

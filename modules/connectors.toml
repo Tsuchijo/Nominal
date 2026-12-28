@@ -56,6 +56,7 @@ ports = ["up", "down"]
 
 [[module]]
 id = "LIFT"
+retired = true
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "LIFT"
 group = "CONNECTORS"
@@ -63,14 +64,84 @@ note = "FORE, AFT, UP AND DOWN"
 shape = "room"
 ports = ["fore", "aft", "up", "down"]
 
+# Plain rooms. What they are for depends on what is put in them: see interior.toml.
 [[module]]
 id = "HUB"
 inside = ["small port 0 -4", "small starboard 0 -4"]
-name = "HUB"
-group = "CONNECTORS"
-note = "PORTS ON ALL SIX SIDES"
+name = "ROOM"
+group = "ROOMS"
+note = "EMPTY, WITH PORTS ON ALL SIX SIDES. FIT IT OUT FROM THE INSIDE LIST"
 shape = "room"
 ports = ["fore", "aft", "starboard", "port", "up", "down"]
+
+[[module]]
+id = "ROOM_LONG"
+name = "LONG ROOM"
+group = "ROOMS"
+note = "1 X 2 TILES, EMPTY. FIT IT OUT FROM THE INSIDE LIST"
+shape = "room"
+size = [1, 1, 2]
+ports = [
+  "fore", "aft@0,0,1", "port", "port@0,0,1", "starboard", "starboard@0,0,1",
+  "up", "up@0,0,1", "down", "down@0,0,1",
+]
+
+[[module]]
+id = "ROOM_LARGE"
+name = "LARGE ROOM"
+group = "ROOMS"
+note = "2 X 2 TILES, EMPTY. FIT IT OUT FROM THE INSIDE LIST"
+shape = "room"
+size = [2, 1, 2]
+ports = [
+  "fore", "fore@1,0,0", "aft@0,0,1", "aft@1,0,1",
+  "port", "port@0,0,1", "starboard@1,0,0", "starboard@1,0,1",
+  "up", "up@1,0,0", "up@0,0,1", "up@1,0,1", "down", "down@1,0,0", "down@0,0,1", "down@1,0,1",
+]
+
+[[module]]
+id = "ROOM_CARGO"
+name = "CARGO ROOM"
+group = "ROOMS"
+note = "EMPTY, WITH WIDE DOORS FORE AND AFT THAT FREIGHT FITS THROUGH"
+shape = "room"
+ports = ["cargo:fore", "cargo:aft", "port", "starboard", "up", "down"]
+
+# Beams along every edge, in the corners that a room leaves free.
+[[module]]
+id = "ROOM_ARMORED"
+name = "ARMORED ROOM"
+group = "ROOMS"
+note = "TWICE AS TOUGH AS A PLAIN ROOM, AND HEAVIER"
+shape = "room"
+ports = ["fore", "aft", "starboard", "port", "up", "down"]
+price = 1500
+stats = { mass = 5, toughness = 2 }
+draw = [
+  { box = [24, -28, 24, 28, 28, 28], m = "dark", mirror = "xz" },
+  { box = [-28, 24, 24, 28, 28, 28], m = "dark", mirror = "yz" },
+  { box = [24, 24, -28, 28, 28, 28], m = "dark", mirror = "xy" },
+  { box = [28, -6, 28, 28, 6, 28], m = "orange", mirror = "xz" },
+]
+
+[[module]]
+id = "ROOM_SKYLIGHT"
+name = "SKYLIGHT ROOM"
+group = "ROOMS"
+note = "A GLASS CEILING, SO NOTHING DOCKS OR MOUNTS ON TOP"
+shape = "room"
+ports = ["fore", "aft", "starboard", "port", "down"]
+hardpoints = [
+  "large down", "medium fore", "medium aft", "medium port", "medium starboard",
+]
+price = 800
+stats = { toughness = 0.8 }
+draw = [
+  { box = [-16, 24, -16, 16, 28, 16], m = "none" },
+  { box = [-16, 26, -16, 16, 26, 16], m = "glass" },
+  { box = [-1, 25, -16, 1, 27, 16], m = "dark" },
+  { box = [-16, 25, -1, 16, 27, 1], m = "dark" },
+]
 
 [[module]]
 id = "TRUSS"
@@ -112,6 +183,7 @@ holds = ["FOAM"]
 
 [[module]]
 id = "LOCKER_ROOM"
+retired = true
 name = "LOCKER ROOM"
 group = "ROOMS"
 note = "FOUR SUIT LOCKERS, FOAM AND HULL PLATES. PUT IT BY AN AIRLOCK"

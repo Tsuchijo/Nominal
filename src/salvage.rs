@@ -246,14 +246,6 @@ fn derelict(number: u32, seed: u32) -> (Sim, Vec<Find>, &'static str) {
     s.mine = false;
     s.slot = 1;
     s.derelict = true;
-    // Somebody has been running on the plugs in it.
-    for i in 0..s.ship.pods.len() {
-        for k in 0..s.ship.pods[i].sockets() {
-            let n = 31 * number as usize + 7 * i + k;
-            let left = 0.1 + 0.6 * crate::torpedo::noise(seed ^ n as u32);
-            s.set_plug(i, k, Some(left * crate::plugs::FULL));
-        }
-    }
     let roll = |k: u32| noise(seed.wrapping_mul(7919) ^ number.wrapping_mul(104_729) ^ k * 31);
     let pods = s.ship.pods.iter().skip(1).filter(|p| p.bounds.is_none());
     let rooms: Vec<Vec3> = pods.map(|p| p.center).collect();

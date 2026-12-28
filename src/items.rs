@@ -89,9 +89,7 @@ pub enum Offer {
     /// Emergency life support onto a power port, and a new tank for one.
     Fit(usize),
     Swap(usize),
-    /// An energy plug into a socket of a reactor, and metal into a
-    /// crafter.
-    Plug(usize, usize),
+    /// Metal or ice into a crafter.
     Feed(usize),
     /// Into the drone ahead.
     Drone(usize),
@@ -270,9 +268,6 @@ impl Sim {
         if let Some(u) = self.aimed_unit().filter(|_| item.spec().tank) {
             return Some(Offer::Swap(u));
         }
-        if let Some((p, k)) = self.aimed_plug().filter(|_| item.spec().plug) {
-            return Some(Offer::Plug(p, k));
-        }
         if let Some(k) = self.crafter_wants(item) {
             return Some(Offer::Feed(k));
         }
@@ -361,13 +356,7 @@ impl Sim {
                     self.take_unit(u);
                     return true;
                 }
-                if let Some((p, k)) = self.aimed_plug() {
-                    if !self.pull_plug(p, k) {
-                        self.notify("EMPTY SOCKET   /   BRING AN ENERGY PLUG");
-                    }
-                    return true;
-                }
-                return self.unstack();
+                return self.unstack() || self.next_product();
             };
             if let Some(t) = self.items[i].spec().tool {
                 self.take_tool(i, t);
@@ -414,7 +403,6 @@ impl Sim {
                 }
             }
             Offer::Swap(u) => self.swap_tank(u, i),
-            Offer::Plug(p, k) => self.swap_plug(i, p, k),
             Offer::Feed(k) => self.feed(i, k),
             Offer::Drone(k) => {
                 let item = self.remove_item(i);
@@ -465,11 +453,20 @@ impl Sim {
         let system = self.ship.pods[gun].system;
         self.items.iter().enumerate().filter_map(move |(i, item)| {
             let place = self.slots[item.slot?].pos;
-            let room = &self.ship.pods[self.ship.tile_pod(place)?];
-            (room.system == System::Magazine
-                && room.connected
-                && item.spec().feeds.contains(&system))
-            .then_some(i)
+            if !item.spec().feeds.contains(&system) {
+                return None;
+            }
+            // Either a room of its own, or racks in any other.
+            let room = self.ship.tile_pod(place);
+            let held = |(k, p): (usize, &crate::ship::Pod)| {
+                let around = p.bounds.map_or(Some(k) == room, |(a, b)| {
+                    let c = place.floor().as_ivec3();
+                    c.cmpge(a).all() && c.cmple(b).all()
+                });
+                p.system == System::Magazine && p.connected && around
+            };
+            let mut pods = self.ship.pods.iter().enumerate();
+            pods.any(held).then_some(i)
         })
     }
     /// Hoists bring cases from the magazines to point defense, and to guns that

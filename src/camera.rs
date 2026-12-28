@@ -107,11 +107,27 @@ impl Sim {
             .take(MOST)
             .collect()
     }
+    /// The room that somebody on foot is in, or the desk in it that they are closest to.
+    fn desk(&self) -> Option<usize> {
+        let room = self.bay()?;
+        let far = |i: &usize| {
+            let at = self.ship.pods[*i].mount.seat - self.pos;
+            (at.length_squared() * 16.) as i64
+        };
+        let mut all: Vec<usize> = (0..self.ship.pods.len())
+            .filter(|i| {
+                let p = &self.ship.pods[*i];
+                p.host == Some(room) && p.mount.monitors.is_some()
+            })
+            .collect();
+        all.sort_by_key(far);
+        all.first().copied().or(Some(room))
+    }
     /// The room whose screens are lit up: the arm or weapons station for somebody
     /// in it, or else the helm.
     pub fn screen_room(&self) -> (Option<usize>, Desk) {
         let here = match self.mode {
-            Mode::Suit => self.bay(),
+            Mode::Suit => self.desk(),
             Mode::Console(Role::Arm | Role::Weapons | Role::Drone | Role::Passenger) => {
                 self.active()
             }

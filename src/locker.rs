@@ -105,7 +105,7 @@ impl Sim {
     /// any it runs on what it holds.
     pub fn hose_cut(&self, pod: usize) -> bool {
         let mut pods = self.ship.pods.iter();
-        let plant = pods.any(|p| p.system == crate::modules::System::LifeSupport);
+        let plant = pods.any(|p| p.plant().is_some());
         let cabin = self.cabin.as_ref().filter(|_| plant);
         cabin.is_some_and(|c| c.hosed.get(pod) == Some(&false))
     }

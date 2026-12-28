@@ -79,7 +79,7 @@ fn every_side_of_the_bridge_opens() {
             h.closing = false;
         }
         step(&mut s, 60, Input::default());
-        let hub = s.ship.pods.iter().position(|p| p.spec.name == "HUB");
+        let hub = s.ship.pods.iter().position(|p| p.spec.name == "ROOM");
         s.pos = s.ship.pods[hub.unwrap()].center;
         s.head = Quat::IDENTITY;
         let axes = way.as_vec3();

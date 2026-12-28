@@ -249,7 +249,7 @@ fn loose_freight_is_flung_outward() {
         .ship
         .pods
         .iter()
-        .position(|p| p.spec.name == "LARGE STORAGE")
+        .position(|p| p.spec.name == "STORAGE")
         .unwrap();
     s.items[i].slot = None;
     s.items[i].pos = s.ship.pods[bay].center;

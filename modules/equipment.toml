@@ -349,13 +349,12 @@ draw = [
   { box = [-22, 1, -22, -22, 30, -22], m = "orange", mirror = "xz" },
 ]
 
-# Cubes go in at the rollers. What it makes comes out on the tray beside them. The
-# small window is for radioactives.
+# Cubes go in at the rollers. What it makes comes out on the tray beside them.
 [[module]]
 id = "CRAFTER"
 name = "CRAFTER"
 group = "STORAGE"
-note = "MAKES FUEL, FOAM, HULL PLATES, RAILGUN SLUGS AND ENERGY PLUGS"
+note = "MAKES PLATES, AMMO, FUEL AND FOAM OUT OF METAL AND WATER"
 retired = true
 system = "crafter"
 mount = "large"

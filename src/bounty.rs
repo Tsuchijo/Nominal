@@ -175,7 +175,7 @@ impl Sim {
         };
         let works = |p: &crate::ship::Pod| p.terminal && !p.wrecked;
         let gun = ship.pods.iter().any(|p| p.system.weapon() && works(p));
-        let desk = |p: &crate::ship::Pod| p.spec.role == Role::Weapons && p.bounds.is_none();
+        let desk = |p: &crate::ship::Pod| p.spec.role == Role::Weapons;
         let desk = ship.pods.iter().any(|p| desk(p) && works(p));
         !self.seaworthy(1) && !(gun && desk)
     }

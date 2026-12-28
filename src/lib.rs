@@ -348,7 +348,6 @@ pub mod modules;
 pub mod net;
 pub mod pack;
 pub mod parts;
-pub mod plugs;
 pub mod press;
 pub mod pressure;
 pub mod ruin;

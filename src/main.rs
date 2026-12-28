@@ -51,6 +51,9 @@ const GUNS: usize = 2 * nominal::camera::MOST;
 const SPARKS: usize = 64;
 /// Rows of the View uniform in trace.wgsl.
 const ROWS: usize = BEACONS + 7;
+/// The same wherever the eye is. The sun and the lamps are balanced in the shader, so
+/// nothing changes on the way through a hatch or out of a hangar.
+const EXPOSURE: f32 = 1.;
 /// Emergency lights that are lit.
 const BEACONS: usize = MONITORS + 5 * (nominal::camera::SCREENS + 1);
 /// Screens at the helm: corner and state, two sides, camera, and its turn. The
@@ -331,7 +334,7 @@ impl Game {
         let edit = self.yard.as_ref();
         a[0] = [
             s.design.is_some() as u8 as f32,
-            if edit.is_some() { 5. } else { 1. },
+            if edit.is_some() { 2. } else { 1. },
             live,
             edit.and_then(Editor::clip).unwrap_or(0.),
         ];
@@ -526,19 +529,34 @@ impl Game {
             // From two up it is a material of the hull.
             a[j + 2] = [0., 0., 0., 2. + look as f32];
         }
-        let lamps = s.ship.pods.iter().filter(|p| {
-            p.system == System::Floodlight && s.ship.live_at(Device::Floodlight, p.spec.id)
+        // Those of both ships, the nearest first, whichever one the eye is on.
+        let shine = |ship: &nominal::ship::Ship| -> Vec<(Vec3, Vec3)> {
+            let on = |p: &&nominal::ship::Pod| {
+                p.system == System::Floodlight && ship.live_at(Device::Floodlight, p.spec.id)
+            };
+            let lamp = |p: &nominal::ship::Pod| {
+                let (lo, hi) = p.bounds.unwrap_or_default();
+                let (f, n) = (p.facing.as_vec3(), p.normal.as_vec3());
+                // Along the hull outside, and into the room in a hangar.
+                let tilt = if p.inside { 0.8 } else { -0.35 };
+                let reach = (hi - lo + 1).as_vec3().dot(f.abs()) * 0.5 + 1.;
+                (p.center + f * reach + n * 3., (f + n * tilt).normalize())
+            };
+            ship.pods.iter().filter(on).map(lamp).collect()
+        };
+        let mut lamps = shine(&s.ship);
+        if let (Some(o), Some(l)) = (&s.other, s.link()) {
+            let far = shine(&o.ship).into_iter();
+            lamps.extend(far.map(|(at, way)| (l.back(at), l.turn.inverse() * way)));
+        }
+        lamps.sort_by(|a, b| {
+            let d = |p: Vec3| p.distance_squared(s.pos);
+            d(a.0).total_cmp(&d(b.0))
         });
-        for (i, p) in lamps.take(LAMPS).enumerate() {
-            let (lo, hi) = p.bounds.unwrap_or_default();
-            let (f, n) = (p.facing.as_vec3(), p.normal.as_vec3());
-            // Along the hull outside, and into the room in a hangar.
-            let tilt = if p.inside { 0.8 } else { -0.35 };
-            let reach = (hi - lo + 1).as_vec3().dot(f.abs()) * 0.5 + 1.;
-            let at = p.center + f * reach + n * 3.;
+        for (i, (at, way)) in lamps.into_iter().take(LAMPS).enumerate() {
             let j = 1 + 3 * ITEMS + 2 * i;
             a[j] = at.extend(1.).into();
-            a[j + 1] = (f + n * tilt).normalize().extend(0.).into();
+            a[j + 1] = way.extend(0.).into();
         }
     }
     fn params(&self, width: u32, height: u32) -> [[f32; 4]; ROWS] {
@@ -553,16 +571,7 @@ impl Game {
         a[2] = r.extend(0.).into();
         a[3] = u.extend(0.).into();
         a[4] = (q.inverse() * Vec3::new(1., 0.95, 0.35).normalize())
-            .extend(
-                if s.bay().is_some()
-                    && self.yard.is_none()
-                    && (s.guiding().is_none() || s.on_screens())
-                {
-                    1.
-                } else {
-                    0.36
-                },
-            )
+            .extend(EXPOSURE)
             .into();
         // These are only used for the stars.
         let sky = self.sky();
@@ -997,14 +1006,10 @@ fn asteroid_view(s: &mut Sim, view: &str) {
     let text = HULLS.iter().find(|p| p.0 == name).expect("a ship").1;
     let extra = if scan { nominal::scan::EXAMPLE } else { "" };
     let design = Design::from_text(&format!("{text}{extra}")).expect("a ship");
-    // Which asteroid: one with radioactives if nothing else is asked for.
+    // Which asteroid: one with metal if nothing else is asked for.
     let (view, round) = match view {
-        "asteroid-iron" => ("asteroid-cut", 2),
-        "asteroid-ice" => ("asteroid-cut", 3),
-        "asteroid-tungsten" => ("asteroid-cut", 5),
-        "asteroid-mixed" => ("asteroid-cut", 6),
-        "asteroid-scan" => (view, 6),
-        _ => (view, 1),
+        "asteroid-ice" => ("asteroid-cut", 1),
+        _ => (view, 0),
     };
     *s = Sim::mining(&design, 7, round, false);
     s.hull.refresh();
@@ -1090,11 +1095,10 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let floor = bay.0.y as f32;
             if view.starts_with("crafter") {
                 let k = match view {
-                    "crafter-plugs" => 0,
-                    "crafter-foam" => 1,
-                    "crafter-plates" => 2,
-                    "crafter-fuel" => 3,
-                    _ => 4,
+                    "crafter-foam" => 5,
+                    "crafter-fuel" => 4,
+                    "crafter-plates" => 0,
+                    _ => 1,
                 };
                 let r = &nominal::craft::RECIPES[k];
                 let mut pods = s.ship.pods.iter();
@@ -1102,7 +1106,8 @@ fn asteroid_view(s: &mut Sim, view: &str) {
                     .find(|p| p.system == System::Crafter)
                     .expect("a crafter");
                 let (c, out) = (p.center, p.normal.as_vec3());
-                s.press.vats[k].held = r.need * 3.;
+                s.press.product = k;
+                s.press.stock[r.ore] = r.need * 3.;
                 if r.item.is_none() {
                     s.ship.pods.iter_mut().for_each(|p| p.fuel *= 0.5);
                 }
@@ -1234,6 +1239,18 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
                 look(s, seat + Vec3::new(8., 6., 16.), seat - Vec3::Z * 30.);
             }
         }
+        // Either side of the front of the hangar, looking at the same thing.
+        "mouth" | "mouth-in" => {
+            let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
+            let c = (bay.0 + bay.1).as_vec3() * 0.5;
+            let front = (bay.0.z as f32 / 64.).floor() * 64.;
+            let z = front + if view == "mouth" { -2. } else { 2. };
+            look(
+                s,
+                Vec3::new(c.x, c.y, z),
+                Vec3::new(c.x + 40., c.y - 20., z + 90.),
+            );
+        }
         "bay" | "bay-work" => {
             let at = Vec3::new(middle.x - 50., floor + 60., bay.1.z as f32 - 30.);
             s.crew.suited = true;
@@ -1265,11 +1282,11 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             for k in 0..s.piles.len() {
                 for i in 0..s.piles[k].cubes.len() {
                     let room = if s.piles[k].outlet() { 4 } else { 40 - 24 * k };
-                    let plugs = !matches!(
+                    let made = !matches!(
                         s.piles[k].tray,
                         nominal::press::Tray::Pen | nominal::press::Tray::Cubes
                     );
-                    if plugs || i >= room || s.piles[k].next(i) != Some(i) {
+                    if made || i >= room || s.piles[k].next(i) != Some(i) {
                         continue;
                     }
                     let w = nominal::salvage::Worth {
@@ -1851,9 +1868,9 @@ fn custom_view(
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
-        "job" | "mate" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "bay-work"
-        | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes" | "button" | "cage"
-        | "cage-full" => job_view(s, &design, view),
+        "job" | "mate" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
+        | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"
+        | "button" | "cage" | "cage-full" => job_view(s, &design, view),
         // Small asteroids on the way to a hostile ship.
         "strays" => {
             let seed = (0..50).find(|n| {
@@ -1879,8 +1896,7 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
         "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore"
-        | "asteroid-iron" | "asteroid-ice" | "asteroid-tungsten" | "asteroid-mixed" | "crafter"
-        | "crafter-plugs" | "crafter-plates" | "crafter-foam" | "crafter-fuel" => {
+        | "asteroid-ice" | "crafter" | "crafter-plates" | "crafter-foam" | "crafter-fuel" => {
             asteroid_view(s, view)
         }
         "depot" | "depot-near" | "outpost" | "freighter" => freight_view(s, &design, view),
@@ -1982,6 +1998,33 @@ fn custom_view(
             };
             let way = (to - s.pos).normalize();
             s.head = nominal::camera::level(way);
+        }
+        // Equipment inside rooms, from across the room.
+        "in-reactor" | "in-life" | "in-guns" | "in-drones" | "in-arm" | "in-magazine"
+        | "in-tank" | "in-lockers" => {
+            let kind = match view {
+                "in-reactor" => System::Reactor,
+                "in-life" => System::LifeSupport,
+                "in-guns" => System::WeaponsStation,
+                "in-drones" => System::DroneStation,
+                "in-arm" => System::ArmStation,
+                "in-magazine" => System::Magazine,
+                "in-tank" => System::Tank,
+                _ => System::None,
+            };
+            let fits = |p: &&nominal::ship::Pod| {
+                let locker = kind != System::None || p.mount.lockers[0].is_some();
+                p.system == kind && p.inside && locker
+            };
+            let p = s.ship.pods.iter().find(fits).expect("equipment like that");
+            let c = s.ship.pods[p.host.unwrap()].center + 0.5;
+            let to = p.center;
+            s.pos = c + (c - to).with_y(0.).normalize_or(Vec3::X) * 15. + Vec3::Y * 5.;
+            s.velocity = Vec3::ZERO;
+            s.head = nominal::camera::level((to - s.pos).normalize());
+            for _ in 0..30 {
+                s.step(Default::default());
+            }
         }
         "power" => near(s, Role::Distribution),
         "engine" => near(s, Role::Engine),
@@ -2221,7 +2264,7 @@ fn custom_view(
                 .ship
                 .pods
                 .iter()
-                .position(|p| p.system == System::LifeSupport);
+                .position(|p| p.system == System::LifeSupport || p.plant().is_some());
             let k = k.expect("no life support");
             let p = s.ship.pods[k].mount.panel.unwrap();
             let to = p.corner + p.across * 16. + p.down * 12.;
@@ -2346,36 +2389,6 @@ fn custom_view(
                 s.step(Default::default());
                 s.velocity = Vec3::ZERO;
             }
-        }
-        // The energy plugs of the first reactor, worn to different degrees, and one
-        // of them pulled out.
-        "plugs" | "plugs-pull" => {
-            let i = s.ship.pods.iter().position(|p| p.sockets() > 0);
-            let i = i.expect("a reactor");
-            let n = s.ship.pods[i].sockets();
-            for k in 0..n {
-                let left = [0.93, 0.55, 0.22, 0., 0.7, 0.4, 0.12, 1.][k];
-                s.set_plug(i, k, Some(left * nominal::plugs::FULL));
-            }
-            let all = s.ship.pods[i].mount.plugs;
-            let mid = all
-                .iter()
-                .flatten()
-                .fold(Vec3::ZERO, |a, p| a + p.base.as_vec3());
-            let (k, out) = (n / 2, all[0].unwrap().out.as_vec3());
-            let to = match view {
-                "plugs" => mid / n as f32 - Vec3::Y * 6.,
-                _ => all[k].unwrap().base.as_vec3() + 0.5,
-            };
-            let far = if view == "plugs" { 27. } else { 24. };
-            s.pos = (to + out * far).with_y(s.ship.pods[i].center.y - 2.);
-            let d = (to - s.pos).normalize();
-            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
-                * glam::Quat::from_rotation_x(d.y.asin());
-            if view == "plugs-pull" {
-                s.act(nominal::coop::Action::Primary);
-            }
-            s.step(Default::default());
         }
         // The large reactor, from the front and from a corner behind it.
         "reactor" | "reactor-side" => {

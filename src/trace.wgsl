@@ -265,14 +265,8 @@ fn hemisphere(n:vec3f)->vec3f{
 }
 fn albedo(h:Hit)->vec3f{
     let c=vec3u(h.p-h.n*0.01);
-    // The rock and the metals of asteroids.
-    if(h.m>=250u&&h.m<=253u){
-        let g=.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.;
-        if(h.m==250u){return vec3f(.5,.54,.6)*g;}
-        if(h.m==251u){return vec3f(.27,.085,.045)*g;}
-        if(h.m==252u){return vec3f(.055,.075,.125)*g;}
-        return vec3f(.12,.5,.05)*g;
-    }
+    // The rock, the metal and the ice of asteroids.
+    if(h.m==250u){return vec3f(.5,.54,.6)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m==249u){return vec3f(.3,.58,.74)*(.8+.3*f32(hash(c.x/2u+(c.y/2u)*192u+(c.z/2u)*24576u)&255u)/255.);}
     if(h.m==254u){
         let fleck=f32(hash(c.x/3u+(c.y/3u)*192u+(c.z/3u)*24576u)&255u)/255.;
@@ -341,7 +335,6 @@ fn alert(p:vec3f)->f32{
 fn emission(h:Hit)->vec3f{
     let m=h.m;
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
-    if(m==253u){return vec3f(.05,.42,.02);}
     // Lamps of airlocks: air inside, and none.
     if(m==247u){return vec3f(6.,.75,.06);}
     if(m==248u){return vec3f(.25,3.2,1.5);}
@@ -351,7 +344,7 @@ fn emission(h:Hit)->vec3f{
     if(m==14u){return vec3f(.012,.21,.095);}
     if(m==22u){return vec3f(5.,1.9,.5)*fit().z;}
     if(m>=19u){return vec3f(.64,.055,.004);}
-    if(m==11u){return vec3f(.32,.83,.54)*select(1.,2.2,cam.cfg.y>1.);}
+    if(m==11u){return vec3f(.32,.83,.54);}
     if(m==13u){return vec3f(.8,.19,.018);}
     let light=zone(h.p).y;
     if(m==6u){return vec3f(4.,3.85,3.6)*light;}
@@ -362,13 +355,16 @@ fn emission(h:Hit)->vec3f{
 fn spec(h:Hit,v:vec3f,l:vec3f)->vec3f{
     let half_dir=normalize(v+l);let nh=max(0.,dot(h.n,half_dir));
     let nv=max(.001,dot(h.n,v));let nl=max(.001,dot(h.n,l));
-    let a=select(.25,.07,h.m==8u||h.m==9u||h.m==3u||h.m==255u||h.m==250u||h.m==252u||h.m==249u);
-    let f0=select(vec3f(.04),albedo(h),h.m==9u||h.m==255u||h.m==250u||h.m==252u);
+    let a=select(.25,.07,h.m==8u||h.m==9u||h.m==3u||h.m==255u||h.m==250u||h.m==249u);
+    let f0=select(vec3f(.04),albedo(h),h.m==9u||h.m==255u||h.m==250u);
     let f=f0+(1.-f0)*pow(1.-clamp(dot(half_dir,v),0.,1.),5.);
     let denom=nh*nh*(a*a-1.)+1.;
     let k=a*.5;
     return a*a*f/(4.*denom*denom*mix(nv,1.,k)*mix(nl,1.,k));
 }
+// One exposure serves indoors and out, so these are weighed against the cabin lamps.
+const SUN=vec3f(3.4,3.25,3.05);
+const SKY=.5;
 fn solar(h:Hit,v:vec3f,gloss:bool)->vec3f{
     let l=sunlight();
     let nl=dot(l,h.n);
@@ -376,7 +372,7 @@ fn solar(h:Hit,v:vec3f,gloss:bool)->vec3f{
     if(trace(h.p+.012*h.n,l,900.).m!=0u){return vec3f(0);}
     var brdf=albedo(h);
     if(gloss){brdf+=spec(h,v,l);}
-    return vec3f(7.4,7.08,6.63)*nl*brdf;
+    return SUN*nl*brdf;
 }
 // Two nearby fixture samples. Verify that the emitter still exists and is visible.
 fn cabin(h:Hit,v:vec3f)->vec3f{
@@ -427,12 +423,17 @@ fn cabin(h:Hit,v:vec3f)->vec3f{
 }
 fn flood(h:Hit)->vec3f{
     var sum=vec3f(0);
-    if(deck==1u){return sum;}
     for(var i=0u;i<4u;i++){
         let lamp=cam.lamps[2u*i];
         if(lamp.w<.5){continue;}
-        let delta=lamp.xyz-h.p;let l=normalize(delta);
-        let nl=dot(h.n,l);let cone=smoothstep(.45,.8,dot(-l,cam.lamps[2u*i+1u].xyz));
+        var at=lamp.xyz;var way=cam.lamps[2u*i+1u].xyz;
+        if(deck==1u){
+            // They are placed in the axes of the ship that the eye is on.
+            at=cam.link[3].xyz+turn(cam.link[1],at-cam.link[0].xyz);
+            way=turn(cam.link[1],way);
+        }
+        let delta=at-h.p;let l=normalize(delta);
+        let nl=dot(h.n,l);let cone=smoothstep(.45,.8,dot(-l,way));
         if(nl<=0.||cone<=0.){continue;}
         if(trace(h.p+h.n*.012,l,length(delta)-1.).m==0u){
             sum+=vec3f(1.,.97,.88)*albedo(h)*nl*cone*9000./(900.+dot(delta,delta));
@@ -441,7 +442,8 @@ fn flood(h:Hit)->vec3f{
     return sum;
 }
 fn world(v:vec3f)->vec3f{return mat3x3f(cam.basis_x.xyz,cam.basis_y.xyz,cam.basis_z.xyz)*v;}
-fn sky(local:vec3f)->vec3f{
+fn sky(local:vec3f)->vec3f{return SKY*heavens(local);}
+fn heavens(local:vec3f)->vec3f{
     let d=world(local);
     let o=cam.ship.xyz+world((cam.eye.xyz-cam.mid.xyz)*.05);
     let c=vec3i(floor(d*620.));

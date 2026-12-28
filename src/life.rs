@@ -2,9 +2,12 @@
 //! it can reach. A pipe runs along the ceiling of the ship from pod to pod, as
 //! the copper trunk does along the floor, and passes through the frame of every
 //! docked door. A valve on the plant's panel shuts off each pod.
+//!
+//! The command deck is a small plant of its own. Each one keeps so many rooms in air,
+//! the nearest first, and a ship with more of them needs a life support console.
 use crate::{
     breach::Cabin,
-    modules::System,
+    modules::Stat,
     ship::{cells, flood, Device, Pod, Ship},
     sim::{Sim, DT},
     systems::Fault,
@@ -28,6 +31,8 @@ pub enum Supply {
     Fault,
     /// A plant is working, but no whole pipe leads here.
     Cut,
+    /// The plants that are working have their hands full with other rooms.
+    Short,
     /// Most of a wall is gone.
     Open,
     /// Emergency life support keeps it up.
@@ -45,6 +50,7 @@ impl Supply {
             Supply::Leaking => "LEAK",
             Supply::Fault => "FAULT",
             Supply::Cut => "CUT",
+            Supply::Short => "SHORT",
             Supply::Open => "OPEN",
             Supply::Backup => "SPARE",
             Supply::Pumped => "PUMPED",
@@ -60,6 +66,13 @@ pub struct Valve {
     pub air: f32,
     pub supply: Supply,
 }
+impl Pod {
+    /// Whether it makes air, and for how many rooms.
+    pub fn plant(&self) -> Option<usize> {
+        let n = self.stats.get(Stat::Rooms) as usize;
+        (n > 0).then_some(n)
+    }
+}
 impl Cabin {
     /// Follow the pipes from every plant after damage.
     pub(crate) fn check_pipes(&mut self, hull: &Volume, ship: &Ship) {
@@ -69,7 +82,7 @@ impl Cabin {
             .pods
             .iter()
             .map(|plant| {
-                if plant.system != System::LifeSupport {
+                if plant.plant().is_none() {
                     return Vec::new();
                 }
                 let net = flood(plant.mount.air, |p| matches!(hull.get(p), PIPE | BAND));
@@ -106,9 +119,10 @@ impl Sim {
     /// One tick of every plant aboard.
     pub(crate) fn replenish(&mut self, cabin: &mut Cabin) {
         let plants: Vec<usize> = (0..self.ship.pods.len())
-            .filter(|&i| self.ship.pods[i].system == System::LifeSupport)
+            .filter(|&i| self.ship.pods[i].plant().is_some())
             .collect();
         cabin.fed.fill(false);
+        let mut short = vec![false; cabin.short.len()];
         let mut down = None;
         let mut working = 0;
         for &plant in &plants {
@@ -119,9 +133,29 @@ impl Sim {
             working += 1;
             let mut reach = cabin.piped[plant].clone();
             // It breathes its own air whatever became of the pipes.
-            reach[plant] = true;
-            for (fed, r) in cabin.fed.iter_mut().zip(&reach) {
-                *fed |= r;
+            let home = self.ship.pods[plant].host.unwrap_or(plant);
+            reach[home] = true;
+            let mut left = self.ship.pods[plant].plant().unwrap_or(0);
+            let far = |i: &usize| {
+                let d = self.ship.pods[*i].center - self.ship.pods[home].center;
+                (*i != home, (d.length_squared() * 4.) as i64, *i)
+            };
+            let mut order: Vec<usize> = (0..reach.len())
+                .filter(|&i| reach[i] && !cabin.fed[i])
+                .collect();
+            order.sort_by_key(far);
+            reach.fill(false);
+            for i in order {
+                // A shut valve leaves more for the others.
+                let counts = cabin.air.holds(i) && cabin.valves[i];
+                if counts && left == 0 {
+                    short[i] = true;
+                    continue;
+                }
+                left -= counts as usize;
+                short[i] = false;
+                reach[i] = true;
+                cabin.fed[i] = true;
             }
             // No use blowing air out of an open outer hatch.
             let rooms: Vec<usize> = (0..reach.len())
@@ -134,6 +168,14 @@ impl Sim {
                 self.ship.drink(plant, tonnes);
             }
         }
+        let count = |s: &[bool]| s.iter().filter(|s| **s).count();
+        let (now, before) = (count(&short), count(&cabin.short));
+        if now > before {
+            self.announce(format!(
+                "LIFE SUPPORT IS STRETCHED   /   NO AIR FOR {now} ROOMS"
+            ));
+        }
+        cabin.short = short;
         self.step_units(cabin);
         let alarm = down.filter(|_| working == 0);
         if alarm != cabin.alarm {
@@ -165,6 +207,8 @@ impl Sim {
                     Supply::Pumped
                 } else if c.backup[pod] && air >= LOW && c.holes.iter().all(|h| h.pod != pod) {
                     Supply::Backup
+                } else if c.short[pod] {
+                    Supply::Short
                 } else if !c.fed[pod] && c.alarm.is_none() {
                     Supply::Cut
                 } else if air < LOW {

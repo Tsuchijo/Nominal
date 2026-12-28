@@ -54,14 +54,26 @@ Hull modules also have:
 | `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, and for the station `concourse`, `contract board`, `shipyard desk`, `buyer` |
 | `pack` | Position of the wall battery as `[x, z]` |
 
-Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. It fits a hardpoint of that size or larger. Storage, cameras and floodlights up to 22 cells either way from the middle also fit inside a hangar.
+Equipment that goes inside rooms, in `interior.toml`, also has:
+
+| Field | Meaning |
+| --- | --- |
+| `interior` | `true` to stand anywhere inside a plain room and nowhere else. Give it `mount = "large"`, and keep within 23 cells either way |
+| `upright` | `true` if it only stands against walls, with -z at the top |
+| `fixtures` | Consoles: `reactor unit`, `life unit`, `weapons station`, `drone station`, `arm station`, `suit lockers` |
+| `bulk` | Boxes that those take up, `[x, y, z, x, y, z]`, with y away from the wall. Drawn shapes and stores count by themselves |
+| `keep` | Boxes that must stay free in front, for whoever works there |
+
+A room can be fitted out if it has shape `room` and no `fixtures`.
+
+Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. It fits a hardpoint of that size or larger. Storage, cameras and floodlights up to 22 cells either way from the middle also fit inside hangars and rooms, and so do tanks, batteries and magazines.
 
 ## Systems and stats
 
 | System | Uses |
 | --- | --- |
 | `helm` | `draw`, `gyro` |
-| `reactor` | `power`, `heat`, `plugs` (sockets for energy plugs, up to 8). With `burn` and `fuel` it needs ship fuel too |
+| `reactor` | `power`, `heat`. With `burn` and `fuel` it needs ship fuel too |
 | `crafter` | `draw` and `heat`, both only while it is at work. Its `pile` is the tray. `src/craft.rs` has the recipes, and the share of `draw` that each takes |
 | `solar` | `power`, in full sunlight |
 | `battery` | `battery`, `discharge`, `heat` |
@@ -79,7 +91,7 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `pointdefense` | `rounds`, `draw`, `heat` |
 | `floodlight` | `draw` |
 | `camera` | Feeds a screen at the helm. It looks out along its normal if it is a `CAMERA_DOME`, or else along the hull |
-| `lifesupport` | `draw`, `heat`, `fuel` |
+| `lifesupport` | `draw`, `heat`, `fuel`, `rooms` (how many it keeps in air). A `helm` with `rooms` does the same |
 | `lifesensor` | Shows where people are after a scan |
 | `dronebay` | Keeps and charges a drone, with `draw`. Give it a `cargo door` and a `drone cradle` |
 | `viewing` | Screens on every wall without a door, and seats. Needs a `viewing room` on 2 by 2 tiles without ports in front |
@@ -128,4 +140,4 @@ A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 2
 
 `pile = [[x, y, z, nx, ny, nz]]` makes a place to stack items of any kind. It gives the lower corner of the first one and how many fit along each axis. Each gets 14 cells each way, and they stand on whatever is drawn just below y. Hull modules and equipment can both have them. See `HANGAR` and `SCRAP_CAGE`.
 
-Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use, or the tests complain. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack `charge` a breaching charge and `plug` an energy plug for a reactor. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.
+Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use, or the tests complain. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack and `charge` a breaching charge. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.

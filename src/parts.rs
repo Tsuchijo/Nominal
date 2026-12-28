@@ -1,7 +1,10 @@
 //! A ship design: hull modules on a tile grid, and equipment on their
 //! hardpoints. Knows where things may go, but nothing about voxels.
 pub use crate::modules::{across, TILE};
-use crate::modules::{find, slot_half, Class, Hardpoint, Module, Port, Stat, Store, System, CASES};
+use crate::modules::{
+    at_spot, find, slot_half, Class, Hardpoint, Module, Port, Shape, Size, Stat, Store, System,
+    CASES, WALL,
+};
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::collections::HashMap;
 /// The largest ship, in tiles. The hull volume is exactly this big.
@@ -52,6 +55,16 @@ impl Basis {
 fn overlap(a: Bounds, b: Bounds) -> bool {
     a.0.cmple(b.1).all() && b.0.cmple(a.1).all()
 }
+/// The space right behind a door that has to be clear for there to be one.
+fn mouth(tile: IVec3, out: IVec3) -> Bounds {
+    const HALF: i32 = 11;
+    let c = middle(tile);
+    let (a, b) = (
+        c + across(out, WALL - 2, -HALF, -HALF),
+        c + across(out, WALL, HALF, HALF),
+    );
+    (a.min(b), a.max(b))
+}
 /// Center cell of a tile.
 pub fn middle(tile: IVec3) -> IVec3 {
     tile * TILE + TILE / 2
@@ -79,27 +92,35 @@ impl Part {
     }
     /// How many cases of each kind a magazine carries.
     pub fn cases(&self) -> [u8; 3] {
-        self.stock.unwrap_or_else(|| {
-            let held = |id: &str| {
-                let holds = self.module.store.iter().flat_map(|s| &s.holds);
-                holds.filter(|h| *h == id).count() as u8
-            };
-            CASES.map(held)
-        })
+        cases(self.module, self.stock)
     }
     /// One more case of kind `k`, in place of whatever there is most of.
     pub fn restock(&mut self, k: usize) {
-        let mut n = self.cases();
-        let room: i32 = self.module.store.iter().map(Store::places).sum();
-        if n.iter().map(|n| *n as i32).sum::<i32>() >= room {
-            let most = (0..3).filter(|i| *i != k).max_by_key(|&i| n[i]).unwrap();
-            if n[most] == 0 {
-                return;
-            }
-            n[most] -= 1;
-        }
-        n[k] += 1;
-        self.stock = Some(n);
+        self.stock = restocked(self.module, self.stock, k);
+    }
+    /// The inside of its enclosed tiles, wall to wall.
+    pub fn interior(self) -> Bounds {
+        let n = self.module.enclosed().len();
+        let all = self.tiles().take(n).map(middle);
+        let (lo, hi) = all.fold((IVec3::MAX, IVec3::MIN), |(a, b), c| (a.min(c), b.max(c)));
+        (lo - WALL, hi + WALL)
+    }
+    /// What its own fittings take up of that.
+    fn furniture(self) -> Vec<Bounds> {
+        let m = self.module;
+        let at = middle(self.at);
+        let own = m.bulk.iter().chain(&m.keep).map(move |(a, b)| {
+            let (a, b) = (rotate(*a, self.rot) + at, rotate(*b, self.rot) + at);
+            (a.min(b), a.max(b))
+        });
+        own.collect()
+    }
+    fn lamps(self) -> impl Iterator<Item = Bounds> {
+        let tiles = self.tiles().take(self.module.enclosed().len());
+        tiles.map(|t| {
+            let c = middle(t) + IVec3::Y * 11;
+            (c - 1, c + 1)
+        })
     }
     pub fn shifted(self, by: IVec3) -> Self {
         Self {
@@ -151,6 +172,7 @@ impl Part {
                 slot: h.slot,
                 turn: 0,
                 run: 0,
+                stock: None,
             };
             Some((g, h))
         })
@@ -162,11 +184,80 @@ pub struct Gear {
     pub module: Module,
     pub tile: IVec3,
     pub dir: IVec3,
-    pub slot: u8,
+    pub slot: u16,
     pub turn: u8,
     pub run: u32,
+    /// Cases of each kind, for a magazine.
+    pub stock: Option<[u8; 3]>,
+}
+/// How many cases of each kind a magazine carries.
+pub fn cases(module: Module, stock: Option<[u8; 3]>) -> [u8; 3] {
+    stock.unwrap_or_else(|| {
+        let held = |id: &str| {
+            let holds = module.store.iter().flat_map(|s| &s.holds);
+            holds.filter(|h| *h == id).count() as u8
+        };
+        CASES.map(held)
+    })
+}
+fn restocked(module: Module, stock: Option<[u8; 3]>, k: usize) -> Option<[u8; 3]> {
+    let mut n = cases(module, stock);
+    let room: i32 = module.store.iter().map(Store::places).sum();
+    if n.iter().map(|n| *n as i32).sum::<i32>() >= room {
+        let most = (0..3).filter(|i| *i != k).max_by_key(|&i| n[i]).unwrap();
+        if n[most] == 0 {
+            return stock;
+        }
+        n[most] -= 1;
+    }
+    n[k] += 1;
+    Some(n)
+}
+/// Whether a magazine can carry what is written down for it.
+pub fn sound_stock(module: Module, stock: Option<[u8; 3]>) -> bool {
+    let room: i32 = module.store.iter().map(Store::places).sum();
+    let held: i32 = cases(module, stock).iter().map(|n| *n as i32).sum();
+    stock.is_none() || module.system == System::Magazine && held <= room
+}
+/// "slugs,shells,torpedoes", if there is any.
+fn read_stock(text: Option<&&str>) -> Option<Option<[u8; 3]>> {
+    let Some(text) = text else {
+        return Some(None);
+    };
+    let n: Option<Vec<u8>> = text.split(',').map(|n| n.parse().ok()).collect();
+    Some(Some(<[u8; 3]>::try_from(n?).ok()?))
+}
+/// Quarter turns that put the top of something on a wall towards the ceiling.
+pub fn upright(dir: IVec3) -> u8 {
+    let up = |t: &u8| Basis::mount(dir, *t).0[2] == IVec3::NEG_Y;
+    (0..4).find(up).unwrap_or(0)
 }
 impl Gear {
+    /// One more case of kind `k`, in place of whatever there is most of.
+    pub fn restock(&mut self, k: usize) {
+        self.stock = restocked(self.module, self.stock, k);
+    }
+    /// Anywhere on the inside of a room, rather than at a place made for it.
+    pub fn loose(&self) -> bool {
+        at_spot(self.slot).is_some()
+    }
+    /// Everything it takes up, in design cells.
+    pub fn solids(&self, h: &Hardpoint) -> Vec<Bounds> {
+        self.blocks(h, &self.module.bulk).collect()
+    }
+    fn blocks<'a>(&self, h: &Hardpoint, all: &'a [Bounds]) -> impl Iterator<Item = Bounds> + 'a {
+        let (at, b) = (middle(self.tile) + h.cell, self.basis());
+        all.iter().map(move |(lo, hi)| {
+            let (p, q) = (b.apply(*lo) + at, b.apply(*hi) + at);
+            (p.min(q), p.max(q))
+        })
+    }
+    /// The frame that fixtures are drawn in: x to the right, y up, and z away from the
+    /// wall, which is at -24. Where that has its middle, too.
+    pub fn frame(&self, at: IVec3) -> (IVec3, Basis) {
+        let [x, y, z] = self.basis().0;
+        (at + self.dir * WALL, Basis([x, -z, y]))
+    }
     pub fn basis(&self) -> Basis {
         Basis::mount(self.dir, self.turn)
     }
@@ -219,6 +310,7 @@ impl Design {
     }
     pub fn joints(&self) -> Vec<Joint> {
         let owners = self.owners();
+        let inside = self.fittings();
         let mut out = Vec::new();
         for (i, p) in self.parts.iter().enumerate() {
             for a in p.ports().filter(|a| a.dir.element_sum() > 0) {
@@ -227,25 +319,59 @@ impl Design {
                     continue;
                 };
                 let q = self.parts[j];
-                let mate = Port {
-                    tile: next,
-                    dir: -a.dir,
-                    class: a.class,
-                };
-                if q.ports().any(|b| b == mate) {
+                if let Some(b) = q.ports().find(|b| (b.tile, b.dir) == (next, -a.dir)) {
+                    // Equipment against the wall leaves no door in it.
+                    let shut = |t: IVec3, out: IVec3| {
+                        let mouth = mouth(t, out);
+                        inside.iter().any(|(_, b)| overlap(*b, mouth))
+                    };
+                    let walk = p.module.walkable && q.module.walkable;
                     out.push(Joint {
                         tile: a.tile,
                         dir: a.dir,
                         parts: (i, j),
-                        class: a.class,
-                        open: p.module.walkable && q.module.walkable,
+                        // A wide door takes two sides that are.
+                        class: if a.class == b.class {
+                            a.class
+                        } else {
+                            Class::Crew
+                        },
+                        open: walk && !shut(a.tile, a.dir) && !shut(next, -a.dir),
                     });
                 }
             }
         }
         out
     }
+    /// What stands free inside the rooms, and which piece of equipment it is.
+    fn fittings(&self) -> Vec<(usize, Bounds)> {
+        let all = self.gear.iter().enumerate().filter(|(_, g)| g.loose());
+        let all = all.filter(|(_, g)| g.module.system != System::Socket);
+        all.filter_map(|(i, g)| Some((i, *g, self.hardpoint(g)?)))
+            .flat_map(|(i, g, h)| {
+                let own: Vec<_> = g.blocks(&h, &g.module.bulk).collect();
+                own.into_iter().map(move |b| (i, b))
+            })
+            .collect()
+    }
+    /// Whether a place on the inside of a room is on one of its walls.
+    fn on_wall(&self, tile: IVec3, dir: IVec3) -> Option<Part> {
+        let own = |p: &Part| p.tiles().take(p.module.enclosed().len());
+        let mut hosts = self.parts.iter().filter(|p| p.module.roomy());
+        let host = hosts.find(|p| own(p).any(|t| t == tile))?;
+        (!own(host).any(|t| t == tile - dir)).then_some(*host)
+    }
     pub fn hardpoint(&self, g: &Gear) -> Option<Hardpoint> {
+        if let Some((a, b)) = at_spot(g.slot) {
+            self.on_wall(g.tile, g.dir)?;
+            return Some(Hardpoint {
+                tile: g.tile,
+                dir: g.dir,
+                slot: g.slot,
+                size: Size::Large,
+                cell: across(g.dir, -WALL, a, b),
+            });
+        }
         self.parts
             .iter()
             .flat_map(|p| p.hardpoints())
@@ -372,6 +498,146 @@ impl Design {
         }
         Ok(())
     }
+    /// Whether equipment fits where it would stand inside a room.
+    fn fits_room(&self, g: Gear, h: &Hardpoint) -> Result<(), &'static str> {
+        let Some(host) = self.on_wall(g.tile, g.dir) else {
+            return Err("THIS GOES INSIDE A ROOM");
+        };
+        if !g.module.fits_rooms() {
+            return Err("THIS ONLY WORKS OUTSIDE");
+        }
+        if g.module.upright && (g.dir.y != 0 || g.turn != upright(g.dir)) {
+            return Err("THIS STANDS AGAINST A WALL");
+        }
+        let (lo, hi) = host.interior();
+        let own = g.bounds(h);
+        if own.0.cmplt(lo).any() || own.1.cmpgt(hi).any() {
+            return Err("IT DOES NOT FIT THERE");
+        }
+        let solid: Vec<_> = g.blocks(h, &g.module.bulk).collect();
+        let keep: Vec<_> = g.blocks(h, &g.module.keep).collect();
+        let hits = |all: &[Bounds], b: Bounds| all.iter().any(|a| overlap(*a, b));
+        if host.lamps().any(|b| hits(&solid, b)) {
+            return Err("THAT WOULD BLOCK THE LIGHT");
+        }
+        let own = host.furniture();
+        if own.into_iter().any(|b| hits(&solid, b) || hits(&keep, b)) {
+            return Err("SOMETHING IS BUILT IN THERE");
+        }
+        let near = |o: &&Gear| host.tiles().any(|t| t == o.tile) && o.inside();
+        for o in self.gear.iter().filter(near) {
+            let Some(at) = self.hardpoint(o) else {
+                continue;
+            };
+            let theirs = o.blocks(&at, &o.module.bulk);
+            if theirs
+                .into_iter()
+                .any(|b| hits(&solid, b) || hits(&keep, b))
+                || o.blocks(&at, &o.module.keep).any(|b| hits(&solid, b))
+            {
+                return Err("OTHER EQUIPMENT IS IN THE WAY");
+            }
+        }
+        let mut next = self.clone();
+        next.gear.push(g);
+        if !next.passable(host) {
+            return Err("NOBODY COULD GET THROUGH THERE");
+        }
+        Ok(())
+    }
+    /// Whether somebody can float from every door of a room to every other one, and to
+    /// the front of everything that is worked from there.
+    fn passable(&self, room: Part) -> bool {
+        /// Cells between the places that are looked at, and half the width of a person.
+        const STEP: i32 = 4;
+        const HALF: i32 = 6;
+        let own: Vec<IVec3> = room.tiles().take(room.module.enclosed().len()).collect();
+        let within = |g: &Gear| g.inside() && own.contains(&g.tile);
+        let mut solid: Vec<Bounds> = Vec::new();
+        // Each of these is a few places, any of which will do.
+        let mut goals: Vec<Vec<IVec3>> = Vec::new();
+        let near = [
+            (0, 0),
+            (8, 0),
+            (-8, 0),
+            (0, 8),
+            (0, -8),
+            (14, 0),
+            (-14, 0),
+            (0, 14),
+            (0, -14),
+        ];
+        for g in self.gear.iter().filter(|g| within(g)) {
+            let Some(h) = self.hardpoint(g) else { continue };
+            solid.extend(g.blocks(&h, &g.module.bulk));
+            if g.module.upright {
+                let at = middle(g.tile) + h.cell;
+                let front = |(x, z)| at + g.basis().apply(IVec3::new(x, z, -12));
+                let front = [(0, 18), (0, 22), (0, 14), (8, 20), (-8, 20)].map(front);
+                goals.push(front.to_vec());
+            }
+        }
+        let at = middle(room.at);
+        solid.extend(room.module.bulk.iter().map(|(a, b)| {
+            let (a, b) = (rotate(*a, room.rot) + at, rotate(*b, room.rot) + at);
+            (a.min(b), a.max(b))
+        }));
+        for j in self.joints().iter().filter(|j| j.open) {
+            for (t, d) in [(j.tile, j.dir), (j.tile + j.dir, -j.dir)] {
+                if own.contains(&t) {
+                    let at = |(a, b)| middle(t) + across(d, WALL - HALF, a, b);
+                    goals.push(near.map(at).to_vec());
+                }
+            }
+        }
+        let (lo, hi) = room.interior();
+        let (lo, hi) = (lo + HALF, hi - HALF);
+        let n = (hi - lo) / STEP + 1;
+        let index = |c: IVec3| (c.x + n.x * (c.y + n.y * c.z)) as usize;
+        let mut open = vec![true; n.element_product() as usize];
+        for (a, b) in solid {
+            let near = |v: IVec3| (v - lo).max(IVec3::ZERO);
+            // The places that somebody in the middle of would touch it.
+            let (a, b) = (near(a - HALF + STEP - 1) / STEP, b + HALF - lo);
+            for z in a.z..=b.z.div_euclid(STEP).min(n.z - 1) {
+                for y in a.y..=b.y.div_euclid(STEP).min(n.y - 1) {
+                    for x in a.x..=b.x.div_euclid(STEP).min(n.x - 1) {
+                        open[index(IVec3::new(x, y, z))] = false;
+                    }
+                }
+            }
+        }
+        let place = |g: IVec3| ((g - lo + STEP / 2) / STEP).clamp(IVec3::ZERO, n - 1);
+        let goals: Vec<Vec<usize>> = goals
+            .into_iter()
+            .map(|g| g.into_iter().map(|c| index(place(c))).collect())
+            .collect();
+        let Some(first) = goals.first() else {
+            return true;
+        };
+        let mut seen = vec![false; open.len()];
+        // From one of them, so that a room in two halves does not pass.
+        let Some(&first) = first.iter().find(|i| open[**i]) else {
+            return false;
+        };
+        let cell = |i: usize| {
+            let i = i as i32;
+            IVec3::new(i % n.x, i / n.x % n.y, i / n.x / n.y)
+        };
+        let mut todo = vec![cell(first)];
+        seen[first] = true;
+        while let Some(c) = todo.pop() {
+            for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
+                let q = c + d;
+                let ok = q.cmpge(IVec3::ZERO).all() && q.cmplt(n).all();
+                if ok && open[index(q)] && !seen[index(q)] {
+                    seen[index(q)] = true;
+                    todo.push(q);
+                }
+            }
+        }
+        goals.iter().all(|g| g.iter().any(|i| seen[*i]))
+    }
     /// Whether another part is docked where equipment stands inside.
     fn doorway(&self, g: &Gear) -> bool {
         let out = -g.dir;
@@ -404,6 +670,15 @@ impl Design {
         {
             return Err("HARDPOINT IN USE");
         }
+        if g.module.interior && !g.inside() {
+            return Err("THIS GOES INSIDE A ROOM. V OPENS THE DECK");
+        }
+        if g.loose() {
+            if g.module.system == System::Socket && self.doorway(&g) {
+                return Err("THERE IS A DOOR IN THIS WALL");
+            }
+            return self.fits_room(g, &h);
+        }
         let own = g.bounds(&h);
         if g.inside() && !g.module.indoors() {
             return Err("THIS ONLY WORKS OUTSIDE");
@@ -412,9 +687,9 @@ impl Design {
         if socket && !g.inside() {
             return Err("THIS GOES ON A WALL INSIDE A ROOM");
         }
-        let bay = host.is_some_and(|p| p.module.shape == crate::modules::Shape::Hangar);
+        let bay = host.is_some_and(|p| p.module.shape == Shape::Hangar);
         if g.inside() && !bay && !socket {
-            return Err("ONLY POWER PORTS GO INSIDE A ROOM");
+            return Err("ONLY POWER PORTS GO THERE");
         }
         if socket && self.doorway(&g) {
             return Err("THERE IS A DOOR IN THIS WALL");
@@ -476,6 +751,42 @@ impl Design {
             }
         }
     }
+    /// Whether there is a room that nobody can walk to from the command deck, or one
+    /// that is too full to get through.
+    fn shut_off(&self) -> bool {
+        let joints = self.joints();
+        let mut seen: Vec<bool> = self
+            .parts
+            .iter()
+            .map(|p| p.module.system == System::Helm)
+            .collect();
+        while let Some(j) = joints
+            .iter()
+            .find(|j| j.open && seen[j.parts.0] != seen[j.parts.1])
+        {
+            seen[j.parts.0] = true;
+            seen[j.parts.1] = true;
+        }
+        let fitted = |p: &Part| {
+            let mut all = self.gear.iter().filter(|g| g.loose());
+            all.any(|g| p.tiles().any(|t| t == g.tile))
+        };
+        // Only equipment can bar the way. A truss may well carry a room that is
+        // reached from outside.
+        let cut = |i: &usize| {
+            let barred = |j: &Joint| {
+                let own = j.parts.0 == *i || j.parts.1 == *i;
+                let walk = |k: usize| self.parts[k].module.walkable;
+                own && !j.open && walk(j.parts.0) && walk(j.parts.1)
+            };
+            joints.iter().any(barred)
+        };
+        let mut all = 0..self.parts.len();
+        all.any(|i| {
+            let p = self.parts[i];
+            !seen[i] && p.module.walkable && cut(&i) || fitted(&p) && !self.passable(p)
+        })
+    }
     pub fn ready(&self) -> Result<(), &'static str> {
         for (system, why) in [
             (System::Helm, "ADD A COMMAND DECK"),
@@ -488,6 +799,9 @@ impl Design {
         }
         if self.attached().contains(&false) {
             return Err("RECONNECT THE LOOSE PARTS");
+        }
+        if self.shut_off() {
+            return Err("SOME ROOM HAS NO WAY IN");
         }
         // The old one-tile bridge has a view of its own.
         let blind = |p: &Part| p.module.fixtures.iter().any(|f| *f == "command deck");
@@ -519,9 +833,13 @@ impl Design {
             let t = g.tile;
             let side = SIDES.iter().find(|s| s.1 == g.dir).unwrap().0;
             out += &format!(
-                "@{} {} {} {} {side} {} {} {}\n",
+                "@{} {} {} {} {side} {} {} {}",
                 g.module.id, t.x, t.y, t.z, g.slot, g.turn, g.run
             );
+            if let Some([a, b, c]) = g.stock {
+                out += &format!(" {a},{b},{c}");
+            }
+            out.push('\n');
         }
         out
     }
@@ -559,9 +877,13 @@ impl Design {
                     slot: w.get(5)?.parse().ok()?,
                     turn: turns(6, 4)?,
                     run: run(7)?,
+                    stock: read_stock(w.get(8))?,
                 };
+                if !sound_stock(g.module, g.stock) {
+                    return None;
+                }
                 // Hangars used to have places where their machines are now.
-                let bay = |p: &&Part| p.module.shape == crate::modules::Shape::Hangar;
+                let bay = |p: &&Part| p.module.shape == Shape::Hangar;
                 let mut bays = out.parts.iter().filter(bay);
                 let gone = g.inside() && out.hardpoint(&g).is_none();
                 if gone && bays.any(|p| p.tiles().any(|t| t == g.tile)) {
@@ -575,17 +897,9 @@ impl Design {
                     at: tile(1)?,
                     rot: turns(4, TURNS)?,
                     run: run(5)?,
-                    stock: match w.get(6) {
-                        None => None,
-                        Some(n) => {
-                            let n: Option<Vec<u8>> = n.split(',').map(|n| n.parse().ok()).collect();
-                            Some(<[u8; 3]>::try_from(n?).ok()?)
-                        }
-                    },
+                    stock: read_stock(w.get(6))?,
                 };
-                let room: i32 = part.module.store.iter().map(Store::places).sum();
-                let full = part.cases().iter().map(|n| *n as i32).sum::<i32>() > room;
-                if part.stock.is_some() && (part.module.system != System::Magazine || full) {
+                if !sound_stock(part.module, part.stock) {
                     return None;
                 }
                 match out.fits(part) {

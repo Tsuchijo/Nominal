@@ -1,8 +1,11 @@
 //! Shipyard state: camera, picking and edits. The window loop feeds it input
 //! and draws the ship it previews. No GPU or window types here.
 use crate::{
-    modules::{across, all, catalog, Hardpoint, Module, Size, System},
-    parts::{middle, rotate, Bounds, Design, Gear, Part, PRESETS, TILE, TURNS},
+    modules::{across, all, at_spot, catalog, spot, Hardpoint, Module, Size, System, WALL},
+    parts::{
+        cases, middle, rotate, sound_stock, upright, Bounds, Design, Gear, Part, PRESETS, TILE,
+        TURNS,
+    },
     sim::Sim,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -74,7 +77,7 @@ pub struct Hover {
     pub tile: IVec3,
     pub dir: IVec3,
     /// Hardpoint slot nearest the mouse, if this side has any.
-    pub slot: Option<u8>,
+    pub slot: Option<u16>,
     /// Equipment under the mouse, in front of the hull.
     pub gear: Option<usize>,
 }
@@ -96,6 +99,8 @@ pub struct Editor {
     pub scroll: usize,
     /// Decks hidden from the top.
     pub cut: i32,
+    /// Whether that is only for the sake of what is being placed.
+    peek: bool,
     /// What the next magazine will be stocked with.
     pub cases: Option<[u8; 3]>,
     pub message: String,
@@ -124,6 +129,7 @@ impl Editor {
             hover: None,
             ghost: None,
             cut: 0,
+            peek: false,
             cases: None,
             message: "PARTS DOCK AT MINT RINGS. EQUIPMENT GOES ON MARKED HARDPOINTS".into(),
             stale: true,
@@ -308,6 +314,16 @@ impl Editor {
             (Ok(Ghost::Gear(g)), _) => cells(g.bounds(&self.design.hardpoint(&g)?), true),
             (Err(_), Some(h)) => {
                 let host = self.design.parts[h.part];
+                if let Some((a, b)) = h.slot.and_then(at_spot) {
+                    let p = Hardpoint {
+                        tile: h.tile,
+                        dir: h.dir,
+                        slot: 0,
+                        size: Size::Medium,
+                        cell: across(h.dir, -WALL, a, b),
+                    };
+                    return Some(cells(plate(&p), false));
+                }
                 let mut all = host.hardpoints().filter(|p| p.inside());
                 let at = |p: &Hardpoint| (p.tile, p.dir, Some(p.slot)) == (h.tile, h.dir, h.slot);
                 if let Some(p) = all.find(at) {
@@ -403,7 +419,7 @@ impl Editor {
             .ports()
             .any(|p| (p.tile, p.dir) == (h.tile, h.dir))
         {
-            "CREW AND CARGO PORTS DO NOT MATCH"
+            "THIS PART HAS NO PORT FOR THAT SIDE"
         } else {
             "NO PORT ON THIS SIDE"
         }
@@ -412,6 +428,13 @@ impl Editor {
         if h.gear.is_some() {
             return Err("HARDPOINT IN USE");
         }
+        let place = h.slot.and_then(at_spot);
+        if let Some((a, b)) = place.filter(|_| h.gear.is_none()) {
+            return self.furnish(h, a, b);
+        }
+        if self.module().interior {
+            return Err("THIS GOES INSIDE A ROOM. V OPENS THE DECK");
+        }
         let gear = Gear {
             module: self.module(),
             tile: h.tile,
@@ -419,22 +442,102 @@ impl Editor {
             slot: h.slot.ok_or("NO HARDPOINT ON THIS SIDE")?,
             turn: (self.turn % 4) as u8,
             run: self.run,
+            stock: self.stocked(self.module()),
         };
         self.design.fits_gear(gear).map(|_| gear)
+    }
+    /// What goes into a new magazine, if this is one.
+    fn stocked(&self, module: Module) -> Option<[u8; 3]> {
+        let fits = |c: &[u8; 3]| module.system == System::Magazine && sound_stock(module, Some(*c));
+        self.cases.filter(fits)
+    }
+    /// Equipment on the inside of a room, as close to the mouse as it fits.
+    fn furnish(&self, h: Hover, a: i32, b: i32) -> Result<Gear, &'static str> {
+        /// Cells that it moves by.
+        const STEP: i32 = 2;
+        let module = self.module();
+        let (lo, hi) = self.design.parts[h.part].interior();
+        let mut h = h;
+        let mut at = middle(h.tile) + across(h.dir, -WALL, a, b);
+        if module.upright && h.dir.y != 0 {
+            // It stands against the wall that is closest to that spot on the floor.
+            let walls = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+            let far = |d: &IVec3| {
+                let v = if d.min_element() < 0 {
+                    hi - at
+                } else {
+                    at - lo
+                };
+                (v * d.abs()).element_sum()
+            };
+            h.dir = walls.into_iter().min_by_key(far).unwrap();
+            at = at.with_y(middle(h.tile).y);
+        }
+        let turn = if module.upright {
+            upright(h.dir)
+        } else {
+            (self.turn % 4) as u8
+        };
+        let gear = |s: IVec3| Gear {
+            module,
+            tile: h.tile,
+            dir: h.dir,
+            slot: match h.dir {
+                d if d.y != 0 => spot(s.x, s.z),
+                d if d.z != 0 => spot(s.x, s.y),
+                _ => spot(s.z, s.y),
+            },
+            turn,
+            run: self.run,
+            stock: self.stocked(module),
+        };
+        let none = gear(IVec3::ZERO);
+        let base = self
+            .design
+            .hardpoint(&none)
+            .ok_or("THIS GOES INSIDE A ROOM")?;
+        let own = none.bounds(&base);
+        let (least, most) = (lo - own.0, hi - own.1);
+        let along = IVec3::ONE - h.dir.abs();
+        if (least * along).cmpgt(most * along).any() {
+            return Err("IT DOES NOT FIT THERE");
+        }
+        let want = (at - middle(h.tile)) * along;
+        let snap = |v: IVec3| {
+            (v.div_euclid(IVec3::splat(STEP)) * STEP)
+                .max(least)
+                .min(most)
+                * along
+        };
+        let best = gear(snap(want));
+        let why = match self.design.fits_gear(best) {
+            Ok(()) => return Ok(best),
+            Err(why) => why,
+        };
+        // Something is in the way. See whether it fits right beside that.
+        for far in [4, 8, 14, 22, 30] {
+            for (p, q) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let near = gear(snap(want + across(h.dir, 0, p * far, q * far)));
+                if near != best && self.design.fits_gear(near).is_ok() {
+                    return Ok(near);
+                }
+            }
+        }
+        Err(why)
     }
     /// Every way the current part can mate with a port, grouped by which of its
     /// own ports it uses. Within a group it rolls about the port, upright first.
     fn options(&self, h: Hover) -> Vec<Vec<Part>> {
         let host = self.design.parts[h.part];
-        let Some(port) = host.ports().find(|p| (p.tile, p.dir) == (h.tile, h.dir)) else {
+        if !host.ports().any(|p| (p.tile, p.dir) == (h.tile, h.dir)) {
             return Vec::new();
-        };
+        }
         let module = self.module();
         // Bare passages look the same from several sides. Offer each shape once.
         let plain = module.fixtures.is_empty() && module.draw.is_empty() && module.store.is_empty();
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
-        for p in module.ports.iter().filter(|p| p.class == port.class) {
+        for p in &module.ports {
             let mut ways: Vec<Part> = Vec::new();
             for rot in 0..if module.fixed { 1 } else { TURNS } {
                 if rotate(p.dir, rot) != -h.dir {
@@ -445,7 +548,7 @@ impl Editor {
                     at: h.tile + h.dir - rotate(p.tile, rot),
                     rot,
                     run: self.run,
-                    stock: self.cases.filter(|_| module.system == System::Magazine),
+                    stock: self.stocked(module),
                 };
                 let mut shape: Vec<_> = part
                     .ports()
@@ -543,7 +646,8 @@ impl Editor {
     fn look_in(&self, over: Hover, eye: Vec3, ray: Vec3, ceiling: f32) -> Option<Hover> {
         let p = self.design.parts[over.part];
         let bay = p.module.shape == crate::modules::Shape::Hangar;
-        if over.gear.is_some() || !p.hardpoints().any(|h| h.inside()) {
+        let roomy = p.module.roomy();
+        if over.gear.is_some() || !roomy && !p.hardpoints().any(|h| h.inside()) {
             return None;
         }
         let into = |t: IVec3| {
@@ -567,17 +671,52 @@ impl Editor {
         };
         let fitted = self.design.gear.iter().enumerate().filter_map(|(i, g)| {
             let h = self.design.hardpoint(g).filter(|h| h.inside())?;
-            Some((h, Some(i), meets(g.bounds(&h))?))
+            // There may be space in front of a console, beside its chair.
+            let solid = g.solids(&h).into_iter().filter_map(meets);
+            Some((h, Some(i), solid.min_by(f32::total_cmp)?))
         });
         // Free places only matter with something to put there.
         let free = p
             .hardpoints()
-            .filter(|h| h.inside() && self.module().indoors() && !taken(h))
+            .filter(|h| h.inside() && self.module().indoors() && !taken(h) && !roomy)
             .filter(|_| bay || self.module().system == System::Socket)
             .filter(|h| ray.dot(h.dir.as_vec3()) < 0.)
             .filter_map(|h| Some((h, None, meets(plate(&h))?)));
+        // In a room it can go anywhere, so find the wall behind.
+        let anywhere = Some(p).filter(|_| roomy && self.module().fits_rooms());
+        let anywhere = anywhere.and_then(|p| {
+            let (lo, hi) = p.interior();
+            let (a, b) = (lo.as_vec3(), (hi + 1).as_vec3());
+            let (s, t) = ((a - eye) * inv, (b - eye) * inv);
+            let (near, far) = (s.min(t).max_element(), s.max(t));
+            let end = far.min_element();
+            if near >= end || end <= 0. {
+                return None;
+            }
+            let axis = (0..3).find(|&k| far[k] == end)?;
+            let mut dir = IVec3::ZERO;
+            dir[axis] = -ray[axis].signum() as i32;
+            let at = (eye + ray * end).floor().as_ivec3().clamp(lo, hi);
+            let tile = at.div_euclid(IVec3::splat(TILE));
+            let s = at - middle(tile);
+            let slot = match axis {
+                0 => spot(s.z, s.y),
+                1 => spot(s.x, s.z),
+                _ => spot(s.x, s.y),
+            };
+            let h = Hardpoint {
+                tile,
+                dir,
+                slot,
+                size: Size::Large,
+                cell: across(dir, -WALL, 0, 0),
+            };
+            // Whatever stands there is in front of it.
+            Some((h, None, end))
+        });
         fitted
             .chain(free)
+            .chain(anywhere)
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map(|(h, gear, _)| Hover {
                 part: over.part,
@@ -628,40 +767,53 @@ impl Editor {
         self.change(d);
     }
     /// The magazine under the mouse, or else the one about to be placed.
-    pub fn magazine(&self) -> Option<Part> {
-        let is = |p: &Part| p.module.system == System::Magazine;
-        let over = self.hover.filter(|h| h.gear.is_none());
-        over.map(|h| self.design.parts[h.part])
-            .filter(is)
-            .or_else(|| {
-                let mut p = Part::new(self.module().id, [0; 3], 0);
-                p.stock = self.cases;
-                Some(p).filter(is)
-            })
+    pub fn magazine(&self) -> Option<[u8; 3]> {
+        let is = |m: Module| m.system == System::Magazine;
+        let over = self.hover.map(|h| match h.gear {
+            Some(g) => (self.design.gear[g].module, self.design.gear[g].stock),
+            None => (
+                self.design.parts[h.part].module,
+                self.design.parts[h.part].stock,
+            ),
+        });
+        let next = (self.module(), self.stocked(self.module()));
+        let found = over.into_iter().chain([next]).find(|m| is(m.0));
+        found.map(|(m, stock)| cases(m, stock))
     }
     /// Trade one case in a magazine for one of kind `k`.
     pub fn stock(&mut self, k: usize) {
-        let Some(mut p) = self.magazine() else {
-            self.message = "POINT AT A MAGAZINE TO STOCK IT".into();
-            return;
-        };
-        p.restock(k);
-        let [a, b, c] = p.cases();
-        self.message = format!("SLUGS {a}   SHELLS {b}   TORPEDOES {c}");
-        let at = self.hover.map(|h| h.part);
-        match at.filter(|&i| self.design.parts[i].module == p.module) {
-            Some(i) => {
-                let mut d = self.design.clone();
-                d.parts[i].stock = p.stock;
-                if d != self.design {
-                    self.change(d);
-                }
+        let is = |m: Module| m.system == System::Magazine;
+        let mut d = self.design.clone();
+        let held = match self.hover {
+            Some(Hover { gear: Some(g), .. }) if is(d.gear[g].module) => {
+                d.gear[g].restock(k);
+                cases(d.gear[g].module, d.gear[g].stock)
             }
-            None => {
+            Some(Hover {
+                gear: None, part, ..
+            }) if is(d.parts[part].module) => {
+                d.parts[part].restock(k);
+                d.parts[part].cases()
+            }
+            _ if is(self.module()) => {
+                let mut p = Part::new(self.module().id, [0; 3], 0);
+                p.stock = self.stocked(self.module());
+                p.restock(k);
                 self.cases = p.stock;
-                self.refresh();
+                p.cases()
             }
+            _ => {
+                self.message = "POINT AT A MAGAZINE TO STOCK IT".into();
+                return;
+            }
+        };
+        let [a, b, c] = held;
+        if d != self.design {
+            self.change(d);
+        } else {
+            self.refresh();
         }
+        self.message = format!("SLUGS {a}   SHELLS {b}   TORPEDOES {c}");
     }
     pub fn select(&mut self, i: usize) {
         let c = catalog();
@@ -669,6 +821,15 @@ impl Editor {
         self.turn = 0;
         self.tip = 0;
         self.message.clear();
+        // What goes inside needs the deck open to see where.
+        if self.module().interior && self.cut == 0 {
+            self.cut = 1;
+            self.peek = true;
+            self.message = "CUTAWAY ON   V GOES DOWN A DECK".into();
+        } else if !self.module().fits_rooms() && self.peek {
+            self.cut = 0;
+            self.peek = false;
+        }
         let group = c.specs[self.pick].group;
         self.open = c.groups.iter().position(|g| *g == group).unwrap_or(0);
         self.reveal();
@@ -712,6 +873,7 @@ impl Editor {
             Act::Cut => {
                 let (lo, hi) = self.design.core();
                 self.cut = (self.cut + 1) % (hi.y - lo.y + 2);
+                self.peek = false;
                 self.message = if self.cut > 0 {
                     format!("CUTAWAY   DECK {}", hi.y - lo.y + 2 - self.cut)
                 } else {

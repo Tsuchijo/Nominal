@@ -80,7 +80,7 @@ fn rooms_are_picked_off_the_model() {
 #[test]
 fn valves_and_doors_answer_to_the_glass() {
     let mut s = seated(SHIP);
-    let hub = room(&s, "HUB");
+    let hub = room(&s, "ROOM");
     s.act(Action::Draw(2));
     s.press(Key::Room(hub));
     touch(&mut s, 4., ORDERS as f32 + 0.5);
@@ -101,7 +101,7 @@ fn valves_and_doors_answer_to_the_glass() {
 fn doors_are_worked_on_the_model() {
     let mut s = seated(SHIP);
     s.act(Action::Draw(2));
-    let hub = room(&s, "HUB");
+    let hub = room(&s, "ROOM");
     for k in 0..16 {
         s.press(Key::Turn);
         if k == 8 {
@@ -125,7 +125,7 @@ fn doors_are_worked_on_the_model() {
 fn the_arrows_go_through_the_doors_and_keys_turn_the_model() {
     let mut s = seated(SHIP);
     s.act(Action::Draw(2));
-    let hub = room(&s, "HUB");
+    let hub = room(&s, "ROOM");
     s.press(Key::Room(hub));
     let mut seen = Vec::new();
     for _ in s.ways(hub) {
@@ -151,7 +151,7 @@ fn the_arrows_go_through_the_doors_and_keys_turn_the_model() {
 #[test]
 fn venting_takes_two_clicks_and_empties_one_room() {
     let mut s = seated(SHIP);
-    let (hub, deck) = (room(&s, "HUB"), 0);
+    let (hub, deck) = (room(&s, "ROOM"), 0);
     s.press(Key::Room(hub));
     s.press(Key::ShutAll);
     step(&mut s, 90);
@@ -179,7 +179,7 @@ fn venting_takes_two_clicks_and_empties_one_room() {
 #[test]
 fn venting_puts_out_a_fire() {
     let mut s = seated(SHIP);
-    let hub = room(&s, "HUB");
+    let hub = room(&s, "ROOM");
     s.press(Key::Room(hub));
     s.press(Key::ShutAll);
     step(&mut s, 90);
@@ -207,7 +207,7 @@ fn an_airlock_keeps_its_air_in_the_tank() {
 #[test]
 fn a_room_that_is_cut_off_does_not_answer() {
     let mut s = seated(SHIP);
-    let hub = room(&s, "HUB");
+    let hub = room(&s, "ROOM");
     s.press(Key::Room(hub));
     s.ship.pods[hub].connected = false;
     s.press(Key::Valve);

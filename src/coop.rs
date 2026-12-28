@@ -375,9 +375,8 @@ impl Sim {
         }
         for ((f, hull, ship, items, arm), press) in ships.into_iter().flatten() {
             add(&[press.tonnes()]);
-            for v in &press.vats {
-                add(&[v.held, v.work]);
-            }
+            add(&press.stock);
+            add(&[press.work, press.product as f32]);
             add(&press.metals);
             if let Some(a) = arm {
                 add(&a.at.to_array());
@@ -389,7 +388,6 @@ impl Sim {
             add(&f.attitude.to_array());
             for p in &ship.pods {
                 add(&[p.temp, p.charge, p.fuel, p.rounds]);
-                add(&p.plugs.map(|n| n.unwrap_or(-1.)));
             }
             for i in items.iter() {
                 add(&i.pos.to_array());

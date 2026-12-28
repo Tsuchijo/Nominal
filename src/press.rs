@@ -4,7 +4,6 @@
 //! so there can be any number of them, and people and scrap bump into them.
 use crate::{
     asteroid::{present, tonnes, Metals, ORES, ROCK},
-    craft::{self, Vat, RECIPES},
     items::Item,
     modules::{catalog, item, Stat, System},
     salvage::Worth,
@@ -30,8 +29,11 @@ pub struct Press {
     pub scrap: f32,
     /// Tonnes of each metal. The rock around it is ground up and thrown out.
     pub metals: Metals,
-    /// What the crafter is working on, by recipe. See craft.rs.
-    pub vats: [Vat; RECIPES.len()],
+    /// Tonnes of metal and water in the crafter, which of its recipes it is set to,
+    /// and the seconds spent on the next piece. See craft.rs.
+    pub stock: Metals,
+    pub product: usize,
+    pub work: f32,
     /// Seconds since something was fed in.
     idle: f32,
     /// Working parts, each to be packed in a crate of its own.
@@ -379,11 +381,6 @@ impl Sim {
     pub fn item_tag(&self, i: &Item) -> String {
         match &i.worth {
             Some(w) => self.price_tag(w),
-            None if i.spec().plug => {
-                let left = i.fill.map_or(crate::plugs::FULL, |n| n as f32);
-                let left = crate::plugs::percent(left);
-                format!("{}   {left} % LEFT", i.spec().name)
-            }
             None => format!("{}   {:.0} KG", i.spec().name, i.mass() * 1000.),
         }
     }
@@ -414,8 +411,8 @@ impl Sim {
         let inside = hopper.map(|(a, b)| (self.press.tonnes(), (a + b).as_vec3() * 0.5));
         let mut pods = self.ship.pods.iter();
         let crafter = pods.find(|p| p.system == System::Crafter);
-        let vats = crafter.map(|p| (tonnes(&craft::held(&self.press.vats)), p.center));
-        cubes.chain(inside).chain(vats)
+        let stock = crafter.map(|p| (tonnes(&self.press.stock), p.center));
+        cubes.chain(inside).chain(stock)
     }
 }
 /// Everything on a ship that sells.
@@ -427,7 +424,7 @@ pub(crate) fn stored(press: &Press, piles: &[Pile], items: &[Item]) -> Vec<Worth
     let racked = racked.filter_map(|i| i.worth.as_ref());
     // Whatever the crafter has not used yet still sells.
     let mut metals = press.metals;
-    for (a, b) in metals.iter_mut().zip(craft::held(&press.vats)) {
+    for (a, b) in metals.iter_mut().zip(press.stock) {
         *a += b;
     }
     let waiting = Worth {

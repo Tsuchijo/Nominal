@@ -143,7 +143,17 @@ fn equipment_is_sound() {
             d.parts.push(Part::new(host, [0, 0, 2], 0));
             // Something has to energize the feeds.
             d.parts.push(Part::new("REACTOR", [1, 0, 1], 1));
-            let points: Vec<_> = d.parts[2].hardpoints().collect();
+            let mut points: Vec<_> = d.parts[2].hardpoints().collect();
+            // Inside a room there are places on every wall that has no door.
+            for dir in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
+                points.push(nominal::modules::Hardpoint {
+                    tile: IVec3::new(0, 0, 2),
+                    dir,
+                    slot: nominal::modules::spot(0, 0),
+                    size: nominal::modules::Size::Large,
+                    cell: IVec3::ZERO,
+                });
+            }
             let mut n = 0;
             for h in points {
                 let gear = Gear {
@@ -151,8 +161,12 @@ fn equipment_is_sound() {
                     tile: h.tile,
                     dir: h.dir,
                     slot: h.slot,
-                    turn: n % 4,
+                    turn: match m.upright {
+                        true => nominal::parts::upright(h.dir),
+                        false => n % 4,
+                    },
                     run: 0,
+                    stock: None,
                 };
                 if d.fits_gear(gear).is_ok() {
                     d.gear.push(gear);
@@ -160,7 +174,7 @@ fn equipment_is_sound() {
                 }
             }
             // Power ports need a wall with a room behind it.
-            let bare = host == "TRUSS" && m.system == System::Socket;
+            let bare = host == "TRUSS" && (m.system == System::Socket || m.interior);
             if host != "HALLWAY" && m.system.limit() > 4 && !bare {
                 assert!(n > 0, "{m:?} never fits a {host}");
             }
@@ -197,6 +211,7 @@ fn hardpoint_rules() {
         slot,
         turn: 0,
         run: 0,
+        stock: None,
     };
     let up = IVec3::Y;
     assert_eq!(d.fits_gear(gear("RADIATOR", [0, 0, 1], up, 0)), Ok(()));
@@ -452,8 +467,12 @@ fn take_carry_and_stow() {
     s.click();
     assert_eq!(s.carry, Some(i));
     assert_eq!(s.items[i].slot, None);
+    let away = s.pos * 2. - at;
+    look(&mut s, away);
     step(&mut s, 60, Input::default());
     assert!(s.items[i].pos.distance(at) > 3., "it should follow");
+    look(&mut s, at);
+    step(&mut s, 60, Input::default());
     let Some(Offer::Stow(back)) = s.offer() else {
         panic!("{:?}", s.offer())
     };
@@ -559,11 +578,21 @@ fn freight_fits_through_cargo_ports() {
     assert!(p.z > center.z + 40., "stuck at {} of {center}", p);
 }
 #[test]
-fn cargo_and_crew_ports_do_not_mate() {
-    let d = Design::from_text("BRIDGE 0 0 0 0\nHUB 0 0 1 0").unwrap();
-    // The cargo port faces the hub, or the crew port does.
-    assert!(d.fits(Part::new("STORAGE_SMALL", [0, 0, 2], 0)).is_err());
-    assert_eq!(d.fits(Part::new("STORAGE_SMALL", [0, 0, 2], 2)), Ok(()));
+fn wide_doors_take_two_wide_ports() {
+    use nominal::modules::Class;
+    let d = Design::from_text("BRIDGE 0 0 0 0\nROOM_CARGO 0 0 1 0").unwrap();
+    let door = |id, rot| {
+        let mut d = d.clone();
+        let p = Part::new(id, [0, 0, 2], rot);
+        assert_eq!(d.fits(p), Ok(()));
+        d.parts.push(p);
+        let j = d.joints();
+        let j = j.iter().find(|j| j.parts == (1, 2)).expect("a door");
+        assert!(j.open);
+        j.class
+    };
+    assert_eq!(door("ROOM_CARGO", 0), Class::Cargo);
+    assert_eq!(door("HUB", 0), Class::Crew);
 }
 #[test]
 fn point_defense_fires_and_is_reloaded_by_hand() {
@@ -633,7 +662,7 @@ fn stock_keys_apply_to_new_magazines() {
     }
     let cases = e.cases.unwrap();
     assert!(cases[0] == 0 && cases[1] > 0 && cases[2] == 0, "{cases:?}");
-    assert_eq!(e.magazine().unwrap().cases(), cases);
+    assert_eq!(e.magazine().unwrap(), cases);
 }
 /// It needs a moment to lock on, so torpedoes from close by get through.
 #[test]

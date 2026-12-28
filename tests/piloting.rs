@@ -304,7 +304,7 @@ fn quarters_are_passable() {
         s.pos = o + Vec3::new(side + if side == 0. { 5. } else { -5. }, 2., 70.);
         let room = |s: &Sim| s.bay().map(|b| s.ship.pods[b].spec.name);
         for _ in 0..60 * 20 {
-            if room(&s) == Some("HUB") {
+            if room(&s) == Some("ROOM") {
                 break;
             }
             s.step(Input {
@@ -313,7 +313,7 @@ fn quarters_are_passable() {
             });
         }
         let room = room(&s);
-        assert_eq!(room, Some("HUB"), "{side}: {}", s.pos - o);
+        assert_eq!(room, Some("ROOM"), "{side}: {}", s.pos - o);
     }
 }
 #[test]

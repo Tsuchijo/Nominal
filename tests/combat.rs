@@ -425,8 +425,9 @@ fn a_charge_opens_a_wall() {
 fn enough_damage_destroys_a_module_for_good() {
     let mut s = calm();
     let k = (0..s.ship.pods.len())
-        .find(|i| s.ship.pods[*i].system == System::Reactor && s.ship.pods[*i].bounds.is_none())
+        .find(|i| s.ship.pods[*i].spec.name == "REACTOR ROOM")
         .unwrap();
+    let unit = s.ship.pods.iter().position(|p| p.host == Some(k)).unwrap();
     let c = s.ship.pods[k].center + 0.5;
     let holes = |n: usize| {
         let r = |k: f32| (n as f32 * k).fract() - 0.5;
@@ -451,7 +452,7 @@ fn enough_damage_destroys_a_module_for_good() {
     }
     assert!(s.ship.pods[k].wrecked, "it takes some hits");
     assert!(s.debris.bodies.len() > loose + 1, "it comes apart");
-    assert!(!s.ship.pods[k].running());
+    assert!(!s.ship.pods[unit].running(), "with what stood in it");
     let at = (0..512).map(|n| {
         let d = glam::IVec3::new(n % 8, n / 8 % 8, n / 64) * 8;
         nominal::index((c - 32.).floor().as_ivec3() + d)

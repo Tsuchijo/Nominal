@@ -48,11 +48,11 @@ stats! {
     Fuel "fuel" "FUEL" "T" 0.08 true;
     // Fuel used when working flat out.
     Burn "burn" "BURN" "KG/S" 0.12 false;
-    // Sockets for energy plugs.
-    Plugs "plugs" "PLUGS" "" 0.0 true;
     Rounds "rounds" "ROUNDS" "" 0.10 true;
     // Loose scrap its compactor takes.
     Scrap "scrap" "COMPACTOR" "T" 0.0 true;
+    // How many rooms its life support keeps in air.
+    Rooms "rooms" "AIR FOR" "ROOMS" 0.0 true;
 }
 const COUNT: usize = STATS.len();
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -135,7 +135,7 @@ pub enum System {
     DroneStation,
     /// Screens on the walls, and seats to strap into.
     Viewing,
-    /// Makes plugs, foam, hull plates, slugs and ship fuel out of cubes in a hangar.
+    /// Makes supplies out of metal and water in a hangar.
     Crafter,
     /// A power port on an inner wall, for tools and devices.
     Socket,
@@ -213,14 +213,33 @@ pub struct Hardpoint {
     pub tile: IVec3,
     pub dir: IVec3,
     /// Which of the slots on this face.
-    pub slot: u8,
+    pub slot: u16,
     pub size: Size,
     /// First free cell above the skin, from the tile's center cell.
     pub cell: IVec3,
 }
 /// Slot numbers from here on are on the inside of a wall. Their `dir` points
 /// into the room, away from the wall.
-pub const INSIDE: u8 = 8;
+pub const INSIDE: u16 = 8;
+/// And from here on they are any place at all on the inside of a room: the cells
+/// across and up from the middle of the wall. See `spot` and `at_spot`.
+pub const FREE: u16 = 1000;
+const SPAN: i32 = 32;
+/// The slot number of a place on an inner wall.
+pub fn spot(a: i32, b: i32) -> u16 {
+    let n = |k: i32| (k.clamp(-SPAN, SPAN - 1) + SPAN) as u16;
+    FREE + n(a) * 2 * SPAN as u16 + n(b)
+}
+/// And back again. None for a slot that is numbered some other way.
+pub fn at_spot(slot: u16) -> Option<(i32, i32)> {
+    let n = slot.checked_sub(FREE)? as i32;
+    let (a, b) = (n / (2 * SPAN), n % (2 * SPAN));
+    (a < 2 * SPAN).then_some((a - SPAN, b - SPAN))
+}
+/// From the middle of a tile to the first free cell at the wall of a room.
+pub const WALL: i32 = 23;
+/// Cells that something takes up.
+pub type Block = (IVec3, IVec3);
 /// From the middle of a tile to where equipment on a hangar wall stands.
 const HANGAR_WALL: i32 = 24;
 /// Half the width that a large hardpoint inside has room for.
@@ -332,6 +351,14 @@ struct Raw {
     hold: Option<[i32; 6]>,
     #[serde(default)]
     pile: Vec<[i32; 6]>,
+    #[serde(default)]
+    interior: bool,
+    #[serde(default)]
+    upright: bool,
+    #[serde(default)]
+    bulk: Vec<[i32; 6]>,
+    #[serde(default)]
+    keep: Vec<[i32; 6]>,
 }
 #[derive(Debug)]
 pub struct Spec {
@@ -364,6 +391,14 @@ pub struct Spec {
     pub hold: Option<(IVec3, IVec3)>,
     /// Where items are stacked: the corner, and how many of them along x, y and z. They stand on whatever is under y.
     pub piles: Vec<(IVec3, IVec3)>,
+    /// Equipment that only goes inside: anywhere on the walls, floor or ceiling of a
+    /// room, or if it is upright only on the walls, with its top towards the ceiling.
+    pub interior: bool,
+    pub upright: bool,
+    /// What it takes up of the inside of a room, and what has to stay free of
+    /// everything else so that somebody can use it.
+    pub bulk: Vec<Block>,
+    pub keep: Vec<Block>,
     /// Only for ships that already have it. Left out of the parts list.
     pub retired: bool,
     pub fixtures: Vec<String>,
@@ -388,13 +423,28 @@ impl Spec {
         }
         out
     }
+    /// A room that equipment can be placed in freely.
+    pub fn roomy(&self) -> bool {
+        self.shape == Shape::Room && self.walkable && self.fixtures.is_empty()
+    }
+    /// Equipment that can stand anywhere in one of those.
+    pub fn fits_rooms(&self) -> bool {
+        self.interior || self.indoors()
+    }
     /// Equipment that is also of use on the inside of a hangar, or only there.
     pub fn indoors(&self) -> bool {
         let wide = self.bounds.0.abs().max(self.bounds.1.abs());
         self.mount.is_some()
+            && !self.upright
             && matches!(
                 self.system,
-                System::None | System::Camera | System::Floodlight | System::Socket
+                System::None
+                    | System::Camera
+                    | System::Floodlight
+                    | System::Socket
+                    | System::Tank
+                    | System::Battery
+                    | System::Magazine
             )
             && wide.x.max(wide.z) <= INDOORS
     }
@@ -445,9 +495,6 @@ pub struct ItemSpec {
     /// Refills its wire. Only stocked while copper takes any.
     #[serde(default)]
     pub wire: bool,
-    /// Goes in a reactor.
-    #[serde(default)]
-    pub plug: bool,
     /// Rounds for hand weapons.
     #[serde(default)]
     pub arms: bool,
@@ -544,7 +591,10 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 26] = [
+pub const FIXTURES: [&str; 29] = [
+    "reactor unit",
+    "life unit",
+    "suit lockers",
     "weapons station",
     "helm",
     "command deck",
@@ -746,7 +796,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
                 .map(move |(i, &(a, b))| Hardpoint {
                     tile,
                     dir,
-                    slot: i as u8,
+                    slot: i as u16,
                     size,
                     cell: across(dir, surface + 1, a, b),
                 })
@@ -755,7 +805,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
     // How far the inner side of a wall is from the middle of its tile.
     let depth = match raw.shape {
         Shape::Hangar => HANGAR_WALL,
-        Shape::Room => 23,
+        Shape::Room => WALL,
         _ => 19,
     };
     for text in &raw.inside {
@@ -777,7 +827,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         hardpoints.push(Hardpoint {
             tile,
             dir,
-            slot: INSIDE + twins.count() as u8,
+            slot: INSIDE + twins.count() as u16,
             size: match size {
                 "small" => Size::Small,
                 "medium" => Size::Medium,
@@ -801,7 +851,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
             tile,
             dir: -out,
             // Out of the way of the numbers in saved ships.
-            slot: u8::MAX - k as u8,
+            slot: u8::MAX as u16 - k as u16,
             size: Size::Large,
             cell: across(-out, -depth, a, b),
         };
@@ -851,7 +901,36 @@ fn build(raw: Raw) -> Result<Spec, String> {
         }
         piles.push((at, n));
     }
+    let block = |b: &[i32; 6]| -> Block {
+        let (p, q) = (IVec3::from_slice(&b[..3]), IVec3::from_slice(&b[3..]));
+        (p.min(q), p.max(q))
+    };
+    // Whatever is drawn or stored takes up room, and what the fixtures do is listed.
+    let mut bulk: Vec<Block> = raw.bulk.iter().map(block).collect();
+    let solid = draw.iter().filter(|(_, m)| *m != 0);
+    bulk.extend(solid.flat_map(|(d, _)| d.extents()));
+    for s in &raw.store {
+        let (half, step) = (slot_half(s.size), IVec3::from(s.step));
+        for k in 0..s.places() {
+            let n = IVec3::from(s.count);
+            let i = IVec3::new(k % n.x, k / n.x % n.y, k / n.x / n.y);
+            let c = IVec3::from(s.at) + i * step;
+            bulk.push((c - half - IVec3::Y, c + half));
+        }
+    }
+    bulk.extend(
+        piles
+            .iter()
+            .map(|(at, n)| (*at, *at + *n * crate::press::CUBE - 1)),
+    );
+    let keep: Vec<Block> = raw.keep.iter().map(block).collect();
     if raw.mount.is_some() {
+        for (lo, hi) in &bulk {
+            bounds = (bounds.0.min(*lo), bounds.1.max(*hi));
+        }
+        if raw.interior && bounds.0.abs().max(bounds.1.abs()).with_y(0).max_element() > WALL {
+            return Err("too large for the inside of a room".into());
+        }
         if bounds.0.y != 0 {
             return Err("equipment has to start at y = 0, on the skin".into());
         }
@@ -904,6 +983,10 @@ fn build(raw: Raw) -> Result<Spec, String> {
         hold: raw.hold.map(span),
         piles,
         walkable: !raw.open,
+        interior: raw.interior,
+        upright: raw.upright,
+        bulk,
+        keep,
         retired: raw.retired,
         fixtures: raw.fixtures,
         pack: raw.pack,

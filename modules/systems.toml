@@ -1,7 +1,7 @@
 # Rooms with a job. Stats are listed in src/modules.rs.
 # Order of groups in the yard.
 groups = [
-  "SYSTEMS", "CAMERAS", "SENSORS", "MANEUVER", "THERMAL", "POWER", "DEFENSE", "STORAGE", "CONNECTORS", "ROOMS", "UTILITY",
+  "SYSTEMS", "ROOMS", "INSIDE", "CAMERAS", "SENSORS", "MANEUVER", "THERMAL", "POWER", "DEFENSE", "STORAGE", "CONNECTORS", "UTILITY",
 ]
 
 # Two wide and three long: helm and navigator in front, bunks and lockers aft.
@@ -11,7 +11,7 @@ id = "COMMAND_DECK"
 inside = ["small port 0 -4", "small starboard@1,0,1 0 -4"]
 name = "COMMAND DECK"
 group = "SYSTEMS"
-note = "HELM AND QUARTERS. NO WINDOWS, SO BUILD AROUND IT"
+note = "HELM, QUARTERS AND AIR FOR A SMALL SHIP. NO WINDOWS"
 system = "helm"
 shape = "room"
 size = [2, 1, 3]
@@ -29,7 +29,7 @@ hardpoints = [
 ]
 fixtures = ["command deck"]
 pack = [-20, 32]
-stats = { mass = 7, draw = 2, battery = 96, discharge = 5, gyro = 160, heat = 0.6 }
+stats = { mass = 7, draw = 2, battery = 96, discharge = 5, gyro = 160, heat = 0.6, rooms = 10 }
 draw = [
   # Bunks, two high, along both outer walls.
   { box = [-23, -20, 99, -9, 22, 100], m = "white" },
@@ -101,10 +101,11 @@ stats = { mass = 3, draw = 2, battery = 72, discharge = 4, gyro = 60, heat = 0.4
 
 [[module]]
 id = "REACTOR"
+retired = true
 inside = ["small starboard 0 -4"]
 name = "REACTOR"
 group = "SYSTEMS"
-note = "MAIN POWER, FROM TWO ENERGY PLUGS. RUNS HOT"
+note = "MAIN POWER. RUNS HOT"
 system = "reactor"
 shape = "room"
 ports = ["fore", "aft", "starboard"]
@@ -112,23 +113,25 @@ fixtures = ["reactor"]
 pack = [19, 19]
 price = 9000
 core = [-7, 15, -22, 7, 23, 22]
-stats = { mass = 8, toughness = 1.3, power = 10, battery = 48, discharge = 3, heat = 6, plugs = 2 }
+stats = { mass = 8, toughness = 1.3, power = 10, battery = 48, discharge = 3, heat = 6 }
 
 [[module]]
 id = "REACTOR_COMPACT"
+retired = true
 like = "REACTOR"
 name = "COMPACT REACTOR"
 note = "LIGHT AND COOL, BUT ONLY 6 MW"
 price = 6500
-stats = { mass = 4, power = 6, heat = 3, plugs = 1 }
+stats = { mass = 4, power = 6, heat = 3 }
 
 [[module]]
 id = "REACTOR_HEAVY"
+retired = true
 like = "REACTOR"
 name = "HEAVY REACTOR"
 note = "18 MW. BRING PLENTY OF RADIATORS"
 price = 14000
-stats = { mass = 17, toughness = 1.8, power = 18, heat = 12, plugs = 4 }
+stats = { mass = 17, toughness = 1.8, power = 18, heat = 12 }
 
 # Two by two, with the vessel in the middle and a walkway all around it.
 [[module]]
@@ -151,7 +154,7 @@ fixtures = ["large reactor"]
 pack = [-19, -19]
 price = 30000
 core = [15, -23, 15, 49, 23, 49]
-stats = { mass = 36, toughness = 2, power = 45, battery = 140, discharge = 9, heat = 28, plugs = 8 }
+stats = { mass = 36, toughness = 2, power = 45, battery = 140, discharge = 9, heat = 28 }
 
 [[module]]
 id = "ENGINE"
@@ -188,6 +191,7 @@ stats = { mass = 4, thrust = 360, draw = 4, heat = 2, burn = 7 }
 
 [[module]]
 id = "BATTERY"
+retired = true
 name = "BATTERY"
 group = "SYSTEMS"
 note = "RESERVE FOR GUNS AND OVERDRIVE"
@@ -202,6 +206,7 @@ stats = { mass = 9, battery = 180, discharge = 6, heat = 0.6 }
 # One desk for every weapon on the hull. See src/gunnery.rs.
 [[module]]
 id = "WEAPONS_STATION"
+retired = true
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "WEAPONS STATION"
 group = "DEFENSE"
@@ -215,6 +220,7 @@ stats = { mass = 4, toughness = 1.2, battery = 90, discharge = 8 }
 
 [[module]]
 id = "DRONE_CONTROL"
+retired = true
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "DRONE CONTROL"
 group = "SYSTEMS"
@@ -317,6 +323,7 @@ draw = [
 
 [[module]]
 id = "FUEL_TANK"
+retired = true
 name = "FUEL TANK"
 group = "SYSTEMS"
 note = "14 T FOR ENGINES, RCS AND REACTORS"
@@ -332,6 +339,7 @@ draw = [
 
 [[module]]
 id = "LIFE_SUPPORT"
+retired = true
 name = "LIFE SUPPORT"
 group = "SYSTEMS"
 note = "REFILLS EVERY DOCKED ROOM WITH OXYGEN MADE FROM FUEL"
@@ -341,7 +349,7 @@ ports = ["fore", "aft"]
 fixtures = ["scrubber"]
 price = 3500
 core = [11, -14, -20, 21, 16, 20]
-stats = { mass = 4, draw = 0.15, heat = 0.3, fuel = 1 }
+stats = { mass = 4, draw = 0.15, heat = 0.3, fuel = 1, rooms = 24 }
 draw = [
   { box = [22, -20, -21, 24, 20, 21], m = "dark" },
   # Oxygen bottles along the wall, with fittings and a pipe over the top.
@@ -353,6 +361,7 @@ draw = [
 
 [[module]]
 id = "ARM_STATION"
+retired = true
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "ARM STATION"
 group = "SYSTEMS"

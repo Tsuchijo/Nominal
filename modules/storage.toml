@@ -14,6 +14,7 @@ stats = { mass = 2 }
 
 [[module]]
 id = "STORAGE_SMALL"
+retired = true
 name = "SMALL STORAGE"
 group = "STORAGE"
 note = "18 SMALL SLOTS. AMMO, FOAM AND HULL PLATES"
@@ -30,6 +31,7 @@ holds = ["AMMO", "AMMO", "AMMO", "PLATES", "FOAM", "PLATES", "FOAM", "BREATHER",
 
 [[module]]
 id = "STORAGE_MEDIUM"
+retired = true
 inside = ["small port 0 -4"]
 name = "MEDIUM STORAGE"
 group = "STORAGE"
@@ -52,6 +54,7 @@ holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "WIRE"]
 
 [[module]]
 id = "MAGAZINE"
+retired = true
 like = "STORAGE_MEDIUM"
 name = "MAGAZINE"
 group = "DEFENSE"
@@ -68,6 +71,7 @@ holds = ["SLUGS", "SLUGS", "SLUGS", "SLUGS", "SHELLS", "SHELLS", "SHELLS", "TORP
 
 [[module]]
 id = "HOLD"
+retired = true
 inside = ["small port 0 -4", "small starboard@1,0,0 0 -4"]
 name = "LARGE STORAGE"
 group = "STORAGE"

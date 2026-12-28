@@ -149,6 +149,8 @@ pub struct Cabin {
     pub valves: Vec<bool>,
     /// Pods with a whole pipe to a working plant.
     pub(crate) fed: Vec<bool>,
+    /// Pods that the pipes reach, but that are more than the plants can keep up.
+    pub(crate) short: Vec<bool>,
     /// Pods that emergency life support looks after.
     pub(crate) backup: Vec<bool>,
     /// Why life support is down.
@@ -283,6 +285,7 @@ impl Cabin {
             hosed: Vec::new(),
             valves: vec![true; pods],
             fed: vec![false; pods],
+            short: vec![false; pods],
             backup: vec![false; pods],
             dump: vec![false; pods],
             bridge: None,

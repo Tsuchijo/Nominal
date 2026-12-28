@@ -221,6 +221,7 @@ fn guns_work_facing_any_way() {
             slot: 0,
             turn: 0,
             run: 0,
+            stock: None,
         };
         d.fits_gear(g).unwrap();
         d.gear.push(g);

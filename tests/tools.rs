@@ -224,6 +224,7 @@ fn gear(id: &str, h: &nominal::modules::Hardpoint) -> Gear {
         slot: h.slot,
         turn: 0,
         run: 0,
+        stock: None,
     }
 }
 /// Every place inside takes what it is meant for, holds on to it, and can be saved.

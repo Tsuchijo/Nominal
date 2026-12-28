@@ -198,6 +198,18 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
             format!(" {name:5} {:2}{x:4.0}   {:2}{y:4.0}", ends.0, ends.1),
         );
     }
+    // Hangars never hold any.
+    let draft = e.draft();
+    let airy = |p: &&nominal::parts::Part| {
+        p.module.walkable && p.module.shape != nominal::modules::Shape::Hangar
+    };
+    let rooms = draft.parts.iter().filter(airy).count();
+    let most: usize = ship.pods.iter().filter_map(|p| p.plant()).sum();
+    side(
+        h,
+        bad(rooms > most),
+        format!(" AIR      {most:3} / {rooms} ROOMS"),
+    );
     if !s.slots.is_empty() {
         let freight: f32 = s.items.iter().map(|i| i.mass()).sum();
         let used = s.items.len();
@@ -239,6 +251,7 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         h,
         1,
         match (m.mount, e.run) {
+            _ if m.interior => " GOES INSIDE A ROOM".into(),
             (Some(size), _) => format!(" {} HARDPOINT", size.name()),
             (_, 0) => " FACTORY STATS".into(),
             (_, n) => format!(" RUN {n}"),
@@ -271,12 +284,7 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     }
     if let Some(p) = e.magazine() {
         side(h, 1, " KEYS CHANGE STOCK".into());
-        for (k, (n, name)) in p
-            .cases()
-            .iter()
-            .zip(["SLUG", "SHELL", "TORPEDO"])
-            .enumerate()
-        {
+        for (k, (n, name)) in p.iter().zip(["SLUG", "SHELL", "TORPEDO"]).enumerate() {
             side(h, 3, format!(" {}  {name:8} CASES {n:3}", k + 1));
         }
     }
@@ -619,25 +627,6 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if grid.tripped { "OPEN" } else { "SHUT" }
         ),
     );
-    // Every plug aboard, or the state of them when there are too many to list.
-    let sockets: usize = grid.pods.iter().map(|p| p.sockets()).sum();
-    if sockets > 0 {
-        let own = |p: &nominal::ship::Pod| (0..p.sockets()).map(|k| p.plugs[k]).collect::<Vec<_>>();
-        let all: Vec<_> = grid.pods.iter().flat_map(own).collect();
-        let good = all.iter().flatten().map(|n| nominal::plugs::percent(*n));
-        let worst = good.clone().min().unwrap_or(0);
-        let text = if sockets <= 6 {
-            let one = |n: &Option<f32>| match n {
-                Some(n) => format!("{:4}", nominal::plugs::percent(*n)),
-                None => "  --".to_owned(),
-            };
-            format!(" PLUGS{} %", all.iter().map(one).collect::<String>())
-        } else {
-            format!(" PLUGS {} OF {sockets}   LOWEST {worst} %", good.count())
-        };
-        let low = worst < 30 || all.iter().any(Option::is_none);
-        h.screen(1, 22, if low { 2 } else { 1 }, &text);
-    }
     h.screen(1, 23, 3, " TOUCH ROW TO SWITCH CIRCUIT");
     let packs: Vec<_> = grid.pods.iter().filter(|p| p.spec.capacity > 0.).collect();
     let top = 5 + j * pitch;
@@ -916,15 +905,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Wear => " PUT IT ON YOUR BACK ".to_owned(),
                         Offer::Fit(_) => " FIT IT TO THE PORT ".to_owned(),
                         Offer::Swap(_) => " REPLACE THE TANK ".to_owned(),
-                        Offer::Plug(p, k) => match grid.pods[p].plugs[k] {
-                            Some(n) => {
-                                let old = nominal::plugs::percent(n);
-                                format!(" SWAP PLUGS   /   THE OLD ONE HAS {old} % LEFT ")
-                            }
-                            None => " PLUG IT IN ".to_owned(),
-                        },
                         Offer::Feed(k) => {
-                            format!(" MAKE   {} ", nominal::craft::RECIPES[k].name)
+                            format!(" PUT THE {} IN ", nominal::asteroid::ORES[k].name)
                         }
                         Offer::Drone(k) => format!(" LOAD DRONE {} ", k + 1),
                         Offer::Rewire => " RESTOCK WIRE ".to_owned(),
@@ -1012,44 +994,33 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 };
                 h.center(51, style, &format!(" LIFE SUPPORT   /   {state} "));
                 h.center(48, 4, " CLICK TO TAKE IT DOWN ");
-            } else if let Some((pod, k)) = s.aimed_plug() {
-                let p = &grid.pods[pod];
-                let (style, text) = match p.plugs[k] {
-                    Some(n) => {
-                        let (left, gives) = (nominal::plugs::percent(n), nominal::plugs::output(n));
-                        let style = if gives < 1. { 2 } else { 3 };
-                        let gives = gives * 100.;
-                        (
-                            style,
-                            format!("{left} % LEFT   /   GIVES {gives:.0} % POWER"),
-                        )
-                    }
-                    None => (2, "NONE HERE   /   BRING ONE".to_owned()),
-                };
-                h.center(51, style, &format!(" ENERGY PLUG   /   {text} "));
-                if p.plugs[k].is_some() {
-                    h.center(47, 4, " CLICK TO PULL IT OUT ");
-                }
             } else if let Some(pod) = s.aimed_crafter() {
-                use nominal::craft::{State, RECIPES};
+                use nominal::craft::{stuff, State};
                 let p = &grid.pods[pod];
-                let job = s.job().map(|k| &RECIPES[k]);
-                let name = job.map_or("", |r| r.name);
+                let r = s.recipe();
                 let (style, text) = match s.craft_state() {
-                    State::Empty => (4, "BRING ICE OR ANY METAL BUT GOLD".to_owned()),
-                    State::NoPower => (2, format!("NO POWER FOR {name}")),
-                    State::Full if job.is_some_and(|r| r.item.is_none()) => {
-                        (4, "THE TANKS ARE FULL".to_owned())
+                    State::Empty if r.ore == nominal::asteroid::ICE => {
+                        (4, "BRING ICE CUBES".to_owned())
                     }
+                    State::Empty => (4, "BRING METAL CUBES".to_owned()),
+                    State::NoPower => (2, "NO POWER".to_owned()),
+                    State::Full if r.item.is_none() => (4, "THE TANKS ARE FULL".to_owned()),
                     State::Full => (2, "CLEAR ITS TRAY".to_owned()),
-                    State::Busy(t) => (3, format!("{name} IN {t:.0} S")),
+                    State::Busy(t) => (
+                        3,
+                        format!(
+                            "{t:.0} S   /   {:.0} MW",
+                            r.effort * p.stats.get(Stat::Draw)
+                        ),
+                    ),
                 };
-                let draw = job.map_or(0., |r| r.effort) * p.stats.get(Stat::Draw);
-                let draw = match draw > 0. {
-                    true => format!("   /   {draw:.0} MW"),
-                    false => String::new(),
-                };
-                h.center(51, style, &format!(" {}   /   {text}{draw} ", p.spec.name));
+                h.center(51, style, &format!(" {}   /   {text} ", r.name));
+                let held = |k: usize| format!("{:.1} T {}", s.press.stock[k], stuff(k));
+                let (metal, water) = (held(nominal::asteroid::METAL), held(nominal::asteroid::ICE));
+                h.center(48, 1, &format!(" CRAFTER   {metal}   {water} "));
+                if s.tool == Tool::Hands {
+                    h.center(47, 4, " CLICK TO MAKE SOMETHING ELSE ");
+                }
             } else if let Some(pod) = s.aimed_socket() {
                 if s.back.is_some_and(|p| p.spec().breather) && s.free_socket().is_some() {
                     h.center(48, 3, " 4   FIT EMERGENCY LIFE SUPPORT ");

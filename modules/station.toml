@@ -66,14 +66,14 @@ fixtures = ["shop counter"]
 retired = true
 stats = { mass = 2 }
 draw = [
-  { box = [22, 0, -10, 23, 0, 80], m = "orange" },
+  { box = [22, 0, 26, 23, 0, 86], m = "orange" },
 ]
 
 [[module.store]]
 size = "medium"
-at = [12, -10, 0]
-count = [1, 2, 4]
-step = [0, 20, 21]
+at = [12, -10, 36]
+count = [1, 2, 3]
+step = [0, 20, 20]
 
 # Like a salvage hangar, but shorter, with a desk in place of the compactor.
 [[module]]

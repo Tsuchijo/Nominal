@@ -213,6 +213,11 @@ impl Sim {
         s
     }
     pub fn from_design(design: &crate::parts::Design) -> Self {
+        Self::furnish(design, true)
+    }
+    /// With or without the tools and supplies that a ship leaves port with. A place
+    /// that stays where it is has no use for them.
+    pub(crate) fn furnish(design: &crate::parts::Design, kit: bool) -> Self {
         let b = crate::yard::assemble(design);
         let mut s = Self::assemble(b.ship, b.hull, b.hatches);
         s.flight.pivot = b.center;
@@ -220,7 +225,9 @@ impl Sim {
         s.items = b.items;
         s.slots = b.slots;
         s.piles = b.piles;
-        s.outfit();
+        if kit {
+            s.outfit();
+        }
         s.design = Some(design.clone());
         s.message = "CLICK HELM GRIP TO FLY".into();
         s.tally_cells();

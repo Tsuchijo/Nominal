@@ -264,7 +264,11 @@ fn the_other_ship_does_not_sound_our_alarm() {
     let mut s = ship(HULLS[0].1).with_raider();
     step(&mut s, 2);
     s.message.clear();
-    s.visit(|s| s.ship.tripped = true);
+    // The deck would keep its own going on its battery.
+    s.visit(|s| {
+        s.ship.tripped = true;
+        s.ship.pods.iter_mut().for_each(|p| p.charge = 0.);
+    });
     step(&mut s, 2);
     assert_eq!(s.alarm(), None);
     assert!(!s.message.contains("LIFE SUPPORT"), "{}", s.message);

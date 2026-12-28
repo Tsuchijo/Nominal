@@ -108,7 +108,7 @@ impl Ship {
         let mut total = 0.;
         for p in self.pods.iter().filter(|p| p.connected && p.running()) {
             let exposure = match p.system {
-                System::Reactor => p.plugged(),
+                System::Reactor => 1.,
                 System::Solar => sun.dot(p.normal.as_vec3()).max(0.),
                 _ => 0.,
             };
