@@ -700,7 +700,7 @@ fn scrap_racks_take_items() {
 #[test]
 fn every_item_has_a_use() {
     for i in &nominal::modules::catalog().items {
-        let sells = ["SCRAP_CUBE", "PART_CRATE"].contains(&i.id.as_str());
+        let sells = ["SCRAP_CUBE", "ORE_CUBE", "PART_CRATE"].contains(&i.id.as_str());
         let used = !i.feeds.is_empty() || i.foam || i.plate || i.tool.is_some();
         let used =
             used || i.arms || i.heals || i.oxygen || i.charge || i.wire || i.breather || i.tank;
@@ -714,6 +714,7 @@ fn working_parts_are_crated() {
     let w = nominal::salvage::Worth {
         tonnes: 0.9,
         parts: vec![(0, true)],
+        ..Default::default()
     };
     let price = s.price(&w);
     s.press.crates.push(w);

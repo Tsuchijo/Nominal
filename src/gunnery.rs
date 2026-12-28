@@ -424,14 +424,11 @@ impl Sim {
             return;
         };
         glow(end, end, 0.35, true);
-        let name = if hit.body.is_some() {
-            "SCRAP"
-        } else {
-            self.aboard(hit.other, |s| {
-                s.ship
-                    .tile_pod(hit.at)
-                    .map_or("HULL", |i| s.ship.pods[i].spec.name)
-            })
+        let piece = hit.body.and_then(|id| self.debris.find(id));
+        let name = match piece {
+            Some(i) if self.is_rock(&self.debris.bodies[i]) => "ROCK",
+            _ if hit.body.is_some() => "SCRAP",
+            _ => self.aboard(hit.other, |s| s.name_at(hit.at)),
         };
         // On foot aboard the wreck the crew's own ship is the other one.
         let own = hit.body.is_none() && hit.other != self.mine;
@@ -487,6 +484,14 @@ impl Sim {
             }
         }
         (aim, None)
+    }
+    /// What a shot at some place in this ship hits, as the gunner is told.
+    fn name_at(&self, p: Vec3) -> &'static str {
+        match self.ship.tile_pod(p) {
+            Some(i) => self.ship.pods[i].spec.name,
+            None if self.ship.pods.is_empty() => "ROCK",
+            None => "HULL",
+        }
     }
     /// Cut straight through whatever was hit.
     fn slice(&mut self, hit: Strike) {
@@ -669,8 +674,7 @@ impl Sim {
                 let solid = s.hull.get(p.floor().as_ivec3()) != 0;
                 if solid {
                     shot.punch -= s.ship.toughness(p);
-                    let room = s.ship.tile_pod(p);
-                    let name = room.map_or("HULL", |i| s.ship.pods[i].spec.name);
+                    let name = s.name_at(p);
                     if !shot.seen.contains(&name) {
                         shot.seen.push(name);
                     }

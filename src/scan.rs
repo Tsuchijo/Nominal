@@ -40,10 +40,12 @@ pub struct Survey {
     pub entries: Vec<Entry>,
     /// Of the hull, with everything in it.
     pub tonnes: f32,
+    /// How much of that is rock or gold, and pays nothing as scrap.
+    pub ore: f32,
 }
 impl Survey {
     pub fn total(&self) -> f32 {
-        self.tonnes * SCRAP + self.entries.iter().map(|e| e.price).sum::<f32>()
+        (self.tonnes - self.ore) * SCRAP + self.entries.iter().map(|e| e.price).sum::<f32>()
     }
 }
 impl Sim {
@@ -146,14 +148,29 @@ impl Sim {
     }
     /// The model of the ship nearby.
     pub fn other_model(&self) -> Option<Model> {
-        Some(self.portrait(&tiles_of(&self.other.as_ref()?.ship)))
+        Some(self.portrait(&self.other_tiles()))
     }
-    /// Its rooms, in tiles.
-    pub fn other_rooms(&self) -> Vec<(Vec3, Vec3)> {
+    /// Tiles with a room in them, or with anything in them for an asteroid.
+    fn other_tiles(&self) -> Vec<(IVec3, usize)> {
         let Some(o) = &self.other else {
             return Vec::new();
         };
-        let tiles = tiles_of(&o.ship);
+        if !self.surveying_rock() {
+            return tiles_of(&o.ship);
+        }
+        let all = o.shell.iter().map(|b| (*b / crate::parts::TILE, 0));
+        all.collect()
+    }
+    /// Its rooms, in tiles.
+    pub fn other_rooms(&self) -> Vec<(Vec3, Vec3)> {
+        if let Some(o) = self.other.as_ref().filter(|_| self.surveying_rock()) {
+            // Close around it.
+            let all = || o.shell.iter().copied();
+            let ends = all().reduce(IVec3::min).zip(all().reduce(IVec3::max));
+            let ends = ends.map(|(a, b)| (a.as_vec3() / 64., (b + 8).as_vec3() / 64.));
+            return ends.into_iter().collect();
+        }
+        let tiles = self.other_tiles();
         let mut pods: Vec<usize> = tiles.iter().map(|t| t.1).collect();
         pods.sort_unstable();
         pods.dedup();
@@ -178,8 +195,29 @@ impl Sim {
             self.nav.survey = self.take_stock();
         }
     }
+    /// Whether the thing nearby is an asteroid.
+    pub fn surveying_rock(&self) -> bool {
+        self.mining_here() && self.other.as_ref().is_some_and(|o| o.derelict)
+    }
     fn take_stock(&self) -> Option<Survey> {
         let o = self.other.as_ref()?;
+        let tonnes = o.hull.counts.iter().sum::<u32>() as f32 / DENSITY;
+        if self.surveying_rock() {
+            let one = |(at, t): (Vec3, f32)| Entry {
+                name: "GOLD SEAM",
+                weapon: false,
+                count: 1,
+                whole: 1,
+                price: t * crate::asteroid::PAY,
+                at: vec![at],
+            };
+            let entries = crate::asteroid::seams(&o.hull).into_iter().map(one);
+            return Some(Survey {
+                entries: entries.collect(),
+                tonnes,
+                ore: tonnes,
+            });
+        }
         let mut entries: Vec<Entry> = Vec::new();
         for p in &o.ship.pods {
             let weapon = p.system.weapon() || p.system == System::PointDefense;
@@ -235,7 +273,8 @@ impl Sim {
         });
         Some(Survey {
             entries,
-            tonnes: o.hull.counts.iter().sum::<u32>() as f32 / DENSITY,
+            tonnes,
+            ore: 0.,
         })
     }
     /// The line of the list that is picked, and the first one shown.

@@ -148,18 +148,26 @@ fn scan(h: &mut Hud, s: &Sim) {
     let (at, top) = s.listed_part();
     let (first, rows) = nominal::scan::ROWS;
     if let Some(v) = survey {
-        h.screen(ID, 13, 1, " PARTS            WHOLE    VALUE");
+        let rock = s.surveying_rock();
+        let head = match rock {
+            true => " SEAMS                     VALUE",
+            false => " PARTS            WHOLE    VALUE",
+        };
+        h.screen(ID, 13, 1, head);
         for (k, e) in v.entries.iter().enumerate().skip(top).take(rows) {
             let style = match (k == at, e.weapon) {
                 (true, _) => 3,
                 (_, true) => 5,
                 _ => 4,
             };
-            let share = format!("{}/{}", e.whole, e.count);
+            let share = match rock {
+                true => String::new(),
+                false => format!("{}/{}", e.whole, e.count),
+            };
             let text = format!(" {:17.17}{share:>5}{:9.0}", e.name, e.price);
             h.screen(ID, first + k - top, style, &text);
         }
-        let hull = format!("HULL {:.0} T", v.tonnes);
+        let hull = format!("{} {:.0} T", if rock { "ROCK" } else { "HULL" }, v.tonnes);
         h.screen(ID, 22, 1, &format!(" {hull:13}ALL {:10.0} CR", v.total()));
     } else {
         h.screen(ID, 16, 1, " FIT A SYSTEM SENSOR TO LIST");

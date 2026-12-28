@@ -29,6 +29,20 @@ pub struct Contract {
     pub value: f32,
     /// Paid for beating the crew of a hostile ship. Nothing for a wreck.
     pub bounty: f32,
+    /// Tonnes of gold in an asteroid. Nothing for a ship.
+    pub gold: f32,
+}
+impl Contract {
+    /// What it is about, in a few words.
+    pub fn title(&self) -> String {
+        if self.bounty > 0. {
+            format!("BOUNTY ON A {}", self.name)
+        } else if self.gold > 0. {
+            self.name.to_owned()
+        } else {
+            format!("WRECK OF A {}", self.name)
+        }
+    }
 }
 /// How the crew's ship is tied up.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -61,8 +75,8 @@ pub struct Trip {
 }
 /// How many contracts the board shows, the first row of the first, and how many
 /// rows each takes.
-pub const OFFERS: usize = 3;
-pub const BOARD: (usize, usize) = (3, 6);
+pub const OFFERS: usize = 4;
+pub const BOARD: (usize, usize) = (2, 5);
 /// How close to the middle of the exit ring counts as in it, and its radius.
 const REACH: f32 = 16.;
 pub const RING: f32 = 22.;
@@ -174,11 +188,13 @@ fn offers(round: u32) -> Vec<Contract> {
             parts: prices.iter().filter(|p| **p > 0.).count(),
             value: prices.iter().sum(),
             bounty: 0.,
+            gold: 0.,
         }
     };
-    // And somebody who would rather not be found.
-    let wrecks = (0..OFFERS as u32 - 1).map(one);
-    wrecks.chain([crate::bounty::offer(round)]).collect()
+    // And somebody who would rather not be found, and a rock with gold in it.
+    let wrecks = (0..OFFERS as u32 - 2).map(one);
+    let others = [crate::bounty::offer(round), crate::asteroid::offer(round)];
+    wrecks.chain(others).collect()
 }
 impl Sim {
     /// A crew in the hall of the station, with their ship outside.
@@ -605,10 +621,12 @@ impl Sim {
                 if trip.t >= BRAKE {
                     let place = self.job.as_ref().unwrap().place;
                     let hostile = self.fighting();
+                    let rock = self.mining_here();
                     self.each_crew(|s| {
                         s.notify(match place {
                             Place::Station => "BACK AT THE STATION   /   FLY IN BESIDE IT TO DOCK",
                             Place::Wreck if hostile => "HOSTILE SHIP AHEAD   /   MAN THE GUNS",
+                            Place::Wreck if rock => "ASTEROID AHEAD   /   BRING HER IN CLOSE",
                             Place::Wreck => "WRECK AHEAD   /   BRING HER IN CLOSE",
                         });
                         s.remaining = 7.;
@@ -654,6 +672,8 @@ impl Sim {
                 self.job.as_mut().unwrap().locker = items;
                 if crate::bounty::hunted(number) {
                     self.find_enemy(number);
+                } else if crate::asteroid::mined(number) {
+                    self.find_asteroid(number);
                 } else {
                     self.find_wreck(number);
                 }
@@ -704,10 +724,7 @@ impl Sim {
         };
         job.chosen = Some(k);
         self.each_crew(|s| {
-            let what = match c.bounty > 0. {
-                true => format!("BOUNTY ON A {}", c.name),
-                false => format!("WRECK OF A {}", c.name),
-            };
+            let what = c.title();
             s.notify(format!("CONTRACT   /   {what}   /   FLY TO THE EXIT RING"));
             s.remaining = 5.;
         });

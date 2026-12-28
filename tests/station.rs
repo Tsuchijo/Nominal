@@ -325,6 +325,7 @@ fn the_load_comes_home_and_is_sold() {
     let part = Worth {
         tonnes: 2.,
         parts: vec![(0, true)],
+        ..Default::default()
     };
     stack(&mut s, part);
     s.visit(|s| {

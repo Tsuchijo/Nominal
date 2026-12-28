@@ -126,7 +126,11 @@ impl Sim {
                 continue;
             }
             let size = b.size.as_vec3().length() * 0.025;
-            let name = if b.drone { "DRONE" } else { "WRECKAGE" };
+            let name = match b.drone {
+                true => "DRONE",
+                false if self.is_rock(b) => "ROCK",
+                false => "WRECKAGE",
+            };
             add(Target::Wreck(b.id), name, b.pos, b.velocity, size);
         }
         for &(id, p) in &living {

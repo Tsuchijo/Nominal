@@ -242,6 +242,9 @@ impl Design {
     }
     /// Lowest and highest tile touched by anything.
     pub fn bounds(&self) -> Bounds {
+        if self.parts.is_empty() {
+            return (IVec3::ZERO, IVec3::ZERO);
+        }
         let tiles = self.parts.iter().flat_map(|p| p.tiles());
         let gear = self
             .boxes()

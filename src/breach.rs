@@ -724,7 +724,8 @@ impl Sim {
     /// One tick of leaks, with the pull on whatever is not held down and the push
     /// on the ship.
     pub(crate) fn breathe(&mut self) {
-        let Some(design) = &self.design else {
+        // An asteroid has no rooms.
+        let Some(design) = self.design.as_ref().filter(|d| !d.parts.is_empty()) else {
             return;
         };
         let (plan, hatches) = (&self.blueprint, &self.hatches);

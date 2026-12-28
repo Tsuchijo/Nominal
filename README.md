@@ -14,7 +14,7 @@ If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and l
 
 You start in the hall of a space station, with your ship in the berth outside. Pick a wreck, fly out to it, take it apart, bring home as much as you can and sell it. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
 
-1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with two wrecks and a bounty on the board. Click a wreck to begin with. See [Bounties](#bounties) for the other kind. You can change your mind until you leave.
+1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with two wrecks, a bounty and an asteroid on the board. Click a wreck to begin with. See [Bounties](#bounties) and [Asteroids](#asteroids) for the other kinds. You can change your mind until you leave.
 2. **Choose a ship.** The SHIPYARD is across the hall, with a window on the berth. Click its desk to see the plans, and order another ship or rebuild yours. You can keep the salvage tug for now. See [Shipyard](#shipyard).
 3. **Go aboard.** Hatches start shut, so press G at each one. Put on a suit at a white locker by the AIRLOCK, pump the air out with the button there, open the outer hatch and cross over to your ship. Its airlock faces the station's.
 4. **Fly to the exit.** Click the captain's chair to take the helm and push forward. The clamps let go. J locks onto the EXIT, a ring of light 150 m out. Fly into it, and once everybody is seated at a console, with one of you at the helm, a countdown starts. Then the ship burns for the wreck and brakes hard at the other end. Standing up during the countdown calls it off.
@@ -32,6 +32,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | Scrap | 300 CR a tonne |
 | A working part, cut free | Its full price, up to 30 000 CR for a large reactor |
 | A working part still stuck in a lot of wreck | About a third of that |
+| Gold from an asteroid | 12 000 CR a tonne. The rock around it pays nothing |
 | A bounty | 9000 or 16 000 CR once her crew is beaten |
 | Dying | You are revived aboard for a 1500 CR fee |
 | Losing the ship | A tow home and a new ship for 4000 CR |
@@ -237,6 +238,17 @@ The enemy crew are people like you. A pilot and gunners sit at their consoles, a
 
 If your own ship loses every bridge, engine or trunk hub for good, a tug takes you home.
 
+### Asteroids
+
+There is always an asteroid on the board too: a small one with 5 tonnes of gold in it, a middling one with 8, or a large one with 12. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes. What pays is the gold, wherever it ends up, at 12 000 CR a tonne. The rock pays nothing, so it only takes up room and weighs the ship down.
+
+- The gold runs through the rock in winding seams. Some of them reach the surface, and cuts show the rest. The gunner and anyone on foot see GOLD when they point at some.
+- A ship with a **system sensor** lists the richest spots on the SCAN page, with what each would fetch, and shows where they are.
+- Cutters burn away what they pass through, gold as well, so cut beside a seam and not along it.
+- Rock is solid where ships are hollow, so chunks are heavier than they look. The largest piece that fits in the compactor can weigh 20 tonnes, and it holds 40.
+- Pointing at a loose piece tells how much gold is in it. The compactor mixes all of the rock that is in it, so every ORE CUBE holds the same share of gold as the load it came from. Scrap is kept apart.
+- The top right shows how much of the gold is secured so far.
+
 ### Wounds
 
 Everything that flies through a ship can hit you, on whatever part of your body is in the way. The visor lists the parts that are hurt.
@@ -318,7 +330,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, ore, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

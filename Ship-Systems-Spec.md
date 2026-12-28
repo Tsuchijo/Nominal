@@ -141,7 +141,7 @@ Built, in `src/sensors.rs`. The radar beside the helm now has four pages: radar 
 - Venting takes 8 seconds and goes out through the air pipes. It loses the air for good. Airlocks use their pump instead.
 - Venting, and opening a door with no air on one side, need a second click.
 - Doors can be locked, in `src/auth.rs`. A lock knows its crew, and needs power from the room on either side. Hostile ships lock all of theirs. Boarders can break a door, cut its power, or take all doors over at the sensor station.
-- What a scan tells depends on the sensors fitted, in `src/scan.rs`. Any ship gets a name and a head count. A life sensor adds positions, and outlines through walls on the cameras (`src/outline.rs`). A system sensor lists weapons, systems and their value. A defense sensor draws the reach of working point defense on the gun screen, by the same rule the turrets use. Hostile ships do not scan you yet.
+- What a scan tells depends on the sensors fitted, in `src/scan.rs`. Any ship gets a name and a head count. A life sensor adds positions, and outlines through walls on the cameras (`src/outline.rs`). A system sensor lists weapons, systems and their value. A defense sensor draws the reach of working point defense on the gun screen, by the same rule the turrets use. Hostile ships do not scan you yet. Of an asteroid, a system sensor lists the richest gold seams (`src/asteroid.rs`).
 - **Open:** the three sensors draw no power of their own yet, and their prices are a first guess.
 - **Open:** enemy crews never leave their own ship, so nothing tests the locks on yours yet.
 

@@ -978,6 +978,100 @@ fn drone_view(s: &mut Sim, view: &str) {
     }
     step(s, 1, still, false);
 }
+/// An asteroid: whole, cut open, from the helm, as a scan shows it, and a piece
+/// and cubes of it in the hangar.
+fn asteroid_view(s: &mut Sim, view: &str) {
+    use nominal::{
+        parts::{Design, PRESETS},
+        sensors::{Key, Page},
+    };
+    let scan = view == "asteroid-scan";
+    let name = if scan { "GUNSHIP" } else { "SALVAGE TUG" };
+    let text = PRESETS.iter().find(|p| p.0 == name).expect("a ship").1;
+    let extra = if scan { nominal::scan::EXAMPLE } else { "" };
+    let design = Design::from_text(&format!("{text}{extra}")).expect("a ship");
+    *s = Sim::mining(&design, 7, 1, false);
+    s.hull.refresh();
+    s.other.as_mut().unwrap().hull.refresh();
+    let look = |s: &mut Sim, at: Vec3, to: Vec3| {
+        s.mode = Mode::Suit;
+        s.crew.suited = true;
+        s.crew.tank = 100.;
+        s.pos = at;
+        let d = (to - at).normalize();
+        s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+            * glam::Quat::from_rotation_x(d.y.asin());
+    };
+    let step = |s: &mut Sim, n: usize| {
+        for _ in 0..n {
+            s.step(Default::default());
+        }
+    };
+    let o = s.other.as_mut().unwrap();
+    let (c, far) = (o.flight.pivot, o.flight.pos);
+    match view {
+        "asteroid" | "asteroid-cut" => {
+            // A little to one side of the sun, for shadows.
+            let sun = Vec3::new(1., 0.35, 0.8).normalize();
+            let o = s.other.as_mut().unwrap();
+            if view == "asteroid-cut" {
+                // Half of it out of the way, on the side that is in view.
+                let way = o.flight.attitude.inverse() * sun;
+                for z in 0..512 {
+                    for y in 0..448 {
+                        for x in 0..448 {
+                            let p = glam::IVec3::new(x, y, z);
+                            if (p.as_vec3() - c).dot(way) > 12. && o.hull.get(p) != 0 {
+                                o.hull.set(p, 0);
+                            }
+                        }
+                    }
+                }
+            }
+            let to = s.local(far);
+            let at = s.local(far + sun * 11.5);
+            look(s, at, to);
+        }
+        "asteroid-helm" => {
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            s.flight.pos = far + Vec3::new(0., 1., 30.);
+            step(s, 2);
+        }
+        "asteroid-scan" => {
+            let nav = s.ship.pods[0].mount.nav.expect("a radar");
+            (s.pos, s.head) = (nav.seat, nav.facing);
+            s.mode = Mode::Console(Role::Nav);
+            s.press(Key::Page(Page::Scan));
+            step(s, 2);
+            s.press(Key::Scan);
+            step(s, 200);
+        }
+        _ => {
+            for k in 0..s.piles.len() {
+                for i in 0..s.piles[k].cubes.len() {
+                    let room = if s.piles[k].outlet { 4 } else { 22 };
+                    if i >= room || s.piles[k].next(i) != Some(i) {
+                        continue;
+                    }
+                    let w = nominal::salvage::Worth {
+                        tonnes: 1.,
+                        gold: 0.2,
+                        rock: 0.8,
+                        ..Default::default()
+                    };
+                    let c = nominal::press::cube(w, Vec3::ZERO).expect("a cube");
+                    s.place_item(k, i, c);
+                }
+            }
+            let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
+            let middle = (bay.0 + bay.1).as_vec3() * 0.5;
+            let floor = bay.0.y as f32;
+            let at = Vec3::new(middle.x + 4., floor + 78., bay.0.z as f32 + 26.);
+            look(s, at, Vec3::new(middle.x, floor + 24., bay.1.z as f32));
+        }
+    }
+}
 /// Offscreen poses on a salvage job: the start, a friend on the deck, the arm at
 /// work with its desk, the hangar empty and in use, a piece in hand, and the ship
 /// from outside.
@@ -1096,6 +1190,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
                     let w = nominal::salvage::Worth {
                         tonnes: 1.,
                         parts: (i % 7 == 3).then_some((0, true)).into_iter().collect(),
+                        ..Default::default()
                     };
                     // Not only scrap.
                     let kind = nominal::modules::item(["AMMO", "PLATES", "TORPEDO"][i % 3]);
@@ -1255,7 +1350,7 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             for i in 0..13 {
                 let w = nominal::salvage::Worth {
                     tonnes: 1.,
-                    parts: Vec::new(),
+                    ..Default::default()
                 };
                 if s.piles[0].next(i) == Some(i) {
                     let c = nominal::press::cube(w, Vec3::ZERO).expect("a cube");
@@ -1599,6 +1694,9 @@ fn custom_view(
         "job" | "mate" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "bay-work"
         | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes" | "button" => {
             job_view(s, &design, view)
+        }
+        "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore" => {
+            asteroid_view(s, view)
         }
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
         | "exit" | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),

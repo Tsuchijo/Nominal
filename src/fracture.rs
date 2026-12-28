@@ -247,7 +247,9 @@ impl Debris {
         while self.bodies.len() >= LIMIT || self.packed.len() + need > BUDGET {
             // Never something worth keeping, or already stowed.
             let kept = |b: &Body| {
-                b.drone || b.rest.is_some() || b.worth.as_ref().is_some_and(|w| w.finds())
+                b.drone
+                    || b.rest.is_some()
+                    || b.worth.as_ref().is_some_and(|w| w.finds() || w.gold > 0.05)
             };
             let small = (0..self.bodies.len())
                 .filter(|i| !kept(&self.bodies[*i]))
@@ -271,6 +273,10 @@ impl Debris {
     }
     pub fn find(&self, id: u32) -> Option<usize> {
         self.bodies.iter().position(|b| b.id == id)
+    }
+    /// Every cell of the box around a piece.
+    pub(crate) fn packing(&self, b: &Body) -> &[u8] {
+        &self.packed[b.offset..][..b.size.element_product() as usize]
     }
     /// Material at a cell of the ship the piece came from.
     pub fn cell(&self, b: &Body, p: IVec3) -> u8 {

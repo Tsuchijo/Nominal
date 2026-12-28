@@ -1,0 +1,302 @@
+//! Asteroids: gold in rock, taken apart and sold like scrap.
+mod common;
+use common::supplied;
+use glam::{Quat, Vec3};
+use nominal::{
+    asteroid::{GOLD, PAY, ROCK},
+    coop::Action,
+    flight::Input,
+    modules::System,
+    parts::{Design, PRESETS},
+    press::{cube, LOAD},
+    salvage::Worth,
+    scan::EXAMPLE,
+    sensors::{Key, Page},
+    ship::Role,
+    sim::{Mode, Sim, Tool},
+    station::{Dock, Place},
+    systems::DENSITY,
+};
+fn ship(name: &str, extra: &str) -> Design {
+    let p = PRESETS.iter().find(|p| p.0 == name).expect("example");
+    Design::from_text(&format!("{}{extra}", p.1)).unwrap()
+}
+fn mine() -> Sim {
+    supplied(Sim::mining(&ship("SALVAGE TUG", ""), 7, 0, false))
+}
+fn rest(s: &mut Sim, seconds: f32) {
+    for _ in 0..(seconds * 60.) as usize {
+        s.step(Input::default());
+    }
+}
+fn look(s: &mut Sim, at: Vec3, to: Vec3) {
+    s.mode = Mode::Suit;
+    s.crew.suited = true;
+    s.pos = at;
+    s.velocity = Vec3::ZERO;
+    let d = (to - at).normalize();
+    s.head = Quat::from_rotation_y((-d.x).atan2(-d.z)) * Quat::from_rotation_x(d.y.asin());
+}
+/// Tonnes of a material in the asteroid itself.
+fn left(s: &Sim, m: u8) -> f32 {
+    let v = if s.derelict {
+        &s.hull
+    } else {
+        &s.other.as_ref().unwrap().hull
+    };
+    v.cells.iter().filter(|c| **c == m).count() as f32 / DENSITY
+}
+/// Cut the asteroid in two and give the smaller part.
+fn half(s: &mut Sim) -> usize {
+    let o = s.other.as_mut().unwrap();
+    let z = o.flight.pivot.z as i32 + 14;
+    o.hull.rect([0, 0, z], [447, 447, z + 2], 0);
+    s.visit(|s| s.fracture());
+    s.step(Input::default());
+    let all = 0..s.debris.bodies.len();
+    all.max_by_key(|i| s.debris.bodies[*i].cells).expect("half")
+}
+#[test]
+fn an_asteroid_holds_the_gold_it_was_sold_with() {
+    let tug = ship("SALVAGE TUG", "");
+    let make = |seed, n| Sim::mining(&tug, seed, n, false).digest();
+    assert_eq!(make(7, 0), make(7, 0));
+    assert_ne!(make(7, 0), make(8, 0));
+    for seed in [3, 4] {
+        for n in 0..3 {
+            let t = std::time::Instant::now();
+            let s = Sim::mining(&tug, seed, n, false);
+            let j = s.job.as_ref().unwrap();
+            println!(
+                "{} {:.0} T, {:.2} gold, {} loose, {:?}",
+                j.name,
+                j.tonnes,
+                j.gold,
+                s.debris.bodies.len(),
+                t.elapsed()
+            );
+            assert!(s.mining_here() && j.finds.is_empty());
+            assert!(j.gold > 0. && j.gold < j.tonnes * 0.2, "mostly rock");
+            assert!(s.debris.bodies.len() < 5, "it hangs together");
+            assert!((left(&s, GOLD) + left(&s, ROCK) - s.wreck_left()).abs() < 0.1);
+        }
+    }
+}
+/// Rock pays nothing, and the gold is counted wherever the cuts go.
+#[test]
+fn only_the_gold_pays() {
+    let mut s = mine();
+    let whole = left(&s, GOLD);
+    let i = half(&mut s);
+    let w = s.debris.bodies[i].worth.clone().expect("a price");
+    assert!(w.gold > 0. && w.rock > w.gold && w.scrap() < 1e-3);
+    assert!((s.price(&w) - w.gold * PAY).abs() < 1.);
+    assert!(w.gold + left(&s, GOLD) <= whole + 1e-3);
+    assert!(s.describe(&s.debris.bodies[i]).contains("GOLD"));
+    // Cut once more, and what was not burnt away is still there.
+    let c = s.debris.bodies[i].middle();
+    let far = Vec3::X * 300.;
+    s.debris.cut(i, c - far, c + far, 3.);
+    let id = s.debris.bodies[i].id;
+    rest(&mut s, 0.5);
+    let i = s.debris.find(id).unwrap();
+    let less = s.debris.bodies[i].worth.as_ref().unwrap();
+    assert!(less.gold <= w.gold && less.rock < w.rock);
+}
+#[test]
+fn rock_is_pressed_into_cubes_with_its_gold() {
+    let mut s = mine();
+    s.press.gold = 0.9 * LOAD;
+    s.press.rock = 3.6 * LOAD;
+    s.press.scrap = 1.5 * LOAD;
+    let (t, cr) = s.takings();
+    let gold = s.gold_aboard();
+    rest(&mut s, 10.);
+    let (t2, cr2) = s.takings();
+    assert!((t - t2).abs() < 1e-2 && (cr - cr2).abs() < 2., "{cr} {cr2}");
+    assert!((s.gold_aboard() - gold).abs() < 1e-3);
+    let cubes = s.piles.iter().flat_map(|p| p.cubes.iter().flatten());
+    let ore: Vec<Worth> = cubes
+        .filter_map(|c| c.item.worth.clone())
+        .filter(|w| w.ore())
+        .collect();
+    assert!(ore.len() > 1, "{}", ore.len());
+    assert!(ore.iter().all(|w| (w.gold / w.tonnes - 0.2).abs() < 1e-3));
+    // Scrap stays apart from it.
+    assert!(ore.iter().all(|w| w.scrap() < 1e-3));
+}
+/// The same tools work on it as on a wreck, and it can be walked around on.
+#[test]
+fn people_cut_it_by_hand() {
+    let mut s = mine();
+    s.visit(|s| {
+        let c = s.flight.pivot;
+        look(s, c + Vec3::X * 170., c);
+        // Straight down to the surface.
+        let hit = s.scrap_ahead(400.).expect("rock ahead");
+        look(s, hit.at + Vec3::X * 25., hit.at);
+    });
+    let at = s.other.as_ref().unwrap();
+    let (c, turn) = (at.flight.pivot, at.flight.attitude);
+    let hit = at.hull.pick_within(c + Vec3::X * 200., Vec3::NEG_X, 400.);
+    let hit = hit.expect("the surface");
+    let space = |p: Vec3| at.flight.pos + turn * (p - c) * 0.05;
+    let (a, b) = (space(hit + Vec3::X * 25.), space(hit));
+    let (a, b) = (s.local(a), s.local(b));
+    look(&mut s, a, b);
+    let before = left(&s, ROCK) + left(&s, GOLD);
+    s.tool = Tool::Laser;
+    for _ in 0..90 {
+        s.step(Input {
+            trigger: true,
+            turn: [0.01, 0.],
+            ..Default::default()
+        });
+    }
+    assert!(left(&s, ROCK) + left(&s, GOLD) < before, "{}", s.message);
+    s.tool = Tool::Hands;
+    rest(&mut s, 5.);
+    assert!(s.derelict, "it is the nearer of the two");
+    assert!(s.bay().is_none() && s.pressure().is_none());
+}
+/// A sweep with the cutter on the bow takes a chunk off, solid as the rock is.
+#[test]
+fn the_beam_cutter_takes_a_chunk_off() {
+    let mut s = mine();
+    let k = s.guns.iter().position(|g| g.kind == System::Beam).unwrap();
+    let (out, from) = (s.guns[k].base * Vec3::NEG_Z, s.guns[k].pivot);
+    let there = s.global(from) + s.flight.attitude * out * 20.;
+    s.other.as_mut().unwrap().flight.pos = there;
+    s.take_gun(k);
+    let side = out.any_orthonormal_vector();
+    let up = side.cross(out);
+    let mut best = 0;
+    // From one edge to the other, higher up each time until one comes loose.
+    for high in [2.6, 2.2, 1.8, 1.4] {
+        for n in 0..=240 {
+            let across = n as f32 / 24. - 5.;
+            let goal = (out * 20. + side * across + up * high).normalize();
+            let g = &mut s.guns[k];
+            let to = g.base.inverse() * goal;
+            (g.yaw, g.pitch) = ((-to.x).atan2(-to.z), to.y.asin());
+            s.step(Input {
+                trigger: true,
+                ..Default::default()
+            });
+        }
+        rest(&mut s, 0.5);
+        best = s.debris.bodies.iter().map(|b| b.cells).max().unwrap_or(0);
+        println!("{high} m up: {:.1} T, {}", best as f32 / DENSITY, s.message);
+        if best as f32 > DENSITY {
+            break;
+        }
+    }
+    assert!(best as f32 > DENSITY, "over a tonne: {}", s.message);
+}
+/// From the board to the rock, home with the gold and over to the buyer.
+#[test]
+fn a_contract_leads_to_gold_and_back() {
+    let mut s = supplied(Sim::station(&ship("SALVAGE TUG", ""), 5, false));
+    let place = |s: &Sim| s.job.as_ref().unwrap().place;
+    let travel = |s: &mut Sim| {
+        let from = place(s);
+        let gate = s.job.as_ref().unwrap().gate;
+        s.flight.pos = gate + Vec3::X;
+        s.flight.velocity = Vec3::ZERO;
+        s.job.as_mut().unwrap().dock = Dock::Away;
+        for _ in 0..60 * 60 {
+            s.step(Input::default());
+            if place(s) != from && s.trip().is_none() {
+                return;
+            }
+        }
+        panic!("{}", s.message);
+    };
+    let offers = &s.job.as_ref().unwrap().offers;
+    let k = offers.iter().position(|c| c.gold > 0.).expect("a rock");
+    let deal = offers[k];
+    let p = s.ship.pods.iter().find(|p| p.spec.name == "CONTRACTS");
+    let p = p.unwrap();
+    let panel = p.mount.panel.unwrap();
+    let (first, tall) = nominal::station::BOARD;
+    let row = (first + k * tall) as f32 + 1.5;
+    let to = panel.corner + panel.across * 12. + panel.down * row;
+    let out = panel.normal() * (p.center - to).dot(panel.normal()).signum();
+    s.pos = to + out * 26.;
+    s.head = Quat::from_rotation_arc(Vec3::NEG_Z, -out);
+    s.act(Action::Primary);
+    assert_eq!(s.job.as_ref().unwrap().chosen, Some(k), "{}", s.message);
+    s.board();
+    let deck = s.ship.pods.iter().position(|p| p.spec.role == Role::Bridge);
+    s.station = deck.unwrap();
+    s.pos = s.ship.pods[s.station].mount.seat;
+    s.mode = Mode::Console(Role::Bridge);
+    travel(&mut s);
+    assert!(place(&s) == Place::Wreck && s.mining_here());
+    let j = s.job.as_ref().unwrap();
+    assert_eq!(j.name, deal.name);
+    assert!((j.gold - deal.gold).abs() < 0.01, "as promised");
+    // Half of it goes home, on the magnets of the hangar.
+    let i = half(&mut s);
+    let hold = s.ship.pods.iter().find_map(|p| p.hold).unwrap();
+    let middle = (hold.0 + hold.1).as_vec3() * 0.5;
+    s.debris.bodies[i].rest = Some((0, middle, Quat::IDENTITY));
+    let (id, price) = (s.debris.bodies[i].id, s.takings().1);
+    assert!(price > 0. && s.gold_aboard() > 0.);
+    travel(&mut s);
+    assert!(place(&s) == Place::Station && !s.mining_here());
+    // Looked at again, it is still a piece of that rock.
+    let i = s.debris.find(id).expect("aboard");
+    s.debris.bodies[i].worth = None;
+    rest(&mut s, 0.1);
+    assert!((s.takings().1 - price).abs() < 1.);
+    s.board();
+    s.mode = Mode::Suit;
+    let hold = s.ship.pods.iter().find_map(|p| p.hold).unwrap();
+    let i = s.debris.find(id).unwrap();
+    s.debris.bodies[i].rest = Some((1, (hold.0 + hold.1).as_vec3() * 0.5, Quat::IDENTITY));
+    // And a cube of it, from the pens.
+    let w = Worth {
+        tonnes: 1.,
+        gold: 0.25,
+        rock: 0.75,
+        ..Default::default()
+    };
+    s.place_item(0, 0, cube(w, Vec3::ZERO).unwrap());
+    s.sell();
+    let j = s.job.as_ref().unwrap();
+    let r = j.report.as_ref().expect("a sale");
+    assert!((j.bank - price - 0.25 * PAY).abs() < 1., "{}", j.bank);
+    assert!(r.scrap.abs() < 1. && r.ore > 0. && r.rock > r.gold);
+}
+#[test]
+fn a_system_sensor_finds_the_seams() {
+    let mut s = Sim::mining(&ship("GUNSHIP", EXAMPLE), 7, 1, false);
+    let nav = s.ship.pods[0].mount.nav.unwrap();
+    (s.pos, s.head, s.mode) = (nav.seat, nav.facing, Mode::Console(Role::Nav));
+    s.press(Key::Page(Page::Scan));
+    rest(&mut s, 0.1);
+    s.press(Key::Scan);
+    rest(&mut s, 5.);
+    let v = s.survey_of_other().expect("a scan");
+    let all = s.job.as_ref().unwrap().gold * PAY;
+    println!("{} seams, {:.0} of {all:.0} CR", v.entries.len(), v.total());
+    assert!(v.entries.len() > 3);
+    assert!(v.total() <= all + 1. && v.total() > all * 0.7);
+    let (lo, hi) = s.other_rooms()[0];
+    for e in &v.entries {
+        let at = e.at[0] / 64.;
+        assert!(at.cmpge(lo).all() && at.cmple(hi).all(), "in the box");
+    }
+}
+/// Both of a crew see the same rock.
+#[test]
+fn two_can_mine_together() {
+    let run = || {
+        let mut s = Sim::mining(&ship("SALVAGE TUG", ""), 9, 2, true);
+        half(&mut s);
+        rest(&mut s, 3.);
+        s.digest()
+    };
+    assert_eq!(run(), run());
+}

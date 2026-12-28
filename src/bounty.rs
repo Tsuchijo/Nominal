@@ -48,10 +48,11 @@ pub(crate) fn offer(round: u32) -> Contract {
         parts: prices.iter().filter(|p| **p > 0.).count(),
         value: prices.iter().sum(),
         bounty,
+        gold: 0.,
     }
 }
 pub(crate) fn hunted(number: u32) -> bool {
-    number >= FIRST
+    (FIRST..2 * FIRST).contains(&number)
 }
 impl Sim {
     /// A ship and crew already within sight of a hostile one.

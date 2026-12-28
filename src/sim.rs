@@ -225,6 +225,18 @@ impl Sim {
         s.fit_arm();
         s
     }
+    /// Something with nothing aboard, not even rooms.
+    pub(crate) fn adrift(hull: Volume) -> Self {
+        let ship = Ship::wire(Vec::new(), Vec::new(), Vec::new(), IVec3::ZERO);
+        let mut s = Self::assemble(ship, hull, Vec::new());
+        s.design = Some(crate::parts::Design {
+            parts: Vec::new(),
+            gear: Vec::new(),
+        });
+        s.flight.pivot = crate::yard::center_of_mass(&s.hull);
+        s.survey();
+        s
+    }
     /// A fresh copy of the ship the crew came on.
     pub fn rebuild(&self) -> Self {
         match self.home() {

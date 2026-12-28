@@ -725,7 +725,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         if s.job.is_some() {
             for (k, line) in [
                 " PICK A CONTRACT, BOARD YOUR SHIP, AND FLY HER INTO THE EXIT RING WITH EVERYONE SEATED ",
-                " CUT THE WRECK UP, BRING THE CHUNKS IN WITH THE ARM, AND BREAK THEM DOWN IN THE HANGAR ",
+                " CUT THE WRECK OR ROCK UP, BRING THE CHUNKS IN WITH THE ARM, AND BREAK THEM DOWN IN THE HANGAR ",
                 " FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER ",
                 " A BOUNTY PAYS ONCE THE CREW IS BEATEN: SHOOT THEM OUT, OR BOARD WITH CHARGES AND GUNS ",
             ]
@@ -1411,8 +1411,13 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
             Some(c) => (c.name, c.bounty > 0.),
             None => (j.name, s.fighting()),
         };
+        let rock = match j.chosen.and_then(|k| j.offers.get(k)) {
+            Some(c) => c.gold > 0.,
+            None => j.gold > 0.,
+        };
         let to = match to_wreck {
             true if hostile => format!("A HOSTILE {kind}"),
+            true if rock => format!("THE {kind}"),
             true => format!("THE WRECK OF A {kind}"),
             false => "THE STATION".to_owned(),
         };
@@ -1493,6 +1498,11 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     let (tonnes, value) = s.takings();
     let share = tonnes / j.tonnes.max(0.1) * 100.;
     let text = match j.place {
+        Place::Wreck if s.mining_here() => {
+            let gold = s.gold_aboard();
+            let all = j.gold;
+            format!(" ABOARD {tonnes:.1} T   GOLD {gold:.2} OF {all:.0} T   {value:.0} CR ")
+        }
         Place::Wreck => format!(" ABOARD {tonnes:.1} T   {share:.0} %   {value:.0} CR "),
         Place::Station => format!(" ABOARD {tonnes:.1} T   {value:.0} CR "),
     };
@@ -1522,6 +1532,11 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         };
         let row = if s.mode == Mode::Suit { 46 } else { 47 };
         h.center(row, if works { 3 } else { 5 }, &text);
+    }
+    if s.aimed_gold() {
+        let row = if s.mode == Mode::Suit { 46 } else { 47 };
+        let pay = nominal::asteroid::PAY;
+        h.center(row, 3, &format!(" GOLD   {pay:.0} CR A TONNE "));
     }
     if s.mode == Mode::Console(Role::Bridge) {
         h.line(2, 6, 4, " J   LOCK ONTO THE EXIT ");
@@ -1553,8 +1568,11 @@ fn station(h: &mut Hud, s: &Sim) {
                 &format!("  BOUNTY ON HER CREW{:7.0} CR", c.bounty),
             );
         } else {
-            h.screen(2, row, style, &format!(" WRECK OF A {}", c.name));
-            let text = format!("  PARTS THAT MAY WORK  {:7}", c.parts);
+            h.screen(2, row, style, &format!(" {}", c.title()));
+            let text = match c.gold > 0. {
+                true => format!("  GOLD IN THE ROCK {:9.0} T", c.gold),
+                false => format!("  PARTS THAT MAY WORK  {:7}", c.parts),
+            };
             h.screen(2, row + 1, 1, &text);
         }
         h.screen(
@@ -1563,6 +1581,8 @@ fn station(h: &mut Hud, s: &Sim) {
             1,
             &if c.bounty > 0. {
                 format!("  PARTS, IF INTACT  {:7.0} CR", c.value)
+            } else if c.gold > 0. {
+                format!("  IF YOU GET IT ALL {:7.0} CR", c.value)
             } else {
                 format!("  IF ALL OF THEM DO {:7.0} CR", c.value)
             },
@@ -1614,7 +1634,14 @@ fn station(h: &mut Hud, s: &Sim) {
             row += 1;
         }
     };
-    line(h, 1, &format!("{:.1} T SCRAP", r.tonnes), r.scrap);
+    let scrap = r.tonnes - r.gold - r.rock;
+    if scrap > 0.05 || r.gold + r.rock <= 0. {
+        line(h, 1, &format!("{scrap:.1} T SCRAP"), r.scrap);
+    }
+    if r.gold + r.rock > 0. {
+        line(h, 4, &format!("{:.2} T GOLD", r.gold), r.ore);
+        line(h, 1, &format!("{:.1} T ROCK", r.rock), 0.);
+    }
     for (name, n, paid) in r.parts.iter().take(7) {
         line(h, 1, &format!("{n} X {name}"), *paid);
     }
