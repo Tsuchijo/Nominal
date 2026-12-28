@@ -85,8 +85,13 @@ impl Switch {
         let turn = |v: Vec3| Vec3::new(v.dot(p.right), v.dot(p.up), v.dot(p.out()));
         let (o, d) = (turn(o - p.at), turn(d));
         let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
-        let half = self.half.extend(0.);
-        let (a, b) = ((-half - o) * inv, (half + Vec3::Z * DEEP - o) * inv);
+        // Levers have an arm on either side, and stand out farther.
+        let (arms, deep) = match self.work {
+            Work::Circuit(_) => (0., DEEP),
+            _ => (0.8, DEEP + 0.8),
+        };
+        let half = (self.half + Vec2::X * arms).extend(0.);
+        let (a, b) = ((-half - o) * inv, (half + Vec3::Z * deep - o) * inv);
         let near = a.min(b).max_element();
         (near > 0. && near < a.max(b).min_element()).then_some(near)
     }

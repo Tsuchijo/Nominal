@@ -50,6 +50,21 @@ const HANDLE_ROWS: usize = 1 + 6 * HANDLES;
 const SEEN: f32 = 220.;
 /// Seconds that a switch takes to go over.
 const THROW: f32 = 0.16;
+/// The same for a heavy lever.
+const HEAVE: f32 = 0.34;
+/// Where a heavy lever is, part of the way up or down.
+fn heave(now: f32, up: bool) -> f32 {
+    let t = if up { now } else { 1. - now };
+    let far = match t {
+        t if t < 0.7 => (t / 0.7).powi(3),
+        t => 1. - 0.09 * (std::f32::consts::PI * (t - 0.7) / 0.3).sin(),
+    };
+    if up {
+        far
+    } else {
+        1. - far
+    }
+}
 /// Hull plates on other people's backs that are drawn at once. The whole uniform has
 /// to stay within 16 KiB.
 const PLATES: usize = 4;
@@ -265,8 +280,10 @@ impl Game {
             let key = (*slot, w.pod, w.number);
             let goal = w.on as u8 as f32;
             let was = self.thrown.get(&key).copied().unwrap_or(goal);
+            let lever = !matches!(w.work, nominal::switches::Work::Circuit(_));
+            let time = if lever { HEAVE } else { THROW };
             let now = match dt {
-                Some(dt) => was + (goal - was).clamp(-dt / THROW, dt / THROW),
+                Some(dt) => was + (goal - was).clamp(-dt / time, dt / time),
                 None => goal,
             };
             thrown.insert(key, now);
@@ -282,8 +299,13 @@ impl Game {
             };
             let a = &mut rows[1 + 6 * i..7 + 6 * i];
             let p = &w.plate;
-            // Slow at both ends.
-            let eased = now * now * (3. - 2. * now);
+            // A toggle is slow at both ends. A lever is hard to get going, then slams
+            // over and bounces off the stop.
+            let eased = if lever {
+                heave(now, w.on)
+            } else {
+                now * now * (3. - 2. * now)
+            };
             let label = w.label.len().min(16);
             a[0] = p.at.extend(kind).to_array().map(f32::to_bits);
             a[1] = p.right.extend(eased).to_array().map(f32::to_bits);

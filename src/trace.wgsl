@@ -216,7 +216,7 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     for(var i=0u;i<u32(handles.info.x);i++){
         let w=handles.list[i];
         let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
-        let wide=length(w.size.xy)+1.6;
+        let wide=length(w.size.xy)+2.6;
         if(along<-wide||along-wide>h.t||dot(off,off)>wide*wide){continue;}
         let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
         let ray=transpose(basis)*d;let eye=-(transpose(basis)*to);
@@ -242,8 +242,8 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                     if(engraved((p-vec2f(0.,half.y-.62))/s,w.label,0u,w.size.z)){m=91u;}
                     let u=min(.6,(2.*half.x-.5)/max(on,away));
                     if(engraved((p-vec2f(0.,half.y-1.5))/u,w.words,0u,on)||engraved((p-vec2f(0.,.55-half.y))/u,w.words,8u,away)){m=91u;}
-                    if(all(abs(p-vec2f(0.,-.45))<vec2f(.3,half.y-1.75))){m=92u;}
-                    lamp=vec2f(half.x-.55,-.45);r=.28;
+                    // The lamp is in the middle, between the arms.
+                    lamp=vec2f(0.,-.45);r=.16*half.x;
                 }
                 if(length(p-lamp)<r){m=95u+u32(w.up.w);}else if(length(p-lamp)<r+.1){m=92u;}
                 // The rim of an airlock's can be seen from afar.
@@ -258,21 +258,28 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
             best=slab(eye,inv,vec3f(x-.42,-y,.2),vec3f(x+.42,y,.95));
             if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,93u,best.w);}
         }else{
-            // A lever that swings about the middle of the slot.
+            // A heavy lever: an arm on either side of the box, and a bar across.
             let a=mix(-.8,.8,thrown);let c=cos(a);let s=sin(a);
             let e=eye-vec3f(0.,-.45,.1);
-            // Along its arm is z.
+            // Along its arms is z.
             let e2=vec3f(e.x,c*e.y-s*e.z,s*e.y+c*e.z);
             let r2=vec3f(ray.x,c*ray.y-s*ray.z,s*ray.y+c*ray.z);
             let i2=1./select(r2,vec3f(1e-7),abs(r2)<vec3f(1e-7));
-            let long=half.y*.5;
-            for(var k=0;k<2;k++){
-                let grip=k==1;
-                best=slab(e2,i2,select(vec3f(-.16,-.16,0.),vec3f(-half.x*.42,-.26,long-.3),grip),
-                    select(vec3f(.16,.16,long),vec3f(half.x*.42,.26,long+.3),grip));
+            let long=half.y*.48;let thick=.09*half.y;let side=half.x+.38;
+            for(var k=0;k<5;k++){
+                let x=select(-side,side,k%2==1);
+                if(k<2){
+                    // The hinges stay where they are.
+                    best=slab(eye,inv,vec3f(x-.36,-.45-2.*thick,-1.2),vec3f(x+.36,-.45+2.*thick,.6));
+                    if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,94u,best.w);}
+                    continue;
+                }
+                let bar=k==4;
+                best=slab(e2,i2,select(vec3f(x-.2,-thick,-.2),vec3f(-side-.45,-1.35*thick,long-1.2*thick),bar),
+                    select(vec3f(x+.2,thick,long),vec3f(side+.45,1.35*thick,long+1.2*thick),bar));
                 if(best.w<h.t){
                     let n=vec3f(best.x,c*best.y+s*best.z,c*best.z-s*best.y);
-                    h=Hit(o+d*best.w,basis*n,select(94u,93u,grip),best.w);
+                    h=Hit(o+d*best.w,basis*n,select(94u,93u,bar),best.w);
                 }
             }
         }
