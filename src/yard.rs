@@ -224,6 +224,10 @@ pub fn assemble(design: &Design) -> Built {
                 add(Device::Drones, "DRONE BAY", 9, draw, true);
                 circuits.last_mut().unwrap().row += 1;
             }
+            System::Crafter => {
+                add(Device::Crafter, "CRAFTER", 9, 0., true);
+                circuits.last_mut().unwrap().row += 2;
+            }
             System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
             System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
             System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
@@ -505,17 +509,23 @@ pub fn assemble(design: &Design) -> Built {
         eyes.extend(crate::sensors::hang(&mut v, *i, own, &kept));
     }
     // Equipment goes on over the finished skin.
-    for g in &design.gear {
-        let Some(h) = design.hardpoint(g) else {
-            continue;
-        };
+    let fitted = design.gear.iter();
+    let fitted = fitted.filter_map(|g| Some((*g, design.hardpoint(g)?)));
+    for (g, h) in design.built().chain(fitted) {
         let at = middle(g.tile + shift) + h.cell;
         // Where a room lies on its side, the trunk or an air pipe may run right
-        // under a power port. It carries on through.
+        // under what is on its walls. It carries on through.
         let (lo, hi) = g.bounds(&h);
         let mut lines = Vec::new();
-        if g.module.system == System::Socket {
-            let all = crate::ship::cells((lo + shift * TILE, hi + shift * TILE));
+        if g.inside() {
+            // With the packing under it.
+            let deep = if g.module.system == System::Socket {
+                0
+            } else {
+                2
+            };
+            let (a, b) = (lo.min(lo - g.dir * deep), hi.max(hi - g.dir * deep));
+            let all = crate::ship::cells((a + shift * TILE, b + shift * TILE));
             let line = |c: &(IVec3, u8)| matches!(c.1, 9 | 13 | PIPE | BAND);
             lines = all.map(|c| (c, v.get(c))).filter(line).collect();
         }
@@ -537,6 +547,7 @@ pub fn assemble(design: &Design) -> Built {
         for &(p, n) in &g.module.piles {
             let tray = match g.module.system {
                 System::Refinery => Tray::Plugs,
+                System::Crafter => Tray::Slugs,
                 _ => Tray::Pen,
             };
             stacks.push((pen.cell(p), pen.basis.0, n, tray));

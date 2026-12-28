@@ -137,6 +137,8 @@ pub enum System {
     Viewing,
     /// Makes energy plugs out of radioactives, in a hangar.
     Refinery,
+    /// Rolls slugs for railguns out of tungsten there.
+    Crafter,
     /// A power port on an inner wall, for tools and devices.
     Socket,
     /// What a scan of another ship can tell. See scan.rs.
@@ -307,6 +309,8 @@ struct Raw {
     #[serde(default)]
     inside: Vec<String>,
     #[serde(default)]
+    built: Vec<String>,
+    #[serde(default)]
     fixed: bool,
     #[serde(default)]
     open: bool,
@@ -347,6 +351,8 @@ pub struct Spec {
     /// Tiles that must stay empty: muzzle, exhaust or outer door.
     pub clear: Vec<IVec3>,
     pub hardpoints: Vec<Hardpoint>,
+    /// Equipment that comes with it and cannot be taken out: ids and places.
+    pub built: Vec<(String, Hardpoint)>,
     /// Never turned, because it acts along the ship's forward axis.
     pub fixed: bool,
     /// Crew can pass through.
@@ -389,11 +395,7 @@ impl Spec {
         self.mount.is_some()
             && matches!(
                 self.system,
-                System::None
-                    | System::Camera
-                    | System::Floodlight
-                    | System::Socket
-                    | System::Refinery
+                System::None | System::Camera | System::Floodlight | System::Socket
             )
             && wide.x.max(wide.z) <= INDOORS
     }
@@ -784,6 +786,26 @@ fn build(raw: Raw) -> Result<Spec, String> {
             cell: across(dir, -depth, a, b),
         });
     }
+    let mut built = Vec::new();
+    for (k, text) in raw.built.iter().enumerate() {
+        let w: Vec<&str> = text.split_whitespace().collect();
+        let [id, wall, a, b] = w[..] else {
+            return Err(format!("write {text:?} as \"REFINERY aft 0 0\""));
+        };
+        let (tile, out) = face(wall)?;
+        let (Ok(a), Ok(b)) = (a.parse(), b.parse()) else {
+            return Err(format!("{text:?} needs two whole numbers"));
+        };
+        let place = Hardpoint {
+            tile,
+            dir: -out,
+            // Out of the way of the numbers in saved ships.
+            slot: u8::MAX - k as u8,
+            size: Size::Large,
+            cell: across(-out, -depth, a, b),
+        };
+        built.push((id.to_owned(), place));
+    }
     for f in &raw.fixtures {
         if !FIXTURES.contains(&f.as_str()) {
             return Err(format!("unknown fixture {f:?}"));
@@ -874,6 +896,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         ports,
         clear,
         hardpoints,
+        built,
         fixed: raw.fixed,
         price: raw.price,
         core: raw.core.map(span),

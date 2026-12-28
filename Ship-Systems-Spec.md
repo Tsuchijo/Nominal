@@ -175,6 +175,12 @@ Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each
 - Radioactives do not hurt anyone yet.
 - Reactors burn no ship fuel.
 
+## Crafter
+
+- Built, in `src/craft.rs`, which also runs the refinery. Both are part of every hangar. Each machine is a line in a table: a metal, how much, how long and which item.
+- It rolls one case of railgun slugs from 600 kg of tungsten in 20 seconds and draws 14 MW, on a breaker row of its own. A ship that cannot spare that trips its breaker.
+- **Later:** let the refinery and the crafter be mounted on walls or placed in rooms. They are ordinary equipment underneath (`built` in `modules/storage.toml` puts them in the hangar), so this needs places in rooms that take them.
+
 ## Large reactor
 
 Built. Two by two tiles and 45 MW, with the vessel in the middle, a walkway around it and doors on all four sides. The breaker panel is on a cabinet in front. Its heat of 28 MW takes about four radiator wings. The numbers are a first guess, in `modules/systems.toml`.
@@ -183,7 +189,7 @@ Built. Two by two tiles and 45 MW, with the vessel in the middle, a walkway arou
 
 Built, in `src/brownout.rs`.
 
-- The lights dim while a railgun or beam cutter draws its power, compared with what the reactors make.
+- The lights dim while a railgun, beam cutter or crafter draws its power, compared with what the reactors make.
 - They flicker as the load nears the limit: reactors plus what the batteries can keep up for five seconds. So they also warn of batteries about to run out. The curve is very sharp. Below 95 % a flicker is rare, and near 100 % there are up to three a second. It never goes faster, since that can cause seizures.
 - A room cut off from the trunk runs off its own battery and stays steady for whoever is in it.
 - Once power networks are separate, each one gets its own brightness.

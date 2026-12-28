@@ -86,10 +86,9 @@ pub enum Offer {
     /// Emergency life support onto a power port, and a new tank for one.
     Fit(usize),
     Swap(usize),
-    /// An energy plug into a socket of a reactor, and radioactives into a
-    /// refinery.
+    /// An energy plug into a socket of a reactor, and metal into a machine.
     Plug(usize, usize),
-    Refine,
+    Feed(usize),
     /// Into the drone ahead.
     Drone(usize),
     Rewire,
@@ -270,8 +269,8 @@ impl Sim {
         if let Some((p, k)) = self.aimed_plug().filter(|_| item.spec().plug) {
             return Some(Offer::Plug(p, k));
         }
-        if self.refinery_wants(item) {
-            return Some(Offer::Refine);
+        if let Some(k) = self.machine_wants(item) {
+            return Some(Offer::Feed(k));
         }
         if let Some(k) = self.drone_wants(item.spec()) {
             return Some(Offer::Drone(k));
@@ -412,7 +411,7 @@ impl Sim {
             }
             Offer::Swap(u) => self.swap_tank(u, i),
             Offer::Plug(p, k) => self.swap_plug(i, p, k),
-            Offer::Refine => self.refine(i),
+            Offer::Feed(k) => self.feed(i, k),
             Offer::Drone(k) => {
                 let item = self.remove_item(i);
                 self.supply_drone(k, item.spec());

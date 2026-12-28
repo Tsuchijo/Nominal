@@ -16,7 +16,6 @@ ENGINE_CRUISE 1 0 4 0
 @SCRAP_RACK -1 -2 -1 port 0 0 0
 @SCRAP_RACK 1 -2 -1 starboard 0 0 0
 @TOOL_RACK 1 -2 0 port 8 0 0
-@REFINERY 1 -2 0 fore 8 0 0
 @RACK 1 -1 -1 port 8 0 0
 @CAMERA_DOME 0 -1 -1 down 8 0 0
 @FLOODLIGHT 1 -2 -2 starboard 0 0 0

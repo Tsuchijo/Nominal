@@ -530,8 +530,10 @@ impl Sim {
         self.visit(|s| s.step_magnets());
         self.step_press();
         self.visit(|s| s.step_press());
-        self.step_plugs();
-        self.visit(|s| s.step_plugs());
+        self.wear_plugs();
+        self.visit(|s| s.wear_plugs());
+        self.step_craft();
+        self.visit(|s| s.step_craft());
         self.appraise();
     }
     /// Whether the crew is in a hangar.

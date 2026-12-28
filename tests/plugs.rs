@@ -4,14 +4,16 @@ mod common;
 use common::supplied;
 use glam::{Quat, Vec3};
 use nominal::{
-    asteroid::{Metals, ORES, RADIOACTIVE},
+    asteroid::{Metals, ORES, RADIOACTIVE, TUNGSTEN},
     coop::Action,
+    craft::RECIPES,
     flight::Input,
     modules::{item, Stat, System},
     parts::{Design, PRESETS},
-    plugs::{output, CHARGE, COOK, FULL},
+    plugs::{output, FULL},
     press::{cube, Tray},
     salvage::Worth,
+    ship::Device,
     sim::{Mode, Sim, Tool},
 };
 fn ship(reactor: &str) -> (Sim, usize) {
@@ -62,6 +64,8 @@ fn power(s: &mut Sim) -> f32 {
         0.
     }
 }
+const CHARGE: f32 = RECIPES[0].need;
+const COOK: f32 = RECIPES[0].time;
 const ALL: [&str; 4] = [
     "REACTOR_COMPACT",
     "REACTOR",
@@ -196,9 +200,13 @@ fn the_refinery_makes_plugs() {
     let to = (lo + hi).as_vec3() * 0.5;
     let out = s.ship.pods[i].normal.as_vec3();
     look(&mut s, to + out * 45., to);
-    assert_eq!(s.aimed_refinery(), Some(i));
+    assert_eq!(s.aimed_machine(), Some((0, i)));
     s.act(Action::Primary);
-    assert!(s.carry.is_none() && s.press.hot > 0., "{}", s.message);
+    assert!(
+        s.carry.is_none() && s.press.vats[0].held > 0.,
+        "{}",
+        s.message
+    );
     assert!((s.takings().1 - worth).abs() < 1., "it still sells");
     let plugs = |s: &Sim| {
         let trays = s.piles.iter().filter(|p| p.tray == Tray::Plugs);
@@ -208,7 +216,7 @@ fn the_refinery_makes_plugs() {
     assert_eq!(plugs(&s), 0);
     rest(&mut s, COOK * 2.);
     assert_eq!(plugs(&s), 2);
-    assert!(s.press.hot < 1e-4);
+    assert!(s.press.vats[0].held < 1e-4);
     // Off the tray and into a reactor.
     let k = s.piles.iter().position(|p| p.tray == Tray::Plugs).unwrap();
     let (lo, hi) = s.piles[k].place(0);
@@ -241,9 +249,156 @@ fn the_refinery_wants_radioactives() {
         let to = (lo + hi).as_vec3() * 0.5;
         let out = s.ship.pods[i].normal.as_vec3();
         look(&mut s, to + out * 45., to);
-        assert_ne!(s.offer(), Some(nominal::items::Offer::Refine));
+        assert_ne!(s.offer(), Some(nominal::items::Offer::Feed(0)));
         s.act(Action::Primary);
-        assert_eq!(s.press.hot, 0.);
+        assert_eq!(s.press.vats[0].held, 0.);
         s.carry = None;
     }
+}
+/// The tug with one tungsten cube in the crafter, and the crafter.
+fn rolling() -> (Sim, usize) {
+    let mut s = tug();
+    let i = s.ship.pods.iter().position(|p| p.system == System::Crafter);
+    let i = i.expect("a crafter on the tug");
+    let load = ORES[TUNGSTEN].load;
+    let mut w = Worth {
+        tonnes: load,
+        ..Default::default()
+    };
+    w.metals[TUNGSTEN] = load;
+    s.items.push(cube(w, s.pos).unwrap());
+    s.carry = Some(s.items.len() - 1);
+    let (lo, hi) = s.ship.pods[i].bounds.unwrap();
+    let to = (lo + hi).as_vec3() * 0.5;
+    let out = s.ship.pods[i].normal.as_vec3();
+    look(&mut s, to + out * 45., to);
+    s.act(Action::Primary);
+    assert!(s.carry.is_none(), "{}", s.message);
+    (s, i)
+}
+/// One cube is enough for a case that a railgun takes. It weighs as much.
+#[test]
+fn the_crafter_rolls_slugs() {
+    let (mut s, _) = rolling();
+    let r = &RECIPES[1];
+    let made = |s: &Sim| {
+        let trays = s.piles.iter().filter(|p| p.tray == Tray::Slugs);
+        trays.map(|p| p.count().0).sum::<usize>()
+    };
+    rest(&mut s, r.time * 0.8);
+    assert_eq!(made(&s), 0);
+    rest(&mut s, r.time * 0.4);
+    assert_eq!(made(&s), 1);
+    assert!(s.press.vats[1].held < 1e-4);
+    let spec = &nominal::modules::catalog().items[item(r.item).unwrap()];
+    assert!(spec.feeds.contains(&System::Railgun));
+    assert!((spec.mass - r.need).abs() < 1e-3, "nothing out of nothing");
+}
+/// It draws a lot of power while it works, and none otherwise.
+#[test]
+fn the_crafter_is_hungry() {
+    let (mut s, i) = rolling();
+    let draw = s.ship.pods[i].stats.get(Stat::Draw);
+    let others = s
+        .ship
+        .circuits
+        .iter()
+        .filter(|c| c.device != Device::Crafter);
+    let most = others.map(|c| c.mw).fold(0., f32::max);
+    assert!(
+        draw > most,
+        "more than anything else that runs: {draw} {most}"
+    );
+    let before = s.ship.load;
+    rest(&mut s, 0.1);
+    assert!((s.ship.load - before - draw).abs() < 0.5);
+    // Without its circuit it stops, and goes on later.
+    let row = s.ship.circuits.iter().find(|c| c.device == Device::Crafter);
+    let row = row.unwrap().row;
+    s.ship.switch(row);
+    rest(&mut s, 0.1);
+    let work = s.press.vats[1].work;
+    rest(&mut s, 1.);
+    assert_eq!(s.press.vats[1].work, work);
+    assert_eq!(s.craft_state(1), nominal::craft::State::NoPower);
+    s.ship.switch(row);
+    rest(&mut s, RECIPES[1].time);
+    assert_eq!(s.press.vats[1].held, 0.);
+    rest(&mut s, 0.1);
+    assert!((s.ship.load - before).abs() < 0.5);
+}
+/// A ship without that much to spare trips its breaker.
+#[test]
+fn a_weak_ship_cannot_run_the_crafter() {
+    let (mut s, _) = rolling();
+    let spare = s.ship.load + 1.;
+    for p in &mut s.ship.pods {
+        if p.system == System::Reactor {
+            p.stats.set(Stat::Power, spare * 0.5);
+        }
+        p.charge = 0.;
+    }
+    for _ in 0..60 {
+        s.step(Input::default());
+        for p in &mut s.ship.pods {
+            p.charge = 0.;
+        }
+    }
+    assert!(s.ship.tripped);
+}
+/// The tug can run its own, as it comes from the yard and at rest.
+#[test]
+fn the_tug_has_the_power_for_it() {
+    let p = PRESETS
+        .iter()
+        .find(|p| p.0 == "SALVAGE TUG")
+        .expect("a tug");
+    let mut s = Sim::mining(&Design::from_text(p.1).unwrap(), 7, 0, false);
+    rest(&mut s, 1.);
+    println!("{:.1} of {:.1} MW before", s.ship.load, s.ship.capacity);
+    s.press.vats[1].held = RECIPES[1].need;
+    rest(&mut s, RECIPES[1].time * 0.5);
+    println!("{:.1} of {:.1} MW rolling", s.ship.load, s.ship.capacity);
+    rest(&mut s, RECIPES[1].time * 0.6);
+    assert!(!s.ship.tripped && s.press.vats[1].held < 1e-4);
+    assert!(s.coolant < 90., "{}", s.coolant);
+}
+/// Whichever hangar it is and however it is turned, both machines are in it.
+#[test]
+fn every_hangar_has_its_machines() {
+    let (mut tried, mut done) = (0, None);
+    for rot in 0..24 {
+        for x in -3..=3 {
+            for (y, z) in (-3..=3).flat_map(|y| (-3..=5).map(move |z| (y, z))) {
+                let text = format!("COMMAND_DECK 0 0 0 0\nHUB 0 0 3 0\nREACTOR 0 0 4 0\nHANGAR {x} {y} {z} {rot}\n");
+                // One place for each way round is enough.
+                let d = Design::from_text(&text).filter(|_| done != Some(rot));
+                let Some(d) = d.filter(|d| !d.attached().contains(&false)) else {
+                    continue;
+                };
+                done = Some(rot);
+                tried += 1;
+                let mut s = Sim::from_design(&d);
+                for r in &RECIPES {
+                    let mut pods = s.ship.pods.iter();
+                    let p = pods.find(|p| p.system == r.system).expect("a machine");
+                    let state = (p.connected, p.terminal, p.inside);
+                    assert_eq!(state, (true, true, true), "{text} {}", r.name);
+                    let pile = s.piles.iter().find(|p| p.tray == r.tray).unwrap();
+                    assert_eq!(pile.count().1, 3, "room on the tray, {rot} {}", r.name);
+                }
+                s.fracture();
+                assert!(s.debris.bodies.is_empty(), "loose, {rot}");
+            }
+        }
+    }
+    println!("{tried} ways round");
+    assert!(tried > 3);
+}
+/// A ship saved with something where the machines are now still loads.
+#[test]
+fn older_hangars_still_load() {
+    let text = "COMMAND_DECK 0 0 0 0\nBAY_LOCK 0 -1 1 0\nHANGAR -1 -2 -2 0\n";
+    let d = Design::from_text(&format!("{text}@SCRAP_CAGE 1 -2 0 fore 8 0 0\n"));
+    assert!(d.expect("a ship").gear.is_empty());
 }

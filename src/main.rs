@@ -1062,7 +1062,10 @@ fn asteroid_view(s: &mut Sim, view: &str) {
                     if i >= room || s.piles[k].next(i) != Some(i) {
                         continue;
                     }
-                    if s.piles[k].tray == nominal::press::Tray::Plugs {
+                    if !matches!(
+                        s.piles[k].tray,
+                        nominal::press::Tray::Pen | nominal::press::Tray::Cubes
+                    ) {
                         continue;
                     }
                     // One column after another of each metal.
@@ -1077,13 +1080,13 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
             let middle = (bay.0 + bay.1).as_vec3() * 0.5;
             let floor = bay.0.y as f32;
-            if view == "refinery" {
-                let system = nominal::modules::System::Refinery;
+            if view == "refinery" || view == "crafter" {
+                let r = &nominal::craft::RECIPES[(view == "crafter") as usize];
                 let mut pods = s.ship.pods.iter();
-                let p = pods.find(|p| p.system == system).expect("a refinery");
+                let p = pods.find(|p| p.system == r.system).expect("a machine");
                 let (c, out) = (p.center, p.normal.as_vec3());
-                s.press.hot = 1.;
-                step(s, 60 * 13);
+                s.press.vats[(view == "crafter") as usize].held = r.need * 3.;
+                step(s, (60. * r.time * 1.3) as usize);
                 s.debris.bodies.clear();
                 look(s, c + out * 52. + Vec3::new(-14., 10., 0.), c);
                 step(s, 1);
@@ -1206,7 +1209,10 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             for k in 0..s.piles.len() {
                 for i in 0..s.piles[k].cubes.len() {
                     let room = if s.piles[k].outlet() { 4 } else { 40 - 24 * k };
-                    let plugs = s.piles[k].tray == nominal::press::Tray::Plugs;
+                    let plugs = !matches!(
+                        s.piles[k].tray,
+                        nominal::press::Tray::Pen | nominal::press::Tray::Cubes
+                    );
                     if plugs || i >= room || s.piles[k].next(i) != Some(i) {
                         continue;
                     }
@@ -1743,7 +1749,7 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
         "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore"
-        | "asteroid-iron" | "asteroid-tungsten" | "asteroid-mixed" | "refinery" => {
+        | "asteroid-iron" | "asteroid-tungsten" | "asteroid-mixed" | "refinery" | "crafter" => {
             asteroid_view(s, view)
         }
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"

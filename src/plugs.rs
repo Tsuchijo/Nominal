@@ -1,16 +1,14 @@
 //! What reactors run on. Every reactor has sockets for energy plugs, which wear out
 //! with the power it makes. They can be pulled out and swapped, and each has a
-//! gauge beside it. A refinery in a hangar makes new ones out of radioactives.
+//! gauge beside it. A refinery makes new ones. See craft.rs.
 use crate::{
-    asteroid::RADIOACTIVE,
     items::Item,
-    modules::{catalog, Stat, System},
-    press::Tray,
+    modules::{catalog, Stat},
     ship::Pod,
     sim::{Mode, Sim, DT},
     Volume,
 };
-use glam::{IVec3, Vec3};
+use glam::IVec3;
 /// Seconds that a new plug lasts with its reactor flat out.
 pub const FULL: f32 = 3600.;
 /// The most sockets on one reactor.
@@ -19,11 +17,6 @@ pub const MOST: usize = 8;
 /// one still gives. That way nobody is ever stranded.
 const WORN: f32 = 0.3;
 const SPENT: f32 = 0.25;
-/// Tonnes of radioactives in a plug, seconds to make one, and the tonnes that a
-/// refinery holds.
-pub const CHARGE: f32 = 0.25;
-pub const COOK: f32 = 10.;
-pub const VAT: f32 = 2.;
 const REACH: f32 = 60.;
 /// Share of its cells that a plug needs to work.
 const SOUND: f32 = 0.7;
@@ -206,7 +199,7 @@ impl Sim {
         self.notify(format!("PLUG IN   /   {name} AT {share:.0} %"));
     }
     /// One tick of wear for every plug in the ship.
-    fn wear_plugs(&mut self) {
+    pub(crate) fn wear_plugs(&mut self) {
         let ship = &self.ship;
         let busy = match ship.supply && !ship.tripped {
             true => (ship.load / ship.capacity).min(1.),
@@ -255,66 +248,6 @@ impl Sim {
             self.hull.set(c, m);
             self.blueprint[crate::index(c)] = m;
         }
-    }
-    /// The refinery under the crosshair, within reach.
-    pub fn aimed_refinery(&self) -> Option<usize> {
-        if self.mode != Mode::Suit {
-            return None;
-        }
-        let hit = self.hull.pick(self.pos, self.basis()[0])?;
-        if self.pos.distance(hit) > REACH {
-            return None;
-        }
-        self.ship.pods.iter().position(|p| {
-            let on = |(a, b): (IVec3, IVec3)| {
-                hit.cmpge(a.as_vec3() - 0.5).all() && hit.cmple(b.as_vec3() + 1.5).all()
-            };
-            p.system == System::Refinery && p.terminal && p.bounds.is_some_and(on)
-        })
-    }
-    /// Whether a refinery is whole and has power.
-    pub fn refining(&self) -> bool {
-        let mut pods = self.ship.pods.iter();
-        let on = |p: &Pod| p.system == System::Refinery && p.connected && p.running();
-        self.ship.supply && !self.ship.tripped && pods.any(on)
-    }
-    /// Whether the thing in hand can go in the refinery ahead.
-    pub(crate) fn refinery_wants(&self, item: &Item) -> bool {
-        let hot = item.worth.as_ref().map_or(0., |w| w.metals[RADIOACTIVE]);
-        hot > 0. && self.press.hot + hot <= VAT + 1e-3 && self.aimed_refinery().is_some()
-    }
-    pub(crate) fn refine(&mut self, i: usize) {
-        let item = self.remove_item(i);
-        self.press.hot += item.worth.map_or(0., |w| w.metals[RADIOACTIVE]);
-        let n = (self.press.hot / CHARGE + 1e-3) as u32;
-        self.notify(match n {
-            0 => "NOT ENOUGH FOR A PLUG YET".to_owned(),
-            1 => "REFINING   /   ONE PLUG ON ITS WAY".to_owned(),
-            _ => format!("REFINING   /   {n} PLUGS ON THEIR WAY"),
-        });
-    }
-    /// One tick of the plugs and of the refinery.
-    pub(crate) fn step_plugs(&mut self) {
-        self.wear_plugs();
-        // The last crumbs of several small cubes count as well.
-        if self.press.hot < CHARGE - 1e-4 || !self.refining() {
-            return;
-        }
-        self.press.cook = (self.press.cook + DT).min(COOK);
-        if self.press.cook < COOK {
-            return;
-        }
-        let Some(kind) = catalog().items.iter().position(|i| i.plug) else {
-            return;
-        };
-        // It waits for room on its tray.
-        let Some((pile, i)) = self.free_tray(Tray::Plugs) else {
-            return;
-        };
-        self.press.hot = (self.press.hot - CHARGE).max(0.);
-        self.press.cook = 0.;
-        self.place_item(pile, i, Item::new(kind, Vec3::ZERO));
-        self.announce("ENERGY PLUG READY");
     }
 }
 /// Sockets in a row, starting from the left.

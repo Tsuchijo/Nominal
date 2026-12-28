@@ -51,7 +51,7 @@ pub const GOLD: usize = 4;
 pub const ORES: [Ore; KINDS] = [
     ore("ALUMINUM", "ALU", "ALUMINUM SEAM", "ALUMINUM_CUBE", 1., 250, 2000.),
     ore("IRON", "IRON", "IRON SEAM", "IRON_CUBE", 1., 251, 1200.),
-    ore("TUNGSTEN", "TUNG", "TUNGSTEN SEAM", "TUNGSTEN_CUBE", 0.5, 252, 6000.),
+    ore("TUNGSTEN", "TUNG", "TUNGSTEN SEAM", "TUNGSTEN_CUBE", 0.6, 252, 6000.),
     ore("RADIOACTIVES", "RAD", "RADIOACTIVE SEAM", "RADIOACTIVE_CUBE", 0.25, 253, 8000.),
     ore("GOLD", "GOLD", "GOLD SEAM", "GOLD_CUBE", 0.25, 255, 12_000.),
 ];

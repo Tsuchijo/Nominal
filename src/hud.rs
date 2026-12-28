@@ -281,7 +281,8 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         }
     }
     // What the part under the mouse adds, placed or not.
-    let parts = e.draft().parts.len();
+    let draft = e.draft();
+    let parts = draft.parts.len() + draft.built().count();
     let pod = match (e.ghost, e.hover) {
         (Some(Ok(Ghost::Part(_))), _) => Some(parts - 1),
         (Some(Ok(Ghost::Gear(_))), _) => Some(ship.pods.len() - 1),
@@ -910,7 +911,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                             }
                             None => " PLUG IT IN ".to_owned(),
                         },
-                        Offer::Refine => " REFINE IT ".to_owned(),
+                        Offer::Feed(k) => {
+                            format!(" MAKE   {} ", nominal::craft::RECIPES[k].name)
+                        }
                         Offer::Drone(k) => format!(" LOAD DRONE {} ", k + 1),
                         Offer::Rewire => " RESTOCK WIRE ".to_owned(),
                         Offer::Rearm => " TAKE THE ROUNDS ".to_owned(),
@@ -1014,20 +1017,22 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 if p.plugs[k].is_some() {
                     h.center(47, 4, " CLICK TO PULL IT OUT ");
                 }
-            } else if let Some(pod) = s.aimed_refinery() {
-                let hot = s.press.hot;
-                let (style, text) = if hot < nominal::plugs::CHARGE - 1e-4 {
-                    (4, "BRING RADIOACTIVE CUBES".to_owned())
-                } else if !s.refining() {
-                    (2, "NO POWER".to_owned())
-                } else if s.press.cook >= nominal::plugs::COOK {
-                    (2, "TAKE A PLUG OFF ITS TRAY".to_owned())
-                } else {
-                    let t = nominal::plugs::COOK - s.press.cook;
-                    (3, format!("{hot:.2} T   /   NEXT PLUG IN {t:.0} S"))
+            } else if let Some((k, pod)) = s.aimed_machine() {
+                use nominal::craft::State;
+                let r = &nominal::craft::RECIPES[k];
+                let p = &grid.pods[pod];
+                let (style, text) = match s.craft_state(k) {
+                    State::Empty => (4, format!("BRING {}", r.cubes)),
+                    State::NoPower => (2, "NO POWER".to_owned()),
+                    State::Full => (2, "CLEAR ITS TRAY".to_owned()),
+                    State::Busy(t) => (3, format!("{} IN {t:.0} S", r.name)),
                 };
-                let name = grid.pods[pod].spec.name;
-                h.center(51, style, &format!(" {name}   /   {text} "));
+                let draw = p.stats.get(Stat::Draw);
+                let draw = match draw > 0. {
+                    true => format!("   /   {draw:.0} MW"),
+                    false => String::new(),
+                };
+                h.center(51, style, &format!(" {}   /   {text}{draw} ", p.spec.name));
             } else if let Some(pod) = s.aimed_socket() {
                 if s.back.is_some_and(|p| p.spec().breather) && s.free_socket().is_some() {
                     h.center(48, 3, " 4   FIT EMERGENCY LIFE SUPPORT ");

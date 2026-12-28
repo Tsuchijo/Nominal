@@ -128,14 +128,31 @@ impl Part {
     }
     pub fn hardpoints(self) -> impl Iterator<Item = Hardpoint> {
         let m = self.module;
-        (0..m.hardpoints.len()).map(move |i| {
-            let h = m.hardpoints[i];
-            Hardpoint {
-                tile: self.turn(h.tile),
-                dir: rotate(h.dir, self.rot),
-                cell: rotate(h.cell, self.rot),
-                ..h
-            }
+        (0..m.hardpoints.len()).map(move |i| self.place(m.hardpoints[i]))
+    }
+    fn place(self, h: Hardpoint) -> Hardpoint {
+        Hardpoint {
+            tile: self.turn(h.tile),
+            dir: rotate(h.dir, self.rot),
+            cell: rotate(h.cell, self.rot),
+            ..h
+        }
+    }
+    /// Equipment that comes with it.
+    pub fn built(self) -> impl Iterator<Item = (Gear, Hardpoint)> {
+        let m = self.module;
+        (0..m.built.len()).filter_map(move |i| {
+            let (id, h) = &m.built[i];
+            let h = self.place(*h);
+            let g = Gear {
+                module: find(id)?,
+                tile: h.tile,
+                dir: h.dir,
+                slot: h.slot,
+                turn: 0,
+                run: 0,
+            };
+            Some((g, h))
         })
     }
 }
@@ -234,10 +251,16 @@ impl Design {
             .flat_map(|p| p.hardpoints())
             .find(|h| (h.tile, h.dir, h.slot) == (g.tile, g.dir, g.slot))
     }
+    /// Equipment that comes with the parts, whether anybody wants it or not.
+    pub fn built(&self) -> impl Iterator<Item = (Gear, Hardpoint)> + '_ {
+        self.parts.iter().flat_map(|p| p.built())
+    }
     fn boxes(&self) -> Vec<Bounds> {
         self.gear
             .iter()
-            .filter_map(|g| Some(g.bounds(&self.hardpoint(g)?)))
+            .filter_map(|g| Some((*g, self.hardpoint(g)?)))
+            .chain(self.built())
+            .map(|(g, h)| g.bounds(&h))
             .collect()
     }
     /// Lowest and highest tile touched by anything.
@@ -537,6 +560,13 @@ impl Design {
                     turn: turns(6, 4)?,
                     run: run(7)?,
                 };
+                // Hangars used to have places where their machines are now.
+                let bay = |p: &&Part| p.module.shape == crate::modules::Shape::Hangar;
+                let mut bays = out.parts.iter().filter(bay);
+                let gone = g.inside() && out.hardpoint(&g).is_none();
+                if gone && bays.any(|p| p.tiles().any(|t| t == g.tile)) {
+                    continue;
+                }
                 out.fits_gear(g).ok()?;
                 out.gear.push(g);
             } else {

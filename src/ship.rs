@@ -110,6 +110,8 @@ pub enum Device {
     Floodlight,
     LifeSupport,
     Arm,
+    /// Only draws power while it rolls slugs.
+    Crafter,
     /// Chargers and clamps of a drone bay.
     Drones,
 }

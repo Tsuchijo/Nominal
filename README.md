@@ -197,7 +197,7 @@ A life support room refills every docked room with oxygen made from fuel, which 
 
 You start without a suit. Click a white locker to put one on or take it off, which takes 5 seconds. They are on the command deck, in airlocks and in the locker room, which has four along with foam and hull plates. Ship controls do not work in a suit, but tools do. Without a suit you last 30 seconds where there is no air, then black out and are pulled back aboard, for a fee. Getting back into air restores your breath. A suit holds four minutes of oxygen, shown on the visor. It is used only where there is no air to breathe, and refills in about ten seconds where there is. When it runs out you have the same 30 seconds.
 
-The cabin lights show how the power is doing. They dim while a railgun or beam cutter draws its power, and flicker when the load nears all that the reactors and batteries can deliver. That is rare below 95 % and constant just before the breaker trips.
+The cabin lights show how the power is doing. They dim while a railgun, beam cutter or crafter draws its power, and flicker when the load nears all that the reactors and batteries can deliver. That is rare below 95 % and constant just before the breaker trips.
 
 Every room has a red emergency light. All of them flash during a fire, when the main breaker trips or when life support goes down, and a single one when its room leaks or runs low on air. They need no power, but can be shot away.
 
@@ -247,8 +247,14 @@ A compact reactor runs on 1 energy plug, a standard one on 2, a heavy one on 4 a
 - A plug lasts an hour with the reactor flat out, and longer with less load. It gives full power down to 30 %, and then less and less. A spent one still gives a quarter. An empty socket gives nothing.
 - New ships have new plugs. Docking does not refresh them.
 - Reactors use no ship fuel. The plugs are all they need.
-- The REFINERY makes new ones. It is equipment for a large slot inside a hangar, and the SALVAGE TUG has one. Click it with a RADIOACTIVE CUBE in hand. Each 250 kg becomes a plug in 10 seconds, on the tray in front.
+- The REFINERY makes new ones. It is part of every hangar, in the corner beside the doors. Click it with a RADIOACTIVE CUBE in hand. Each 250 kg becomes a plug in 10 seconds, on the tray in front.
 - Reactors in wrecks have worn plugs that you can take.
+
+### Rolling slugs
+
+The CRAFTER turns tungsten into railgun ammunition. It is part of every hangar, above the refinery. Click it with a TUNGSTEN CUBE in hand. Each 600 kg becomes a SLUG CASE of 6 rounds in 20 seconds, on the tray in front.
+
+It draws 14 MW while it rolls and nothing while it waits, and it makes heat. The cabin lights dim. If the reactors and batteries cannot keep up, the breaker trips. It has a row of its own on the breaker panel, so you can stop it there. It carries on where it left off.
 
 ### Asteroids
 
@@ -260,7 +266,7 @@ There is always an asteroid on the board too. Each kind holds different metals, 
 | --- | --- | --- |
 | Iron, rust red | 1 200 CR | 1 t |
 | Aluminum, pale grey | 2 000 CR | 1 t |
-| Tungsten, dark blue | 6 000 CR | 500 kg |
+| Tungsten, dark blue | 6 000 CR | 600 kg |
 | Radioactives, glowing green | 8 000 CR | 250 kg |
 | Gold | 12 000 CR | 250 kg |
 
@@ -352,7 +358,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, strays, ore, refinery, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, strays, ore, refinery, crafter, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

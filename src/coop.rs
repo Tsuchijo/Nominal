@@ -350,7 +350,10 @@ impl Sim {
             add(&[x.orders.len() as f32]);
         }
         for ((f, hull, ship, items, arm), press) in ships.into_iter().flatten() {
-            add(&[press.tonnes(), press.hot, press.cook]);
+            add(&[press.tonnes()]);
+            for v in &press.vats {
+                add(&[v.held, v.work]);
+            }
             add(&press.metals);
             if let Some(a) = arm {
                 add(&a.at.to_array());
