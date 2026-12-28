@@ -4,7 +4,7 @@ mod common;
 use common::supplied;
 use glam::{Quat, Vec3};
 use nominal::{
-    asteroid::{Metals, IRON, ORES, RADIOACTIVE, TUNGSTEN},
+    asteroid::{Metals, ALUMINUM, IRON, ORES, RADIOACTIVE, TUNGSTEN},
     coop::Action,
     craft::RECIPES,
     flight::Input,
@@ -64,7 +64,7 @@ fn power(s: &mut Sim) -> f32 {
         0.
     }
 }
-const SLUGS: usize = 2;
+const SLUGS: usize = 3;
 const CHARGE: f32 = RECIPES[0].need;
 const COOK: f32 = RECIPES[0].time;
 const ALL: [&str; 4] = [
@@ -230,7 +230,7 @@ fn the_crafter_leaves_other_metals() {
     let mut s = tug();
     let i = s.ship.pods.iter().position(|p| p.system == System::Crafter);
     let i = i.unwrap();
-    for k in (0..ORES.len()).filter(|k| ![RADIOACTIVE, IRON, TUNGSTEN].contains(k)) {
+    for k in (0..ORES.len()).filter(|k| ![RADIOACTIVE, ALUMINUM, IRON, TUNGSTEN].contains(k)) {
         let mut w = Worth {
             tonnes: 0.25,
             ..Default::default()
@@ -464,4 +464,25 @@ fn the_crafter_makes_hull_plates() {
     }
     assert_eq!(made, (ORES[IRON].load / r.need).round() as usize);
     assert_eq!(s.craft_state(), nominal::craft::State::Empty);
+}
+/// Aluminum becomes full canisters of foam that weigh as much.
+#[test]
+fn the_crafter_makes_foam() {
+    let (mut s, _) = fed(ALUMINUM);
+    let r = RECIPES.iter().find(|r| r.ore == ALUMINUM).unwrap();
+    let kind = item(r.item).unwrap();
+    let spec = &nominal::modules::catalog().items[kind];
+    assert!(spec.foam && (spec.mass - r.need).abs() < 1e-3);
+    rest(&mut s, r.time * 3.2);
+    let tray = s.piles.iter().find(|p| p.tray == Tray::Made).unwrap();
+    assert_eq!(tray.count().0, 3);
+    let mut made = tray.cubes.iter().flatten();
+    assert!(made.all(|c| c.item.kind == kind && c.item.fill.is_none()));
+    let left = s.press.vats.iter().map(|v| v.held).sum::<f32>();
+    assert!((left - (ORES[ALUMINUM].load - 3. * r.need)).abs() < 1e-3);
+}
+/// In order of power, or a ship that is short of it could get stuck.
+#[test]
+fn recipes_go_from_the_least_power_to_the_most() {
+    assert!(RECIPES.windows(2).all(|r| r[0].effort < r[1].effort));
 }

@@ -50,6 +50,7 @@ Goals: a small leak is slow and survivable. A large one throws the player and lo
 - Each pod stores one pressure value. Truss has none.
 - A closed, undamaged hatch is airtight, so shutting it isolates a leak.
 - The visor rings every leak, amber for small ones and red for large ones. The ring is dashed when something is in the way. V turns this off.
+- The foam is meant to be silicone filled with aluminum hydroxide, which keeps it from burning in pure oxygen.
 - Foam is airtight and permanent. It has to be sprayed around the edge of a hole, piles up into a rough patch, and runs out. Any hole can be closed, but wide ones take far more foam. Canisters refill it. Escaping air drags the spray along.
 
 Leaks use fixed times instead of real flow rates. Pressure falls in a straight line from full to empty over the time shown.
@@ -178,8 +179,8 @@ Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each
 ## Crafter
 
 - Built, in `src/craft.rs`. One machine, part of every hangar, in the vacuum beside the cubes. The metal decides what it makes. Each recipe is a line in a table: a metal, how much, how long, how much power and which item.
-- Tungsten: one case of railgun slugs from 600 kg in 20 seconds, at 14 MW. Iron: one pack of hull plates from 200 kg in 6 seconds, at 4 MW. Radioactives: one energy plug from 250 kg in 10 seconds, at 2 MW.
-- Plugs go first, then plates, then slugs. Otherwise a ship with worn plugs could be stuck behind a case that it has no power for.
+- Tungsten: one case of railgun slugs from 600 kg in 20 seconds, at 14 MW. Aluminum: one foam canister from 60 kg in 5 seconds, at 3 MW. Iron: one pack of hull plates from 200 kg in 6 seconds, at 4 MW. Radioactives: one energy plug from 250 kg in 10 seconds, at 2 MW.
+- Plugs go first, then foam, plates and slugs. Otherwise a ship with worn plugs could be stuck behind a case that it has no power for.
 - It has a breaker row of its own. A ship that cannot spare the power trips its breaker.
 - **May change:** a workshop room or equipment on the hull instead. It is ordinary equipment underneath (`built` in `modules/storage.toml` puts it in the hangar).
 

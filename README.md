@@ -257,10 +257,11 @@ Every hangar has a CRAFTER, in the corner beside the doors. Click it with a cube
 | Cube | Makes | Time | Power |
 | --- | --- | --- | --- |
 | Tungsten, 600 kg | A SLUG CASE of 6 railgun rounds | 20 s | 14 MW |
+| Aluminum, 60 kg | A FOAM CANISTER. A full cube makes 16 | 5 s each | 3 MW |
 | Iron, 200 kg | A pack of HULL PLATES. A full cube makes 5 | 6 s each | 4 MW |
 | Radioactives, 250 kg | An [energy plug](#energy-plugs) | 10 s | 2 MW |
 
-- It makes one thing at a time. Plugs go first, then plates, then slugs, even if it has begun on something else, so that a ship short of power can always make plugs. It finishes the rest afterwards.
+- It makes one thing at a time. Plugs go first, then foam, plates and slugs, even if it has begun on something else, so that a ship short of power can always make plugs. It finishes the rest afterwards.
 - The tray holds 3 pieces. The crafter waits until there is room.
 - It draws nothing while it waits. Rolling slugs dims the cabin lights and makes heat, and if the reactors and batteries cannot keep up, the breaker trips.
 - It has a row of its own on the breaker panel, so you can stop it there. It carries on where it left off.
@@ -367,7 +368,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, strays, ore, crafter, crafter-plugs, crafter-plates, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, strays, ore, crafter, crafter-plugs, crafter-foam, crafter-plates, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

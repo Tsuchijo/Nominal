@@ -1,8 +1,8 @@
 //! The crafter in a hangar turns metal into something of use: energy plugs out of
-//! radioactives, hull plates out of iron, and railgun slugs out of tungsten, which
-//! takes a great deal of power. The metal that goes in decides what comes out.
+//! radioactives, sealing foam out of aluminum, hull plates out of iron, and railgun
+//! slugs out of tungsten, which takes a great deal of power. The metal that goes in decides what comes out.
 use crate::{
-    asteroid::{Metals, IRON, KINDS, RADIOACTIVE, TUNGSTEN},
+    asteroid::{Metals, ALUMINUM, IRON, KINDS, RADIOACTIVE, TUNGSTEN},
     items::Item,
     modules::{self, Stat, System},
     press::Tray,
@@ -26,7 +26,7 @@ pub struct Recipe {
 }
 /// The first one that there is enough metal for is next. They go from the least power
 /// to the most, so a ship that is short of it can always make plugs.
-pub const RECIPES: [Recipe; 3] = [
+pub const RECIPES: [Recipe; 4] = [
     Recipe {
         ore: RADIOACTIVE,
         need: 0.25,
@@ -36,7 +36,17 @@ pub const RECIPES: [Recipe; 3] = [
         item: "ENERGY_PLUG",
         name: "ENERGY PLUG",
     },
-    // These two are as heavy as what comes out.
+    // These are as heavy as what comes out. The powder in the foam that keeps it from
+    // burning is made of aluminum. The silicone around it is not worth counting.
+    Recipe {
+        ore: ALUMINUM,
+        need: 0.06,
+        most: 2.,
+        time: 5.,
+        effort: 0.2,
+        item: "FOAM",
+        name: "FOAM CANISTER",
+    },
     Recipe {
         ore: IRON,
         need: 0.2,

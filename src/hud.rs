@@ -1023,7 +1023,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let job = s.job().map(|k| &RECIPES[k]);
                 let name = job.map_or("", |r| r.name);
                 let (style, text) = match s.craft_state() {
-                    State::Empty => (4, "BRING IRON, TUNGSTEN OR RADIOACTIVES".to_owned()),
+                    State::Empty => (4, "BRING ANY METAL BUT GOLD".to_owned()),
                     State::NoPower => (2, format!("NO POWER FOR {name}")),
                     State::Full => (2, "CLEAR ITS TRAY".to_owned()),
                     State::Busy(t) => (3, format!("{name} IN {t:.0} S")),
