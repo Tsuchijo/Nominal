@@ -1060,10 +1060,21 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             h.center(
                 53,
                 3,
-                " SENSORS    1 RADAR    2 ROOMS    3 CAMERA    T NEXT    F RELEASE ",
+                if s.nav.page == nominal::sensors::Page::Rooms {
+                    " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 RADAR    3 CAMERA    F RELEASE "
+                } else {
+                    " SENSORS    1 RADAR    2 ROOMS    3 CAMERA    T NEXT    F RELEASE "
+                },
             );
-            if let Some(nominal::sensors::Key::Room(r)) = s.nav_aim() {
-                h.center(50, 4, &format!(" {} ", s.room_name(r)));
+            use nominal::sensors::Key;
+            match s.nav_aim() {
+                Some(Key::Room(r)) => h.center(50, 4, &format!(" {} ", s.room_name(r))),
+                Some(Key::Pick(i)) if s.door().is_some_and(|w| w.hatch == i) => {
+                    let act = if s.hatches[i].closing { "OPEN" } else { "SHUT" };
+                    h.center(50, 4, &format!(" {act} THIS DOOR "))
+                }
+                Some(Key::Pick(_)) => h.center(50, 4, " CHOOSE DOOR "),
+                _ => {}
             }
             lock_line(&mut h, s);
         }

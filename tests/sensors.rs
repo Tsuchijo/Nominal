@@ -6,7 +6,7 @@ use nominal::{
     life::Supply,
     modules::System,
     parts::{Design, PRESETS},
-    sensors::{Key, Page, DOORS, VALVE},
+    sensors::{Key, Page, DOOR, LEAF, ORDERS},
     ship::Role,
     sim::{Mode, Sim},
     track::Target,
@@ -59,13 +59,13 @@ fn the_pages_flip_by_key_and_by_click() {
     }
 }
 #[test]
-fn rooms_are_picked_off_the_plan() {
+fn rooms_are_picked_off_the_model() {
     let mut s = seated(SHIP);
     s.act(Action::Draw(2));
+    s.press(Key::Zoom);
     for r in s.rooms() {
-        let plan = s.plan().unwrap();
         let tile = s.room_tiles().find(|t| t.1 == r).unwrap().0;
-        let at = plan.place((tile.as_vec3() + 0.5) * 64.) / 8.;
+        let at = s.model().unwrap().place(tile.as_vec3() + 0.5).0 / 8.;
         touch(&mut s, at.x, at.y);
         assert_eq!(s.chosen(), Some(r));
     }
@@ -82,18 +82,70 @@ fn valves_and_doors_answer_to_the_glass() {
     let hub = room(&s, "HUB");
     s.act(Action::Draw(2));
     s.press(Key::Room(hub));
-    touch(&mut s, 20., VALVE as f32 + 0.5);
+    touch(&mut s, 4., ORDERS as f32 + 0.5);
     assert!(!s.valve_of(hub).unwrap().open);
-    touch(&mut s, 20., VALVE as f32 + 0.5);
+    touch(&mut s, 4., ORDERS as f32 + 0.5);
     assert!(s.valve_of(hub).unwrap().open);
     let ways = s.ways(hub);
     assert!(ways.len() >= 3 && ways.iter().all(|w| !w.space), "{ways:?}");
     let was = ways[0].open;
-    touch(&mut s, 4., DOORS.0 as f32 + 0.5);
+    touch(&mut s, 4., LEAF as f32 + 0.5);
     assert_eq!(s.ways(hub)[0].open, !was, "{}", s.message);
     s.press(Key::ShutAll);
     step(&mut s, 90);
     assert!(s.ways(hub).iter().all(|w| !w.open));
+}
+/// From every side, a click on a door chooses it and the next one works it.
+#[test]
+fn doors_are_worked_on_the_model() {
+    let mut s = seated(SHIP);
+    s.act(Action::Draw(2));
+    let hub = room(&s, "HUB");
+    for k in 0..16 {
+        s.press(Key::Turn);
+        if k == 8 {
+            s.press(Key::Zoom);
+        }
+        for w in s.ways(hub) {
+            s.press(Key::Room(hub));
+            let c = (s.hatches[w.hatch].center.as_vec3() + 0.5) / 64.;
+            let at = s.model().unwrap().place(c).0 / 8.;
+            assert!(at.x > 0. && at.x < 32. && at.y > 1. && at.y < 16., "{at}");
+            assert_eq!(s.nav_key(at.x, at.y), Some(Key::Pick(w.hatch)));
+            s.press(Key::Pick(w.hatch));
+            assert_eq!(s.door().unwrap().hatch, w.hatch);
+            let was = s.hatches[w.hatch].closing;
+            s.press(Key::Pick(w.hatch));
+            assert_eq!(s.hatches[w.hatch].closing, !was, "{}", s.message);
+        }
+    }
+}
+#[test]
+fn the_arrows_go_through_the_doors_and_keys_turn_the_model() {
+    let mut s = seated(SHIP);
+    s.act(Action::Draw(2));
+    let hub = room(&s, "HUB");
+    s.press(Key::Room(hub));
+    let mut seen = Vec::new();
+    for _ in s.ways(hub) {
+        seen.push(s.door().unwrap().hatch);
+        touch(&mut s, 30., DOOR as f32 + 0.5);
+    }
+    let first = seen[0];
+    assert_eq!(s.door().unwrap().hatch, first);
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), s.ways(hub).len());
+    let at = |s: &Sim| s.model().unwrap().place(Vec3::ZERO).0;
+    let (was, pos) = (at(&s), s.flight.pos);
+    for _ in 0..30 {
+        s.step(Input {
+            axes: Vec3::X,
+            ..Default::default()
+        });
+    }
+    assert!(at(&s).distance(was) > 1.);
+    assert!(s.flight.pos.distance(pos) < 1e-3, "the ship does not move");
 }
 #[test]
 fn venting_takes_two_clicks_and_empties_one_room() {

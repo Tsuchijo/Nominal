@@ -137,7 +137,7 @@ Built. Every pod people can enter has a red light with its own cell, so it works
 
 Built, in `src/sensors.rs`. The radar beside the helm now has three pages: radar with a life scan, room status and controls, and room cameras.
 
-- It covers part of the diagnostics chain: the plan lists each room with its air, power and doors. A room cut off from the copper trunk shows NO LINK, and takes no orders. Once data cables exist, this should depend on them instead.
+- It covers part of the diagnostics chain: a 3D model of the ship shows each room with its air, power and doors. A room cut off from the copper trunk shows NO LINK, and takes no orders. Once data cables exist, this should depend on them instead.
 - Venting takes 8 seconds and goes out through the air pipes. It loses the air for good. Airlocks use their pump instead.
 - Venting, and opening a door with no air on one side, need a second click.
 - Doors can be locked, in `src/auth.rs`. A lock knows its crew, and needs power from the room on either side. Hostile ships lock all of theirs. Boarders can break a door, cut its power, or take all doors over at the sensor station.

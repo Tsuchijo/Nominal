@@ -6,7 +6,7 @@ use nominal::{
     coop::Action,
     flight::Input,
     parts::{Design, PRESETS},
-    sensors::{Key, DOORS, LOCK},
+    sensors::{Key, LEAF},
     ship::Role,
     sim::{Mode, Sim},
 };
@@ -127,19 +127,10 @@ fn locks_are_on_the_glass() {
     (s.pos, s.head, s.mode) = (nav.seat, nav.facing, Mode::Console(Role::Nav));
     step(&mut s, 2);
     s.act(Action::Draw(2));
-    for r in s.rooms() {
-        s.press(Key::Room(r));
-        let ways = s.ways(r);
-        for (n, w) in ways.iter().enumerate().take(2 * DOORS.1) {
-            let row = (DOORS.0 + n % DOORS.1) as f32 + 0.5;
-            let (door, lock) = match ways.len() > DOORS.1 {
-                true => ((n / DOORS.1 * 16) as f32 + 4., 10.),
-                false => (4., LOCK as f32 - 2.),
-            };
-            assert_eq!(s.nav_key(door, row), Some(Key::Door(w.hatch)));
-            assert_eq!(s.nav_key(door + lock, row), Some(Key::Lock(w.hatch)));
-        }
-    }
+    let door = s.door().unwrap().hatch;
+    let row = LEAF as f32 + 0.5;
+    assert_eq!(s.nav_key(4., row), Some(Key::Door(door)));
+    assert_eq!(s.nav_key(20., row), Some(Key::Lock(door)));
     s.press(Key::Lock(s.ways(s.chosen().unwrap())[0].hatch));
     assert_eq!(s.hatches.iter().filter(|h| h.locked).count(), 1);
 }

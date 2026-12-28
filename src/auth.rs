@@ -30,21 +30,24 @@ impl Sim {
         self.keys == self.side()
     }
     /// The rooms on both sides of a door.
-    fn beside(&self, hatch: usize) -> impl Iterator<Item = &crate::ship::Pod> {
+    pub(crate) fn beside(&self, hatch: usize) -> Vec<usize> {
         let h = &self.hatches[hatch];
         let (c, d) = (h.center.as_vec3() + 0.5, IVec3::AXES[h.axis].as_vec3());
         let pods = [-16., 16.].map(|k: f32| self.ship.tile_pod(c + d * k));
-        pods.into_iter().flatten().map(|p| &self.ship.pods[p])
+        pods.into_iter().flatten().collect()
     }
     /// Whether orders along the trunk get to a door.
     pub(crate) fn wired(&self, hatch: usize) -> bool {
-        self.beside(hatch).any(|p| p.connected)
+        let mut near = self.beside(hatch).into_iter();
+        near.any(|p| self.ship.pods[p].connected)
     }
     /// Whether its lock has power, from the room on either side.
     fn energized(&self, hatch: usize) -> bool {
         let on = self.ship.supply && !self.ship.tripped;
-        self.beside(hatch)
-            .any(|p| on && p.connected || p.pack && p.charge > 0.)
+        self.beside(hatch).into_iter().any(|p| {
+            let p = &self.ship.pods[p];
+            on && p.connected || p.pack && p.charge > 0.
+        })
     }
     /// Whether a door is locked and its lock still holds.
     pub fn bolted(&self, hatch: usize) -> bool {

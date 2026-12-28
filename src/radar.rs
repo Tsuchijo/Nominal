@@ -21,6 +21,18 @@ impl Picture<'_> {
             self.0[hot as usize * PLANE + bit / 32] |= 1 << (bit % 32);
         }
     }
+    /// Wipe everything over the tabs, over the button below them from a column of
+    /// pixels on, and from a row on down.
+    pub fn keep(&mut self, bottom: usize, button: usize) {
+        for bit in 0..SCREEN.0 * SCREEN.1 {
+            let (x, y) = (bit % SCREEN.0, bit / SCREEN.0);
+            if y < 8 || y < 16 && x >= button || y >= bottom {
+                for plane in [0, PLANE] {
+                    self.0[plane + bit / 32] &= !(1 << (bit % 32));
+                }
+            }
+        }
+    }
     pub fn line(&mut self, a: Vec2, b: Vec2, hot: bool, gap: usize) {
         let n = (b - a).abs().max_element().ceil().max(1.) as usize;
         for k in (0..=n).step_by(gap) {
@@ -40,7 +52,7 @@ impl Picture<'_> {
             }
         }
     }
-    fn frame(&mut self, p: Vec2, r: f32, hot: bool) {
+    pub fn frame(&mut self, p: Vec2, r: f32, hot: bool) {
         for s in [
             Vec2::ONE,
             Vec2::NEG_ONE,

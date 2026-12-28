@@ -1196,7 +1196,7 @@ fn custom_view(
             }
         }
         // The pages of the sensor station, with a raider near and a room on fire.
-        "nav-rooms" | "nav-camera" | "nav-life" | "nav-locks" => {
+        "nav-rooms" | "nav-camera" | "nav-life" | "nav-locks" | "nav-vent" | "nav-ship" => {
             if view == "nav-life" {
                 *s = Sim::hunt(&design, 7, 0, false);
                 s.hull.refresh();
@@ -1233,11 +1233,24 @@ fn custom_view(
                         s.press(Key::Lock(w.hatch));
                     }
                 }
+                if view == "nav-ship" {
+                    s.press(Key::Zoom);
+                }
+                if view == "nav-vent" {
+                    s.press(Key::ShutAll);
+                    s.press(Key::Vent);
+                    s.press(Key::Vent);
+                }
                 if view == "nav-camera" {
                     s.press(Key::View);
                 }
             }
-            for _ in 0..if view == "nav-life" { 100 } else { 300 } {
+            let wait = match view {
+                "nav-life" => 100,
+                "nav-vent" => 150,
+                _ => 300,
+            };
+            for _ in 0..wait {
                 s.step(Default::default());
             }
         }

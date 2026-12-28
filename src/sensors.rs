@@ -25,17 +25,22 @@ const LENS: u8 = 11;
 /// Part of the glass that shows the camera, in cells from the top left: first row
 /// and size.
 pub const VIDEO: (f32, Vec2) = (1., Vec2::new(32., 19.));
-/// Part of it that shows the deck plan, in pixels.
-const PLAN: (Vec2, Vec2) = (Vec2::new(4., 18.), Vec2::new(120., 104.));
-/// Text rows of the buttons on the room page, and where the list of doors starts
-/// and how long each of its two columns is.
-pub const VALVE: usize = 8;
-pub const VENT: usize = 10;
-pub const VIEW: usize = 12;
-pub const DECK: usize = 14;
-pub const DOORS: (usize, usize) = (17, 6);
-/// Column where the locks start, with one column of doors.
-pub const LOCK: usize = 26;
+/// Part of it that shows the model of the ship, in pixels: middle, and half its size.
+const MODEL: (Vec2, Vec2) = (Vec2::new(128., 69.), Vec2::new(122., 57.));
+/// Where the model is seen from to begin with, around and above, in radians.
+const FROM: [f32; 2] = [0.6, 0.65];
+/// Radians a second that it turns.
+const SPIN: f32 = 1.4;
+/// How near a click has to be to a door, in pixels.
+const CLOSE: f32 = 5.;
+/// Text rows below the model. Each has a button in both halves, but for the
+/// name of the chosen door.
+pub const NAME: usize = 16;
+pub const ORDERS: usize = 18;
+pub const MORE: usize = 19;
+pub const DOOR: usize = 20;
+pub const LEAF: usize = 21;
+pub const LAST: usize = 22;
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Page {
     #[default]
@@ -54,14 +59,20 @@ pub enum Key {
     Page(Page),
     Contact(Target),
     Scan,
-    /// A room on the plan, by pod.
+    /// A room on the model, by pod.
     Room(usize),
     Valve,
     Vent,
     /// To the camera of the chosen room, or back to its controls.
     View,
-    Deck,
-    /// By hatch.
+    /// Turn the model a little.
+    Turn,
+    /// Between the room and the whole ship.
+    Zoom,
+    /// A door on the model, by hatch.
+    Pick(usize),
+    NextDoor(i32),
+    /// Open or shut it.
     Door(usize),
     ShutAll,
     /// Lock or unlock a door, by hatch.
@@ -77,8 +88,12 @@ pub struct Station {
     pub page: Page,
     /// Pod of the chosen room.
     room: usize,
-    /// Deck on the plan, in tiles. None for the one with the room on it.
-    deck: Option<i32>,
+    /// Hatch of the chosen door.
+    door: Option<usize>,
+    /// How far the model has been turned, around and up.
+    turn: [f32; 2],
+    /// From 0 for a close look at the room to 1 for the whole ship.
+    wide: f32,
     /// Seconds since a life scan began.
     scan: Option<f32>,
     /// Waiting for a second click, and for how long.
@@ -120,21 +135,24 @@ pub struct Way {
     /// Straight into space.
     pub space: bool,
 }
-/// How the plan of one deck fits on the glass.
+/// The model of the ship on the glass, and how it is turned.
 #[derive(Clone, Copy, Debug)]
-pub struct Plan {
-    pub deck: i32,
-    /// Lowest and highest tile of all the rooms.
-    pub span: (IVec3, IVec3),
-    /// Pixels to a tile, and where the lowest one starts.
+pub struct Model {
+    /// Middle of all the rooms, in tiles.
+    middle: Vec3,
+    /// Pixels to a tile.
     pub size: f32,
-    pub at: Vec2,
+    around: (f32, f32),
+    above: (f32, f32),
 }
-impl Plan {
-    /// A place in the ship's cells, on the glass. The bow is at the top.
-    pub fn place(&self, p: Vec3) -> Vec2 {
-        let q = p / TILE as f32 - self.span.0.as_vec3();
-        self.at + Vec2::new(q.x, q.z) * self.size
+impl Model {
+    /// A place in tiles, on the glass, and how near it is.
+    pub fn place(&self, t: Vec3) -> (Vec2, f32) {
+        let q = t - self.middle;
+        let ((s, c), (up, flat)) = (self.around, self.above);
+        let (x, z) = (c * q.x + s * q.z, c * q.z - s * q.x);
+        let at = Vec2::new(x, z * up - q.y * flat);
+        (MODEL.0 + at * self.size, z * flat + q.y * up)
     }
 }
 /// Hang a camera in an upper corner of a room, wherever it sees the most of it.
@@ -410,25 +428,85 @@ impl Sim {
     pub fn unsure(&self, key: Key) -> bool {
         self.nav.sure.is_some_and(|s| s.0 == key)
     }
-    /// How the plan is drawn, for the deck being looked at.
-    pub fn plan(&self) -> Option<Plan> {
-        let rooms = self.rooms();
-        let tiles: Vec<IVec3> = self.room_tiles().map(|t| t.0).collect();
-        let lo = tiles.iter().copied().reduce(IVec3::min)?;
-        let hi = tiles.iter().copied().reduce(IVec3::max)?;
-        let room = self.chosen()?;
-        let own = self.room_tiles().find(|t| t.1 == room);
-        let deck = self.nav.deck.or(own.map(|t| t.0.y))?;
-        debug_assert!(!rooms.is_empty());
-        let n = (hi - lo + 1).as_vec3();
-        let size = (PLAN.1.x / n.x).min(PLAN.1.y / n.z).min(26.).floor();
-        let at = PLAN.0 + ((PLAN.1 - Vec2::new(n.x, n.z) * size) * 0.5).floor();
-        Some(Plan {
-            deck: deck.clamp(lo.y, hi.y),
-            span: (lo, hi),
-            size,
-            at,
+    pub fn model(&self) -> Option<Model> {
+        let tiles: Vec<Vec3> = self.room_tiles().map(|t| t.0.as_vec3() + 0.5).collect();
+        let lo = tiles.iter().copied().reduce(Vec3::min)?;
+        let hi = tiles.iter().copied().reduce(Vec3::max)?;
+        let own = self.room_box(self.chosen()?)?;
+        let [a, b] = [0, 1].map(|k| FROM[k] + self.nav.turn[k]);
+        let around = (crate::maths::sin(a), crate::maths::cos(a));
+        let above = (crate::maths::sin(b), crate::maths::cos(b));
+        // It fits however far around it is turned.
+        let fit = |r: f32, half: f32| {
+            let tall = r * above.0 + half * above.1;
+            (MODEL.1.x / r).min(MODEL.1.y / tall)
+        };
+        let middle = (lo + hi) * 0.5;
+        let far = tiles.iter().map(|t| (*t - middle).with_y(0.).length());
+        let ship = fit(far.fold(0., f32::max) + 0.7, (hi.y - lo.y) * 0.5 + 0.5);
+        // Close up, the room fills most of it, with some of its neighbors around.
+        let half = (own.1 - own.0) * 0.5;
+        let room = fit(half.with_y(0.).length() + 0.45, half.y + 0.3).max(ship);
+        let k = 1. - self.nav.wide;
+        Some(Model {
+            middle: middle.lerp((own.0 + own.1) * 0.5, k),
+            size: ship + (room - ship) * k,
+            around,
+            above,
         })
+    }
+    /// Lowest and highest corner of a room, in tiles. All of them are boxes.
+    pub fn room_box(&self, pod: usize) -> Option<(Vec3, Vec3)> {
+        let own = || self.room_tiles().filter(|t| t.1 == pod).map(|t| t.0);
+        let (lo, hi) = (own().reduce(IVec3::min)?, own().reduce(IVec3::max)?);
+        Some((lo.as_vec3(), hi.as_vec3() + 1.))
+    }
+    /// Whether two rooms share a deck.
+    pub fn level(&self, a: usize, b: usize) -> bool {
+        let (Some(a), Some(b)) = (self.room_box(a), self.room_box(b)) else {
+            return false;
+        };
+        a.0.y < b.1.y && b.0.y < a.1.y
+    }
+    /// Whether the model shows a door: those of the chosen room.
+    pub fn door_shown(&self, hatch: usize) -> bool {
+        let room = self.chosen();
+        self.beside(hatch).into_iter().any(|p| Some(p) == room)
+    }
+    /// The door that the buttons are for.
+    pub fn door(&self) -> Option<Way> {
+        let mut ways = self.ways(self.chosen()?);
+        let at = ways.iter().position(|w| Some(w.hatch) == self.nav.door);
+        (!ways.is_empty()).then(|| ways.swap_remove(at.unwrap_or(0)))
+    }
+    /// What part of the model is at a place on the glass, in pixels.
+    fn model_pick(&self, p: Vec2) -> Option<Key> {
+        let m = self.model()?;
+        let doors = (0..self.hatches.len()).filter(|i| self.door_shown(*i));
+        let doors = doors.map(|i| {
+            let at = (self.hatches[i].center.as_vec3() + 0.5) / TILE as f32;
+            (i, m.place(at).0.distance(p))
+        });
+        let door = doors.min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, _)) = door.filter(|d| d.1 < CLOSE.max(m.size * 0.16)) {
+            return Some(Key::Pick(i));
+        }
+        // Rooms on the deck being looked at come first, since they stand out.
+        let room = self.chosen()?;
+        let rooms = self.room_tiles().map(|(t, pod)| {
+            let off = m.place(t.as_vec3() + 0.5).0.distance(p) / m.size;
+            (
+                pod,
+                off,
+                if self.level(pod, room) {
+                    off
+                } else {
+                    off + 0.3
+                },
+            )
+        });
+        let best = rooms.min_by(|a, b| a.2.total_cmp(&b.2));
+        best.filter(|b| b.1 < 0.8).map(|b| Key::Room(b.0))
     }
     /// Every tile with a room in it, and which.
     pub fn room_tiles(&self) -> impl Iterator<Item = (IVec3, usize)> + '_ {
@@ -454,45 +532,22 @@ impl Sim {
             Page::Radar if !self.sensing() => None,
             Page::Radar if row >= LIST.0 + LIST.1 => Some(Key::Scan),
             Page::Radar => self.radar_pick(u, v).map(Key::Contact),
-            Page::Rooms if row >= DOORS.0 => {
-                let ways = self.ways(self.chosen()?);
-                // One column if they fit in it.
-                let second = u >= 16. && ways.len() > DOORS.1;
-                let n = (row - DOORS.0) + if second { DOORS.1 } else { 0 };
-                let way = ways.get(n).filter(|_| row < DOORS.0 + DOORS.1);
-                // The end of each line is its lock.
-                let lock = if ways.len() > DOORS.1 {
-                    u % 16. >= 13.
-                } else {
-                    u >= LOCK as f32
-                };
-                way.map(|w| {
-                    if lock {
-                        Key::Lock(w.hatch)
-                    } else {
-                        Key::Door(w.hatch)
-                    }
-                })
-            }
-            Page::Rooms if row == DOORS.0 - 1 => Some(match u < 16. {
-                _ if !self.known() => Key::TakeOver,
-                true => Key::ShutAll,
-                false => Key::LockAll,
-            }),
-            Page::Rooms if u >= 16. => match row {
-                VALVE => Some(Key::Valve),
-                VENT => Some(Key::Vent),
-                VIEW => Some(Key::View),
-                DECK => Some(Key::Deck),
-                _ => None,
-            },
             Page::Rooms => {
-                let plan = self.plan()?;
-                let p = (Vec2::new(u, v) * 8. - plan.at) / plan.size;
-                let t = plan.span.0 + IVec3::new(p.x.floor() as i32, 0, p.y.floor() as i32);
-                let t = t.with_y(plan.deck);
-                let mut all = self.room_tiles();
-                all.find(|r| r.0 == t).map(|r| Key::Room(r.1))
+                let left = u < 16.;
+                let door = || self.door().map(|w| w.hatch);
+                match row {
+                    1 if !left && u >= 21. => Some(Key::Zoom),
+                    ..NAME => self.model_pick(Vec2::new(u, v) * 8.),
+                    ORDERS => Some(if left { Key::Valve } else { Key::Vent }),
+                    MORE if left => Some(Key::View),
+                    MORE if !self.known() => Some(Key::TakeOver),
+                    MORE => Some(Key::LockAll),
+                    DOOR => Some(Key::NextDoor(if left { -1 } else { 1 })),
+                    LEAF if left => door().map(Key::Door),
+                    LEAF => door().map(Key::Lock),
+                    LAST => Some(if left { Key::ShutAll } else { Key::Turn }),
+                    _ => None,
+                }
             }
             Page::Camera if row == 22 => Some(Key::Next(if u < 16. { -1 } else { 1 })),
             Page::Camera if row >= 23 => Some(Key::View),
@@ -519,7 +574,37 @@ impl Sim {
         let Some(room) = self.chosen() else { return };
         let at = all.iter().position(|r| *r == room).unwrap_or(0) as i32;
         self.nav.room = all[(at + by).rem_euclid(all.len() as i32) as usize];
-        self.nav.deck = None;
+        self.nav.door = None;
+    }
+    /// Turn the model, around and up.
+    fn spin(&mut self, by: [f32; 2]) {
+        let t = &mut self.nav.turn;
+        t[0] = crate::maths::wrap(t[0] + by[0]);
+        t[1] = (t[1] + by[1]).clamp(0.1 - FROM[1], 1.5 - FROM[1]);
+    }
+    /// The same with the keys, from the seat.
+    pub(crate) fn turn_model(&mut self, axes: Vec3) {
+        if self.nav.page == Page::Rooms && axes != Vec3::ZERO {
+            self.spin([axes.x * SPIN * DT, -axes.z * SPIN * DT]);
+            self.nav.wide = (self.nav.wide - axes.y * SPIN * DT).clamp(0., 1.);
+        }
+    }
+    pub fn turned(&self) -> [f32; 3] {
+        let [a, b] = self.nav.turn;
+        [a, b, self.nav.wide]
+    }
+    /// The first click on a door of the model chooses it, the next one works it.
+    fn pick_door(&mut self, hatch: usize) {
+        let own = |s: &Self| s.door().is_some_and(|w| w.hatch == hatch);
+        if self.nav.door == Some(hatch) && own(self) {
+            return self.press(Key::Door(hatch));
+        }
+        self.nav.door = Some(hatch);
+        if !own(self) {
+            if let Some(p) = self.beside(hatch).first() {
+                self.nav.room = *p;
+            }
+        }
     }
     /// Ask once before doing something dangerous. True the second time.
     fn certain(&mut self, key: Key, why: String) -> bool {
@@ -572,18 +657,23 @@ impl Sim {
                 self.nav.scan = Some(0.);
                 self.notify("SCANNING FOR LIFE");
             }
-            Key::Room(pod) => (self.nav.room, self.nav.deck) = (pod, None),
+            Key::Room(pod) => (self.nav.room, self.nav.door) = (pod, None),
+            Key::Turn => self.spin([std::f32::consts::FRAC_PI_4, 0.]),
+            Key::Zoom => self.nav.wide = if self.nav.wide > 0.5 { 0. } else { 1. },
+            Key::Pick(h) => self.pick_door(h),
+            Key::NextDoor(by) => {
+                let ways = self.chosen().map_or(Vec::new(), |p| self.ways(p));
+                let now = self.door().map(|w| w.hatch);
+                if let Some(at) = ways.iter().position(|w| Some(w.hatch) == now) {
+                    let n = (at as i32 + by).rem_euclid(ways.len() as i32);
+                    self.nav.door = Some(ways[n as usize].hatch);
+                }
+            }
             Key::Next(by) => self.leaf(by),
             Key::View => {
                 self.nav.page = match self.nav.page {
                     Page::Camera => Page::Rooms,
                     _ => Page::Camera,
-                }
-            }
-            Key::Deck => {
-                if let Some(p) = self.plan() {
-                    let (lo, hi) = (p.span.0.y, p.span.1.y);
-                    self.nav.deck = Some(if p.deck >= hi { lo } else { p.deck + 1 });
                 }
             }
             Key::Valve => self.press_valve(),

@@ -1085,6 +1085,9 @@ impl Sim {
     }
     /// Turn the head of someone who is seated.
     fn look_about(&mut self, i: Input) {
+        if self.mode == Mode::Console(Role::Nav) {
+            self.turn_model(i.axes);
+        }
         let (base, free) = match self.mode {
             Mode::Console(Role::Bridge) => (Quat::IDENTITY, i.look),
             Mode::Console(Role::Nav) => {
