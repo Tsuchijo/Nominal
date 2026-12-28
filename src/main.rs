@@ -1175,8 +1175,28 @@ fn custom_view(
             s.head = nav.facing;
             s.mode = Mode::Console(Role::Nav);
         }
+        // At a locked door of a hostile ship.
+        "locked" => {
+            *s = Sim::hunt(&design, 7, 0, false);
+            s.hull.refresh();
+            s.other.as_mut().unwrap().hull.refresh();
+            s.truce = 1e9;
+            s.crew.suited = true;
+            s.board();
+            for f in &mut s.foes {
+                f.person.crew.lost = true;
+            }
+            let h = s.hatches.iter().find(|h| h.axis == 2 && !h.outer);
+            let c = h.expect("a door").center.as_vec3() + 0.5;
+            s.pos = c + Vec3::Z * 34.;
+            s.velocity = Vec3::ZERO;
+            s.head = nominal::camera::level(Vec3::NEG_Z);
+            for _ in 0..30 {
+                s.step(Default::default());
+            }
+        }
         // The pages of the sensor station, with a raider near and a room on fire.
-        "nav-rooms" | "nav-camera" | "nav-life" => {
+        "nav-rooms" | "nav-camera" | "nav-life" | "nav-locks" => {
             if view == "nav-life" {
                 *s = Sim::hunt(&design, 7, 0, false);
                 s.hull.refresh();
@@ -1208,6 +1228,11 @@ fn custom_view(
                 }
                 s.press(Key::Page(Page::Rooms));
                 s.press(Key::Room(room));
+                if view == "nav-locks" {
+                    for w in s.ways(room).iter().take(2) {
+                        s.press(Key::Lock(w.hatch));
+                    }
+                }
                 if view == "nav-camera" {
                     s.press(Key::View);
                 }

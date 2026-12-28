@@ -6,7 +6,7 @@ use crate::{
 use glam::{IVec3, Vec2};
 use nominal::{
     life::{Supply, LOW},
-    sensors::{Key, Page, DECK, DOORS, PAGES, VALVE, VENT, VIEW},
+    sensors::{Key, Page, DECK, DOORS, LOCK, PAGES, VALVE, VENT, VIEW},
     sim::Sim,
 };
 pub fn tabs(h: &mut Hud, s: &Sim) {
@@ -117,7 +117,20 @@ fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
         let n = plan.deck - plan.span.0.y + 1;
         side(DECK, 4, &format!(" DECK {n} OF {decks}  >"));
     }
-    h.screen(ID, DOORS.0 - 1, 5, " DOORS        CLICK: SHUT ALL");
+    let (row, taking) = (DOORS.0 - 1, s.unsure(Key::TakeOver));
+    match (s.known(), taking) {
+        (false, true) => h.screen(ID, row, 2, " SURE? CLICK AGAIN"),
+        (false, _) => h.screen(ID, row, 5, " NOT YOUR DOORS  /  TAKE OVER"),
+        _ => {
+            h.screen(ID, row, 5, " SHUT THESE");
+            let all = if s.locked_up() {
+                "UNLOCK SHIP"
+            } else {
+                "LOCK SHIP"
+            };
+            h.cells(ID, row, 16, 5, &format!(" {all:15}"));
+        }
+    }
     let ways = s.ways(pod);
     let wide = ways.len() <= DOORS.1;
     for (n, w) in ways.iter().take(2 * DOORS.1).enumerate() {
@@ -136,13 +149,20 @@ fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
         };
         let (row, col) = (DOORS.0 + n % DOORS.1, n / DOORS.1 * 16);
         let text = if wide {
-            format!(" {:6}{:18.18}{state:>6} ", w.side, w.to)
+            format!(" {:5}{:15.15} {state:4}", w.side, w.to)
         } else {
-            format!(" {:4} {:5.5}{state:>5}", w.side, w.to)
+            format!(" {:4} {:3.3} {state:3.3}", w.side, w.to)
         };
         h.cells(ID, row, col, style, &text);
+        let lock = if w.locked { 5 } else { 4 };
+        match (wide, w.locked) {
+            (true, true) => h.cells(ID, row, LOCK, lock, "LOCKED"),
+            (true, _) => h.cells(ID, row, LOCK, lock, " LOCK "),
+            (_, true) => h.cells(ID, row, col + 13, lock, "LKD"),
+            _ => h.cells(ID, row, col + 13, lock, " - "),
+        }
     }
-    h.screen(ID, 23, 1, " CLICK A ROOM OR A DOOR");
+    h.screen(ID, 23, 1, " CLICK A ROOM, DOOR OR LOCK");
     let valves = s.valves();
     let tiles: Vec<(IVec3, usize)> = s.room_tiles().collect();
     let mut p = Picture(h.picture());
@@ -172,7 +192,13 @@ fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
             }
             if door.is_some_and(|h| h.closing) {
                 let bar = mid - out;
-                for q in [bar, bar - out] {
+                // Thicker if it is locked.
+                let more = if door.is_some_and(|h| h.locked) {
+                    2.
+                } else {
+                    1.
+                };
+                for q in [bar, bar - out, bar - out * more] {
                     p.line(q - along * gap, q + along * gap, hot, 1);
                 }
             }

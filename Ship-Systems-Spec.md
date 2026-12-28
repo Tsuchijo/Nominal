@@ -140,7 +140,8 @@ Built, in `src/sensors.rs`. The radar beside the helm now has three pages: radar
 - It covers part of the diagnostics chain: the plan lists each room with its air, power and doors. A room cut off from the copper trunk shows NO LINK, and takes no orders. Once data cables exist, this should depend on them instead.
 - Venting takes 8 seconds and goes out through the air pipes. It loses the air for good. Airlocks use their pump instead.
 - Venting, and opening a door with no air on one side, need a second click.
-- **Proposed:** locking doors from here, against boarders. For now they can always be opened by hand.
+- Doors can be locked, in `src/auth.rs`. A lock knows its crew, and needs power from the room on either side. Hostile ships lock all of theirs. Boarders can break a door, cut its power, or take all doors over at the sensor station.
+- **Open:** enemy crews never leave their own ship, so nothing tests the locks on yours yet.
 
 ## Large reactor
 

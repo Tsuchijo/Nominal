@@ -134,6 +134,8 @@ pub struct Sim {
     pub units: Vec<crate::backup::Unit>,
     /// What the sensor station is showing.
     pub nav: crate::sensors::Station,
+    /// Whose crew the doors know.
+    pub keys: crate::auth::Side,
     pub slots: Vec<crate::items::Slot>,
     /// Item in the player's hands.
     pub carry: Option<usize>,
@@ -290,6 +292,7 @@ impl Sim {
             items: Vec::new(),
             units: Vec::new(),
             nav: Default::default(),
+            keys: Default::default(),
             slots: Vec::new(),
             carry: None,
             cabin: None,
@@ -377,6 +380,10 @@ impl Sim {
     }
     pub fn hatch(&mut self) {
         if let Some(i) = self.near_hatch() {
+            if self.barred(i) {
+                self.notify("LOCKED   /   BREAK IT, CUT ITS POWER OR TAKE THE SENSOR STATION");
+                return;
+            }
             let h = &mut self.hatches[i];
             h.closing = !h.closing;
         }
@@ -1108,6 +1115,7 @@ impl Sim {
         self.step_station();
         let mut jam = false;
         let crowd: Vec<Vec3> = self.crowd().collect();
+        self.step_doors(&crowd);
         for h in &mut self.hatches {
             jam |= h.advance(&mut self.hull, &mut self.blueprint, &crowd);
         }

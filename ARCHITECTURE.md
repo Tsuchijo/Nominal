@@ -18,6 +18,8 @@ The gun uses clamped yaw and elevation. The exterior rail pair uses oriented box
 
 sensors.rs is the station beside the helm. Station, in Sim::nav, belongs to the ship, so its page is shared. Sim::nav_key turns a place on the glass into a Key and Sim::press acts on it, and glass.rs in the program draws the same layout. The room cameras are Ship::eyes, hung by sensors::hang before equipment goes on. Their picture is an eighth screen in the monitors of the uniform, laid over material 26. Venting is Cabin::dump, which counts as held, so life support leaves the room alone. A life scan stores only its age. Sim::contacts works out from that what it has reached.
 
+auth.rs decides who a door opens for. Vessel state has the side that holds the keys, Sim::keys, and each Hatch whether it is locked. Sim::barred asks about whoever is in front, so foe.rs uses it for the enemy crew's routes too. Sim::step_doors shuts locked doors and colors their strips, in the blueprint as well.
+
 ## Yard-built ships
 
 modules.rs reads the catalog from modules/*.toml, which build.rs embeds in the binary. A Module is an index into it and dereferences to its Spec. Spec::stats(run) returns the stats for a production run by hashing the module id, run and stat, so only the run number is saved. Bad entries become messages in Catalog::errors, never panics.

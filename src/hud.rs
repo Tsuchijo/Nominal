@@ -930,7 +930,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if let Some(i) = s.near_hatch() {
                 let hatch = &s.hatches[i];
                 let act = if hatch.closing { "OPEN" } else { "CLOSE" };
-                if hatch.outer {
+                if s.barred(i) {
+                    h.center(49, 5, " LOCKED ")
+                } else if hatch.outer {
                     h.center(49, 2, &format!(" G   {act} OUTER HATCH "))
                 } else {
                     h.center(49, 4, &format!(" G   {act} HATCH "))

@@ -34,6 +34,8 @@ pub const VENT: usize = 10;
 pub const VIEW: usize = 12;
 pub const DECK: usize = 14;
 pub const DOORS: (usize, usize) = (17, 6);
+/// Column where the locks start, with one column of doors.
+pub const LOCK: usize = 26;
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Page {
     #[default]
@@ -62,6 +64,12 @@ pub enum Key {
     /// By hatch.
     Door(usize),
     ShutAll,
+    /// Lock or unlock a door, by hatch.
+    Lock(usize),
+    /// The same for every door of the ship.
+    LockAll,
+    /// Make the doors of somebody else's ship take orders from here.
+    TakeOver,
     Next(i32),
 }
 #[derive(Clone, Default)]
@@ -108,6 +116,7 @@ pub struct Way {
     pub to: String,
     pub open: bool,
     pub dead: bool,
+    pub locked: bool,
     /// Straight into space.
     pub space: bool,
 }
@@ -346,6 +355,7 @@ impl Sim {
                 to: next.map_or("SPACE".into(), |p| self.room_name(p)),
                 open: !h.closing,
                 dead: h.dead,
+                locked: h.locked,
                 space: to.is_none(),
             }
         });
@@ -450,9 +460,25 @@ impl Sim {
                 let second = u >= 16. && ways.len() > DOORS.1;
                 let n = (row - DOORS.0) + if second { DOORS.1 } else { 0 };
                 let way = ways.get(n).filter(|_| row < DOORS.0 + DOORS.1);
-                way.map(|w| Key::Door(w.hatch))
+                // The end of each line is its lock.
+                let lock = if ways.len() > DOORS.1 {
+                    u % 16. >= 13.
+                } else {
+                    u >= LOCK as f32
+                };
+                way.map(|w| {
+                    if lock {
+                        Key::Lock(w.hatch)
+                    } else {
+                        Key::Door(w.hatch)
+                    }
+                })
             }
-            Page::Rooms if row == DOORS.0 - 1 => Some(Key::ShutAll),
+            Page::Rooms if row == DOORS.0 - 1 => Some(match u < 16. {
+                _ if !self.known() => Key::TakeOver,
+                true => Key::ShutAll,
+                false => Key::LockAll,
+            }),
             Page::Rooms if u >= 16. => match row {
                 VALVE => Some(Key::Valve),
                 VENT => Some(Key::Vent),
@@ -513,7 +539,33 @@ impl Sim {
         ok
     }
     pub fn press(&mut self, key: Key) {
+        let doors = matches!(
+            key,
+            Key::Door(_) | Key::Lock(_) | Key::ShutAll | Key::LockAll | Key::TakeOver
+        );
+        if doors && !self.known() {
+            let why = "THE DOORS DO NOT KNOW YOU   /   TAKE THEM OVER";
+            if self.certain(Key::TakeOver, why.into()) {
+                self.keys = self.side();
+                self.announce("THE DOORS NOW OBEY THE BOARDERS");
+            }
+            return;
+        }
         match key {
+            Key::TakeOver => {}
+            Key::Lock(h) => self.press_lock(h),
+            Key::LockAll => {
+                let lock = !self.locked_up();
+                for i in 0..self.hatches.len() {
+                    if self.wired(i) && !self.hatches[i].dead {
+                        let h = &mut self.hatches[i];
+                        h.locked = lock;
+                        h.closing |= lock;
+                    }
+                }
+                let now = if lock { "LOCKED" } else { "UNLOCKED" };
+                self.notify(format!("ALL DOORS OF THE SHIP {now}"));
+            }
             Key::Page(p) => self.nav.page = p,
             Key::Contact(t) => self.set_lock(Some(t)),
             Key::Scan => {
@@ -548,6 +600,30 @@ impl Sim {
                 }
             }
         }
+    }
+    /// Whether every door that takes orders is locked.
+    pub fn locked_up(&self) -> bool {
+        let mut all = (0..self.hatches.len()).filter(|i| self.wired(*i));
+        all.all(|i| self.hatches[i].locked || self.hatches[i].dead)
+    }
+    fn press_lock(&mut self, hatch: usize) {
+        let Some(pod) = self.chosen() else { return };
+        let ways = self.ways(pod);
+        let Some(way) = ways.iter().find(|w| w.hatch == hatch) else {
+            return;
+        };
+        if !self.reached(pod) {
+            return;
+        }
+        if way.dead {
+            self.notify("THAT DOOR IS WRECKED");
+            return;
+        }
+        let h = &mut self.hatches[hatch];
+        h.locked = !way.locked;
+        h.closing |= h.locked;
+        let now = if way.locked { "UNLOCKED" } else { "LOCKED" };
+        self.notify(format!("{} DOOR TO {} {now}", way.side, way.to));
     }
     fn press_valve(&mut self) {
         let Some(pod) = self.chosen() else { return };

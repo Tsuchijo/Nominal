@@ -75,9 +75,7 @@ impl Sim {
         b.autopilot = true;
         b.flight.pos = POST;
         b.flight.attitude = Quat::from_rotation_y(2.6);
-        for h in &mut b.hatches {
-            h.closing = true;
-        }
+        b.lock_up(crate::auth::Side::Hostile);
         self.survey_wreck(&b, number, name);
         self.meet(Vessel::from(b));
         self.visit(|s| s.man_ship(crew));

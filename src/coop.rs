@@ -266,6 +266,10 @@ impl Sim {
         let reach = self.scanned().unwrap_or(-1.);
         let room = self.chosen().map_or(-1., |r| r as f32);
         add(&[self.nav.page as u8 as f32, room, reach]);
+        add(&[self.keys as u8 as f32]);
+        for h in &self.hatches {
+            add(&[h.locked as u8 as f32, h.closing as u8 as f32, h.idle]);
+        }
         for u in &self.units {
             add(&[u.port as f32, u.left]);
         }

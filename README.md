@@ -118,10 +118,18 @@ Every new ship is built around one, two tiles wide and three long. It is meant t
 Three pages, picked with 1, 2 and 3 or by clicking the tabs. T or the wheel moves to the next contact or room. Everyone who looks at the glass sees the same page.
 
 - **RADAR** Click a contact on the disc or in the list to lock the whole ship onto it. Lines show how far above or below the ship each one is. SCAN FOR LIFE sends a sweep out to 2 km in 4 seconds. For the next 30 seconds the list says how many are alive aboard each ship, people adrift are contacts of their own, and the deck plan shows everyone aboard yours.
-- **ROOMS** A plan of each deck, bow at the top. Rooms in trouble are orange, and shut doors have a bar across. Click a room to see its air, temperature, power and doors. From there you can turn its oxygen valve, open or shut each door, shut all of them, or vent the room.
+- **ROOMS** A plan of each deck, bow at the top. Rooms in trouble are orange, and shut doors have a bar across. Click a room to see its air, temperature, power and doors. From there you can turn its oxygen valve, open, shut or lock each door, shut all of them, lock the whole ship, or vent the room.
 - **CAMERA** The picture from the camera in the chosen room. Every room has one up in a corner. It needs power and can be shot out.
 
 VENT TO SPACE empties a room in about 8 seconds and keeps it empty until you stop it. It puts out fires, and is just as bad for anyone inside without a suit. Air from rooms with an open door between goes too. It asks for a second click, and so does a door with no air on one side. It needs a whole air pipe to the room. In an airlock the same button works the pump, which keeps the air. A room that is cut off from the copper trunk does not answer.
+
+### Locked doors
+
+A locked door has an orange strip instead of a mint one. It opens with G for the crew it knows, and shuts itself 4 seconds after they have gone. Doors on your own ship start unlocked. LOCK SHIP on the ROOMS page locks them all. Hostile ships lock every door, outside and in. There are three ways past a lock that is not yours:
+
+- **Break it.** A breaching charge does, and so does cutting or shooting away enough of the door. The window is not part of the lock, but you fit through it.
+- **Cut its power.** A lock lets go when the rooms on both sides have none.
+- **Take the doors over.** Click TAKE OVER twice at the ship's own sensor station. They then open for you, and the locked ones no longer open for its crew.
 
 The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side.
 
@@ -188,7 +196,7 @@ You win once everyone over there is dead or out of the fight, whichever way you 
 
 - **Shoot them out.** Slugs and torpedoes hurt people as well as hulls. A hole throws splinters into the room behind it, and a blast stuns and hurts through a wall. Open the rooms to space and whoever has no suit is in trouble.
 - **Blow the ship up.** A module or a piece of equipment that loses too much to shots and blasts is destroyed. It bursts into its walls and whatever stood in it, and no repair tool brings it back. Laser and beam cutters never do that.
-- **Board.** Put on a suit, take a gun from the lockers and cross over. A BREACHING CHARGE makes a door where there is none: with one on your back, press 4 at a hull, and get well away within 5 seconds.
+- **Board.** Put on a suit, take a gun from the lockers and cross over. A BREACHING CHARGE makes a door where there is none: with one on your back, press 4 at a hull, and get well away within 5 seconds. Their doors are [locked](#locked-doors).
 
 The enemy crew are people like you. A pilot and gunners sit at their consoles, an engineer puts out fires, patches holes and loads guns, and marines come after boarders.
 
@@ -275,7 +283,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

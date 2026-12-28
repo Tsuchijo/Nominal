@@ -439,11 +439,14 @@ fn enemies_know_the_way() {
     let mut s = calm();
     s.visit(|s| {
         let rooms: Vec<Vec3> = s.foes.iter().map(|f| f.person.pos).collect();
+        // Their doors are locked to anybody else.
+        let own = std::mem::replace(&mut s.id, FOE);
         for a in &rooms {
             for b in &rooms {
                 assert!(!s.route(*a, *b).is_empty(), "{a} to {b}");
             }
         }
+        s.id = own;
     });
 }
 #[test]

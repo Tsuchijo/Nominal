@@ -564,11 +564,15 @@ impl Sim {
     }
     fn open_ahead(&mut self, next: Vec3) {
         let (at, to) = (self.pos, next - self.pos);
-        for h in self.hatches.iter_mut().filter(|h| h.closing && !h.outer) {
+        for i in 0..self.hatches.len() {
+            let h = &self.hatches[i];
+            if !h.closing || h.outer {
+                continue;
+            }
             let c = h.center.as_vec3() + 0.5;
             let near = c.distance(at) < 60. && (c - at).dot(to) > 0. && c.distance(next) < 45.;
-            if near {
-                h.closing = false;
+            if near && !self.barred(i) {
+                self.hatches[i].closing = false;
             }
         }
     }
@@ -577,7 +581,11 @@ impl Sim {
     pub fn route(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
         let spot = |c: IVec3| (c * STEP + STEP / 2).as_vec3();
         let node = |p: Vec3| (p / STEP as f32).floor().as_ivec3();
-        let doors: Vec<_> = self.hatches.iter().filter(|h| !h.outer).collect();
+        // Those that do not open for them are walls.
+        let doors: Vec<_> = (self.hatches.iter().enumerate())
+            .filter(|(i, h)| !h.outer && !self.barred(*i))
+            .map(|(_, h)| h)
+            .collect();
         let open = |c: IVec3| {
             let p = spot(c);
             if self.ship.tile_pod(p).is_none() {

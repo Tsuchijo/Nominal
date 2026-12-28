@@ -12,10 +12,18 @@ pub fn opening(class: Class, a: i32, b: i32) -> bool {
         Class::Cargo => a.abs() <= 19 && b.abs() <= 19 && a.abs() + b.abs() <= 36,
     }
 }
+/// The strip on a door that is free to open, and on a locked one.
+const FREE: u8 = 11;
+const LOCKED: u8 = 5;
+const GLASS: u8 = 10;
+/// Part of a leaf, without its window, that can go before its lock does.
+const HOLDS: f32 = 0.12;
 struct LeafCell {
     offset: IVec3,
     design: u8,
     actual: u8,
+    /// Part of the strip that shows whether it is locked.
+    strip: bool,
 }
 pub struct Hatch {
     /// Center cell of the leaf, and the axis (0, 1, 2) it closes across.
@@ -27,6 +35,12 @@ pub struct Hatch {
     pub outer: bool,
     /// Its frame is gone.
     pub dead: bool,
+    /// Opens only for the crew it knows, as long as it has power.
+    pub locked: bool,
+    /// Seconds it has stood open with nobody near.
+    pub(crate) idle: f32,
+    /// Whether the strip is orange.
+    lit: bool,
     cells: Vec<LeafCell>,
     class: Class,
 }
@@ -44,12 +58,11 @@ impl Hatch {
                 let design = if y <= -17 {
                     5
                 } else if x.abs() <= 9 && y.abs() <= 7 {
-                    // Window.
-                    10
+                    GLASS
                 } else if x.abs() <= 11 && y.abs() <= 9 {
                     3
                 } else if y == -12 && x.abs() < 7 {
-                    11
+                    FREE
                 } else if x.abs() == 14 || y.abs() == 12 {
                     4
                 } else {
@@ -59,6 +72,7 @@ impl Hatch {
                     offset: Self::map(axis, x, y),
                     design,
                     actual: design,
+                    strip: design == FREE,
                 });
             }
         }
@@ -69,6 +83,9 @@ impl Hatch {
             closing: false,
             outer: false,
             dead: false,
+            locked: false,
+            idle: 0.,
+            lit: false,
             cells,
             class,
         }
@@ -119,6 +136,41 @@ impl Hatch {
             _ => (d.x, d.y),
         };
         opening(class, x, y)
+    }
+    /// Whether so much of the leaf is gone that the lock went with it.
+    pub fn broken(&self, hull: &Volume) -> bool {
+        let at = self.anchor();
+        let (mut all, mut gone) = (0, 0);
+        for c in self.cells.iter().filter(|c| c.design != GLASS) {
+            let p = at + c.offset;
+            let seen = Self::visible(self.center, self.axis, self.class, p);
+            let now = if seen { hull.get(p) } else { c.actual };
+            all += 1;
+            gone += (now == 0) as i32;
+        }
+        gone as f32 > all as f32 * HOLDS
+    }
+    /// Turn the strip orange for locked, or back.
+    pub(crate) fn show(&mut self, lit: bool, hull: &mut Volume, original: &mut [u8]) {
+        if self.lit == lit || self.dead {
+            return;
+        }
+        self.lit = lit;
+        let color = if lit { LOCKED } else { FREE };
+        let at = self.anchor();
+        for c in self.cells.iter_mut().filter(|c| c.strip) {
+            c.design = color;
+            if c.actual != 0 {
+                c.actual = color;
+            }
+            let p = at + c.offset;
+            if Self::visible(self.center, self.axis, self.class, p) {
+                original[index(p)] = color;
+                if hull.get(p) != 0 {
+                    hull.set(p, color);
+                }
+            }
+        }
     }
     /// The frame goes, and the leaf with it.
     pub(crate) fn wreck(&mut self, hull: &mut Volume, original: &mut [u8]) {

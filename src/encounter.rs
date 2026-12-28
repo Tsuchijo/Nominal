@@ -68,6 +68,7 @@ vessel! {
     derelict: bool,
     fires: Vec<crate::fire::Fire>,
     nav: crate::sensors::Station,
+    keys: crate::auth::Side,
 }
 macro_rules! crew {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
