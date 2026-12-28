@@ -500,6 +500,14 @@ fn screen_keys(h: &mut Hud, s: &Sim, seated: bool) {
     let text = format!(" CLICK  NEXT   RIGHT CLICK  BACK{pick}{join} ");
     h.center(51, 3, &text);
 }
+/// What R does with the cart here.
+fn cart_keys(s: &Sim) -> &'static str {
+    match s.cart_job() {
+        Some(true) => "   /   R  LOAD IT",
+        Some(false) => "   /   R  UNLOAD IT",
+        None => "",
+    }
+}
 pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, String)]) -> Vec<u32> {
     use nominal::sim::Tool;
     let mut h = Hud::new();
@@ -918,7 +926,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     h.center(51, 4, " HOLD ON THE BASE OF A FIRE ");
                 } else if s.tool != Tool::Saw {
                     h.line(78, 53, 4, &format!(" {:.0} CM WIDE ", s.radius * 10.));
-                    if s.scrap_ahead(nominal::sim::TORCH).is_some() {
+                    if s.scrap_ahead(s.torch()).is_some() {
                         h.center(51, 3, " HOLD AND SWEEP TO CUT ");
                     } else {
                         h.center(51, 4, " THE LASER ONLY CUTS SCRAP, UP TO 3 M AWAY ");
@@ -938,6 +946,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let text = match (s.hopper_ahead(), s.hopper_takes(g.id)) {
                     (Some(_), Ok(())) => " COMPACT IT ".to_owned(),
                     (Some(_), Err(why)) => format!(" {why} "),
+                    _ if s.at_cart() => format!(" LET GO{} ", cart_keys(s)),
                     _ => " LET GO ".to_owned(),
                 };
                 h.center(51, 3, &text);
@@ -1033,7 +1042,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 .filter(|i| s.debris.bodies[*i].rest.is_none() || !s.debris.bodies[*i].drone)
             {
                 let text = s.describe(&s.debris.bodies[i]);
-                h.center(51, 3, &format!(" GRAB   {text} "));
+                let keys = if s.at_cart() { cart_keys(s) } else { "" };
+                h.center(51, 3, &format!(" GRAB   {text}{keys} "));
             } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
                 let act = if s.crew.suited { "TAKE OFF" } else { "PUT ON" };
                 h.center(51, 3, &format!(" {act} SUIT "));
@@ -1127,6 +1137,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let deck = s.on_station_deck();
                 let label = match m {
                     17 if deck => " TAKE A CONTRACT ",
+                    26 if deck => " BUY WHAT YOU TOUCH ",
                     15 if deck => " OPEN THE SHIPYARD'S PLANS ",
                     18 if deck => " SELL WHAT IS IN THE BAY ",
                     16 | 27 if deck => " STATION STAFF ONLY ",
@@ -1546,6 +1557,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
             None => nominal::asteroid::tonnes(&j.metals) > 0.,
         };
         let to = match to_wreck {
+            _ if s.freight_stop().is_some() => s.freight_stop().unwrap().to_owned(),
             true if hostile => format!("A HOSTILE {kind}"),
             true if rock => format!("THE {kind}"),
             true => format!("THE WRECK OF A {kind}"),
@@ -1628,6 +1640,14 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     let (tonnes, value) = s.takings();
     let share = tonnes / j.tonnes.max(0.1) * 100.;
     let text = match j.place {
+        Place::Wreck if s.haul().is_some() => {
+            let h = s.haul().unwrap();
+            let all = h.crates.len();
+            match h.unloading {
+                true => format!(" DELIVERED {} OF {all}   {:.0} CR ", h.paid.len(), h.earned),
+                false => format!(" LOADED {} OF {all} CONTAINERS ", s.stowed()),
+            }
+        }
         Place::Wreck if s.mining_here() => {
             let have = s.metal_aboard();
             let all = nominal::asteroid::tonnes(&j.metals);
@@ -1695,52 +1715,56 @@ fn station(h: &mut Hud, s: &Sim) {
     let Some(j) = s.job.as_ref().filter(|_| s.on_station_deck()) else {
         return;
     };
-    for id in [0, 2, 3] {
+    for id in [0, 2, 3, 4] {
         for row in 0..24 {
             h.screen(id, row, 1, "");
         }
     }
-    h.screen(2, 0, 3, " CONTRACTS");
+    h.screen(2, 0, 3, " CONTRACTS     /   TOUCH ONE");
     for (k, c) in j.offers.iter().enumerate() {
         let row = BOARD.0 + k * BOARD.1;
         let mine = j.chosen == Some(k);
-        let style = if mine { 3 } else { 4 };
-        if c.bounty > 0. {
-            h.screen(2, row, 5, &format!(" HOSTILE {}", c.name));
-            h.screen(
-                2,
-                row + 1,
-                1,
-                &format!("  BOUNTY ON HER CREW{:7.0} CR", c.bounty),
-            );
-        } else {
-            h.screen(2, row, style, &format!(" {}", c.title()));
-            let text = match c.rock() {
-                true => ores(&c.metals),
-                false => format!("  PARTS THAT MAY WORK  {:7}", c.parts),
-            };
-            h.screen(2, row + 1, 1, &text);
-        }
-        h.screen(
-            2,
-            row + 2,
-            1,
-            &if c.bounty > 0. {
-                format!("  PARTS, IF INTACT  {:7.0} CR", c.value)
-            } else if c.rock() {
-                format!("  IF YOU GET IT ALL {:7.0} CR", c.value)
-            } else {
-                format!("  IF ALL OF THEM DO {:7.0} CR", c.value)
-            },
-        );
-        let (style, text) = match mine {
-            true => (2, "  >> YOURS. FLY TO THE EXIT"),
-            false => (5, "  TOUCH TO TAKE IT"),
+        let what = match mine {
+            true => format!(">>{}", c.title()),
+            false => format!(" {}", c.title()),
         };
-        h.screen(2, row + 3, style, text);
+        let style = match mine {
+            true => 3,
+            false if c.bounty > 0. => 5,
+            false => 4,
+        };
+        h.screen(2, row, style, &what);
+        let (first, second) = if c.bounty > 0. {
+            let gold = match c.loot > 0. {
+                true => format!("  HER GOLD {:8.0} CR", c.loot),
+                false => format!("  HER PARTS {:7.0} CR", c.value),
+            };
+            (format!("  THE CREW {:8.0} CR", c.bounty), gold)
+        } else if c.freight > 0 {
+            (
+                format!("  {} CONTAINERS. BRING AN ARM", c.freight),
+                format!("  ALL DELIVERED {:9.0} CR", c.value),
+            )
+        } else if c.rock() {
+            (
+                ores(&c.metals),
+                format!("  IF YOU GET IT ALL {:7.0} CR", c.value),
+            )
+        } else {
+            (
+                format!("  PARTS THAT MAY WORK  {:7}", c.parts),
+                format!("  IF ALL OF THEM DO {:7.0} CR", c.value),
+            )
+        };
+        h.screen(2, row + 1, 1, &first);
+        h.screen(2, row + 2, 1, &second);
     }
-    h.screen(2, 22, 1, " PLAIN SCRAP PAYS THE SAME");
-    h.screen(2, 23, 1, " EVERYWHERE. ONE AT A TIME.");
+    let foot = match j.chosen {
+        Some(_) => (3, " TAKEN. FLY TO THE EXIT RING"),
+        None => (1, " SCRAP PAYS THE SAME ANYWHERE"),
+    };
+    h.screen(2, 22, foot.0, foot.1);
+    shop(h, s, j.bank);
     h.screen(0, 0, 3, " SHIPYARD      /    BERTH 1");
     let (parts, mass) = s.other.as_ref().map_or((0, 0.), |o| {
         let n = o.design.as_ref().map_or(0, |d| d.modules().count());
@@ -1762,14 +1786,14 @@ fn station(h: &mut Hud, s: &Sim) {
     h.screen(3, 3, 1, &format!(" WE PAY      {value:14.0} CR"));
     let (style, text) = match tonnes > 0. {
         true => (3, " TOUCH TO SELL IT ALL"),
-        false => (5, " STACK SCRAP IN THE PENS"),
+        false => (5, " BRING YOUR SCRAP IN HERE"),
     };
     h.screen(3, 5, style, text);
     h.screen(3, 7, 1, &format!(" YOUR ACCOUNT{:14.0} CR", j.bank));
     let Some(r) = &j.report else {
-        h.screen(3, 10, 1, " CUBES AND CRATES GO IN THE");
-        h.screen(3, 11, 1, " PENS. LARGE PIECES CAN JUST");
-        h.screen(3, 12, 1, " BE PUT DOWN ON THE DECK.");
+        h.screen(3, 10, 1, " THROW CUBES IN, OR BRING A");
+        h.screen(3, 11, 1, " LOAD ON THE CART. SET LARGE");
+        h.screen(3, 12, 1, " PIECES DOWN ON THE DECK.");
         return;
     };
     h.screen(3, 9, 4, " LAST SALE");
@@ -1808,6 +1832,26 @@ fn station(h: &mut Hud, s: &Sim) {
     if r.buried > 0 {
         h.screen(3, 23, 5, &format!(" {} PAID A THIRD. CUT CLOSER", r.buried));
     }
+}
+/// The price list of the supply shop.
+fn shop(h: &mut Hud, s: &Sim, bank: f32) {
+    use nominal::shop::{LIST, PAGE, STOCK, TURN};
+    h.screen(4, 0, 3, &format!(" SUPPLIES  /  YOU HAVE {bank:.0} CR"));
+    for (n, (_, name, price)) in s.price_list().enumerate() {
+        let row = LIST.0 + n * LIST.1;
+        let style = if price <= bank { 4 } else { 1 };
+        h.screen(4, row, style, &format!(" {name:22.22}{price:5.0} CR"));
+        let text = if price <= bank {
+            ""
+        } else {
+            "   NOT ENOUGH CREDITS"
+        };
+        h.screen(4, row + 1, if price <= bank { 4 } else { 1 }, text);
+    }
+    let page = s.job.as_ref().map_or(0, |j| j.page) + 1;
+    let of = STOCK.len().div_ceil(PAGE);
+    h.screen(4, TURN, 3, &format!(" MORE  >        PAGE {page} OF {of}"));
+    h.screen(4, TURN + 1, 3, "");
 }
 /// The valve panel.
 fn valves(h: &mut Hud, s: &Sim) {

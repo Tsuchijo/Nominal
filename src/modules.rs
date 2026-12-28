@@ -156,7 +156,8 @@ impl System {
     pub fn limit(self) -> usize {
         match self {
             System::Helm | System::Arm | System::ArmStation => 1,
-            System::WeaponsStation | System::DroneStation => 2,
+            System::WeaponsStation => 4,
+            System::DroneStation => 2,
             // As many as the desk has screens for.
             System::DroneBay => crate::camera::MOST,
             System::Reactor => 3,
@@ -552,7 +553,7 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 24] = [
+pub const FIXTURES: [&str; 26] = [
     "weapons station",
     "helm",
     "command deck",
@@ -577,6 +578,8 @@ pub const FIXTURES: [&str; 24] = [
     "contract board",
     "shipyard desk",
     "buyer",
+    "shop counter",
+    "cargo bay",
 ];
 fn side(name: &str) -> Result<IVec3, String> {
     Ok(match name {

@@ -4,7 +4,7 @@ use glam::{Quat, Vec3};
 use nominal::{
     coop::{Action, Frame},
     flight::Input,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     press::cube,
     salvage::Worth,
     ship::Role,
@@ -15,7 +15,7 @@ use nominal::{
 mod common;
 use common::supplied;
 fn ship(name: &str) -> Design {
-    let p = PRESETS.iter().find(|p| p.0 == name).expect("example");
+    let p = HULLS.iter().find(|p| p.0 == name).expect("example");
     Design::from_text(p.1).unwrap()
 }
 fn port(two: bool) -> Sim {
@@ -99,6 +99,11 @@ fn stack(s: &mut Sim, w: Worth) {
         .expect("room");
     s.place_item(k, i, cube(w, Vec3::ZERO).unwrap());
 }
+/// Loose pieces, not counting the station's cart.
+fn pieces(s: &Sim) -> usize {
+    let all = s.debris.bodies.iter();
+    all.filter(|b| b.owner != nominal::cart::CART).count()
+}
 fn worth(s: &Sim) -> f32 {
     s.takings().1
 }
@@ -126,7 +131,7 @@ fn the_crew_starts_on_a_station_that_runs() {
 #[test]
 fn every_ship_finds_a_berth() {
     std::thread::scope(|t| {
-        for p in &PRESETS {
+        for p in &HULLS {
             t.spawn(move || {
                 let mut s = Sim::station(&Design::from_text(p.1).unwrap(), 5, false);
                 let berth = s.job.as_ref().unwrap().berth;
@@ -346,7 +351,7 @@ fn the_load_comes_home_and_is_sold() {
     travel(&mut s);
     assert_eq!(place(&s), Place::Station);
     assert!((worth(&s) - whole).abs() < 1., "{} {whole}", worth(&s));
-    assert_eq!(s.debris.bodies.len(), 1, "the rest stays behind");
+    assert_eq!(pieces(&s), 1, "the rest stays behind");
     // A different wreck next time does not change what this one is worth.
     s.choose(2);
     travel(&mut s);
@@ -384,7 +389,7 @@ fn the_load_comes_home_and_is_sold() {
     let j = s.job.as_ref().unwrap();
     assert!((j.bank - due).abs() < 1., "{} {due} {:?}", j.bank, j.report);
     assert_eq!(j.report.as_ref().unwrap().tonnes, tonnes);
-    assert!(s.debris.bodies.is_empty() && solid(&s) < before);
+    assert!((pieces(&s) == 0) && solid(&s) < before);
     assert_eq!((s.on_offer().0, s.items.len()), (0., left));
     s.sell();
     assert!((s.job.as_ref().unwrap().bank - due).abs() < 1., "only once");
@@ -429,7 +434,7 @@ fn a_caged_piece_comes_home_and_is_sold() {
     travel(&mut s);
     assert_eq!(place(&s), Place::Station);
     assert_eq!(held(&s).map(|r| r.0), Some(0), "still in the cage");
-    assert_eq!(s.debris.bodies.len(), 1, "the rest stays behind");
+    assert_eq!(pieces(&s), 1, "the rest stays behind");
     // Carried over to the buyer.
     s.board();
     s.mode = Mode::Suit;
@@ -441,7 +446,7 @@ fn a_caged_piece_comes_home_and_is_sold() {
     rest(&mut s, 2.);
     assert_eq!(held(&s).map(|r| r.0), Some(1), "in the buyer's bay");
     s.sell();
-    assert!(s.job.as_ref().unwrap().bank > 0. && s.debris.bodies.is_empty());
+    assert!(s.job.as_ref().unwrap().bank > 0. && (pieces(&s) == 0));
 }
 #[test]
 fn the_clamps_let_go_and_take_hold() {

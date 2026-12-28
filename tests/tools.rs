@@ -7,14 +7,14 @@ use nominal::{
     coop::Action,
     items::Item,
     modules::{all, catalog, find, item, Shape, Size, System},
-    parts::{rotate, Design, Gear, Part, PRESETS, SIDES},
+    parts::{rotate, Design, Gear, Part, HULLS, SIDES},
     sim::{Sim, Tool},
 };
 fn preset(name: &str) -> Sim {
     supplied(Sim::from_design(&design(name)))
 }
 fn design(name: &str) -> Design {
-    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
     Design::from_text(text).expect("valid ship")
 }
 /// Look at a place from arm's length, from a side where it is in plain view.
@@ -53,7 +53,7 @@ fn stow(s: &mut Sim, size: Size) {
 #[test]
 fn ships_carry_their_tools_in_storage() {
     let old = "BRIDGE 0 0 0 0";
-    let ships = PRESETS
+    let ships = HULLS
         .iter()
         .map(|p| p.1)
         .chain([old, "COMMAND_DECK 0 0 0 0"]);

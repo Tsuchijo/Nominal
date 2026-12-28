@@ -5,7 +5,7 @@ use nominal::{
     body::FOE,
     coop::Action,
     flight::Input,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     sensors::{Key, LEAF},
     ship::Role,
     sim::{Mode, Sim},
@@ -16,7 +16,7 @@ fn step(s: &mut Sim, n: usize) {
     }
 }
 fn design() -> Design {
-    let text = PRESETS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
     Design::from_text(text).unwrap()
 }
 /// In the room behind a door inside the ship, looking at it.

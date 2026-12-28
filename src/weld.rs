@@ -113,7 +113,7 @@ impl Weld {
 }
 impl Sim {
     /// Cells the tool can put back. Grips move through theirs.
-    fn broken(&self, c: IVec3) -> bool {
+    pub(crate) fn broken(&self, c: IVec3) -> bool {
         crate::inside(c)
             && matches!(self.hull.get(c), 0 | 14)
             && !matches!(self.blueprint[index(c)], 0 | 14 | 19..=21)

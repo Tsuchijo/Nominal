@@ -130,6 +130,67 @@ crew! {
     message: String,
     remaining: f32,
 }
+/// Where somebody really was before a look ahead.
+pub struct Present {
+    crew: Crew,
+    item: Option<(usize, Vec3, Quat)>,
+}
+/// Ticks that are looked ahead in full. After that only the head turns.
+const AHEAD: usize = 90;
+impl Sim {
+    /// Move whoever is in front as they will have moved once controls that are still
+    /// under way have been to the other computer and back. Only for drawing: `recall`
+    /// has to follow before anything else happens.
+    pub fn foresee<'a>(&mut self, inputs: impl Iterator<Item = &'a Input>) -> Present {
+        let item = self.carry.and_then(|i| Some((i, self.items.get(i)?)));
+        let now = Present {
+            crew: Crew::from(&*self),
+            item: item.map(|(i, item)| (i, item.pos, item.rotation)),
+        };
+        if self.senseless() {
+            return now;
+        }
+        let (from, head) = (self.pos, self.head);
+        let still = self.trip().is_some();
+        let motion = self.flight.steady(crate::sim::DT);
+        for (n, i) in inputs.enumerate() {
+            self.input = *i;
+            if still || n >= AHEAD {
+                self.input = Input {
+                    turn: i.turn,
+                    look: true,
+                    ..Default::default()
+                };
+            }
+            self.focus_view();
+            self.look_about(self.input);
+            if self.mode != Mode::Suit {
+                continue;
+            }
+            self.sense();
+            if n < AHEAD {
+                self.step_suit(self.input, &motion);
+            } else {
+                let t = self.input.turn;
+                self.head *= Quat::from_rotation_y(-t[0]) * Quat::from_rotation_x(-t[1]);
+            }
+        }
+        // What is in their hands comes along.
+        if let Some((i, pos, rotation)) = now.item {
+            let turn = (self.head * head.inverse()).normalize();
+            self.items[i].pos = self.pos + turn * (pos - from);
+            self.items[i].rotation = (turn * rotation).normalize();
+        }
+        now
+    }
+    pub fn recall(&mut self, now: Present) {
+        let Present { mut crew, item } = now;
+        self.relieve(&mut crew);
+        if let Some((i, pos, rotation)) = item {
+            (self.items[i].pos, self.items[i].rotation) = (pos, rotation);
+        }
+    }
+}
 /// Turns places in one ship's cells into places in another's.
 #[derive(Clone, Copy)]
 pub struct Link {

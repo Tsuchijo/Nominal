@@ -5,13 +5,13 @@ use nominal::{
     coop::{Action, Frame},
     flight::Input,
     net::{Event, Net},
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     ship::Role,
     sim::{Mode, Sim, Tool, DT},
 };
 use std::time::{Duration, Instant};
 fn ship(name: &str) -> Design {
-    let p = PRESETS.iter().find(|p| p.0 == name).expect("example");
+    let p = HULLS.iter().find(|p| p.0 == name).expect("example");
     Design::from_text(p.1).unwrap()
 }
 /// Put whoever is in front at a station.
@@ -287,6 +287,11 @@ fn two_people_on_one_ship() {
     let held = s.mate.as_ref().unwrap().carry.expect("still in hand");
     assert_eq!(s.items[held].id, id);
 }
+/// Games that look for each other find those of other tests too.
+fn alone() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
 /// Poll both ends until something is true.
 fn until(a: &mut Net, b: &mut Net, mut done: impl FnMut(&mut Net, &mut Net) -> bool) {
     let start = Instant::now();
@@ -321,6 +326,7 @@ fn begin(host: &mut Net, guest: &mut Net) -> [Sim; 2] {
 }
 #[test]
 fn two_games_over_a_connection() {
+    let _alone = alone();
     let mut host = Net::host(0).unwrap();
     let mut guest = Net::join(&format!("127.0.0.1:{}", host.port().unwrap()));
     until(&mut host, &mut guest, |a, b| {
@@ -361,13 +367,11 @@ fn two_games_over_a_connection() {
                     std::thread::sleep(Duration::from_millis(2));
                 }
                 let t = &mut asked[k];
-                if ticks[k] < 200
-                    && n.advance(&mut sims[k], || {
+                if ticks[k] < 200 {
+                    ticks[k] += n.advance(&mut sims[k], || {
                         *t += 1;
                         script(k as u32, *t)
-                    })
-                {
-                    ticks[k] += 1;
+                    }) as u32;
                 }
             }
             ticks == [200; 2]
@@ -406,6 +410,7 @@ fn two_games_over_a_connection() {
 /// A simulation that has gone its own way is noticed within a second or so.
 #[test]
 fn disagreement_ends_the_shift() {
+    let _alone = alone();
     let mut host = Net::host(0).unwrap();
     let mut guest = Net::join(&format!("127.0.0.1:{}", host.port().unwrap()));
     until(&mut host, &mut guest, |a, b| {
@@ -433,6 +438,7 @@ fn disagreement_ends_the_shift() {
 }
 #[test]
 fn strangers_are_turned_away() {
+    let _alone = alone();
     use std::io::Write;
     let mut host = Net::host(0).unwrap();
     let mut s = std::net::TcpStream::connect(("127.0.0.1", host.port().unwrap())).unwrap();
@@ -448,6 +454,7 @@ fn strangers_are_turned_away() {
 /// The guest may be quicker to start than the host.
 #[test]
 fn an_early_guest_keeps_calling() {
+    let _alone = alone();
     let port = Net::host(0).unwrap().port().unwrap();
     let mut guest = Net::join(&format!("127.0.0.1:{port}"));
     let start = Instant::now();
@@ -462,4 +469,134 @@ fn an_early_guest_keeps_calling() {
         b.poll();
         a.linked() && b.linked()
     });
+}
+/// Two games in a crew, on the station.
+fn crewed() -> (Net, Net, [Sim; 2]) {
+    let mut host = Net::host(0).unwrap();
+    let mut guest = Net::join(&format!("127.0.0.1:{}", host.port().unwrap()));
+    let sims = meet(&mut host, &mut guest);
+    (host, guest, sims)
+}
+fn meet(host: &mut Net, guest: &mut Net) -> [Sim; 2] {
+    until(host, guest, |a, b| {
+        a.poll();
+        b.poll();
+        a.linked() && b.linked()
+    });
+    host.set_ready(Some(&ship("SALVAGE TUG")));
+    guest.set_ready(Some(&ship("SCOUT")));
+    begin(host, guest)
+}
+/// The host plays on while the guest's computer hangs. Afterwards the guest catches
+/// up to the same tick, and its controls still count.
+#[test]
+fn one_slow_computer_does_not_hold_up_the_other() {
+    let _alone = alone();
+    let (mut host, mut guest, mut sims) = crewed();
+    let mut t = [0u32; 2];
+    let mut go = |n: &mut Net, sims: &mut [Sim; 2], k: usize| {
+        assert!(n.poll().is_empty());
+        n.advance(&mut sims[k], || {
+            t[k] += 1;
+            script(k as u32, t[k])
+        })
+    };
+    let mut done = [0, 0];
+    for _ in 0..300 {
+        assert_eq!(go(&mut host, &mut sims, 0), 1, "the host waited");
+        done[0] += 1;
+    }
+    let start = Instant::now();
+    while done != [500; 2] {
+        assert!(start.elapsed() < Duration::from_secs(20), "{done:?}");
+        if done[0] < 500 {
+            done[0] += go(&mut host, &mut sims, 0);
+        }
+        if done[1] < done[0] {
+            done[1] += go(&mut guest, &mut sims, 1);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(host.poll().is_empty() && guest.poll().is_empty());
+    sims[1].swap_crew();
+    assert_eq!(sims[0].digest(), sims[1].digest());
+}
+/// While the host's computer hangs, the guest can still look around and move, and
+/// none of that upsets the real game.
+#[test]
+fn the_guest_is_never_frozen() {
+    let _alone = alone();
+    let (_host, mut guest, mut sims) = crewed();
+    let s = &mut sims[1];
+    let (digest, pos, head) = (s.digest(), s.pos, s.head);
+    for _ in 0..40 {
+        guest.advance(s, || Frame {
+            input: Input {
+                axes: Vec3::X,
+                turn: [0.01, 0.],
+                ..Default::default()
+            },
+            actions: Vec::new(),
+        });
+    }
+    let now = s.foresee(guest.pending());
+    assert!(s.pos.distance(pos) > 3., "{}", s.pos.distance(pos));
+    assert!(s.head.angle_between(head) > 0.3);
+    s.recall(now);
+    assert_eq!((s.digest(), s.pos, s.head), (digest, pos, head));
+}
+/// What the guest sees ahead of time is where they end up.
+#[test]
+fn looking_ahead_comes_true() {
+    let mut s = Sim::station(&ship("SALVAGE TUG"), 5, true);
+    let walk = Input {
+        axes: Vec3::new(0.3, 0., -1.),
+        turn: [0.004, 0.001],
+        ..Default::default()
+    };
+    let now = s.foresee([walk; 30].iter());
+    let (pos, head) = (s.pos, s.head);
+    s.recall(now);
+    let f = Frame {
+        input: walk,
+        actions: Vec::new(),
+    };
+    for _ in 0..30 {
+        s.step_both([&f, &idle()]);
+    }
+    assert!(s.pos.distance(pos) < 0.5, "{}", s.pos.distance(pos));
+    assert!(s.head.angle_between(head) < 0.01);
+}
+/// Through the public relays, so it needs the internet.
+#[test]
+#[ignore]
+fn a_code_is_enough_to_find_a_friend() {
+    let _alone = alone();
+    let mut host = Net::invite(0).unwrap();
+    let start = Instant::now();
+    while host.code().is_none() {
+        host.poll();
+        assert!(
+            start.elapsed() < Duration::from_secs(25),
+            "{:?}",
+            host.status()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut guest = Net::search();
+    // However it is written.
+    guest.paste(&host.code().unwrap().to_lowercase());
+    let mut sims = meet(&mut host, &mut guest);
+    let mut done = [0, 0];
+    until(&mut host, &mut guest, |a, b| {
+        for (k, n) in [a, b].into_iter().enumerate() {
+            assert!(n.poll().is_empty());
+            if done[k] < 120 {
+                done[k] += n.advance(&mut sims[k], idle);
+            }
+        }
+        done == [120; 2]
+    });
+    sims[1].swap_crew();
+    assert_eq!(sims[0].digest(), sims[1].digest());
 }

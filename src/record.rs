@@ -56,6 +56,7 @@ pub struct Record {
     parts: [f32; 4],
     summaries: u32,
     scene: Option<Scene>,
+    crew: Option<(Instant, u32)>,
 }
 impl Default for Record {
     fn default() -> Self {
@@ -71,6 +72,7 @@ impl Default for Record {
             parts: [0.; 4],
             summaries: 0,
             scene: None,
+            crew: None,
         }
     }
 }
@@ -82,6 +84,20 @@ impl Record {
     /// Pictures have stopped for a good reason, so the gap is not a stutter.
     pub fn pause(&mut self) {
         self.last = None;
+    }
+    /// How the two games keep up, whether or not there are pictures.
+    pub fn crew(&mut self, (tick, waiting): (u32, usize), behind: usize, hidden: bool) {
+        let (since, from) = *self.crew.get_or_insert((Instant::now(), tick));
+        let gone = since.elapsed().as_secs_f32();
+        if gone < EVERY {
+            return;
+        }
+        self.crew = Some((Instant::now(), tick));
+        let pace = tick.saturating_sub(from) as f32 / gone;
+        let seen = if hidden { ", window hidden" } else { "" };
+        note(&format!(
+            "Crew: tick {tick}, {pace:.1} a second, {waiting} controls and {behind} ticks waiting{seen}"
+        ));
     }
     /// Another picture is done.
     pub fn frame(&mut self, w: Work, s: &Sim, lag: Option<(u32, usize)>) {

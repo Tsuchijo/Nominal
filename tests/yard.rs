@@ -5,7 +5,7 @@ use nominal::{
     editor::{Act, Editor},
     flight::Input,
     modules::{all, module, Class, System},
-    parts::{rotate, Basis, Design, Gear, Part, PRESETS, TURNS},
+    parts::{rotate, Basis, Design, Gear, Part, HULLS, TURNS},
     ship::{Device, Role},
     sim::{Mode, Sim, Tool},
     yard, BRICKS,
@@ -19,7 +19,7 @@ fn bare() -> Design {
     Design::from_text("BRIDGE 0 0 0 0").unwrap()
 }
 fn preset(i: usize) -> Design {
-    Design::from_text(PRESETS[i].1).unwrap()
+    Design::from_text(HULLS[i].1).unwrap()
 }
 fn step(s: &mut Sim, n: usize, axes: Vec3) {
     for _ in 0..n {
@@ -124,7 +124,7 @@ fn parts_are_sound_rolled() {
 }
 #[test]
 fn presets_are_powered_and_whole() {
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         let d = Design::from_text(text).unwrap_or_else(|| panic!("{name}"));
         assert_eq!(d.ready(), Ok(()), "{name}");
         assert_eq!(Design::from_text(&d.to_text()), Some(d.clone()));
@@ -588,6 +588,15 @@ fn hangars_only_go_on_airlocks() {
     let room = Part::new("HUB", [0, -2, 1], 0);
     assert_eq!(d.fits(room), Ok(()));
     assert!(d.sealed(room).unwrap_err().contains("OPEN TO SPACE"));
+    // Every ship that comes with the game keeps to it.
+    for (name, text) in HULLS {
+        let d = Design::from_text(text).unwrap();
+        for i in 0..d.parts.len() {
+            let mut rest = d.clone();
+            let part = rest.parts.remove(i);
+            assert_eq!(rest.sealed(part), Ok(()), "{name} {}", part.module.name);
+        }
+    }
     // Ships from before the rule still load.
     let old = "COMMAND_DECK 0 0 0 0\nHUB 0 -1 1 0\nHANGAR -1 -2 -2 0\n";
     assert!(Design::from_text(old).is_some());
@@ -595,7 +604,7 @@ fn hangars_only_go_on_airlocks() {
 #[test]
 fn rooms_can_be_inspected() {
     use nominal::editor::Act;
-    let text = PRESETS.iter().find(|p| p.0 == "SCOUT").unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == "SCOUT").unwrap().1;
     let mut e = Editor::new(Design::from_text(text).unwrap());
     let before = e.design.clone();
     assert!(e.inspect, "nothing in hand at first");

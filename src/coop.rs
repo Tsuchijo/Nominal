@@ -92,6 +92,22 @@ impl Frame {
         }
         out
     }
+    /// Several ticks' worth of controls at once.
+    pub fn merge(&mut self, next: Self) {
+        let before = self.input.turn;
+        self.input = next.input;
+        self.input.turn[0] += before[0];
+        self.input.turn[1] += before[1];
+        self.actions.extend(next.actions);
+    }
+    /// What goes on when nothing new is heard: keys stay down, the mouse is still.
+    pub fn held(&self) -> Self {
+        let turn = [0.; 2];
+        Self {
+            input: Input { turn, ..self.input },
+            actions: Vec::new(),
+        }
+    }
     /// None for anything that no honest game would send.
     pub fn decode(b: &[u8]) -> Option<Self> {
         let real = |b: &[u8], most: f32| {
@@ -219,6 +235,7 @@ impl Sim {
             Action::Spin if seated => {}
             Action::Spin if drone => self.work_bay(),
             Action::Spin if on_foot && self.aimed_drone().is_some() => self.service_drone(),
+            Action::Spin if on_foot && self.at_cart() => self.work_cart(),
             Action::Spin if on_foot && self.tool == Tool::Hands && self.back.is_some() => {
                 self.unload()
             }
@@ -272,6 +289,12 @@ impl Sim {
             add(&[j.number as f32, j.bank, j.fees, j.finds.len() as f32]);
             let chosen = j.chosen.map_or(-1., |k| k as f32);
             add(&[j.place as u8 as f32, chosen, j.hush]);
+            add(&[j.page as f32]);
+            add(&j.cart.digest());
+            if let Some(h) = &j.haul {
+                add(&[h.crates.len() as f32, h.paid.len() as f32, h.earned]);
+                add(&[h.unloading as u8 as f32]);
+            }
             add(&[j.bridge.out, j.bridge.air, j.bridge.leaving as u8 as f32]);
             if let Some(t) = &j.trip {
                 add(&[t.leg as u8 as f32, t.t]);

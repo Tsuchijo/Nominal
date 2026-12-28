@@ -105,7 +105,7 @@ impl Sim {
     pub fn other_name(&self) -> &'static str {
         let Some(o) = &self.other else { return "" };
         let docked = self.job.as_ref().is_some_and(|j| j.place == Place::Station);
-        if o.mine || o.derelict || docked || self.nav.named {
+        if o.mine || o.derelict || docked || self.at_depot() || self.nav.named {
             o.name
         } else {
             "UNKNOWN SHIP"

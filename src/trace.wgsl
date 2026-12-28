@@ -231,7 +231,9 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                     lamp=vec2f(half.x-.55,-.45);r=.28;
                 }
                 if(length(p-lamp)<r){m=95u+u32(w.up.w);}else if(length(p-lamp)<r+.1){m=92u;}
+                // The rim of an airlock's can be seen from afar.
                 if(edge<.1){m=94u;}
+                if(w.at.w>1.5&&edge<.2){m=95u+u32(w.up.w);}
             }
             h=Hit(o+d*best.w,basis*best.xyz,m,best.w);
         }
@@ -379,6 +381,7 @@ fn albedo(h:Hit)->vec3f{
             vec3f(.42,.44,.46),vec3f(.05),vec3f(.02,.5,.2),vec3f(.6,.3,.02),vec3f(.6,.03,.02));
         return tint[min(h.m-90u,8u)];
     }
+    if(h.m==247u||h.m==248u){return vec3f(.3);}
     if(h.m>=100u){return paint(h.m-100u)*(0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=32u){
         let i=3u*(h.m-32u);let c=cam.items[i];let q=cam.items[i+1u];
@@ -450,6 +453,9 @@ fn emission(h:Hit)->vec3f{
         return vec3f(0.);
     }
     if(m==253u){return vec3f(.05,.42,.02);}
+    // Lamps of airlocks: air inside, and none.
+    if(m==247u){return vec3f(6.,.75,.06);}
+    if(m==248u){return vec3f(.25,3.2,1.5);}
     if(m>=30u||m==25u){return vec3f(0);}
     if(m==24u){return vec3f(1.5,.26,.03)*plant().x;}
     if(m==23u){return vec3f(6.,5.8,5.2)*plant().z;}

@@ -3,7 +3,6 @@
 //! so they can be small, stand at any angle and move. switches() in trace.wgsl
 //! draws them.
 use crate::{
-    airlock::Phase,
     breach::Cabin,
     ship::{Panel, Role, Ship},
     sim::{Mode, Sim},
@@ -125,11 +124,13 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>) -> Vec<Swit
         }
         let doors = [p.mount.switch].into_iter().chain(p.mount.buttons);
         for plate in doors.flatten() {
-            let (on, lamp) = match cabin.and_then(|c| Some((c.phase(pod)?, c.fills(pod)))) {
-                Some((Phase::Emptying | Phase::Filling, fills)) => (!fills, Lamp::Amber),
-                Some((_, true)) => (false, Lamp::Red),
-                Some((_, false)) => (true, Lamp::Green),
-                None => (true, Lamp::Dark),
+            // The same colors as the lamps on the doors: orange for air, green for none.
+            let lock = cabin.filter(|c| c.phase(pod).is_some());
+            let on = !lock.is_some_and(|c| c.fills(pod));
+            let lamp = match lock.map(|c| c.airy(pod)) {
+                Some(true) => Lamp::Amber,
+                Some(false) => Lamp::Green,
+                None => Lamp::Dark,
             };
             add(Work::Airlock, plate, AIRLOCK, on, lamp, p.spec.name);
         }

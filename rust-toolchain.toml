@@ -1,0 +1,4 @@
+# Both players' games have to come out the same, so everyone builds with this.
+[toolchain]
+channel = "1.91.1"
+components = ["rustfmt", "clippy"]

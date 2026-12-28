@@ -7,13 +7,13 @@ use nominal::{
     coop::Action,
     flight::Input,
     modules::System,
-    parts::{Design, Part, PRESETS, SIDES},
+    parts::{Design, Part, HULLS, SIDES},
     ship::Role,
     sim::{Mode, Sim},
     track::Target,
 };
 fn preset(name: &str) -> Sim {
-    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
     supplied(Sim::from_design(&Design::from_text(text).expect("valid ship")).with_raider())
 }
 fn fly(s: &mut Sim) {
@@ -38,7 +38,7 @@ fn watch(s: &mut Sim, side: IVec3) -> usize {
 /// Every example ship can see all round, from outside its hull, past itself.
 #[test]
 fn cameras_cover_every_side() {
-    for (name, _) in PRESETS {
+    for (name, _) in HULLS {
         let mut s = preset(name);
         fly(&mut s);
         assert_eq!(s.cameras().len(), 6, "{name}");
@@ -174,7 +174,7 @@ fn a_lost_camera_takes_only_its_own_picture() {
 }
 #[test]
 fn no_launch_without_a_camera() {
-    let mut d = Design::from_text(PRESETS[0].1).unwrap();
+    let mut d = Design::from_text(HULLS[0].1).unwrap();
     d.gear.retain(|g| g.module.system != System::Camera);
     assert_eq!(d.ready(), Err("ADD A CAMERA SO THE PILOT CAN SEE"));
 }

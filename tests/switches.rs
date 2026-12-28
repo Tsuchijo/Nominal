@@ -5,13 +5,13 @@ use glam::{Quat, Vec3};
 use nominal::{
     flight::Input,
     modules::{Stat, System},
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     ship::{Device, START},
     sim::Sim,
     switches::{Switch, Work},
 };
 fn ship(name: &str) -> Sim {
-    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
     Sim::from_design(&Design::from_text(text).unwrap())
 }
 /// Look straight at one from half a metre off.
@@ -37,7 +37,7 @@ fn drive(s: &Sim) -> f32 {
 /// All of them, on every ship: in reach, on a wall, and with a name on them.
 #[test]
 fn every_switch_can_be_reached() {
-    for (name, _) in PRESETS {
+    for (name, _) in HULLS {
         let mut s = ship(name);
         let all = s.switches();
         let is = |w: Work| all.iter().any(|a| a.work == w);

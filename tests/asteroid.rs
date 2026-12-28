@@ -7,7 +7,7 @@ use nominal::{
     coop::Action,
     flight::Input,
     modules::System,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     press::cube,
     salvage::Worth,
     scan::EXAMPLE,
@@ -30,7 +30,7 @@ fn only(k: usize, t: f32) -> Worth {
     }
 }
 fn ship(name: &str, extra: &str) -> Design {
-    let p = PRESETS.iter().find(|p| p.0 == name).expect("example");
+    let p = HULLS.iter().find(|p| p.0 == name).expect("example");
     Design::from_text(&format!("{}{extra}", p.1)).unwrap()
 }
 fn mine() -> Sim {

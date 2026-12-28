@@ -4,12 +4,12 @@ use nominal::{
     camera::Feed,
     coop::Action,
     flight::Input,
-    parts::{Design, Part, PRESETS},
+    parts::{Design, Part, HULLS},
     ship::Role,
     sim::{Mode, Sim},
 };
 fn carrier() -> Sim {
-    let text = PRESETS.iter().find(|p| p.0 == "CARRIER").unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == "DRONE SHIP").unwrap().1;
     let mut s = Sim::from_design(&Design::from_text(text).unwrap());
     step(&mut s, 5, Input::default());
     s
@@ -248,7 +248,7 @@ fn screens_need_the_box_that_feeds_them() {
 /// Two people do not share a chair, and both see the same walls.
 #[test]
 fn two_people_watch_together() {
-    let text = PRESETS.iter().find(|p| p.0 == "CARRIER").unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == "DRONE SHIP").unwrap().1;
     let mut s = Sim::salvage(&Design::from_text(text).unwrap(), 3, 1, true);
     let none = nominal::coop::Frame::default();
     s.step_both([&none, &none]);

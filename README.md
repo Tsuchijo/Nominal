@@ -14,7 +14,7 @@ If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and l
 
 You start in the hall of a space station, with your ship in the berth outside. Pick a wreck, fly out to it, take it apart, bring home as much as you can and sell it. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
 
-1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with two wrecks, two bounties and an asteroid on the board. Click a wreck to begin with. See [Bounties](#bounties) and [Asteroids](#asteroids) for the other kinds. You can change your mind until you leave.
+1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with two wrecks, two bounties, an asteroid and a delivery on the board. Click a wreck to begin with. See [Bounties](#bounties), [Asteroids](#asteroids) and [Deliveries](#deliveries) for the other kinds. You can change your mind until you leave.
 2. **Choose a ship.** The SHIPYARD is across the hall, with a window on the berth. Click its desk to see the plans, and order another ship or rebuild yours. You can keep the salvage tug for now. See [Shipyard](#shipyard).
 3. **Go aboard.** Hatches start shut, so press G at each one. An AIRBRIDGE full of air reaches from the station's AIRLOCK to that of your ship whenever it is in the berth, so you can float across without a suit. Push the ship away from the helm and the bridge comes in first, unless somebody is in it. It works with every ship that has an airlock or a LOADING BAY, on any side. If the one it would use is wrecked it takes another, and if none is left you have to put on a suit and cross over outside.
 4. **Fly to the exit.** Click the captain's chair to take the helm and push forward. The clamps let go. J locks onto the EXIT, a ring of light 150 m out. Fly into it, and once everybody is seated at a console, with one of you at the helm, a countdown starts. Then the ship burns for the wreck and brakes hard at the other end. Standing up during the countdown calls it off.
@@ -26,7 +26,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
    Every other ship from the yard has a SALVAGE CAGE on the outside, and you can add one to any large mount. It is one tile, open in front and on top. Push a sawn-off piece of up to about 2.5 m in and let go, and its magnets hold on to it until you take it out in the buyer's bay at the station.
 
    An OXYGEN STATION, with two mint lamps, is on the back wall of the hangar under the upper door. Stay within 3 m of it and your suit fills up in a few seconds. It hangs off the air pipes, so a cut pipe between it and life support stops it.
-10. **Go home and sell.** The top right shows what is secured so far. The ring marked WAY HOME takes you back to the station the same way. What the ship holds comes along, and the rest of the wreck is given up. Fly in beside the station, close to your BERTH, and the clamps do the rest. They also refuel and recharge the ship. Then carry your scrap over to the open bay of the SCRAP BUYER, which is right by the mouth of your hangar. Stack cubes and crates in the pens there, or push large pieces in and leave them on the deck. Click SELL at the terminal on the back wall. An indoor lock leads from there back to the hall, where new contracts are up.
+10. **Go home and sell.** The top right shows what is secured so far. The ring marked WAY HOME takes you back to the station the same way. What the ship holds comes along, and the rest of the wreck is given up. Fly in beside the station, close to your BERTH, and the clamps do the rest. They also refuel and recharge the ship. Then carry your scrap over to the open bay of the SCRAP BUYER, which is right by the mouth of your hangar. Throw cubes in and the magnets catch them and stack them in the pens. For a whole load take the CART that waits there: click it with empty hands to push it, which is easy since it has thrusters, bring it into your hangar and press R. It loads up to 24 cubes by itself. Push it back into the buyer's bay and sell, without unloading. R there unloads it, and in your hangar when there is nothing left to load. Large pieces can be pushed in and left on the deck. Click SELL at the terminal on the back wall. An indoor lock leads from there back to the hall, where new contracts are up.
 
 | What it pays | |
 | --- | --- |
@@ -34,13 +34,17 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | A working part, cut free | Its full price, up to 30 000 CR for a large reactor |
 | A working part still stuck in a lot of wreck | About a third of that |
 | Metal from an asteroid | 500 to 12 000 CR a tonne. See [Asteroids](#asteroids). The rock around it pays nothing |
-| A bounty | 9000 or 16 000 CR once her crew is beaten, 26 000 CR for the HEAVY RAIDER |
+| A bounty | 12 000 or 16 000 CR once her crew is beaten, 30 000 CR for the HEAVY RAIDER |
+| Gold from a raider's storeroom | 3000 CR a cube, four in a RAIDER and eight in a HEAVY RAIDER |
+| A container delivered | 2200 to 5500 CR |
 | Dying | You are revived aboard for a 1500 CR fee |
 | Losing the ship | A tow home and a new ship for 4000 CR |
 
 There can be 40 loose pieces at once. The visor warns you when it gets close to that. Then the smallest scraps are lost first, so compact them. Cubes do not count.
 
-Money lasts until you close the game. There is nothing to spend it on yet, and the yard does not charge.
+Money lasts until you close the game. The yard does not charge, but the shop does.
+
+The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line on its price list to buy one: foam, hull plates, metal for the crafter, ammunition, torpedoes, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy lands on the shelves beside you, and you carry it to your ship from there. The shelves hold eight things.
 
 ## Shipyard
 
@@ -56,7 +60,14 @@ To begin with you are inspecting: every room in view has its name on it, and poi
 
 A hangar is open to space, so its doors only dock to rooms that can be pumped out, such as a BAY LOCK. A hangar has places inside as well, marked by orange brackets on its walls and ceiling. TOOL RACKS, CARGO RACKS, OUTSIDE LOCKERS, FLOODLIGHTS and cameras fit there. Point through the open front, or press V to cut the decks above away and point at the wall.
 
-Press N to step through eight example ships. The CARRIER has drones and a viewing room. A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The ship is saved when you order it, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
+Press N to step through the example ships:
+
+- **SALVAGE TUG**: a hangar with a compactor and crafter, and a robot arm. For wrecks and asteroids.
+- **GUNSHIP**: four guns and two weapons stations. For bounties.
+- **DRONE SHIP**: two guns, two drones and a viewing room.
+- **FREIGHTER**: a robot arm over a CARGO BAY 12 m long, with four engines to move it all. For deliveries. Its bay has no compactor.
+
+A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The ship is saved when you order it, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
 
 Every module has stats, shown on the right. Press G to give the ship and the whole parts list stats from a new production run. Each number shows how far it is from the factory value, green for better and orange for worse. F goes back to factory stats. The run is saved with the ship.
 
@@ -66,20 +77,23 @@ Modules are plain data files. See [modules/README.md](modules/README.md) to add 
 
 ### Working with a friend
 
-Two people on the same Wi-Fi or Ethernet network can crew one ship. Both need the same build of the game and the same kind of Mac, so the easiest way is to build the app once and give your friend a copy.
+Two people can crew one ship, over the internet or on the same Wi-Fi or Ethernet network. Both need the same build of the game and the same kind of Mac, so the easiest way is to build the app once and give your friend a copy.
 
-1. Both open the shipyard with B. One presses **H** to host, the other **J** to join. The guest finds the host by itself. If that fails, type the address shown on the host's screen and press Enter. The same key again gives up.
-2. You both fly the host's ship, which starts as the salvage tug. The host can change it or build another, and presses Enter to begin.
-3. You start side by side on the station. Either of you can pick the contract, and order another ship at the desk while the other goes on with something else. Anyone can do anything, one person to a seat. A good split is one at the helm and then the beam, and the other on the arm, with both in suits once there is something in the hangar.
-4. A piece is held by one person at a time. Taking hold of it takes it from the other, or from the arm.
-5. The ship only leaves through a ring when both of you are aboard and seated.
-6. Press F2 twice to end the shift. That goes for both of you.
+1. Both open the shipyard with B. One presses **H** to host and gets a code like K7QM-2XPD-9RTA after a few seconds. Press C to copy it, and send it to your friend or read it out.
+2. The other presses **J** to join, types the code or pastes it with Command V, and presses Enter. On the same network J is enough, and the guest finds the host by itself. Escape gives up. A code works for as long as the host waits, and the next time there is a new one.
+3. You both fly the host's ship, which starts as the salvage tug. The host can change it or build another, and presses Enter to begin.
+4. You start side by side on the station. Either of you can pick the contract, and order another ship at the desk while the other goes on with something else. Anyone can do anything, one person to a seat. A good split is one at the helm and then the beam, and the other on the arm, with both in suits once there is something in the hangar.
+5. A piece is held by one person at a time. Taking hold of it takes it from the other, or from the arm.
+6. The ship only leaves through a ring when both of you are aboard and seated.
+7. Press F2 twice to end the shift. That goes for both of you.
 
-The game does not pause. Escape frees the mouse while everything goes on.
+The game does not pause. Escape frees the mouse while everything goes on, and so does switching to another program. Neither of you ever waits for the other's computer. If your friend's stalls, you play on, and theirs catches up afterwards. A guest who hears nothing from the host can still look and move around, but the ship and everything else stand still until the host is back. After 10 seconds without a word the shift is over.
 
-The first time, macOS may ask whether Nominal may find devices on your local network and accept incoming connections. Allow both, or change it later in System Settings under Privacy & Security, Local Network, and under Network, Firewall. Guest networks often keep computers apart. Nothing goes beyond your own network: only the ship design and the controls are sent, on TCP port 47610, and the host announces itself on UDP port 47611.
+Online games go straight from one computer to the other if the two networks allow it, and through a relay if they do not. Both find each other through public servers of the [iroh](https://www.iroh.computer) project, which get to see your internet addresses but not what is sent, since that is encrypted. Only the ship design and the controls are sent. Whoever has the code can join, so give it to nobody else. Pressing H is what goes online. If there is no internet, playing on the same network still works, on TCP port 47610, with the host announcing itself on UDP port 47611.
 
-`--host` or `--join [ADDRESS]` opens the shipyard already doing that, and `--ready` begins as soon as the other side is there.
+The first time, macOS may ask whether Nominal may find devices on your local network and accept incoming connections. Allow both, or change it later in System Settings under Privacy & Security, Local Network, and under Network, Firewall. Guest networks often keep computers apart, and then the code helps.
+
+`--host` or `--join [CODE OR ADDRESS]` opens the shipyard already doing that, and `--ready` begins as soon as the other side is there.
 
 ### Keeping it flying
 
@@ -154,7 +168,7 @@ Cameras inside a hangar come first at the arm station, right after the one on th
 
 ### Viewing room
 
-A VIEWING ROOM takes two by two tiles. It has six seats in two rows, all facing the front, and a screen on every wall that has no door in it. The front never has a door, so there is always a large screen there. The CARRIER has one aft on the starboard side.
+A VIEWING ROOM takes two by two tiles. It has six seats in two rows, all facing the front, and a screen on every wall that has no door in it. The front never has a door, so there is always a large screen there. The DRONE SHIP has one aft on the starboard side.
 
 - **Look at a seat and click** to strap in. The ship can then turn and accelerate as hard as it likes without throwing you around. The mouse looks around, the wheel zooms and **F** gets up. The seats count when everybody has to be strapped in for a trip.
 - **Look at a screen and click** for the next picture, or right click for the one before. This works from the seats and on foot with empty hands. Strapped in, **1 to 6** pick a hull camera directly. Screens can show every camera on the hull, the pages of the sensor station (RADAR, ROOMS, CAMERA and SCAN), the robot arm, the weapons and the drones.
@@ -166,7 +180,7 @@ Everybody in the room sees the same screens. They run off the box below the fron
 
 ### Drones
 
-A DRONE BAY holds one drone, and a DRONE CONTROL room flies them all. Each takes one tile. The CARRIER has two bays. The whole bay is an airlock, and you get past the drone above it.
+A DRONE BAY holds one drone, and a DRONE CONTROL room flies them all. Each takes one tile. The DRONE SHIP has two bays. The whole bay is an airlock, and you get past the drone above it.
 
 | At the drone desk | |
 | --- | --- |
@@ -179,7 +193,9 @@ A DRONE BAY holds one drone, and a DRONE CONTROL room flies them all. Each takes
 
 A drone has two mounts, for anything you could carry on your belt or for a breaching charge, and a manipulator in between. In the bay, look at a mount and press **R** to fit the tool in your hand or the charge on your back. With empty hands R takes off what is there. Hold a rounds box or a foam canister up to a drone to load it, and give one with a repair tool a hull plate from your back.
 
-The battery lasts 6 minutes, and charges in one in the cradle while the bay has power. Drones reach 2 km from the ship. They take damage cell by cell, like a ship. Each thruster, the camera, the battery, the mounts, the manipulator and the copper brain in the middle fail when too much of them is gone. The repair tool and a hull plate put everything back. The station replaces lost drones when you dock.
+The manipulator and thrusters move pieces of several tonnes, far more than a person can, though less than the robot arm. A laser cutter on a drone reaches 6 m and burns twice as deep as one in the hand, which helps on asteroids. A drone also fits through the hole that a breaching charge makes.
+
+The battery lasts 15 minutes, and charges in one in the cradle while the bay has power. Drones reach 2 km from the ship. They take damage cell by cell, like a ship. Each thruster, the camera, the battery, the mounts, the manipulator and the copper brain in the middle fail when too much of them is gone. The repair tool and a hull plate put everything back. The station replaces lost drones when you dock.
 
 ### Spin
 
@@ -205,7 +221,7 @@ The cabin lights show how the power is doing. They dim while a railgun, beam cut
 
 Every room has a red emergency light. All of them flash during a fire, when the main breaker trips or when life support goes down, and a single one when its room leaks or runs low on air. They need no power, but can be shot away.
 
-Airlocks and loading bays have a pressure switch in the corner by the inner hatch, and another outside each of the hatches, so you can get a lock ready before you reach it. The lever points at AIR or VACUUM. Click it to pump the air out, and again to let it back in. Its lamp is green with air inside, red in vacuum and amber while it is changing. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. Using it is optional. You can open the outer hatch at full pressure and let the air rush out with you.
+Airlocks and loading bays have a pressure switch in the corner by the inner hatch, and another outside each of the hatches, so you can get a lock ready before you reach it. The lever points at AIR or VACUUM. Click it to pump the air out, and again to let it back in. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. The rim of each switch and a lamp on each hatch show from afar what is behind it: orange for air, green for none. Nothing stops you from opening the outer hatch at full pressure. It flies open, the lock is empty in less than half a second, and whoever is inside goes out with the air at about 9 m/s. Somebody in front of it is blown away too. Hold X at a wall to stay put.
 
 Foam only keeps the air in. To rebuild what was there, take a REPAIR TOOL in hand, stay within 2.5 m and hold the mouse button on the damage. It works inward from sound metal, replaces foam as it goes and brings back consoles, machinery, air pipes and cut copper. Copper is free. Structure comes off a HULL PLATE, which you wear on your back. While you work it hangs beside you, and its cells fly over and become the ship one by one. A hole 90 cm across takes about 20 seconds and half a plate. Take another from a storage or locker room when it is used up.
 
@@ -230,17 +246,19 @@ The bottom left of the visor shows your hands and both places on the belt. Tools
 
 ### Bounties
 
-Two of the contracts on the board are hostile ships with a crew aboard. The first is a RAIDER or a GUNSHIP, the second always the HEAVY RAIDER, which is much harder. The salvage tug has no guns worth the name, so order a GUNSHIP in the shipyard first, or build something with guns of its own. The other ship starts 300 m off and holds its fire for a few seconds. Then it closes in, circles you and shoots.
+Two of the contracts on the board are hostile ships with a crew aboard. The first is a RAIDER or a GUNSHIP, the second always the HEAVY RAIDER, which is much harder and can well destroy a GUNSHIP. The salvage tug has no guns worth the name, so order a GUNSHIP in the shipyard first, or build something with guns of its own. The other ship starts 300 m off and holds its fire for a few seconds. Then it closes in, circles you and shoots.
 
-You win once everyone over there is dead or out of the fight, whichever way you do it. The top right shows how many are left. After that the ship is yours to scrap.
+You win once everyone over there is dead or out of the fight, whichever way you do it. The top right shows how many are left. They also give up when their ship can neither fly nor shoot any more. After that the ship is yours to scrap.
+
+Both raiders keep cubes of gold in a storeroom, marked MEDIUM STORAGE. Carry them over to your ship and sell them like any metal. A storeroom that is blown up takes its gold with it, so it pays to board.
 
 - **Shoot them out.** Slugs and torpedoes hurt people as well as hulls. A hole throws splinters into the room behind it, and a blast stuns and hurts through a wall. Open the rooms to space and whoever has no suit is in trouble.
 - **Blow the ship up.** A module or a piece of equipment that loses too much to shots and blasts is destroyed. It bursts into its walls and whatever stood in it, and no repair tool brings it back. Laser and beam cutters never do that.
 - **Board.** Put on a suit, take a gun from the lockers and cross over. A BREACHING CHARGE makes a door where there is none: with one on your back, press 4 at a hull, and get well away within 5 seconds. Their doors are [locked](#locked-doors).
 
-The HEAVY RAIDER has four guns, a crew of nine and eighteen point defense turrets that cover every side. Torpedoes do not get through at first, even two at once. One hit puts a turret out, so clear a side with the railgun or the chain gun, keep that side toward you and then send torpedoes in. Turrets on one ship track together: the more of them work, the faster each one locks on. That goes for your own ship too.
+The HEAVY RAIDER has three railguns, two torpedo launchers and a chain gun, four of them manned at once, a crew of eleven and eighteen point defense turrets that cover every side. Torpedoes do not get through at first, even two at once. One hit puts a turret out, so clear a side with the railgun or the chain gun, keep that side toward you and then send torpedoes in. Turrets on one ship track together: the more of them work, the faster each one locks on. That goes for your own ship too.
 
-The enemy crew are people like you. A pilot and gunners sit at their consoles, an engineer puts out fires, patches holes and loads guns, and marines come after boarders.
+The enemy crew are people like you. A pilot and gunners sit at their consoles, engineers put out fires, patch holes, mend what is broken and load guns, and marines come after boarders. The pilot turns the side with the most guns toward you. If a pilot or gunner dies somebody else takes the seat, and they fight on in suits when their air is gone, so waiting does not beat them. The last two leave their seats to hunt down whoever boards.
 
 If your own ship loses every bridge, engine or trunk hub for good, a tug takes you home.
 
@@ -296,6 +314,15 @@ There is always an asteroid on the board too. Each kind holds different metals, 
 - Pointing at a loose piece tells how much metal is in it. Whatever metal is left in the compactor comes out as a lighter cube a few seconds after the last piece went in. Rock that is sold in one piece pays for its metal too.
 - The top right shows how much of the metal is secured so far.
 
+### Deliveries
+
+The last contract on the board is a delivery. The ring takes you to a FREIGHT DEPOT, where the containers wait on magnetic racks. Each is 2.2 m wide and weighs several tonnes, so bring a ship with a ROBOT ARM and an open bay. The FREIGHTER is made for it, and the salvage tug can do it too.
+
+1. Take each container with the arm, set it down in your bay and let go. The floor holds it.
+2. With at least one aboard, the ring leads on to the OUTPOST instead of home. Whatever you leave behind is lost.
+3. Put each container on a free rack there and let go. It pays as soon as the rack has it, and less if it is damaged.
+4. The ring then leads home. Containers you still have go back without pay.
+
 ### Wounds
 
 Everything that flies through a ship can hit you, on whatever part of your body is in the way. The visor lists the parts that are hurt.
@@ -327,7 +354,7 @@ Small storage has 18 small slots, medium storage 10 medium slots, and large stor
 
 Point defense is on from the start. It fires by itself at torpedoes from other ships within 90 m, inside a cone that reaches 60 degrees to each side of straight out from its mount, and only if its own hull is not in the way. The turret has to follow each torpedo for 1.4 seconds to lock on, and swing around and steady, before it opens fire. A torpedo launched from within about 50 m gets there first. A second torpedo needs a lock of its own. From farther out it stops one that flies straight at it, but one that keeps turning throws its aim off, and one from outside the cone meets no fire at all. Cover each side you care about with its own turret. It cannot stop slugs. The turret is delicate: one hit from anything, even a single chain gun shell, puts it out, and a few tear it off. The repair tool can rebuild it.
 
-Guns go on the outside of the hull, on any medium or large hardpoint: RAILGUN, CHAIN GUN, BEAM CUTTER and TORPEDO LAUNCHER. Each one brings its own camera. A WEAPONS STATION anywhere on the same copper trunk works all of them, up to six. Its large screen shows the gun you are aiming, and the small ones show the rest. Press 1 to 6 to change guns. A ship can have two stations, so two people can work different guns at once. A gun on the roof or belly turns all the way around and starts out facing the way T turned it in the yard. One on a side covers everything on that side. A torpedo's camera takes over the large screen while you steer it, and changing guns lets go of it.
+Guns go on the outside of the hull, on any medium or large hardpoint: RAILGUN, CHAIN GUN, BEAM CUTTER and TORPEDO LAUNCHER. Each one brings its own camera. A WEAPONS STATION anywhere on the same copper trunk works all of them, up to six. Its large screen shows the gun you are aiming, and the small ones show the rest. Press 1 to 6 to change guns. A ship can have up to four stations, so several people can work different guns at once. A gun on the roof or belly turns all the way around and starts out facing the way T turned it in the yard. One on a side covers everything on that side. A torpedo's camera takes over the large screen while you steer it, and changing guns lets go of it.
 
 Guns are loaded by hand. Look for the orange hatch on the inside of the wall the gun stands on. Carry a case there, aim at the hatch and click. The railgun takes SLUGS, the chain gun SHELLS or AMMO, and the launcher TORPEDOES, one at a time. Looking at the hatch with empty hands shows how many rounds are left. Where shelves or screens cover the wall there is no hatch, and a click anywhere in the room loads the gun. The beam cutter needs no ammunition, so it can also stand on a truss.
 

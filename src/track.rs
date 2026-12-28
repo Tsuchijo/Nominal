@@ -111,6 +111,7 @@ impl Sim {
             use crate::station::{Dock, Place, RING};
             let (name, away) = match j.place {
                 Place::Station => ("EXIT", j.dock != Dock::Held),
+                Place::Wreck if self.onward() => ("WAY TO THE OUTPOST", false),
                 Place::Wreck => ("WAY HOME", false),
             };
             add(Target::Gate, name, j.gate, Vec3::ZERO, RING);
@@ -128,6 +129,8 @@ impl Sim {
             let size = b.size.as_vec3().length() * 0.025;
             let name = match b.drone {
                 true => "DRONE",
+                false if b.owner == crate::freight::FREIGHT => "CONTAINER",
+                false if b.owner == crate::cart::CART => "CART",
                 false if self.is_rock(b) => "ROCK",
                 false => "WRECKAGE",
             };

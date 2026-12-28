@@ -325,6 +325,12 @@ impl Sim {
         if b.drone {
             return Err("THE COMPACTOR DOES NOT TAKE DRONES");
         }
+        if b.owner == crate::cart::CART {
+            return Err("UNLOAD THE CART WITH R");
+        }
+        if b.owner == crate::freight::FREIGHT {
+            return Err("THAT IS SOMEBODY'S FREIGHT");
+        }
         if b.size.max_element() > MOUTH {
             return Err("TOO BIG FOR THE COMPACTOR   /   CUT IT DOWN TO 2.8 M");
         }
@@ -369,14 +375,24 @@ impl Sim {
         let own = f.attitude * self.velocity * 0.05;
         let lead = (self.drift(goal.0) + own, f.omega);
         let b = &mut self.debris.bodies[i];
-        let (kick, twist) = pull(&Load::from(&*b), goal, lead, (FORCE, TWIST));
+        let most = match self.remote {
+            _ if b.owner == crate::cart::CART => (crate::cart::PUSH, crate::cart::PUSH),
+            true => (crate::drone::HAUL, crate::drone::HAUL),
+            false => (FORCE, TWIST),
+        };
+        let (kick, twist) = pull(&Load::from(&*b), goal, lead, most);
         b.push(kick, twist);
     }
     /// How much a piece in hand slows somebody down.
     pub(crate) fn burden(&self) -> f32 {
         let held = self.grab.and_then(|g| self.debris.find(g.id));
         held.map_or(1., |i| {
-            let m = self.debris.bodies[i].mass();
+            let b = &self.debris.bodies[i];
+            // It drives itself.
+            if b.owner == crate::cart::CART {
+                return 0.85;
+            }
+            let m = b.mass();
             (1.2 / (0.8 + m)).clamp(0.25, 1.)
         })
     }
@@ -533,6 +549,11 @@ impl Sim {
         drop(pieces);
         self.step_magnets();
         self.visit(|s| s.step_magnets());
+        self.pass_items();
+        self.visit(|s| s.pass_items());
+        self.step_catch();
+        self.visit(|s| s.step_catch());
+        self.step_cart();
         self.step_press();
         self.visit(|s| s.step_press());
         self.wear_plugs();

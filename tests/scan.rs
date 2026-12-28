@@ -3,7 +3,7 @@ use glam::Vec3;
 use nominal::{
     flight::Input,
     modules::System,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     scan::EXAMPLE,
     sensors::{Key, Page},
     ship::{Device, Role},
@@ -18,7 +18,7 @@ fn step(s: &mut Sim, n: usize) {
 }
 /// At the sensor station, with a crewed hostile ship around that keeps its peace.
 fn seated(extra: &str) -> Sim {
-    let text = PRESETS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
     let d = Design::from_text(&format!("{text}{extra}")).unwrap();
     let mut s = Sim::hunt(&d, 7, 0, false);
     s.truce = 1e9;
@@ -130,6 +130,14 @@ fn the_ring_is_on_the_radar_from_anywhere() {
 #[test]
 fn a_defense_sensor_shows_what_point_defense_can_hit() {
     let mut s = seated(EXAMPLE);
+    // One turret is easier to follow than all she has.
+    let pods = &mut s.other.as_mut().unwrap().ship.pods;
+    let guards = pods.iter_mut().filter(|p| p.system == System::PointDefense);
+    for p in guards.skip(1) {
+        (p.rounds, p.terminal) = (0., false);
+    }
+    // And nobody to load them again.
+    s.foes.clear();
     assert!(s.guards().is_empty(), "scan first");
     s.press(Key::Scan);
     step(&mut s, 60 * 5);

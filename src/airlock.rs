@@ -3,12 +3,17 @@
 //! pressure, and then the air simply rushes out.
 use crate::{
     breach::Cabin,
+    hatch::{AIR, VACUUM},
     life::LOW,
     sim::{Sim, DT},
     switches::Work,
 };
 /// Most air the tank holds, in rooms full.
 const TANK: f32 = 2.;
+/// Cells that a door moves in one tick with the pressure of a lock behind it.
+pub(crate) const FLING: usize = 5;
+/// Share of full pressure at which the lamps say that there is air.
+const TELLS: f32 = 0.05;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
     /// An ordinary room, supplied by life support.
@@ -33,6 +38,10 @@ impl Default for Lock {
     }
 }
 impl Cabin {
+    /// Whether there is enough air in a pod for its lamps to say so.
+    pub(crate) fn airy(&self, pod: usize) -> bool {
+        self.air.pressure(pod) > self.air.settings.full * TELLS
+    }
     /// Whether the pressure switch or the sensor station is keeping life support
     /// out of a pod.
     pub(crate) fn held(&self, pod: usize) -> bool {
@@ -68,6 +77,23 @@ impl Cabin {
     }
 }
 impl Sim {
+    /// Whether a door out of a lock is being opened with air behind it.
+    pub(crate) fn blown(&self, hatch: usize) -> bool {
+        let c = self.cabin.as_ref();
+        !self.hatches[hatch].closing && c.is_some_and(|c| c.loaded(hatch))
+    }
+    /// The lamps on the doors of every lock.
+    pub(crate) fn step_lamps(&mut self, cabin: &Cabin) {
+        for pod in 0..cabin.locks.len() {
+            if cabin.locks[pod].is_none() {
+                continue;
+            }
+            let color = if cabin.airy(pod) { AIR } else { VACUUM };
+            for (h, ..) in cabin.ways(pod) {
+                self.hatches[h].signal(color, &mut self.hull, &mut self.blueprint);
+            }
+        }
+    }
     fn pump_power(&self) -> bool {
         self.ship.supply && !self.ship.tripped
     }

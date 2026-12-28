@@ -153,7 +153,7 @@ impl Pile {
 pub const PAINT: u8 = 100;
 /// Material of a stored item at a cell of its place, measured from the lowest
 /// corner. Smaller things stand in an open frame, so that anything can go on top.
-fn look(kind: usize, p: IVec3) -> u8 {
+pub(crate) fn look(kind: usize, p: IVec3) -> u8 {
     let spec = &catalog().items[kind];
     let faces = |p: IVec3, w: i32| {
         let rim = p.min(w - 1 - p);

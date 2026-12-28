@@ -317,6 +317,19 @@ impl Sim {
         }
         Some(p)
     }
+    /// Whether a gun could shoot in a direction, in ship axes, past its own ship.
+    pub(crate) fn clear_shot(&self, k: usize, dir: Vec3) -> bool {
+        let g = &self.guns[k];
+        let d = g.base.inverse() * dir;
+        let pitch = crate::maths::asin(d.y.clamp(-1., 1.));
+        let yaw = crate::maths::atan2(-d.x, -d.z);
+        g.arc.yaw.is_none_or(|most| yaw.abs() < most)
+            && (g.arc.pitch.0..g.arc.pitch.1).contains(&pitch)
+            && self
+                .hull
+                .pick_within(g.pivot + dir * TIP, dir, 900.)
+                .is_none()
+    }
     /// Velocity of a point fixed to this ship.
     pub(crate) fn drift(&self, at: Vec3) -> Vec3 {
         self.flight.velocity + self.flight.omega.cross(at - self.flight.pos)

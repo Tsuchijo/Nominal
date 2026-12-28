@@ -3,7 +3,7 @@
 //! controls. This file only decides what they want. Whoever dies leaves their
 //! station empty, and a ship without a crew is a wreck.
 use crate::{
-    body::{Frame, FOE},
+    body::{Frame, Part, FOE},
     encounter::Crew,
     flight::{Input, Motion},
     maths::{asin, atan2},
@@ -37,6 +37,57 @@ impl Duty {
 /// Seconds to react to somebody who comes into view, and how far they see.
 const REACT: f32 = 0.55;
 const SIGHT: f32 = 420.;
+/// How good a crew is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Skill {
+    /// How far off gunners aim in metres.
+    miss: f32,
+    /// They begin this many times further off, and take these seconds to find the
+    /// range.
+    wild: f32,
+    ranging: f32,
+    /// Seconds between slugs and between torpedoes.
+    patience: f32,
+    tubes: f32,
+    engineers: usize,
+    /// In suits from the start, and marines lend a hand with repairs.
+    veteran: bool,
+}
+pub const REGULAR: Skill = Skill {
+    miss: 5.,
+    wild: 3.,
+    ranging: 25.,
+    patience: 3.,
+    tubes: 22.,
+    engineers: 2,
+    veteran: false,
+};
+pub const VETERAN: Skill = Skill {
+    miss: 4.,
+    wild: 2.,
+    ranging: 15.,
+    patience: 2.4,
+    tubes: 16.,
+    engineers: 3,
+    veteran: true,
+};
+impl Default for Skill {
+    fn default() -> Self {
+        REGULAR
+    }
+}
+/// Medkits and spare bottles of oxygen that each of them carries, and the seconds
+/// it takes to use a medkit.
+const KITS: u32 = 2;
+const BOTTLES: u32 = 2;
+const TREAT: f32 = 2.5;
+/// Seconds between looks at what is broken, and at who is missing from a station.
+const SURVEY: f32 = 2.;
+const MUSTER: f32 = 1.5;
+/// Seconds between looks at which side to turn toward the target, and the steps in
+/// which the pilot goes around the ship for that.
+const TACK: f32 = 4.5;
+const AROUND: (i32, i32) = (24, 12);
 /// Radians per second that they can turn, and how close to the mark counts.
 const SWING: f32 = 3.6;
 const BEAD: f32 = 0.05;
@@ -48,16 +99,8 @@ const HUNT: f32 = 14.;
 /// second.
 const STANDOFF: f32 = 85.;
 const CIRCLE: f32 = 9.;
-/// How fast a gunner swings a gun, how far off they aim in metres, and the
-/// seconds between slugs and between torpedoes.
+/// How fast a gunner swings a gun.
 const TRAIN: f32 = 0.7;
-const MISS: f32 = 5.;
-/// They begin this many times further off, and take these seconds to find the
-/// range.
-const WILD: f32 = 4.;
-const RANGING: f32 = 30.;
-const PATIENCE: f32 = 3.5;
-const TUBES: f32 = 22.;
 /// Seconds after arriving before anyone opens fire.
 pub const TRUCE: f32 = 8.;
 /// Seconds before they look again for a way to where there was none.
@@ -99,7 +142,22 @@ pub struct Mind {
     miss: Vec3,
     ranging: f32,
     loading: f32,
+    skill: Skill,
+    /// Loads the guns before patching holes.
+    loader: bool,
+    kits: u32,
+    bottles: u32,
+    healing: f32,
+    /// Something broken to see to, and seconds until they look for more.
+    chore: Option<Vec3>,
+    survey: f32,
+    /// The side a pilot turns toward the target, in ship axes.
+    bow: Option<Vec3>,
+    /// Hardly anyone else is left, so boarders matter more than any station.
+    last: bool,
 }
+/// How few have to be left for all of them to go after boarders.
+const LAST: usize = 2;
 impl Foe {
     /// Still in the fight.
     pub fn able(&self) -> bool {
@@ -121,7 +179,7 @@ fn swing(from: Quat, to: Quat, most: f32) -> Quat {
 }
 impl Sim {
     /// Put a crew aboard the ship in front, which has to be the hostile one.
-    pub(crate) fn man_ship(&mut self, hands: usize) {
+    pub(crate) fn man_ship(&mut self, hands: usize, skill: Skill) {
         self.foes.clear();
         let pods = &self.ship.pods;
         let of = |r: Role| {
@@ -130,10 +188,11 @@ impl Sim {
                 .map(|(i, _)| i)
         };
         let helm = of(Role::Bridge).next();
-        let guns: Vec<usize> = of(Role::Weapons).take(2).collect();
+        let guns: Vec<usize> = of(Role::Weapons).collect();
         let mut jobs = vec![(Duty::Pilot, helm)];
         jobs.extend(guns.into_iter().map(|g| (Duty::Gunner, Some(g))));
-        jobs.push((Duty::Engineer, None));
+        jobs.extend((0..skill.engineers).map(|_| (Duty::Engineer, None)));
+        let loader = jobs.len() - skill.engineers;
         while jobs.len() < hands {
             jobs.push((Duty::Marine, None));
         }
@@ -172,13 +231,17 @@ impl Sim {
             person.belt = [Some(gun), None];
             person.tool = gun;
             // Marines are ready to go outside.
-            person.crew.suited = duty == Duty::Marine;
+            person.crew.suited = duty == Duty::Marine || skill.veteran;
             let mind = Mind {
                 duty,
                 post,
                 think: 0.1 * k as f32,
                 wait: k as f32,
                 tubes: 6.,
+                skill,
+                loader: (loader..loader + skill.engineers.div_ceil(2)).contains(&k),
+                kits: KITS,
+                bottles: BOTTLES,
                 ..Default::default()
             };
             self.foes.push(Foe { person, mind });
@@ -216,20 +279,7 @@ impl Sim {
         let f = &self.flight;
         let to = o.flight.pos - f.pos;
         let (range, way) = (to.length(), to.normalize_or(Vec3::Z));
-        // The side with the most guns that still work goes toward the target.
-        let sides = IVec3::AXES.into_iter().flat_map(|a| [a, -a]);
-        let guns = |d: IVec3| {
-            let up = |g: &&crate::gunnery::Turret| {
-                let p = &self.ship.pods[g.pod];
-                p.terminal && (g.base * Vec3::NEG_Z).dot(d.as_vec3()) > 0.5
-            };
-            self.guns.iter().filter(up).count()
-        };
-        let bow = sides
-            .map(|d| (guns(d) * 2 + (d == IVec3::NEG_Z) as usize, d))
-            .fold((0, IVec3::NEG_Z), |a, b| if b.0 > a.0 { b } else { a })
-            .1
-            .as_vec3();
+        let bow = at.mind.bow.unwrap_or(Vec3::NEG_Z);
         let here = f.attitude.inverse() * way;
         let goal = (f.attitude * Quat::from_rotation_arc(bow, here)).normalize();
         // Around the target rather than straight at it, and never quite evenly.
@@ -262,8 +312,156 @@ impl Sim {
                 up.push(f);
             }
         }
+        if self.timer % MUSTER < DT {
+            self.fill_posts();
+            self.reset_power();
+        }
+        let pilot = self.foes.iter().position(|f| f.mind.duty == Duty::Pilot);
+        if let Some(i) = pilot {
+            if self.foes[i].mind.bow.is_none() || self.timer % TACK < DT {
+                let bow = self.best_side(self.foes[i].mind.bow);
+                self.foes[i].mind.bow = Some(bow);
+            }
+        }
+        let last = self.enemies() <= LAST;
         for i in 0..self.foes.len() {
+            self.foes[i].mind.last = last;
             self.with_foe(i, |s, mind| s.step_foe(mind, &up, motion));
+        }
+    }
+    /// Somebody at the panel sets a tripped breaker again, with less on it if that is
+    /// what there is power for.
+    fn reset_power(&mut self) {
+        use crate::ship::Device;
+        if !self.ship.tripped || self.enemies() == 0 || noise(self.ordnance.roll()) < 0.6 {
+            return;
+        }
+        for device in [Device::Floodlight, Device::Beam, Device::PointDefense] {
+            for i in 0..self.ship.circuits.len() {
+                let wanted = self.ship.circuits.iter().filter(|c| c.requested);
+                let load: f32 = wanted.map(|c| c.mw).sum();
+                let c = &mut self.ship.circuits[i];
+                if load > self.ship.capacity && c.device == device {
+                    c.requested = false;
+                }
+            }
+        }
+        self.ship.reset();
+    }
+    /// The side of the ship from which the most guns that still work have a clear
+    /// shot, with some room for error around it.
+    fn best_side(&self, now: Option<Vec3>) -> Vec3 {
+        let (n, m) = AROUND;
+        let step = std::f32::consts::TAU / n as f32;
+        // Not the poles, where all of a row is one direction.
+        let way = |y: i32, p: i32| {
+            let (yaw, pitch) = (y as f32 * step, (p - m / 2) as f32 * step);
+            let flat = crate::maths::cos(pitch);
+            Vec3::new(
+                -crate::maths::sin(yaw) * flat,
+                crate::maths::sin(pitch),
+                -crate::maths::cos(yaw) * flat,
+            )
+        };
+        let guns: Vec<(usize, f32)> = self
+            .armament()
+            .filter(|k| {
+                let g = &self.guns[*k];
+                self.ship.live_at(g.device(), self.ship.pods[g.pod].spec.id)
+            })
+            .map(|k| {
+                let light = self.guns[k].kind == System::Chaingun;
+                (k, if light { 1. } else { 2. })
+            })
+            .collect();
+        let mut score = vec![0f32; (n * (m + 1)) as usize];
+        for p in 0..=m {
+            for y in 0..n {
+                let d = way(y, p);
+                let sum = guns.iter().filter(|g| self.clear_shot(g.0, d)).map(|g| g.1);
+                score[(p * n + y) as usize] = sum.sum();
+            }
+        }
+        let at = |y: i32, p: i32| score[(p.clamp(0, m) * n + y.rem_euclid(n)) as usize];
+        let mut best = (f32::NEG_INFINITY, Vec3::NEG_Z);
+        for p in 1..m {
+            for y in 0..n {
+                let d = way(y, p);
+                let near = at(y - 1, p) + at(y + 1, p) + at(y, p - 1) + at(y, p + 1);
+                // Rather the side that is already there, and rather the nose.
+                let kept = now.map_or(0., |b| b.dot(d));
+                let sum = at(y, p) * 2. + near + kept * 0.8 - d.z * 0.3;
+                if sum > best.0 {
+                    best = (sum, d);
+                }
+            }
+        }
+        best.1
+    }
+    /// Send somebody to every station that nobody is left to work, the helm first.
+    fn fill_posts(&mut self) {
+        let pods = &self.ship.pods;
+        let works = |i: usize| pods[i].terminal && !pods[i].wrecked;
+        let of = |r: Role| {
+            (0..pods.len())
+                .filter(move |i| pods[*i].spec.role == r && pods[*i].bounds.is_none())
+                .filter(|i| works(*i))
+        };
+        // A station that is gone needs nobody.
+        for f in &mut self.foes {
+            if f.mind.post.is_some_and(|p| !works(p)) {
+                f.mind.post = None;
+                f.mind.duty = Duty::Engineer;
+            }
+        }
+        let helm: Vec<usize> = of(Role::Bridge).take(1).collect();
+        let guns: Vec<usize> = of(Role::Weapons).collect();
+        for (post, duty) in (helm.into_iter().map(|p| (p, Duty::Pilot)))
+            .chain(guns.into_iter().map(|p| (p, Duty::Gunner)))
+        {
+            let manned = |f: &Foe| f.mind.post == Some(post) && f.able();
+            if self.foes.iter().any(manned) {
+                continue;
+            }
+            let engineers = self.foes.iter();
+            let engineers = engineers.filter(|f| f.able() && f.mind.duty == Duty::Engineer);
+            let spare = engineers.count() > 1;
+            let rank = |f: &Foe| match f.mind.duty {
+                Duty::Marine => Some(0),
+                Duty::Engineer if spare || duty == Duty::Pilot => Some(1),
+                Duty::Gunner if duty == Duty::Pilot => Some(2),
+                _ => None,
+            };
+            let able = self.foes.iter_mut().filter(|f| f.able());
+            let next = able.filter_map(|f| Some((rank(f)?, f)));
+            if let Some((_, f)) = next.min_by_key(|x| x.0) {
+                f.mind.post = Some(post);
+                f.mind.duty = duty;
+                f.mind.path.clear();
+                f.mind.goal = None;
+                f.person.mode = Mode::Suit;
+            }
+        }
+    }
+    /// They look after themselves: wounds, and an empty tank.
+    fn keep_alive(&mut self, f: &mut Mind) {
+        let crew = &mut self.crew;
+        if crew.suited && crew.tank < 20. && f.bottles > 0 {
+            f.bottles -= 1;
+            crew.tank = crate::locker::TANK;
+        }
+        let h = &crew.health;
+        let hurt =
+            h.bleed > 0. || h.hands() < 2 || h.part(Part::Torso).min(h.part(Part::Head)) < 0.6;
+        if !hurt || f.kits == 0 {
+            f.healing = 0.;
+            return;
+        }
+        f.healing += DT;
+        if f.healing > TREAT {
+            f.healing = 0.;
+            f.kits -= 1;
+            crew.health.treat();
         }
     }
     fn step_foe(&mut self, f: &mut Mind, prey: &[Frame], motion: &Motion) {
@@ -283,6 +481,7 @@ impl Sim {
             }
             Input::default()
         } else {
+            self.keep_alive(f);
             self.decide(f, prey)
         };
         // A console that is shot away throws them out.
@@ -345,6 +544,11 @@ impl Sim {
             return self.shoot_at(f, at);
         }
         f.alert = (f.alert - DT).max(0.);
+        let aboard = |p: &&Frame| self.ship.tile_pod(p.eye).is_some();
+        let boarder = prey.iter().find(aboard).map(|p| p.eye);
+        if f.last && boarder.is_some() {
+            self.mode = Mode::Suit;
+        }
         if let Mode::Console(r) = self.mode {
             if r == Role::Weapons {
                 self.work_guns(f);
@@ -352,25 +556,17 @@ impl Sim {
             return Input::default();
         }
         // Everyone but those with a station goes after boarders.
-        let aboard = |p: &&Frame| self.ship.tile_pod(p.eye).is_some();
-        let boarder = prey.iter().find(aboard).map(|p| p.eye);
-        let free = f.post.is_none();
+        let free = f.post.is_none() || f.last;
         if let Some(at) = f.seen.map(|s| s.0).or(boarder.filter(|_| free)) {
-            if f.duty != Duty::Engineer || f.seen.is_some() {
+            if f.duty != Duty::Engineer || f.seen.is_some() || f.last {
                 self.arm_up();
                 return self.go(f, at);
             }
         }
         if let Some(post) = f.post.filter(|p| self.ship.pods[*p].terminal) {
             let seat = self.ship.pods[post].mount.seat;
-            if !air {
-                return self.wait_about(f);
-            }
+            // Their suits are made for it, so they work their stations in them.
             if self.pos.distance(seat) < 14. {
-                if self.crew.suited {
-                    self.crew.changing = Some((0., self.pos));
-                    return Input::default();
-                }
                 self.pos = seat;
                 self.velocity = Vec3::ZERO;
                 self.station = post;
@@ -380,7 +576,7 @@ impl Sim {
             }
             return self.go(f, seat);
         }
-        if f.duty == Duty::Marine {
+        if f.duty == Duty::Marine && !f.skill.veteran {
             return self.wait_about(f);
         }
         self.tend(f)
@@ -474,27 +670,21 @@ impl Sim {
             ..i
         }
     }
-    /// What an engineer sees to: fires, then holes, then guns to load.
+    /// What an engineer sees to: fires, then holes, then what else is broken, and
+    /// guns to load. One of them loads the guns first.
     fn tend(&mut self, f: &mut Mind) -> Input {
-        let near = |at: &Vec3| at.distance_squared(self.pos);
+        let here = self.pos;
+        let near = |at: &Vec3| at.distance_squared(here);
         // What they cannot get to is left for now.
         let cut_off = f.cut_off.clone();
-        let way = |at: &Vec3| {
-            at.distance(self.pos) < 60. || !cut_off.iter().any(|c| c.distance(*at) < 24.)
-        };
+        let way =
+            |at: &Vec3| at.distance(here) < 60. || !cut_off.iter().any(|c| c.distance(*at) < 24.);
         let fire = self.fires.iter().map(|x| x.pos).filter(way);
         let fire = fire.min_by(|a, b| near(a).total_cmp(&near(b)));
-        let plain = |at: Vec3| {
-            let to = at - self.pos;
-            let wall = self
-                .hull
-                .pick_within(self.pos, to.normalize_or_zero(), to.length() - 6.);
-            wall.is_none()
-        };
         if let Some(at) = fire {
             self.tool = Tool::Extinguisher;
             self.arms.take(Tool::Extinguisher, None);
-            if at.distance(self.pos) < 60. && plain(at) {
+            if at.distance(self.pos) < 60. && self.in_reach(at) {
                 let off = self.look(at);
                 return Input {
                     trigger: off < 0.2,
@@ -504,6 +694,11 @@ impl Sim {
             }
             return self.go(f, at);
         }
+        if f.loader {
+            if let Some(i) = self.load_guns(f) {
+                return i;
+            }
+        }
         let holes = self.cabin.iter().flat_map(|c| &c.holes);
         let holes = holes.filter(|h| h.radius > 0.);
         let hole = holes
@@ -512,7 +707,7 @@ impl Sim {
             .min_by(|a, b| near(a).total_cmp(&near(b)));
         if let Some(at) = hole {
             self.tool = Tool::Weld;
-            if at.distance(self.pos) < 34. && plain(at) {
+            if at.distance(self.pos) < 34. && self.in_reach(at) {
                 let off = self.look(at);
                 return Input {
                     trigger: off < 0.1,
@@ -522,8 +717,62 @@ impl Sim {
             }
             return self.go(f, at);
         }
+        f.survey -= DT;
+        if f.survey <= 0. {
+            f.survey = SURVEY;
+            f.chore = self.broken_part(&f.cut_off);
+        }
+        if let Some(at) = f.chore {
+            self.tool = Tool::Weld;
+            if at.distance(self.pos) < 34. && self.in_reach(at) {
+                let off = self.look(at);
+                return Input {
+                    trigger: off < 0.1,
+                    brake: true,
+                    ..Default::default()
+                };
+            }
+            return self.go(f, at);
+        }
+        if let Some(i) = self.load_guns(f) {
+            return i;
+        }
+        self.wait_about(f)
+    }
+    /// Whether nothing is in the way of working on something from here.
+    fn in_reach(&self, at: Vec3) -> bool {
+        let to = at - self.pos;
+        let wall = self
+            .hull
+            .pick_within(self.pos, to.normalize_or_zero(), to.length() - 6.);
+        wall.is_none()
+    }
+    /// The nearest wire, pipe or console aboard that is shot through.
+    fn broken_part(&self, cut_off: &[Vec3]) -> Option<Vec3> {
+        let mut pods: Vec<_> = self.ship.pods.iter().collect();
+        pods.retain(|p| p.bounds.is_none() && !p.wrecked && p.scars > 0.);
+        let far = |c: Vec3| c.distance_squared(self.pos);
+        pods.sort_by(|a, b| far(a.center).total_cmp(&far(b.center)));
+        pods.into_iter().find_map(|p| {
+            let lo = (p.center / 64.).floor().as_ivec3() * 64;
+            let all = (0..64 * 64 * 64).map(|n| lo + IVec3::new(n % 64, n / 64 % 64, n / 4096));
+            let bad = all.filter(|c| {
+                let plan = crate::inside(*c).then(|| self.blueprint[crate::index(*c)]);
+                let line = matches!(plan, Some(9 | 13 | 30 | 31));
+                (line || !p.terminal) && self.broken(*c)
+            });
+            let bad = bad.map(|c| c.as_vec3() + 0.5);
+            let bad = bad.filter(|c| cut_off.iter().all(|o| o.distance(*c) >= 24.));
+            bad.min_by(|a, b| a.distance(p.center).total_cmp(&b.distance(p.center)))
+        })
+    }
+    /// Load the nearest gun that is nearly empty, if there is one to get to.
+    fn load_guns(&mut self, f: &mut Mind) -> Option<Input> {
         let empty = self.ship.pods.iter().position(|p| {
-            p.terminal && p.system.weapon() && p.mount.port.is_some() && p.rounds < 1.
+            let port = p.mount.port.map(|(a, b)| (a + b + 1).as_vec3() * 0.5);
+            let way = port.is_some_and(|at| f.cut_off.iter().all(|c| c.distance(at) >= 24.));
+            let low = p.stats.get(Stat::Rounds).floor() * 0.34;
+            p.terminal && p.system.weapon() && way && p.rounds < low.max(1.)
         });
         if let Some(g) = empty {
             let (a, b) = self.ship.pods[g].mount.port.unwrap();
@@ -536,14 +785,14 @@ impl Sim {
                     let p = &mut self.ship.pods[g];
                     p.rounds = p.stats.get(Stat::Rounds).floor();
                 }
-                return Input {
+                return Some(Input {
                     brake: true,
                     ..Default::default()
-                };
+                });
             }
-            return self.go(f, at);
+            return Some(self.go(f, at));
         }
-        self.wait_about(f)
+        None
     }
     /// Head for a place aboard, through whatever hatches lie on the way.
     fn go(&mut self, f: &mut Mind, at: Vec3) -> Input {
@@ -700,13 +949,13 @@ impl Sim {
             return;
         }
         f.burst += DT;
-        f.ranging = (f.ranging + DT).min(RANGING);
+        f.ranging = (f.ranging + DT).min(f.skill.ranging);
         if f.burst > 3.2 || f.miss == Vec3::ZERO {
             f.burst = 0.;
-            let wild = 1. + (WILD - 1.) * (1. - f.ranging / RANGING);
+            let wild = 1. + (f.skill.wild - 1.) * (1. - f.ranging / f.skill.ranging);
             let r = |n: u32| noise(n) - 0.5;
             let n = self.ordnance.roll();
-            f.miss = Vec3::new(r(n), r(n ^ 0x1357), r(n ^ 0xbeef0)) * 2. * MISS * wild;
+            f.miss = Vec3::new(r(n), r(n ^ 0x1357), r(n ^ 0xbeef0)) * 2. * f.skill.miss * wild;
         }
         let aim = |s: &Sim, k: usize| {
             let g = &s.guns[k];
@@ -735,19 +984,28 @@ impl Sim {
         let useful = |s: &Sim, k: usize| {
             let g = &s.guns[k];
             let p = &s.ship.pods[g.pod];
-            let (.., far, bears) = aim(s, k);
+            let (yaw, pitch, far, bears) = aim(s, k);
+            let turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
+            let way = g.base * turn * Vec3::NEG_Z;
             let fed = g.kind == System::Beam || p.rounds >= 1.;
             let ready = g.kind != System::Torpedo || f.tubes <= 0.;
             let up = s.ship.live_at(g.device(), p.spec.id);
-            up && fed && ready && bears && far < range(s, k)
+            up && fed && ready && bears && far < range(s, k) && s.clear_shot(k, way)
         };
         let now = all.get(self.camera).copied();
-        if now.is_none_or(|k| !useful(self, k)) {
-            let others: Vec<usize> = self.taken_guns();
+        let others: Vec<usize> = self.taken_guns();
+        if now.is_none_or(|k| others.contains(&k) || !useful(self, k)) {
             let free = |k: &usize| !others.contains(k) && useful(self, *k);
-            let pick = all.iter().position(|k| free(k));
+            let pick = all.iter().position(free);
             let Some(pick) = pick else { return };
             self.camera = pick;
+        }
+        // A torpedo goes out whenever one may.
+        if self.gunner().is_some_and(|k| !self.guns[k].tube()) {
+            let tube = |k: &usize| self.guns[*k].tube() && !others.contains(k) && useful(self, *k);
+            if let Some(pick) = all.iter().position(tube) {
+                self.camera = pick;
+            }
         }
         // The stock layout has the gun in the room.
         let Some(k) = self.gunner() else { return };
@@ -770,13 +1028,13 @@ impl Sim {
             }
             System::Torpedo => {
                 if f.tubes <= 0. {
-                    f.tubes = TUBES;
+                    f.tubes = f.skill.tubes;
                     self.fire();
                 }
             }
             _ => {
                 if f.wait <= 0. {
-                    f.wait = PATIENCE;
+                    f.wait = f.skill.patience;
                     self.fire();
                 }
             }
