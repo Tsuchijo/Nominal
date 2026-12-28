@@ -280,6 +280,8 @@ pub struct Ship {
     pub supply: bool,
     pub tripped: bool,
     pub overload: f32,
+    /// Share of the power that guns are drawing, smoothed for the lights.
+    pub sag: f32,
 }
 /// Suit locker of the stock bridge.
 const LOCKER: (IVec3, IVec3) = (IVec3::new(62, 53, 60), IVec3::new(69, 77, 70));
@@ -588,6 +590,7 @@ impl Ship {
             supply: true,
             tripped: false,
             overload: 0.,
+            sag: 0.,
         }
     }
     pub fn rows(&self) -> Vec<Row> {

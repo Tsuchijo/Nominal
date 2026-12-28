@@ -143,6 +143,8 @@ A life support room refills every docked room with oxygen made from fuel, which 
 
 You start without a suit. Click a white locker to put one on or take it off, which takes 5 seconds. They are on the command deck, in airlocks and in the locker room, which has four along with foam and hull plates. Ship controls do not work in a suit, but tools do. Without a suit you last 30 seconds where there is no air, then black out and are pulled back aboard, for a fee. Getting back into air restores your breath. A suit holds four minutes of oxygen, shown on the visor. It is used only where there is no air to breathe, and refills in about ten seconds where there is. When it runs out you have the same 30 seconds.
 
+The cabin lights show how the power is doing. They dim while a railgun or beam cutter draws its power, and flicker when the load nears all that the reactors and batteries can deliver. That is rare below 95 % and constant just before the breaker trips.
+
 Every room has a red emergency light. All of them flash during a fire, when the main breaker trips or when life support goes down, and a single one when its room leaks or runs low on air. They need no power, but can be shot away.
 
 Airlocks and loading bays have a pressure switch, a black box with a mint and a red stripe in the corner by the inner hatch. There is a button for it outside each of the hatches too, so you can get a lock ready before you reach it. Click any of them to pump the air out, and again to let it back in. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. Using it is optional. You can open the outer hatch at full pressure and let the air rush out with you.
@@ -263,7 +265,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

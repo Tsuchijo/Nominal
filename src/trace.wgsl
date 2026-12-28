@@ -17,7 +17,7 @@ struct View {
     box_lo:vec4f, box_hi:vec4f,
     panels:array<vec4f,48>, // corner and material, column direction, row direction
     guns:array<vec4f,36>, // pivot and intact, orientation, then pulse, start, end and shape of the barrels
-    sys:vec4f, // radiator glow, loose items, floodlights
+    sys:vec4f, // radiator glow, loose items, floodlights, brightness of the cabin lights
     items:array<vec4f,168>, // center and half width, rotation, color
     lamps:array<vec4f,8>, // position, direction
     far_lit:array<vec4f,7>,
@@ -296,9 +296,9 @@ fn zone(p:vec3f)->vec4f{
         if(any(t<vec3i(0))||any(t>=vec3i(7,7,8))){return vec4f(0);}
         let i=u32(t.x+7*(t.y+7*t.z));
         let bits=u32(select(cam.lit[i/64u][(i/16u)%4u],cam.far_lit[i/64u][(i/16u)%4u],deck==1u));
-        return vec4f(0,f32((bits>>(i%16u))&1u),0,0);
+        return vec4f(0,f32((bits>>(i%16u))&1u)*plant().w,0,0);
     }
-    for(var i=0u;i<4u;i++){if(p.z<cam.pod[i].x){return cam.pod[i];}}
+    for(var i=0u;i<4u;i++){if(p.z<cam.pod[i].x){return cam.pod[i]*vec4f(1,plant().w,1,1);}}
     return vec4f(0);
 }
 // Whether the emergency light of the tile at p is lit.
@@ -385,7 +385,7 @@ fn cabin(h:Hit,v:vec3f)->vec3f{
         if(nl<=0.){continue;}
         let oc=trace(h.p+h.n*.012,l,length(dl)+.1);
         if(oc.m==6u && zone(oc.p).y>0.){
-            let f=nl*max(l.y,0.)*185./(120.+dot(dl,dl));
+            let f=zone(oc.p).y*nl*max(l.y,0.)*185./(120.+dot(dl,dl));
             sum+=vec3f(1.,.95,.87)*f*(albedo(h)+min(spec(h,v,l),vec3f(.8)));
         }
     }

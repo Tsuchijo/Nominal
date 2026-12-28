@@ -485,11 +485,19 @@ impl Game {
         let globs = s.foam.globs.len().min(ITEMS / 2 - 8);
         let room = ITEMS - globs - chips.len();
         let lit = s.ship.live(Device::Floodlight) as u8 as f32;
+        // A room cut off from the trunk runs its lights off its own battery. One
+        // value serves the whole ship, so go by the room this person is in.
+        let own = s.ship.tile_pod(s.pos);
+        let cut = own.is_some_and(|p| !s.ship.pods[p].connected);
+        let bright = match self.yard.is_some() || cut {
+            true => 1.,
+            false => s.ship.brightness(s.timer),
+        };
         a[0] = [
             glow(s.coolant),
             (near.len().min(room) + globs + chips.len()) as f32,
             lit,
-            0.,
+            bright,
         ];
         for (i, item) in near.iter().take(room).enumerate() {
             let (pos, rotation, spec, half) = item;
@@ -585,7 +593,12 @@ impl Game {
             let live = |d| o.ship.live(d) as u8 as f32;
             let tiled = o.design.is_some() as u8 as f32;
             a[18] = [tiled, 1., live(Device::Propulsion), 0.];
-            a[19] = [glow(o.coolant), 0., live(Device::Floodlight), 0.];
+            a[19] = [
+                glow(o.coolant),
+                0.,
+                live(Device::Floodlight),
+                o.ship.brightness(s.timer),
+            ];
             lights(&o.ship, &mut a[EFFECTS..]);
         }
         self.sparks(&mut a[EFFECTS + 7..]);
@@ -1627,6 +1640,39 @@ fn custom_view(
                 s.step(Default::default());
                 s.velocity = Vec3::ZERO;
             }
+        }
+        // Cabin lights: as usual, while a gun draws its power, and in a flicker.
+        "lights" | "lights-gun" | "lights-flicker" => {
+            s.pos = s.ship.pods[1].center + Vec3::new(6., -6., 18.);
+            s.head = glam::Quat::from_rotation_y(0.35) * glam::Quat::from_rotation_x(0.1);
+            if view == "lights-gun" {
+                let g = s.guns.first_mut().expect("no gun");
+                g.pulse = 10.;
+                let (gun, pod) = (g.device(), g.pod);
+                let id = s.ship.pods[pod].spec.id;
+                let draw = s.ship.pods[pod].stats.get(nominal::modules::Stat::Shot);
+                s.ship.set_load(gun, id, draw);
+            } else if view == "lights-flicker" {
+                let id = s.ship.pods[0].spec.id;
+                s.ship.set_load(Device::Light(id), id, 0.);
+                s.ship.solve(0.);
+                let rest = s.ship.limit() * 0.999 - s.ship.load;
+                s.ship.set_load(Device::Light(id), id, rest);
+            }
+            for n in 0..600 {
+                s.step(Default::default());
+                s.velocity = Vec3::ZERO;
+                if n > 20 && (view != "lights-flicker" || s.ship.brightness(s.timer) < 0.5) {
+                    break;
+                }
+            }
+            println!(
+                "load {:.1} of {:.1}, brightness {:.2}, tripped {}",
+                s.ship.load,
+                s.ship.limit(),
+                s.ship.brightness(s.timer),
+                s.ship.tripped
+            );
         }
         // Partway through rebuilding a foamed hole beside the helm.
         "weld" => {

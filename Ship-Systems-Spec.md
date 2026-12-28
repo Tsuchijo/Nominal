@@ -133,6 +133,15 @@ Built, in `src/backup.rs`.
 
 Built. Every pod people can enter has a red light with its own cell, so it works without power until it is shot away. It flashes for a fire, a tripped breaker, lost life support, or low air in that room.
 
+## Cabin lights and load
+
+Built, in `src/brownout.rs`.
+
+- The lights dim while a railgun or beam cutter draws its power, compared with what the reactors make.
+- They flicker as the load nears the limit: reactors plus what the batteries can keep up for five seconds. So they also warn of batteries about to run out. The curve is very sharp. Below 95 % a flicker is rare, and near 100 % there are up to three a second. It never goes faster, since that can cause seizures.
+- A room cut off from the trunk runs off its own battery and stays steady for whoever is in it.
+- Once power networks are separate, each one gets its own brightness.
+
 ## Airlock pressure switch
 
 Built, in airlocks and loading bays.

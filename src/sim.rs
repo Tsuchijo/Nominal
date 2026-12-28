@@ -1124,6 +1124,7 @@ impl Sim {
         }
         let trip = self.ship.tripped;
         self.ship.solve(DT);
+        self.ship.step_lights();
         if !trip && self.ship.tripped {
             self.announce("TRIPPED  /  RESET AT POWER")
         }
