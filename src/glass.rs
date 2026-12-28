@@ -16,6 +16,51 @@ pub fn tabs(h: &mut Hud, open: Page) {
         h.cells(ID, 0, col, style, &format!(" {name:0$.0$}", wide - 1));
     }
 }
+/// Take the buttons off a page that is only for looking at, on the wall of a viewing
+/// room. What they say about the state of things stays, as plain text.
+pub fn plain(h: &mut Hud, s: &Sim, page: Page) {
+    let mut put = |row, text: &str| h.screen(ID, row, 1, text);
+    put(0, "");
+    match page {
+        Page::Radar | Page::Scan => {
+            let text = match s.scanned() {
+                Some(m) if s.scanning() => format!("       SCANNING   {m:4.0} M"),
+                _ => String::new(),
+            };
+            put(23, &text);
+        }
+        Page::Camera => {
+            put(22, "");
+            put(23, "");
+        }
+        Page::Rooms => {
+            for row in [ORDERS, MORE, DOOR, LEAF, LAST, 23] {
+                put(row, "");
+            }
+            if let Some(pod) = s.chosen().filter(|_| s.nav_lit()) {
+                let valve = s.valve_of(pod).map_or("", |v| match v.open {
+                    true => "O2 VALVE OPEN",
+                    false => "O2 VALVE SHUT",
+                });
+                let vent = if s.dumping(pod) { "VENTING" } else { "" };
+                put(ORDERS, &format!(" {valve:15} {vent}"));
+                put(MORE, &format!(" {}", life(s, pod)));
+                for (k, w) in s.ways(pod).iter().take(23 - DOOR + 1).enumerate() {
+                    let state = match (w.dead, w.locked, w.open) {
+                        (true, ..) => "WRECKED",
+                        (_, true, _) => "LOCKED",
+                        (.., true) => "OPEN",
+                        _ => "SHUT",
+                    };
+                    put(DOOR + k, &format!(" {:5}{:17.17}{state:>8}", w.side, w.to));
+                }
+            }
+        }
+    }
+    if page != Page::Camera {
+        h.cells(ID, 1, 21, 1, "           ");
+    }
+}
 /// Numbers of a room: air, supply, and whether that is bad.
 fn air(s: &Sim, pod: usize) -> (String, bool) {
     match s.valve_of(pod) {

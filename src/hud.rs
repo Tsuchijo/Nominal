@@ -668,6 +668,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         for page in s.wall_pages() {
             h.0.resize(MOST, 0);
             crate::radar::draw(&mut h, s, page);
+            crate::glass::plain(&mut h, s, page);
             let at = WORDS + page as usize * PAGE;
             for (from, to, n) in [(GLASS, at, 768), (RADAR, at + 768, PAGE - 768)] {
                 h.0.copy_within(from..from + n, to);

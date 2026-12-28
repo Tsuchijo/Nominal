@@ -155,7 +155,7 @@ A VIEWING ROOM takes two by two tiles. It has six seats in two rows, all facing 
 - **Look at a screen and click** for the next picture, or right click for the one before. This works from the seats and on foot with empty hands. Strapped in, **1 to 6** pick a hull camera directly. Screens can show every camera on the hull, the pages of the sensor station (RADAR, ROOMS, CAMERA and SCAN), the robot arm, the weapons and the drones.
 - **R** joins two screens side by side into a double one, with the picture you are looking at, and splits them again. A screen next to a door stays single.
 
-Each screen can have another page of the sensor station up, whichever one is open there. The pages follow what is chosen at the station, and are only for looking at: contacts, doors and vents are still worked from there.
+Each screen can have another page of the sensor station up, whichever one is open there. The pages follow what is chosen at the station, and are only for looking at, without any of the buttons: contacts, scans, doors and vents are worked from there. ROOMS lists up to four doors of the chosen room instead.
 
 Everybody in the room sees the same screens. They run off the box below the front one, and go dark without it or without power.
 
