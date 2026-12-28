@@ -24,6 +24,8 @@ pub(crate) struct Gpu {
     width: u32,
     height: u32,
     screen: Option<Screen>,
+    /// Milliseconds that the last picture waited for the screen.
+    pub(crate) waited: f32,
 }
 struct Screen {
     surface: w::Surface<'static>,
@@ -179,6 +181,7 @@ impl Gpu {
             width,
             height,
             screen,
+            waited: 0.,
         }
     }
     fn read(&self) -> Vec<u8> {
@@ -363,8 +366,12 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         p.dispatch_workgroups(gpu.width.div_ceil(8), gpu.height.div_ceil(8), 1);
     }
     let mut present = None;
+    let gpu = &mut *gpu;
     if let Some(s) = &gpu.screen {
-        if let Ok(frame) = s.surface.get_current_texture() {
+        let asked = std::time::Instant::now();
+        let frame = s.surface.get_current_texture();
+        gpu.waited = asked.elapsed().as_secs_f32() * 1e3;
+        if let Ok(frame) = frame {
             let view = frame.texture.create_view(&Default::default());
             {
                 let mut p = enc.begin_render_pass(&w::RenderPassDescriptor {

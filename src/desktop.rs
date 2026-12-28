@@ -1,5 +1,6 @@
 //! Window events translate to pilot inputs. No game rules in the window loop.
 use super::*;
+use crate::record::{Record, Work};
 use nominal::{
     coop::{Action, Frame, BUSY},
     editor::{Act, Hit, Line, PALETTE_WIDTH, PALETTE_X},
@@ -38,9 +39,12 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
         leaving: None,
         lobby,
         eager: ready,
+        record: Record::default(),
     };
     diagnostics::note("Starting window loop");
     EventLoop::new().unwrap().run_app(&mut client).unwrap();
+    diagnostics::note("Closed");
+    diagnostics::finish();
 }
 /// The ship everyone starts with.
 fn tug() -> nominal::parts::Design {
@@ -92,6 +96,7 @@ struct Client {
     /// What the command line asked for.
     lobby: Option<Option<String>>,
     eager: bool,
+    record: Record,
 }
 /// Position in the letterboxed 16:9 image, 0 to 1 each way.
 fn place(w: &Window, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
@@ -495,6 +500,7 @@ impl Client {
 }
 /// Catch up with the clock. With a friend, both computers run the game in step.
 /// `turn` is how far the mouse has moved, and `input` makes controls of that.
+/// Returns how many ticks went by, and whether the friend's controls were late.
 fn run(
     net: &mut Option<Net>,
     accum: &mut f32,
@@ -502,13 +508,15 @@ fn run(
     s: &mut Sim,
     turn: &mut [f32; 2],
     input: impl Fn(&Sim, [f32; 2]) -> Input,
-) {
+) -> (u32, bool) {
+    let mut ticks = 0;
     while *accum >= DT {
         *accum -= DT;
         let now = input(s, *turn);
         let Some(net) = net.as_mut().filter(|n| n.playing()) else {
             *turn = [0.; 2];
             s.step(now);
+            ticks += 1;
             continue;
         };
         // Asked for only once per tick, however long that takes.
@@ -520,16 +528,14 @@ fn run(
                 actions: actions.drain(..n).collect(),
             }
         });
-        let (tick, delay) = net.clock();
-        if moved && tick % 600 == 0 {
-            diagnostics::note(&format!("Tick {tick}, delay {delay}"));
-        }
         if !moved {
             // Nothing to catch up on once their controls arrive.
             *accum = 0.;
-            break;
+            return (ticks, true);
         }
+        ticks += 1;
     }
+    (ticks, false)
 }
 fn save(design: &nominal::parts::Design) {
     if let Err(why) = editor::save(design) {
@@ -679,6 +685,7 @@ impl ApplicationHandler for Client {
                         );
                     }
                     self.last = now;
+                    self.record.pause();
                     app.update();
                     window.request_redraw();
                     return;
@@ -860,7 +867,8 @@ impl ApplicationHandler for Client {
                         a[1] + (key(K::ArrowDown) - key(K::ArrowUp)) * DT * 1.3,
                     ],
                 };
-                run(
+                let begun = Instant::now();
+                let (ticks, waited) = run(
                     &mut self.net,
                     &mut self.accum,
                     &mut self.actions,
@@ -868,13 +876,30 @@ impl ApplicationHandler for Client {
                     &mut self.turn,
                     controls,
                 );
+                let step = begun.elapsed().as_secs_f32() * 1e3;
                 if std::mem::take(&mut s.desk) {
                     drop(game);
                     self.open_yard();
                     return;
                 }
                 drop(game);
+                let begun = Instant::now();
                 app.update();
+                let work = Work {
+                    ticks,
+                    step,
+                    draw: begun.elapsed().as_secs_f32() * 1e3,
+                    screen: app.world().resource::<Gpu>().waited,
+                    waited,
+                };
+                let s = &app.world().resource::<Game>().sim;
+                if s.paused {
+                    // Hidden windows are not drawn.
+                    self.record.pause();
+                } else {
+                    let net = self.net.as_ref().filter(|n| n.playing());
+                    self.record.frame(work, s, net.map(Net::clock));
+                }
                 window.request_redraw();
             }
             _ => {}

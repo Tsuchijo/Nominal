@@ -519,13 +519,17 @@ impl Sim {
     }
     /// One tick of everything that is not part of a ship any more.
     pub(crate) fn step_haul(&mut self) {
+        let breaks = crate::watch::time(crate::watch::Part::Breaks);
         self.debris.settle(DT);
+        drop(breaks);
         self.step_hold();
         self.visit(|s| s.step_hold());
         self.each_crew(|s| s.step_grab());
+        let pieces = crate::watch::time(crate::watch::Part::Pieces);
         self.bump_hull();
         self.visit(|s| s.bump_hull());
         self.bump_pieces();
+        drop(pieces);
         self.step_magnets();
         self.visit(|s| s.step_magnets());
         self.step_press();

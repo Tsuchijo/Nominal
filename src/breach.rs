@@ -802,6 +802,7 @@ impl Sim {
             cabin.mended = false;
             cabin.since = 0.;
             cabin.scans += 1;
+            let _t = crate::watch::time(crate::watch::Part::Leaks);
             cabin.scan(&self.hull, plan);
             cabin.check_pipes(&self.hull, &self.ship);
         }

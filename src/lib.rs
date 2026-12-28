@@ -356,5 +356,6 @@ pub mod systems;
 pub mod thrust;
 pub mod torpedo;
 pub mod track;
+pub mod watch;
 pub mod weld;
 pub mod yard;

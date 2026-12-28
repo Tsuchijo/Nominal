@@ -8,7 +8,7 @@ Click once to capture the mouse. The small mint cross marks your aim. Get within
 
 This build opens the window before initializing the renderer. On Mac the default is 800 × 450 with direct lighting and primary debris rays. To try full indirect lighting, run `./Nominal.app/Contents/MacOS/Nominal 1120 --full` from the directory containing the app. A pipeline compilation error triggers a retry with the alternate lighting path.
 
-If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and look for Nominal.log. The previous run is saved as Nominal-previous.log. No data is sent automatically. If neither log appeared for this launch, open the macOS crash report and look for Exception Type and Termination Reason. Mention your macOS version and whether the machine is Intel or Apple silicon.
+If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and look for Nominal.log. The nine games before it are Nominal-1.log to Nominal-9.log. On Windows they are in `%LOCALAPPDATA%\Nominal`, and on Linux in `~/.local/state/nominal`. Every ten seconds of play adds a line about how smoothly it runs, along with the worst stutters and what happens in the game. Times are in UTC, so the logs of two players can be compared. No data is sent automatically. If neither log appeared for this launch, open the macOS crash report and look for Exception Type and Termination Reason. Mention your macOS version and whether the machine is Intel or Apple silicon.
 
 ## Try this first
 

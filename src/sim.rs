@@ -816,6 +816,7 @@ impl Sim {
         }
     }
     pub fn fracture(&mut self) {
+        let _t = crate::watch::time(crate::watch::Part::Breaks);
         // Delicate equipment comes off its mount before it is all shot away.
         for p in &self.ship.pods {
             if let Some((a, b)) = p.torn_off(&self.hull) {

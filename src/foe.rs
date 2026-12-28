@@ -618,6 +618,7 @@ impl Sim {
     /// Places to pass on the way from one part of the ship to another. Empty if
     /// there is no way.
     pub fn route(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
+        let _t = crate::watch::time(crate::watch::Part::Routes);
         let spot = |c: IVec3| (c * STEP + STEP / 2).as_vec3();
         let node = |p: Vec3| (p / STEP as f32).floor().as_ivec3();
         // Those that do not open for them are walls.

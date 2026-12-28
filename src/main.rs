@@ -16,6 +16,7 @@ mod glass;
 mod hud;
 mod outline;
 mod radar;
+mod record;
 mod renderer;
 mod replay;
 use renderer::Gpu;
@@ -2387,8 +2388,9 @@ fn custom_view(
     }
 }
 fn main() {
-    diagnostics::start();
     let a: Vec<String> = std::env::args().collect();
+    let picture = matches!(a.get(1).map(String::as_str), Some("--replay" | "--render"));
+    diagnostics::start(!picture);
     let arg = |i: usize, d: u32| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
     if a.get(1).map(String::as_str) == Some("--replay") {
         replay::run(
