@@ -243,6 +243,47 @@ fn every_room_has_a_camera_that_can_be_shot_out() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+/// Whichever way it is turned, a contact stays on the glass and can be clicked.
+#[test]
+fn the_radar_turns_and_zooms() {
+    let mut s = seated(SHIP).with_raider();
+    let hold = |axes: Vec3| Input {
+        axes,
+        ..Default::default()
+    };
+    for way in [Vec3::Y, Vec3::NEG_Y, Vec3::X, Vec3::new(0.5, 0.9, -0.6)] {
+        let at = s.flight.pos + way.normalize() * 180.;
+        s.other.as_mut().unwrap().flight.pos = at;
+        for axes in [Vec3::X, Vec3::NEG_Z, Vec3::NEG_X, Vec3::Z] {
+            for _ in 0..25 {
+                s.step(hold(axes));
+            }
+            let all = s.contacts();
+            let b = all.iter().find(|b| b.target == Target::Ship).unwrap();
+            let tip = s.plot(b, &s.scope(&all)).unwrap().1 / 8.;
+            assert!(
+                tip.x > 0. && tip.x < 32. && tip.y > 2. && tip.y < 16.,
+                "{tip}"
+            );
+            assert_eq!(s.nav_key(tip.x, tip.y), Some(Key::Contact(Target::Ship)));
+        }
+    }
+    let scale = |s: &Sim| s.scale(&s.contacts());
+    let start = scale(&s);
+    for _ in 0..40 {
+        s.step(hold(Vec3::Y));
+    }
+    assert!(scale(&s) < start * 0.8);
+    for _ in 0..60 * 8 {
+        s.step(hold(Vec3::NEG_Y));
+    }
+    assert_eq!(scale(&s), nominal::track::RANGE);
+    // It does not go on past the end, so the way back starts at once.
+    s.step(hold(Vec3::Y));
+    assert!(scale(&s) < nominal::track::RANGE);
+    s.set_lock(Some(Target::Ship));
+    assert_eq!(scale(&s), start, "a new lock is fitted again");
+}
 #[test]
 fn a_life_scan_counts_who_is_where() {
     let mut s = seated(SHIP).with_raider();

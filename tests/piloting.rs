@@ -271,7 +271,7 @@ fn the_deck_has_two_working_stations() {
     assert_eq!(s.pos, nav.seat);
     // Point at the raider on the disc, then at its line in the list.
     let all = s.contacts();
-    let (_, tip) = s.plot(&all[0], s.scale(&all)).unwrap();
+    let (_, tip, _) = s.plot(&all[0], &s.scope(&all)).unwrap();
     let list = nominal::track::LIST.0 as f32 + 0.5;
     for (u, v) in [(tip.x / 8., tip.y / 8.), (6., list)] {
         s.set_lock(None);

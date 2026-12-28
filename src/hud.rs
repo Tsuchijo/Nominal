@@ -1062,7 +1062,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             h.center(
                 53,
                 3,
-                if s.nav.page == nominal::sensors::Page::Rooms {
+                if s.nav.page == nominal::sensors::Page::Radar {
+                    " WASD TURN    SPACE / C ZOOM    T NEXT CONTACT    2 ROOMS    3 CAMERA    F RELEASE "
+                } else if s.nav.page == nominal::sensors::Page::Rooms {
                     " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 RADAR    3 CAMERA    F RELEASE "
                 } else {
                     " SENSORS    1 RADAR    2 ROOMS    3 CAMERA    T NEXT    F RELEASE "

@@ -8,8 +8,10 @@ pub const RANGE: f32 = 2000.;
 /// How far off the line of sight something may be and still be locked, in radians.
 const CONE: f32 = 0.2;
 /// Radar scales, in metres from the middle to the rim.
+const CLOSEST: f32 = 25.;
 const SCALES: [f32; 7] = [50., 100., 200., 400., 800., 1500., RANGE];
-/// Pixels of the radar screen, and the middle and radii of its disc.
+/// Pixels of the radar screen, the middle of its sphere, and how far that
+/// may reach across and up.
 pub const SCREEN: (usize, usize) = (256, 192);
 pub const DISC: (Vec2, Vec2) = (Vec2::new(128., 72.), Vec2::new(112., 50.));
 /// First text row of the contact list, and how many fit.
@@ -31,6 +33,12 @@ pub enum Target {
     /// The ring that leads away from here, and the ship's place at the station.
     Gate,
     Berth,
+}
+/// How the radar is drawn: metres to the rim, and the sphere with that at 1.
+#[derive(Clone, Copy, Debug)]
+pub struct Scope {
+    pub scale: f32,
+    pub model: crate::sensors::Model,
 }
 /// Something the sensors see.
 #[derive(Clone, Copy, Debug)]
@@ -161,6 +169,8 @@ impl Sim {
     pub fn set_lock(&mut self, target: Option<Target>) {
         if self.lock != target {
             self.follow = false;
+            // Back to a range that fits it.
+            self.nav.near = 0.;
         }
         self.lock = target;
         let name = self.locked().map(|b| b.name);
@@ -255,9 +265,9 @@ impl Sim {
         let f = &self.flight;
         f.attitude.inverse() * (f.velocity - f.reference)
     }
-    /// Metres from the middle of the radar to its rim. Fits the lock, or else
-    /// the farthest contact.
-    pub fn scale(&self, all: &[Blip]) -> f32 {
+    /// Metres from the middle of the radar to its rim, without any zoom. Fits the
+    /// lock, or else the farthest contact.
+    fn fitting(&self, all: &[Blip]) -> f32 {
         let lock = all.iter().find(|b| Some(b.target) == self.lock);
         let far = lock.map_or_else(
             || all.iter().map(|b| b.range).fold(0., f32::max),
@@ -265,14 +275,37 @@ impl Sim {
         );
         *SCALES.iter().find(|s| **s >= far * 1.05).unwrap_or(&RANGE)
     }
+    /// The same as it is shown.
+    pub fn scale(&self, all: &[Blip]) -> f32 {
+        let zoom = crate::maths::powf(2., -self.nav.near);
+        (self.fitting(all) * zoom).clamp(CLOSEST, RANGE)
+    }
+    /// Halve the range `by` times.
+    pub(crate) fn zoom_radar(&mut self, by: f32) {
+        let fit = self.fitting(&self.contacts());
+        let log = |x: f32| crate::maths::log2(x);
+        let (least, most) = (log(fit / RANGE), log(fit / CLOSEST));
+        self.nav.near = (self.nav.near + by).clamp(least, most);
+    }
+    /// Where a contact is from this ship, in its axes, with the rim at 1.
+    fn relative(&self, b: &Blip, scale: f32) -> Vec3 {
+        self.flight.attitude.inverse() * (b.pos - self.flight.pos) / scale
+    }
+    pub fn scope(&self, all: &[Blip]) -> Scope {
+        let scale = self.scale(all);
+        let marks = all.iter().map(|b| self.relative(b, scale));
+        Scope {
+            scale,
+            model: self.sphere(marks.filter(|p| p.length() <= 1.)),
+        }
+    }
     /// Pixels on the radar: the point on the ship's own plane, and the contact
-    /// above or below it. None when it is off the disc.
-    pub fn plot(&self, b: &Blip, scale: f32) -> Option<(Vec2, Vec2)> {
-        let p = self.flight.attitude.inverse() * (b.pos - self.flight.pos) / scale;
-        let flat = Vec2::new(p.x, p.z);
-        let foot = DISC.0 + flat * DISC.1;
-        let tip = foot - Vec2::Y * (p.y * DISC.1.y).clamp(-60., 60.);
-        (flat.length() <= 1.).then_some((foot, tip.clamp(Vec2::splat(9.), Vec2::new(247., 132.))))
+    /// above or below it, with how near the viewer it is. None when it is out of
+    /// range.
+    pub fn plot(&self, b: &Blip, scope: &Scope) -> Option<(Vec2, Vec2, f32)> {
+        let p = self.relative(b, scope.scale);
+        let (tip, near) = scope.model.place(p);
+        (p.length() <= 1.).then(|| (scope.model.place(p.with_y(0.)).0, tip, near))
     }
     /// Contact on the radar under a place on the glass, in columns and rows.
     pub fn radar_pick(&self, u: f32, v: f32) -> Option<Target> {
@@ -281,9 +314,9 @@ impl Sim {
         if (LIST.0..LIST.0 + LIST.1).contains(&row) {
             return all.get(self.listed(&all) + row - LIST.0).map(|b| b.target);
         }
-        let (at, scale) = (Vec2::new(u, v) * 8., self.scale(&all));
+        let (at, scope) = (Vec2::new(u, v) * 8., self.scope(&all));
         all.iter()
-            .filter_map(|b| Some((self.plot(b, scale)?.1.distance(at), b.target)))
+            .filter_map(|b| Some((self.plot(b, &scope)?.1.distance(at), b.target)))
             .filter(|b| b.0 < 14.)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|b| b.1)

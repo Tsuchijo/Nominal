@@ -145,7 +145,7 @@ fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
     });
     h.screen(ID, DOOR, 3, &format!(" < {text:26.26} >"));
     h.screen(ID, 23, 1, &format!(" {:16}A D W S TURN", life(s, pod)));
-    let wide = s.turned()[2] > 0.5;
+    let wide = s.wide();
     let zoom = if wide { "ZOOM IN" } else { "WHOLE SHIP" };
     h.cells(ID, 1, 21, 4, &format!("{zoom:>10} "));
     let Some(m) = s.model() else { return };

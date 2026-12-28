@@ -1196,8 +1196,9 @@ fn custom_view(
             }
         }
         // The pages of the sensor station, with a raider near and a room on fire.
-        "nav-rooms" | "nav-camera" | "nav-life" | "nav-locks" | "nav-vent" | "nav-ship" => {
-            if view == "nav-life" {
+        "nav-rooms" | "nav-camera" | "nav-life" | "nav-locks" | "nav-vent" | "nav-ship"
+        | "nav-radar" => {
+            if matches!(view, "nav-life" | "nav-radar") {
                 *s = Sim::hunt(&design, 7, 0, false);
                 s.hull.refresh();
                 if let Some(o) = &mut s.other {
@@ -1219,7 +1220,13 @@ fn custom_view(
                 .find(|r| !matches!(s.ship.pods[*r].system, System::Helm));
             let room = room.unwrap_or(0);
             s.press(Key::Scan);
-            if view == "nav-life" {
+            if view == "nav-radar" {
+                s.press(Key::Page(Page::Radar));
+                s.press(Key::Turn);
+                if let Some(o) = &mut s.other {
+                    o.flight.pos = s.flight.pos + Vec3::new(60., 120., -130.);
+                }
+            } else if view == "nav-life" {
                 s.press(Key::Page(Page::Radar));
             } else {
                 let c = s.ship.pods[room].center + Vec3::new(0.5, -4., 0.5);

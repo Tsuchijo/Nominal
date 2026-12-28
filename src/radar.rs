@@ -2,10 +2,10 @@
 use crate::hud::Hud;
 use glam::{Quat, Vec2, Vec3};
 use nominal::{
-    sensors::Page,
+    sensors::{Model, Page},
     ship::Role,
     sim::{Mode, Sim},
-    track::{Target, DISC, LIST, SCREEN},
+    track::{Target, LIST, SCREEN},
 };
 /// Pixels of the picture to one of the characters over it. Places are given in the
 /// latter.
@@ -115,17 +115,18 @@ impl Picture<'_> {
         let dash = if gap > 1 { gap as f32 } else { 0. };
         self.stroke(a, b, hot, if gap > 1 { 4. } else { 7. }, 2., dash);
     }
-    fn ring(&mut self, share: f32, gap: usize) {
+    /// A circle around the middle of the radar, through `a` and `b`. The far side is
+    /// fainter.
+    fn ring(&mut self, m: &Model, a: Vec3, b: Vec3, light: f32, dash: bool) {
         let at = |k: usize| {
-            let (s, c) = (k as f32 / 180. * std::f32::consts::TAU).sin_cos();
-            DISC.0 + Vec2::new(c, s) * DISC.1 * share
+            let (s, c) = (k as f32 / 120. * std::f32::consts::TAU).sin_cos();
+            m.place(a * c + b * s)
         };
-        for k in (0..180).filter(|k| gap == 1 || k % 2 == 0) {
-            self.line(at(k), at(k + 1), false, 1);
+        for k in (0..120).filter(|k| !dash || k % 2 == 0) {
+            let ((p, near), (q, _)) = (at(k), at(k + 1));
+            let light = if near < -0.02 { light * 0.6 } else { light };
+            self.stroke(p, q, false, light, 1.8, 0.);
         }
-    }
-    pub fn block(&mut self, p: Vec2, r: i32, hot: bool) {
-        self.spot(p, r as f32 + 0.6, hot, 7.);
     }
     pub fn frame(&mut self, p: Vec2, r: f32, hot: bool) {
         for s in [
@@ -155,25 +156,46 @@ pub fn draw(h: &mut Hud, s: &Sim) {
         return;
     }
     let all = s.contacts();
-    let scale = s.scale(&all);
+    let scope = s.scope(&all);
+    let (scale, m) = (scope.scale, &scope.model);
     let mut p = Picture(h.picture());
-    p.ring(1., 1);
-    p.ring(0.5, 5);
-    let (x, y) = (Vec2::X * DISC.1.x, Vec2::Y * DISC.1.y);
-    p.line(DISC.0 - x, DISC.0 + x, false, 6);
-    p.line(DISC.0 - y, DISC.0 + y, false, 4);
-    // This ship, nose up.
-    let nose = [(0., -4.), (3.8, 2.5), (-3.8, 2.5)].map(|(x, y)| DISC.0 + Vec2::new(x, y));
-    p.tint(&nose, false, 7.);
+    // The ship's own plane, and the sphere around it.
+    let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
+    let rim: Vec<Vec2> = (0..60)
+        .map(|k| {
+            let (s, c) = (k as f32 / 60. * std::f32::consts::TAU).sin_cos();
+            m.place(x * c + z * s).0
+        })
+        .collect();
+    p.tint(&rim, false, 1.);
+    p.ring(m, x, z, 7., false);
+    p.ring(m, x * 0.5, z * 0.5, 4., true);
+    p.ring(m, x, y, 2.6, false);
+    p.ring(m, z, y, 2.6, false);
+    for d in [x, y, z] {
+        p.stroke(m.place(-d).0, m.place(d).0, false, 3., 1.4, 0.);
+    }
+    // An arrow outside the rim shows the bow.
+    let bow = [(0., -1.15), (0.08, -1.02), (-0.08, -1.02)];
+    p.tint(&bow.map(|(x, z)| m.place(Vec3::new(x, 0., z)).0), false, 7.);
+    // This ship, a dart with a fin.
+    let dart = |x: f32, y: f32, z: f32| m.place(Vec3::new(x, y, z) * 6. / m.size).0;
+    let (nose, tail) = (dart(0., 0., -1.3), dart(0., 0., 0.5));
+    p.tint(&[nose, dart(0.9, 0., 1.), tail], false, 7.);
+    p.tint(&[nose, dart(-0.9, 0., 1.), tail], false, 5.);
+    p.stroke(tail, dart(0., 0.8, 1.), false, 7., 2., 0.);
+    p.stroke(dart(0., 0.8, 1.), nose, false, 7., 1.5, 0.);
     let reach = s.scanned();
-    if let Some(m) = reach.filter(|m| s.scanning() && *m < scale) {
-        for w in [0., 0.01] {
-            p.ring((m / scale - w).max(0.), 1);
+    if let Some(r) = reach.filter(|r| s.scanning() && *r < scale) {
+        // The scan is a sphere that grows.
+        let r = r / scale;
+        for (a, b) in [(x, z), (x, y), (z, y)] {
+            p.ring(m, a * r, b * r, 7., false);
         }
     }
     let aimed = s.radar_aim();
     for b in all.iter().rev() {
-        let Some((foot, tip)) = s.plot(b, scale) else {
+        let Some((foot, tip, near)) = s.plot(b, &scope) else {
             continue;
         };
         let locked = s.lock == Some(b.target);
@@ -182,17 +204,22 @@ pub fn draw(h: &mut Hud, s: &Sim) {
                 b.target,
                 Target::Ship | Target::Torpedo(_) | Target::Person(_)
             );
-        p.line(foot, tip, hot, 2);
-        p.line(foot - Vec2::X * 3., foot + Vec2::X * 3., hot, 1);
-        p.block(tip, if b.target == Target::Ship { 3 } else { 1 }, hot);
+        // Down to the ship's plane, with a small circle there.
+        p.stroke(foot, tip, hot, 5., 1.6, 0.);
+        p.spot(foot, 1., hot, 4.);
+        let size = if b.target == Target::Ship { 3.2 } else { 1.7 };
+        p.spot(tip, size * (1. + near * 0.25), hot, 7.);
         if locked {
             p.frame(tip, 8., true);
         } else if aimed == Some(b.target) {
             p.frame(tip, 8., false);
         }
     }
+    // Nothing of it goes over the text.
+    p.keep(8 * (LIST.0 - 1), 0);
     let rim = format!(" RIM {scale:.0} M");
-    h.screen(4, 1, 1, &format!("{rim:20}{:>3} NEARBY", all.len()));
+    h.screen(4, 1, 1, &format!("{rim:12}{:>3} NEAR", all.len()));
+    h.cells(ID, 1, 21, 4, " TURN VIEW ");
     h.screen(4, LIST.0 - 1, 5, " CONTACT     LIFE  RANGE CLOSING");
     let top = s.listed(&all);
     for (k, b) in all.iter().skip(top).take(LIST.1).enumerate() {

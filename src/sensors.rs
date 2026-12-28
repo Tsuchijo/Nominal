@@ -29,6 +29,8 @@ pub const VIDEO: (f32, Vec2) = (1., Vec2::new(32., 19.));
 const MODEL: (Vec2, Vec2) = (Vec2::new(128., 69.), Vec2::new(122., 57.));
 /// Where the model is seen from to begin with, around and above, in radians.
 const FROM: [f32; 2] = [0.6, 0.65];
+/// The same for the radar, from behind and a little to one side.
+const BEHIND: [f32; 2] = [0.35, 0.46];
 /// Radians a second that it turns.
 const SPIN: f32 = 1.4;
 /// How near a click has to be to a door, in pixels.
@@ -92,6 +94,9 @@ pub struct Station {
     door: Option<usize>,
     /// How far the model has been turned, around and up.
     turn: [f32; 2],
+    /// The same for the radar, and how often its range was halved by hand.
+    swing: [f32; 2],
+    pub(crate) near: f32,
     /// From 0 for a close look at the room to 1 for the whole ship.
     wide: f32,
     /// Seconds since a life scan began.
@@ -138,6 +143,8 @@ pub struct Way {
 /// The model of the ship on the glass, and how it is turned.
 #[derive(Clone, Copy, Debug)]
 pub struct Model {
+    /// Where the middle is on the glass.
+    at: Vec2,
     /// Middle of all the rooms, in tiles.
     middle: Vec3,
     /// Pixels to a tile.
@@ -152,7 +159,7 @@ impl Model {
         let ((s, c), (up, flat)) = (self.around, self.above);
         let (x, z) = (c * q.x + s * q.z, c * q.z - s * q.x);
         let at = Vec2::new(x, z * up - q.y * flat);
-        (MODEL.0 + at * self.size, z * flat + q.y * up)
+        (self.at + at * self.size, z * flat + q.y * up)
     }
 }
 /// Hang a camera in an upper corner of a room, wherever it sees the most of it.
@@ -428,6 +435,27 @@ impl Sim {
     pub fn unsure(&self, key: Key) -> bool {
         self.nav.sure.is_some_and(|s| s.0 == key)
     }
+    /// The radar's sphere, with its rim at 1. It is as big as it can be with every
+    /// one of `marks` still on the glass.
+    pub(crate) fn sphere(&self, marks: impl Iterator<Item = Vec3>) -> Model {
+        use crate::track::DISC;
+        let [a, b] = [0, 1].map(|k| BEHIND[k] + self.nav.swing[k]);
+        let mut m = Model {
+            at: Vec2::ZERO,
+            middle: Vec3::ZERO,
+            size: 1.,
+            around: (crate::maths::sin(a), crate::maths::cos(a)),
+            above: (crate::maths::sin(b), crate::maths::cos(b)),
+        };
+        let mut size = DISC.1.x.min(DISC.1.y / m.above.0);
+        for p in marks {
+            let off = m.place(p).0.abs();
+            size = size.min(DISC.1.x / off.x.max(0.01));
+            size = size.min(DISC.1.y / off.y.max(0.01));
+        }
+        (m.at, m.size) = (DISC.0, size);
+        m
+    }
     pub fn model(&self) -> Option<Model> {
         let tiles: Vec<Vec3> = self.room_tiles().map(|t| t.0.as_vec3() + 0.5).collect();
         let lo = tiles.iter().copied().reduce(Vec3::min)?;
@@ -449,6 +477,7 @@ impl Sim {
         let room = fit(half.with_y(0.).length() + 0.45, half.y + 0.3).max(ship);
         let k = 1. - self.nav.wide;
         Some(Model {
+            at: MODEL.0,
             middle: middle.lerp((own.0 + own.1) * 0.5, k),
             size: ship + (room - ship) * k,
             around,
@@ -537,6 +566,7 @@ impl Sim {
         }
         match self.nav.page {
             Page::Radar if !self.sensing() => None,
+            Page::Radar if row == 1 && u >= 21. => Some(Key::Turn),
             Page::Radar if row >= LIST.0 + LIST.1 => Some(Key::Scan),
             Page::Radar => self.radar_pick(u, v).map(Key::Contact),
             Page::Rooms => {
@@ -585,20 +615,32 @@ impl Sim {
     }
     /// Turn the model, around and up.
     fn spin(&mut self, by: [f32; 2]) {
-        let t = &mut self.nav.turn;
+        let (t, from) = match self.nav.page {
+            Page::Radar => (&mut self.nav.swing, BEHIND),
+            _ => (&mut self.nav.turn, FROM),
+        };
         t[0] = crate::maths::wrap(t[0] + by[0]);
-        t[1] = (t[1] + by[1]).clamp(0.1 - FROM[1], 1.5 - FROM[1]);
+        t[1] = (t[1] + by[1]).clamp(0.1 - from[1], 1.5 - from[1]);
     }
     /// The same with the keys, from the seat.
     pub(crate) fn turn_model(&mut self, axes: Vec3) {
-        if self.nav.page == Page::Rooms && axes != Vec3::ZERO {
+        if self.nav.page != Page::Camera && axes != Vec3::ZERO {
             self.spin([axes.x * SPIN * DT, -axes.z * SPIN * DT]);
-            self.nav.wide = (self.nav.wide - axes.y * SPIN * DT).clamp(0., 1.);
+            let by = axes.y * SPIN * DT;
+            if self.nav.page == Page::Rooms {
+                self.nav.wide = (self.nav.wide - by).clamp(0., 1.);
+            } else if by != 0. {
+                self.zoom_radar(by);
+            }
         }
     }
-    pub fn turned(&self) -> [f32; 3] {
-        let [a, b] = self.nav.turn;
-        [a, b, self.nav.wide]
+    pub(crate) fn turned(&self) -> [f32; 6] {
+        let ([a, b], [c, d]) = (self.nav.turn, self.nav.swing);
+        [a, b, self.nav.wide, c, d, self.nav.near]
+    }
+    /// Whether the model shows the whole ship rather than one room.
+    pub fn wide(&self) -> bool {
+        self.nav.wide > 0.5
     }
     /// The first click on a door of the model chooses it, the next one works it.
     fn pick_door(&mut self, hatch: usize) {
