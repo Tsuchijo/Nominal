@@ -993,9 +993,10 @@ fn asteroid_view(s: &mut Sim, view: &str) {
     // Which asteroid: one with radioactives if nothing else is asked for.
     let (view, round) = match view {
         "asteroid-iron" => ("asteroid-cut", 2),
-        "asteroid-tungsten" => ("asteroid-cut", 4),
-        "asteroid-mixed" => ("asteroid-cut", 5),
-        "asteroid-scan" => (view, 5),
+        "asteroid-ice" => ("asteroid-cut", 3),
+        "asteroid-tungsten" => ("asteroid-cut", 5),
+        "asteroid-mixed" => ("asteroid-cut", 6),
+        "asteroid-scan" => (view, 6),
         _ => (view, 1),
     };
     *s = Sim::mining(&design, 7, round, false);
@@ -1085,7 +1086,8 @@ fn asteroid_view(s: &mut Sim, view: &str) {
                     "crafter-plugs" => 0,
                     "crafter-foam" => 1,
                     "crafter-plates" => 2,
-                    _ => 3,
+                    "crafter-fuel" => 3,
+                    _ => 4,
                 };
                 let r = &nominal::craft::RECIPES[k];
                 let mut pods = s.ship.pods.iter();
@@ -1094,6 +1096,9 @@ fn asteroid_view(s: &mut Sim, view: &str) {
                     .expect("a crafter");
                 let (c, out) = (p.center, p.normal.as_vec3());
                 s.press.vats[k].held = r.need * 3.;
+                if r.item.is_none() {
+                    s.ship.pods.iter_mut().for_each(|p| p.fuel *= 0.5);
+                }
                 step(s, (60. * r.time * 1.3) as usize);
                 s.debris.bodies.clear();
                 look(s, c + out * 52. + Vec3::new(-14., 10., 0.), c);
@@ -1757,8 +1762,10 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
         "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore"
-        | "asteroid-iron" | "asteroid-tungsten" | "asteroid-mixed" | "crafter"
-        | "crafter-plugs" | "crafter-plates" | "crafter-foam" => asteroid_view(s, view),
+        | "asteroid-iron" | "asteroid-ice" | "asteroid-tungsten" | "asteroid-mixed" | "crafter"
+        | "crafter-plugs" | "crafter-plates" | "crafter-foam" | "crafter-fuel" => {
+            asteroid_view(s, view)
+        }
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
         | "exit" | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         "enemy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),

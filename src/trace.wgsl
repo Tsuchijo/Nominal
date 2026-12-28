@@ -268,6 +268,7 @@ fn albedo(h:Hit)->vec3f{
         if(h.m==252u){return vec3f(.055,.075,.125)*g;}
         return vec3f(.12,.5,.05)*g;
     }
+    if(h.m==249u){return vec3f(.3,.58,.74)*(.8+.3*f32(hash(c.x/2u+(c.y/2u)*192u+(c.z/2u)*24576u)&255u)/255.);}
     if(h.m==254u){
         let fleck=f32(hash(c.x/3u+(c.y/3u)*192u+(c.z/3u)*24576u)&255u)/255.;
         return vec3f(.075,.062,.052)*(.6+.7*fleck);
@@ -352,7 +353,7 @@ fn emission(h:Hit)->vec3f{
 fn spec(h:Hit,v:vec3f,l:vec3f)->vec3f{
     let half_dir=normalize(v+l);let nh=max(0.,dot(h.n,half_dir));
     let nv=max(.001,dot(h.n,v));let nl=max(.001,dot(h.n,l));
-    let a=select(.25,.07,h.m==8u||h.m==9u||h.m==3u||h.m==255u||h.m==250u||h.m==252u);
+    let a=select(.25,.07,h.m==8u||h.m==9u||h.m==3u||h.m==255u||h.m==250u||h.m==252u||h.m==249u);
     let f0=select(vec3f(.04),albedo(h),h.m==9u||h.m==255u||h.m==250u||h.m==252u);
     let f=f0+(1.-f0)*pow(1.-clamp(dot(half_dir,v),0.,1.),5.);
     let denom=nh*nh*(a*a-1.)+1.;
@@ -580,7 +581,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         return vec3f(.006,.009,.011)*(.6+.8*f32(hash(u32(h.p.y*4.))&255u)/255.);
     }
     let base=albedo(h);
-    guide=f32(select(min(h.m,27u),h.m-222u,h.m>=250u))*16.+dot(h.n,vec3f(1,2,3))+4.;
+    guide=f32(select(min(h.m,27u),h.m-222u,h.m>=249u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     let direct=solar(h,-d,true);
     if(direct.r>0.){guide+=256.;}
     var color=direct+cabin(h,-d)+flood(h)+emission(h);

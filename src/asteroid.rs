@@ -40,12 +40,14 @@ const fn ore(
         pay,
     }
 }
-pub const KINDS: usize = 5;
+pub const KINDS: usize = 6;
 pub const ALUMINUM: usize = 0;
 pub const IRON: usize = 1;
 pub const TUNGSTEN: usize = 2;
 pub const RADIOACTIVE: usize = 3;
 pub const GOLD: usize = 4;
+/// No metal, but it is dug up, pressed and sold like one.
+pub const ICE: usize = 5;
 /// Rock is worth nothing. What pays less is pressed into heavier cubes.
 #[rustfmt::skip]
 pub const ORES: [Ore; KINDS] = [
@@ -54,6 +56,7 @@ pub const ORES: [Ore; KINDS] = [
     ore("TUNGSTEN", "TUNG", "TUNGSTEN SEAM", "TUNGSTEN_CUBE", 0.6, 252, 6000.),
     ore("RADIOACTIVES", "RAD", "RADIOACTIVE SEAM", "RADIOACTIVE_CUBE", 0.25, 253, 8000.),
     ore("GOLD", "GOLD", "GOLD SEAM", "GOLD_CUBE", 0.25, 255, 12_000.),
+    ore("ICE", "ICE", "ICE", "ICE_CUBE", 1., 249, 500.),
 ];
 /// Tonnes of each.
 pub type Metals = [f32; KINDS];
@@ -74,14 +77,15 @@ pub fn ore_of(material: u8) -> Option<usize> {
     ORES.iter().position(|o| o.material == material)
 }
 /// Asteroids in the order they come up: name, rough radius in cells, and the
-/// tonnes of aluminum, iron, tungsten, radioactives and gold in them.
-const TYPES: [(&str, f32, Metals); 6] = [
-    ("GOLD ASTEROID", 64., [0., 0., 0., 0., 5.]),
-    ("HOT ASTEROID", 72., [0., 8., 0., 6., 0.]),
-    ("IRON ASTEROID", 80., [12., 24., 2., 0., 0.]),
-    ("LARGE ASTEROID", 98., [8., 0., 0., 0., 8.]),
-    ("TUNGSTEN ASTEROID", 80., [0., 10., 8., 0., 1.]),
-    ("MIXED ASTEROID", 98., [10., 20., 3., 3., 3.]),
+/// tonnes of aluminum, iron, tungsten, radioactives, gold and ice in them.
+const TYPES: [(&str, f32, Metals); 7] = [
+    ("GOLD ASTEROID", 64., [0., 0., 0., 0., 5., 0.]),
+    ("HOT ASTEROID", 72., [0., 8., 0., 6., 0., 0.]),
+    ("IRON ASTEROID", 80., [12., 24., 2., 0., 0., 0.]),
+    ("ICE ASTEROID", 88., [0., 0., 2., 0., 1., 60.]),
+    ("LARGE ASTEROID", 98., [8., 0., 0., 0., 8., 0.]),
+    ("TUNGSTEN ASTEROID", 80., [0., 10., 8., 0., 1., 0.]),
+    ("MIXED ASTEROID", 98., [10., 20., 3., 3., 3., 0.]),
 ];
 /// Contracts for asteroids are numbered from here.
 const FIRST: u32 = 1 << 21;
@@ -119,7 +123,7 @@ pub(crate) fn mined(number: u32) -> bool {
 pub(crate) fn assay(cells: &[u8]) -> Metals {
     let mut n = [0u32; KINDS];
     // Nearly all of it is something else.
-    for c in cells.iter().filter(|c| **c >= ORES[0].material) {
+    for c in cells.iter().filter(|c| **c >= ORES[ICE].material) {
         if let Some(k) = ore_of(*c) {
             n[k] += 1;
         }
@@ -345,8 +349,9 @@ impl Sim {
             let tonnes = v.counts.iter().sum::<u32>() as f32 / DENSITY;
             // What is worth less is found more often. Some are only rock.
             let ore = match dice.roll() {
-                n if n < 0.2 => None,
-                n if n < 0.45 => Some(IRON),
+                n if n < 0.15 => None,
+                n if n < 0.3 => Some(ICE),
+                n if n < 0.5 => Some(IRON),
                 n if n < 0.65 => Some(ALUMINUM),
                 n if n < 0.8 => Some(TUNGSTEN),
                 n if n < 0.9 => Some(RADIOACTIVE),

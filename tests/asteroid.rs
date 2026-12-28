@@ -78,7 +78,7 @@ fn an_asteroid_holds_the_metal_it_was_sold_with() {
     assert_eq!(make(7, 0), make(7, 0));
     assert_ne!(make(7, 0), make(8, 0));
     let mut seen = Metals::default();
-    for n in 0..6 {
+    for n in 0..7 {
         let s = Sim::mining(&tug, 3 + n % 2, n, false);
         let j = s.job.as_ref().unwrap();
         println!("{} {:.0} T, {:?}", j.name, j.tonnes, j.metals);

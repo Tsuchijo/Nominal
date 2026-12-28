@@ -1,8 +1,8 @@
 //! The crafter in a hangar turns metal into something of use: energy plugs out of
-//! radioactives, sealing foam out of aluminum, hull plates out of iron, and railgun
-//! slugs out of tungsten, which takes a great deal of power. The metal that goes in decides what comes out.
+//! radioactives, sealing foam out of aluminum, hull plates out of iron, ship
+//! fuel out of ice, and railgun slugs out of tungsten, which takes a great deal of power. The metal that goes in decides what comes out.
 use crate::{
-    asteroid::{Metals, ALUMINUM, IRON, KINDS, RADIOACTIVE, TUNGSTEN},
+    asteroid::{Metals, ALUMINUM, ICE, IRON, KINDS, RADIOACTIVE, TUNGSTEN},
     items::Item,
     modules::{self, Stat, System},
     press::Tray,
@@ -21,19 +21,20 @@ pub struct Recipe {
     /// Seconds for one piece, and the share of its full power that takes.
     pub time: f32,
     pub effort: f32,
-    pub item: &'static str,
+    /// Ship fuel is no item. It runs into the tanks.
+    pub item: Option<&'static str>,
     pub name: &'static str,
 }
 /// The first one that there is enough metal for is next. They go from the least power
 /// to the most, so a ship that is short of it can always make plugs.
-pub const RECIPES: [Recipe; 4] = [
+pub const RECIPES: [Recipe; 5] = [
     Recipe {
         ore: RADIOACTIVE,
         need: 0.25,
         most: 2.,
         time: 10.,
         effort: 0.15,
-        item: "ENERGY_PLUG",
+        item: Some("ENERGY_PLUG"),
         name: "ENERGY PLUG",
     },
     // These are as heavy as what comes out. The powder in the foam that keeps it from
@@ -44,7 +45,7 @@ pub const RECIPES: [Recipe; 4] = [
         most: 2.,
         time: 5.,
         effort: 0.2,
-        item: "FOAM",
+        item: Some("FOAM"),
         name: "FOAM CANISTER",
     },
     Recipe {
@@ -53,8 +54,18 @@ pub const RECIPES: [Recipe; 4] = [
         most: 3.,
         time: 6.,
         effort: 0.3,
-        item: "PLATES",
+        item: Some("PLATES"),
         name: "HULL PLATES",
+    },
+    // Water split into hydrogen and oxygen, so all of it burns.
+    Recipe {
+        ore: ICE,
+        need: 0.25,
+        most: 3.,
+        time: 5.,
+        effort: 0.6,
+        item: None,
+        name: "SHIP FUEL",
     },
     Recipe {
         ore: TUNGSTEN,
@@ -62,7 +73,7 @@ pub const RECIPES: [Recipe; 4] = [
         most: 3.,
         time: 20.,
         effort: 1.,
-        item: "SLUGS",
+        item: Some("SLUGS"),
         name: "SLUG CASE",
     },
 ];
@@ -78,7 +89,7 @@ pub struct Vat {
 pub enum State {
     Empty,
     NoPower,
-    /// Its tray has to be cleared.
+    /// Its tray has to be cleared, or the tanks are full.
     Full,
     /// Seconds left for this piece.
     Busy(f32),
@@ -112,11 +123,21 @@ impl Sim {
         let on = |p: &Pod| p.system == System::Crafter && p.connected && p.running();
         self.ship.pods.iter().position(on)
     }
-    /// The recipe it is on.
+    /// The recipe it is on. What there is no room for is passed over, if there is
+    /// anything else.
     pub fn job(&self) -> Option<usize> {
-        let mut all = RECIPES.iter().zip(&self.press.vats);
         // The last crumbs of several small cubes count as well.
-        all.position(|(r, v)| v.held >= r.need - 1e-4)
+        let enough = |k: &usize| self.press.vats[*k].held >= RECIPES[*k].need - 1e-4;
+        let mut all = (0..RECIPES.len()).filter(enough);
+        let first = all.clone().next();
+        all.find(|k| self.room_for(*k)).or(first)
+    }
+    /// Whether there is somewhere to put the next piece.
+    fn room_for(&self, k: usize) -> bool {
+        match RECIPES[k].item {
+            Some(_) => self.free_tray(Tray::Made).is_some(),
+            None => self.ship.tankage() - self.ship.fuel() >= RECIPES[k].need,
+        }
     }
     pub fn craft_state(&self) -> State {
         let Some(k) = self.job() else {
@@ -129,7 +150,7 @@ impl Sim {
         };
         if !self.crafter().is_some_and(live) {
             State::NoPower
-        } else if v.work >= r.time {
+        } else if !self.room_for(k) {
             State::Full
         } else {
             State::Busy(r.time - v.work)
@@ -146,8 +167,10 @@ impl Sim {
         let item = self.remove_item(i);
         let (r, v) = (&RECIPES[k], &mut self.press.vats[k]);
         v.held += item.worth.map_or(0., |w| w.metals[r.ore]);
-        let n = (v.held / r.need + 1e-3) as u32;
+        let held = v.held;
+        let n = (held / r.need + 1e-3) as u32;
         self.notify(match n {
+            _ if r.item.is_none() => format!("{:.1} T OF ICE IN THE CRAFTER", held),
             0 => format!("NOT ENOUGH FOR ONE {} YET", r.name),
             _ => format!("{}   /   {n} ON THE WAY", r.name),
         });
@@ -167,7 +190,7 @@ impl Sim {
                 self.ship.set_load(Device::Crafter, id, mw);
             }
         }
-        if !matches!(state, State::Busy(_) | State::Full) {
+        if !matches!(state, State::Busy(_)) {
             return;
         }
         let Some(k) = self.job() else {
@@ -179,17 +202,20 @@ impl Sim {
         if v.work < r.time {
             return;
         }
-        // It waits for room on its tray.
-        let Some((pile, i)) = self.free_tray(Tray::Made) else {
-            return;
-        };
-        let Some(kind) = modules::item(r.item) else {
-            return;
-        };
+        match r.item {
+            None if !self.ship.pour(r.need) => return,
+            None => {}
+            Some(id) => {
+                let (tray, kind) = (self.free_tray(Tray::Made), modules::item(id));
+                let (Some((pile, i)), Some(kind)) = (tray, kind) else {
+                    return;
+                };
+                self.place_item(pile, i, Item::new(kind, Vec3::ZERO));
+                self.announce(format!("{} READY", r.name));
+            }
+        }
         let v = &mut self.press.vats[k];
         v.held = (v.held - r.need).max(0.);
         v.work = 0.;
-        self.place_item(pile, i, Item::new(kind, Vec3::ZERO));
-        self.announce(format!("{} READY", r.name));
     }
 }

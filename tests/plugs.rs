@@ -4,7 +4,7 @@ mod common;
 use common::supplied;
 use glam::{Quat, Vec3};
 use nominal::{
-    asteroid::{Metals, ALUMINUM, IRON, ORES, RADIOACTIVE, TUNGSTEN},
+    asteroid::{Metals, ALUMINUM, ICE, IRON, ORES, RADIOACTIVE, TUNGSTEN},
     coop::Action,
     craft::RECIPES,
     flight::Input,
@@ -64,7 +64,7 @@ fn power(s: &mut Sim) -> f32 {
         0.
     }
 }
-const SLUGS: usize = 3;
+const SLUGS: usize = 4;
 const CHARGE: f32 = RECIPES[0].need;
 const COOK: f32 = RECIPES[0].time;
 const ALL: [&str; 4] = [
@@ -230,7 +230,7 @@ fn the_crafter_leaves_other_metals() {
     let mut s = tug();
     let i = s.ship.pods.iter().position(|p| p.system == System::Crafter);
     let i = i.unwrap();
-    for k in (0..ORES.len()).filter(|k| ![RADIOACTIVE, ALUMINUM, IRON, TUNGSTEN].contains(k)) {
+    for k in (0..ORES.len()).filter(|k| RECIPES.iter().all(|r| r.ore != *k)) {
         let mut w = Worth {
             tonnes: 0.25,
             ..Default::default()
@@ -287,7 +287,7 @@ fn the_crafter_rolls_slugs() {
     rest(&mut s, r.time * 0.4);
     assert_eq!(made(&s), 1);
     assert!(s.press.vats[SLUGS].held < 1e-4);
-    let spec = &nominal::modules::catalog().items[item(r.item).unwrap()];
+    let spec = &nominal::modules::catalog().items[item(r.item.unwrap()).unwrap()];
     assert!(spec.feeds.contains(&System::Railgun));
     assert!((spec.mass - r.need).abs() < 1e-3, "nothing out of nothing");
 }
@@ -439,7 +439,7 @@ fn a_full_tray_stops_the_crafter() {
 fn the_crafter_makes_hull_plates() {
     let (mut s, i) = fed(IRON);
     let r = RECIPES.iter().find(|r| r.ore == IRON).unwrap();
-    let kind = item(r.item).unwrap();
+    let kind = item(r.item.unwrap()).unwrap();
     let spec = &nominal::modules::catalog().items[kind];
     assert!(spec.plate && (spec.mass - r.need).abs() < 1e-3);
     let k = s.piles.iter().position(|p| p.tray == Tray::Made).unwrap();
@@ -470,7 +470,7 @@ fn the_crafter_makes_hull_plates() {
 fn the_crafter_makes_foam() {
     let (mut s, _) = fed(ALUMINUM);
     let r = RECIPES.iter().find(|r| r.ore == ALUMINUM).unwrap();
-    let kind = item(r.item).unwrap();
+    let kind = item(r.item.unwrap()).unwrap();
     let spec = &nominal::modules::catalog().items[kind];
     assert!(spec.foam && (spec.mass - r.need).abs() < 1e-3);
     rest(&mut s, r.time * 3.2);
@@ -485,4 +485,37 @@ fn the_crafter_makes_foam() {
 #[test]
 fn recipes_go_from_the_least_power_to_the_most() {
     assert!(RECIPES.windows(2).all(|r| r[0].effort < r[1].effort));
+}
+/// Ice becomes as much fuel, in the tanks. Full tanks hold up nothing else.
+#[test]
+fn the_crafter_makes_fuel_from_ice() {
+    let (mut s, _) = fed(ICE);
+    let k = RECIPES.iter().position(|r| r.ore == ICE).unwrap();
+    let r = &RECIPES[k];
+    let full = s.ship.tankage();
+    s.ship
+        .pods
+        .iter_mut()
+        .for_each(|p| p.fuel = p.stats.get(Stat::Fuel));
+    rest(&mut s, 1.);
+    assert_eq!(s.craft_state(), nominal::craft::State::Full);
+    s.press.vats[SLUGS].held = RECIPES[SLUGS].need;
+    rest(&mut s, RECIPES[SLUGS].time + 1.);
+    assert_eq!(s.press.vats[SLUGS].held, 0., "slugs in the meantime");
+    assert_eq!(s.press.vats[k].held, ORES[ICE].load);
+    // Now there is room. A full tray is not in the way.
+    for p in &mut s.ship.pods {
+        p.fuel *= 0.5;
+    }
+    s.press.vats[0].held = CHARGE * 3.;
+    let mass = |s: &Sim| s.ship.fuel() + s.press.vats[k].held;
+    rest(&mut s, COOK * 2.1);
+    let before = mass(&s);
+    rest(&mut s, r.time * 4.2);
+    let made = s.ship.fuel() - full * 0.5;
+    println!("{made} T of fuel, {full} T fit");
+    assert!(s.press.vats[k].held < 1e-3 && s.press.vats[0].held > 0.);
+    // Life support burns a trace of it.
+    assert!((mass(&s) - before).abs() < 0.02);
+    assert!((made - ORES[ICE].load).abs() < 0.03);
 }

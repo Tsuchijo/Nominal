@@ -180,7 +180,8 @@ Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each
 
 - Built, in `src/craft.rs`. One machine, part of every hangar, in the vacuum beside the cubes. The metal decides what it makes. Each recipe is a line in a table: a metal, how much, how long, how much power and which item.
 - Tungsten: one case of railgun slugs from 600 kg in 20 seconds, at 14 MW. Aluminum: one foam canister from 60 kg in 5 seconds, at 3 MW. Iron: one pack of hull plates from 200 kg in 6 seconds, at 4 MW. Radioactives: one energy plug from 250 kg in 10 seconds, at 2 MW.
-- Plugs go first, then foam, plates and slugs. Otherwise a ship with worn plugs could be stuck behind a case that it has no power for.
+- Ice: 250 kg of ship fuel from as much ice in 5 seconds, at 8 MW, straight into the shared tanks. Splitting that much water would really take hundreds of times the energy.
+- Plugs go first, then foam, plates, fuel and slugs. What there is no room for is passed over. Otherwise a ship with worn plugs could be stuck behind a case that it has no power for.
 - It has a breaker row of its own. A ship that cannot spare the power trips its breaker.
 - **May change:** a workshop room or equipment on the hull instead. It is ordinary equipment underneath (`built` in `modules/storage.toml` puts it in the hangar).
 

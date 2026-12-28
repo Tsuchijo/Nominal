@@ -71,6 +71,20 @@ impl Ship {
             .iter()
             .filter(|p| p.connected && p.system != System::Reactor)
     }
+    /// Share fuel out among the tanks, by how much room they have. False if it does not
+    /// all fit, and then nothing is taken.
+    pub(crate) fn pour(&mut self, tonnes: f32) -> bool {
+        let room = self.tankage() - self.fuel();
+        if room < tonnes {
+            return false;
+        }
+        for p in &mut self.pods {
+            if p.connected && p.system != System::Reactor {
+                p.fuel += (p.stats.get(Stat::Fuel) - p.fuel) * tonnes / room.max(1e-6);
+            }
+        }
+        true
+    }
     /// Take fuel for pod `i`, from the shared supply and then its own tank.
     pub(crate) fn drink(&mut self, i: usize, tonnes: f32) {
         let mut need = tonnes;
