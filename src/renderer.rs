@@ -79,7 +79,11 @@ impl Gpu {
                 usage,
             })
         };
-        let hud = init(&vec![0; hud::MOST * 4], U::STORAGE | U::COPY_DST);
+        let hud = {
+            let mut all = vec![0; hud::MOST * 4];
+            all.extend(hud::FONT);
+            init(&all, U::STORAGE | U::COPY_DST)
+        };
         let pieces = device.create_buffer(&w::BufferDescriptor {
             label: Some("Fragments"),
             size: nominal::fracture::BUDGET as u64,

@@ -182,14 +182,29 @@ fn slab(o:vec3f,inv:vec3f,lo:vec3f,hi:vec3f)->vec4f{
     if(t<=0.||t>=min(e.x,min(e.y,e.z))){return vec4f(0.,0.,0.,1e9);}
     return vec4f(-sign(inv)*axis(s,t),t);
 }
+// How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
+// distances to the outlines, after all of the text. `soft` is a pixel, in cells.
+const FONT=290296u;
+fn letter(c:u32,p:vec2f,soft:f32)->f32{
+    let q=clamp(p*32.-.5,vec2f(0),vec2f(30.999));
+    let i=vec2u(q);let f=fract(q);
+    var d=vec4f(0);
+    for(var n=0u;n<4u;n++){
+        let k=(c&127u)*1024u+(i.y+n/2u)*32u+i.x+n%2u;
+        d[n]=f32((ui[FONT+k/4u]>>(8u*(k%4u)))&255u);
+    }
+    let far=mix(mix(d.x,d.y,f.x),mix(d.z,d.w,f.x),f.y)/255.-.5;
+    return clamp(far*.25/max(soft,.01)+.5,0.,1.);
+}
+// The size of a pixel at the place that is being drawn, in cells.
+var<private> pixel:f32=.05;
 // Whether p is on the ink of a line of n letters around its middle, one unit each.
 fn engraved(p:vec2f,text:vec4u,first:u32,n:f32)->bool{
     let x=p.x+.5*n;let y=.5-p.y;
     if(x<0.||x>=n||y<0.||y>=1.){return false;}
     let k=first+u32(x);
     let c=(text[k/4u]>>(8u*(k%4u)))&127u;
-    let g=vec2u(fract(vec2f(x,y))*8.);
-    return ((ui[c*2u+g.y/4u]>>(8u*(g.y%4u)+g.x))&1u)>0u;
+    return c>0u&&letter(c,fract(vec2f(x,y)),.02)>.5;
 }
 fn letters(text:vec4u,first:u32)->f32{
     var n=0.;
@@ -324,10 +339,9 @@ fn panel(h:Hit)->vec3f{
 }
 // Text, and a picture over it if there is one. Places are in letters, 32 by 24.
 fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
-    let q=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*8.);
-    let cell=ui[text+q.x/8u+32u*(q.y/8u)];
-    let bits=ui[(cell&127u)*2u+(q.y%8u)/4u];
-    let ink=((bits>>(8u*(q.y%4u)+q.x%8u))&1u)>0u;
+    let q=clamp(uv,vec2f(0),vec2f(31.999,23.999));
+    let cell=ui[text+u32(q.x)+32u*u32(q.y)];
+    let ink=letter(cell,fract(q),pixel);
     let style=cell/256u;
     var fill=vec3f(.003,.011,.022);
     var fg=vec3f(.68,1.0,1.4);
@@ -342,10 +356,10 @@ fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
         if((v&7u)>0u){
             let light=f32(v&7u)/7.;
             let color=select(vec3f(.1,1.1,.75),vec3f(2.4,.5,.05),v>7u);
-            return mix(select(fill,fg,ink),color,light*light);
+            return mix(mix(fill,fg,ink),color,light*light);
         }
     }
-    return select(fill,fg,ink);
+    return mix(fill,fg,ink);
 }
 
 fn hash(k:u32)->u32{
@@ -619,6 +633,8 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         o+=d*((cam.cfg.w-eye.y)/d.y);
     }
     var h=switches(o,d,trace(o,d,1e5));
+    // Rows of screens in view are at most 720 or so, and a cell is about a letter.
+    pixel=clamp(h.t*.0014,.02,.4);
     var past=0.;
     if(h.m==28u&&picture(h.p-h.n*.01)){
         // Carry on from the far side of the armor, nine cells on. That is the
@@ -640,12 +656,11 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
             let word=ui[10464u+i*40u+u32(q.x)];
             if(word!=0u){
                 guide=600.;
-                let g=vec2u(fract(q)*8.);
-                let ink=((ui[(word&127u)*2u+g.y/4u]>>(8u*(g.y%4u)+g.x))&1u)>0u;
+                let ink=letter(word,fract(q),pixel);
                 let style=word/256u;
-                if(style==3u){return select(vec3f(.04,.82,.58),vec3f(.008,.016,.02),ink);}
-                if(style==5u){return select(vec3f(.093,.028,.016),vec3f(1.45,.32,.065),ink);}
-                return select(vec3f(.014,.095,.105),vec3f(.24,1.6,1.1),ink);
+                if(style==3u){return mix(vec3f(.04,.82,.58),vec3f(.008,.016,.02),ink);}
+                if(style==5u){return mix(vec3f(.093,.028,.016),vec3f(1.45,.32,.065),ink);}
+                return mix(vec3f(.014,.095,.105),vec3f(.24,1.6,1.1),ink);
             }
         }
         var way=through(at);

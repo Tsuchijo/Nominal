@@ -1,4 +1,3 @@
-use font8x8::{UnicodeFonts, BASIC_FONTS};
 use nominal::{
     editor::Editor,
     items::Offer,
@@ -7,7 +6,10 @@ use nominal::{
     sim::{Mode, Sim},
     switches::{COLUMNS, TOP},
 };
-/// Font, visor text, six screens, labels, then the picture on the sensor station.
+/// The letters, which come after all text: 128 of 32 x 32 bytes, with the distance to
+/// the outline. packaging/font.py makes them.
+pub const FONT: &[u8; 128 * 1024] = include_bytes!("font.bin");
+/// 256 words left free, visor text, six screens, labels, then the picture on the sensor station.
 /// If any of its pages are on the walls of a viewing room, all four follow.
 pub const WORDS: usize = RADAR + crate::radar::PICTURE;
 /// Words with a copy of each page, and one of those: text, then its picture.
@@ -19,20 +21,12 @@ const GLASS: usize = 5856 + crate::radar::ID * 768;
 const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
 // The shader has the same number.
-const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064);
+const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && MOST == 290296);
 const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
 pub struct Hud(Vec<u32>);
 impl Hud {
     fn new() -> Self {
-        let mut words = vec![0; WORDS];
-        for i in 0..128 {
-            if let Some(g) = BASIC_FONTS.get(i as u8 as char) {
-                for j in 0..2 {
-                    words[i * 2 + j] = u32::from_le_bytes(g[j * 4..j * 4 + 4].try_into().unwrap())
-                }
-            }
-        }
-        Self(words)
+        Self(vec![0; WORDS])
     }
     fn line(&mut self, x: usize, y: usize, color: u32, text: &str) {
         if y >= 56 || x >= 100 {

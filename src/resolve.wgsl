@@ -189,24 +189,36 @@ fn people(p:vec2u,rgb:vec3f)->vec3f{
     }
     return col;
 }
+// How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
+// distances to the outlines, after all of the text. `soft` is a pixel, in cells.
+const FONT=290296u;
+fn letter(c:u32,p:vec2f,soft:f32)->f32{
+    let q=clamp(p*32.-.5,vec2f(0),vec2f(30.999));
+    let i=vec2u(q);let f=fract(q);
+    var d=vec4f(0);
+    for(var n=0u;n<4u;n++){
+        let k=(c&127u)*1024u+(i.y+n/2u)*32u+i.x+n%2u;
+        d[n]=f32((hud[FONT+k/4u]>>(8u*(k%4u)))&255u);
+    }
+    let far=mix(mix(d.x,d.y,f.x),mix(d.z,d.w,f.x),f.y)/255.-.5;
+    return clamp(far*.25/max(soft,.01)+.5,0.,1.);
+}
 // Fixed 100 x 56 glyph grid. The CPU sends glyph IDs, not a full image.
 fn overlay(p:vec2u,rgb:vec3f)->vec3f{
     let offset=abs(vec2f(p)+.5-cam.frame.xy*.5)*450./cam.frame.y;
     if(hud[256u]==1u && ((min(offset.x,offset.y)<.85 && max(offset.x,offset.y)<6. && max(offset.x,offset.y)>2.)||max(offset.x,offset.y)<.8)){return vec3f(.3,1.,.82);}
-    let xy=vec2u((vec2f(p)+.5)*vec2f(800,448)/cam.frame.xy);
-    let k=xy.x/8u+(xy.y/8u)*100u;
+    let xy=(vec2f(p)+.5)*vec2f(100,56)/cam.frame.xy;
+    let k=u32(xy.x)+u32(xy.y)*100u;
     let cell=hud[256u+k];
     if(cell<=1u){return rgb;}
-    let row=xy.y%8u;
-    let bits=hud[2u*(cell&127u)+row/4u];
-    let ink=((bits>>(8u*(row%4u)+xy.x%8u))&1u)>0u;
+    let ink=letter(cell,fract(xy),56./cam.frame.y);
     var col=vec3f(.88,.94,.97);
     if(cell/256u==2u){col=vec3f(1.,.51,.22);}
     if(cell/256u==3u){col=vec3f(.42,1.,.82);}
     if(cell/256u==4u){col=vec3f(.58,.73,.86);}
     // The card that covers a trip.
     if(cell/256u==7u){return vec3f(.006,.014,.022);}
-    return select(mix(rgb,vec3f(.02,.047,.07),.82),col,ink);
+    return mix(mix(rgb,vec3f(.02,.047,.07),.82),col,ink);
 }
 // Bilateral reconstruction restricted to equal material, face and solar visibility.
 @compute @workgroup_size(8,8)
