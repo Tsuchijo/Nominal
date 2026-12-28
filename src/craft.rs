@@ -1,8 +1,8 @@
 //! The crafter in a hangar turns metal into something of use: energy plugs out of
-//! radioactives, and railgun slugs out of tungsten, which takes a great deal of
-//! power. The metal that goes in decides what comes out.
+//! radioactives, hull plates out of iron, and railgun slugs out of tungsten, which
+//! takes a great deal of power. The metal that goes in decides what comes out.
 use crate::{
-    asteroid::{Metals, KINDS, RADIOACTIVE, TUNGSTEN},
+    asteroid::{Metals, IRON, KINDS, RADIOACTIVE, TUNGSTEN},
     items::Item,
     modules::{self, Stat, System},
     press::Tray,
@@ -24,9 +24,9 @@ pub struct Recipe {
     pub item: &'static str,
     pub name: &'static str,
 }
-/// The first one that there is enough metal for is next. Plugs come before slugs and
-/// take little power, so a ship that is short of it can always make some.
-pub const RECIPES: [Recipe; 2] = [
+/// The first one that there is enough metal for is next. They go from the least power
+/// to the most, so a ship that is short of it can always make plugs.
+pub const RECIPES: [Recipe; 3] = [
     Recipe {
         ore: RADIOACTIVE,
         need: 0.25,
@@ -36,7 +36,16 @@ pub const RECIPES: [Recipe; 2] = [
         item: "ENERGY_PLUG",
         name: "ENERGY PLUG",
     },
-    // As heavy as the case that comes out.
+    // These two are as heavy as what comes out.
+    Recipe {
+        ore: IRON,
+        need: 0.2,
+        most: 3.,
+        time: 6.,
+        effort: 0.3,
+        item: "PLATES",
+        name: "HULL PLATES",
+    },
     Recipe {
         ore: TUNGSTEN,
         need: 0.6,

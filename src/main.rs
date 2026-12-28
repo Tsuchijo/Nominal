@@ -1080,8 +1080,12 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
             let middle = (bay.0 + bay.1).as_vec3() * 0.5;
             let floor = bay.0.y as f32;
-            if view == "crafter" || view == "crafter-plugs" {
-                let k = (view == "crafter") as usize;
+            if view.starts_with("crafter") {
+                let k = match view {
+                    "crafter-plugs" => 0,
+                    "crafter-plates" => 1,
+                    _ => 2,
+                };
                 let r = &nominal::craft::RECIPES[k];
                 let mut pods = s.ship.pods.iter();
                 let p = pods
@@ -1753,7 +1757,7 @@ fn custom_view(
         }
         "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore"
         | "asteroid-iron" | "asteroid-tungsten" | "asteroid-mixed" | "crafter"
-        | "crafter-plugs" => asteroid_view(s, view),
+        | "crafter-plugs" | "crafter-plates" => asteroid_view(s, view),
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
         | "exit" | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         "enemy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),

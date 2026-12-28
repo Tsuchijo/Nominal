@@ -135,7 +135,7 @@ pub enum System {
     DroneStation,
     /// Screens on the walls, and seats to strap into.
     Viewing,
-    /// Makes plugs out of radioactives in a hangar, and slugs out of tungsten.
+    /// Makes plugs, hull plates and slugs out of metal in a hangar.
     Crafter,
     /// A power port on an inner wall, for tools and devices.
     Socket,

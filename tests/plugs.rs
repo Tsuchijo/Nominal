@@ -4,7 +4,7 @@ mod common;
 use common::supplied;
 use glam::{Quat, Vec3};
 use nominal::{
-    asteroid::{Metals, ORES, RADIOACTIVE, TUNGSTEN},
+    asteroid::{Metals, IRON, ORES, RADIOACTIVE, TUNGSTEN},
     coop::Action,
     craft::RECIPES,
     flight::Input,
@@ -64,6 +64,7 @@ fn power(s: &mut Sim) -> f32 {
         0.
     }
 }
+const SLUGS: usize = 2;
 const CHARGE: f32 = RECIPES[0].need;
 const COOK: f32 = RECIPES[0].time;
 const ALL: [&str; 4] = [
@@ -229,7 +230,7 @@ fn the_crafter_leaves_other_metals() {
     let mut s = tug();
     let i = s.ship.pods.iter().position(|p| p.system == System::Crafter);
     let i = i.unwrap();
-    for k in (0..ORES.len()).filter(|k| ![RADIOACTIVE, TUNGSTEN].contains(k)) {
+    for k in (0..ORES.len()).filter(|k| ![RADIOACTIVE, IRON, TUNGSTEN].contains(k)) {
         let mut w = Worth {
             tonnes: 0.25,
             ..Default::default()
@@ -250,15 +251,18 @@ fn the_crafter_leaves_other_metals() {
 }
 /// The tug with one tungsten cube in the crafter, and the crafter.
 fn rolling() -> (Sim, usize) {
+    fed(TUNGSTEN)
+}
+fn fed(ore: usize) -> (Sim, usize) {
     let mut s = tug();
     let i = s.ship.pods.iter().position(|p| p.system == System::Crafter);
     let i = i.expect("a crafter on the tug");
-    let load = ORES[TUNGSTEN].load;
+    let load = ORES[ore].load;
     let mut w = Worth {
         tonnes: load,
         ..Default::default()
     };
-    w.metals[TUNGSTEN] = load;
+    w.metals[ore] = load;
     s.items.push(cube(w, s.pos).unwrap());
     s.carry = Some(s.items.len() - 1);
     let (lo, hi) = s.ship.pods[i].bounds.unwrap();
@@ -273,7 +277,7 @@ fn rolling() -> (Sim, usize) {
 #[test]
 fn the_crafter_rolls_slugs() {
     let (mut s, _) = rolling();
-    let r = &RECIPES[1];
+    let r = &RECIPES[SLUGS];
     let made = |s: &Sim| {
         let trays = s.piles.iter().filter(|p| p.tray == Tray::Made);
         trays.map(|p| p.count().0).sum::<usize>()
@@ -282,7 +286,7 @@ fn the_crafter_rolls_slugs() {
     assert_eq!(made(&s), 0);
     rest(&mut s, r.time * 0.4);
     assert_eq!(made(&s), 1);
-    assert!(s.press.vats[1].held < 1e-4);
+    assert!(s.press.vats[SLUGS].held < 1e-4);
     let spec = &nominal::modules::catalog().items[item(r.item).unwrap()];
     assert!(spec.feeds.contains(&System::Railgun));
     assert!((spec.mass - r.need).abs() < 1e-3, "nothing out of nothing");
@@ -310,13 +314,13 @@ fn the_crafter_is_hungry() {
     let row = row.unwrap().row;
     s.ship.switch(row);
     rest(&mut s, 0.1);
-    let work = s.press.vats[1].work;
+    let work = s.press.vats[SLUGS].work;
     rest(&mut s, 1.);
-    assert_eq!(s.press.vats[1].work, work);
+    assert_eq!(s.press.vats[SLUGS].work, work);
     assert_eq!(s.craft_state(), nominal::craft::State::NoPower);
     s.ship.switch(row);
-    rest(&mut s, RECIPES[1].time);
-    assert_eq!(s.press.vats[1].held, 0.);
+    rest(&mut s, RECIPES[SLUGS].time);
+    assert_eq!(s.press.vats[SLUGS].held, 0.);
     rest(&mut s, 0.1);
     assert!((s.ship.load - before).abs() < 0.5);
 }
@@ -349,11 +353,11 @@ fn the_tug_has_the_power_for_it() {
     let mut s = Sim::mining(&Design::from_text(p.1).unwrap(), 7, 0, false);
     rest(&mut s, 1.);
     println!("{:.1} of {:.1} MW before", s.ship.load, s.ship.capacity);
-    s.press.vats[1].held = RECIPES[1].need;
-    rest(&mut s, RECIPES[1].time * 0.5);
+    s.press.vats[SLUGS].held = RECIPES[SLUGS].need;
+    rest(&mut s, RECIPES[SLUGS].time * 0.5);
     println!("{:.1} of {:.1} MW rolling", s.ship.load, s.ship.capacity);
-    rest(&mut s, RECIPES[1].time * 0.6);
-    assert!(!s.ship.tripped && s.press.vats[1].held < 1e-4);
+    rest(&mut s, RECIPES[SLUGS].time * 0.6);
+    assert!(!s.ship.tripped && s.press.vats[SLUGS].held < 1e-4);
     assert!(s.coolant < 90., "{}", s.coolant);
 }
 /// Whichever hangar it is and however it is turned, there is a crafter in it.
@@ -404,15 +408,15 @@ fn plugs_go_before_slugs() {
         all.find(|c| c.device == Device::Crafter).unwrap().mw
     };
     rest(&mut s, 5.);
-    assert_eq!((s.job(), draw(&s)), (Some(1), full));
-    let work = s.press.vats[1].work;
+    assert_eq!((s.job(), draw(&s)), (Some(SLUGS), full));
+    let work = s.press.vats[SLUGS].work;
     s.press.vats[0].held = CHARGE;
     rest(&mut s, 1.);
     assert_eq!(s.job(), Some(0));
     assert!(draw(&s) > 0. && draw(&s) < full * 0.2);
     rest(&mut s, COOK - 1.5);
-    assert_eq!(s.press.vats[1].work, work, "the case waits");
-    rest(&mut s, 1. + RECIPES[1].time - work);
+    assert_eq!(s.press.vats[SLUGS].work, work, "the case waits");
+    rest(&mut s, 1. + RECIPES[SLUGS].time - work);
     let tray = s.piles.iter().find(|p| p.tray == Tray::Made).unwrap();
     assert_eq!(tray.count().0, 2, "a plug and a case");
     rest(&mut s, 0.1);
@@ -429,4 +433,35 @@ fn a_full_tray_stops_the_crafter() {
     assert_eq!(all.find(|c| c.device == Device::Crafter).unwrap().mw, 0.);
     let k = s.piles.iter().position(|p| p.tray == Tray::Made).unwrap();
     assert_eq!(s.piles[k].count().0, 3);
+}
+/// A cube of iron becomes as many tonnes of hull plates, a tray at a time.
+#[test]
+fn the_crafter_makes_hull_plates() {
+    let (mut s, i) = fed(IRON);
+    let r = RECIPES.iter().find(|r| r.ore == IRON).unwrap();
+    let kind = item(r.item).unwrap();
+    let spec = &nominal::modules::catalog().items[kind];
+    assert!(spec.plate && (spec.mass - r.need).abs() < 1e-3);
+    let k = s.piles.iter().position(|p| p.tray == Tray::Made).unwrap();
+    let mut made = 0;
+    for _ in 0..2 {
+        rest(&mut s, r.time * 3.2);
+        for j in 0..3 {
+            if s.piles[k].cubes[j].is_none() {
+                continue;
+            }
+            // Into the hand, and away.
+            let (lo, hi) = s.piles[k].place(j);
+            let to = (lo + hi + 1).as_vec3() * 0.5;
+            let out = s.ship.pods[i].normal.as_vec3();
+            look(&mut s, to + out * 30., to);
+            s.act(Action::Primary);
+            let c = s.carry.take().expect("plates in hand");
+            assert_eq!(s.items[c].kind, kind);
+            s.items[c].pos += out * 60.;
+            made += 1;
+        }
+    }
+    assert_eq!(made, (ORES[IRON].load / r.need).round() as usize);
+    assert_eq!(s.craft_state(), nominal::craft::State::Empty);
 }
