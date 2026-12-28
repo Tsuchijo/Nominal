@@ -141,7 +141,7 @@ Built, in `src/sensors.rs`. The radar beside the helm now has four pages: radar 
 - Venting takes 8 seconds and goes out through the air pipes. It loses the air for good. Airlocks use their pump instead.
 - Venting, and opening a door with no air on one side, need a second click.
 - Doors can be locked, in `src/auth.rs`. A lock knows its crew, and needs power from the room on either side. Hostile ships lock all of theirs. Boarders can break a door, cut its power, or take all doors over at the sensor station.
-- What a scan tells depends on the sensors fitted, in `src/scan.rs`. Any ship gets a name and a head count. A life sensor adds positions, and outlines through walls on the cameras (`src/outline.rs`). A system sensor lists weapons, systems and their value. A defense sensor draws the reach of working point defense on the gun screen, by the same rule the turrets use. Hostile ships do not scan you yet. Of an asteroid, a system sensor lists the richest gold seams (`src/asteroid.rs`).
+- What a scan tells depends on the sensors fitted, in `src/scan.rs`. Any ship gets a name and a head count. A life sensor adds positions, and outlines through walls on the cameras (`src/outline.rs`). A system sensor lists weapons, systems and their value. A defense sensor draws the reach of working point defense on the gun screen, by the same rule the turrets use. Hostile ships do not scan you yet. Of an asteroid, a system sensor lists the richest seams of metal (`src/asteroid.rs`).
 - **Open:** the three sensors draw no power of their own yet, and their prices are a first guess.
 - **Open:** enemy crews never leave their own ship, so nothing tests the locks on yours yet.
 
@@ -165,6 +165,15 @@ Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each
 - They also show the pages of the sensor station, each its own. Those are for looking at only, so they have no buttons.
 - **Open:** only the room you are in has its screens on. Through an open door they look dark, as those of the other stations do.
 - **Open:** it has no power ports, since the screens take up the walls.
+
+## Energy plugs
+
+- Built, in `src/plugs.rs`. Sockets: compact 1, standard 2, heavy 4, large 8, about 5 MW each. The number is the `plugs` stat.
+- A plug lasts an hour at full load. It gives full output down to 30 % left, then falls to a quarter when spent. An empty socket gives nothing.
+- Plugs and gauges are hull cells, so they can be shot to pieces. Repairs do not bring a plug back.
+- A refinery in a hangar makes one plug from 250 kg of radioactives in 10 seconds. It needs power.
+- Radioactives do not hurt anyone yet.
+- Reactors still burn ship fuel as well.
 
 ## Large reactor
 

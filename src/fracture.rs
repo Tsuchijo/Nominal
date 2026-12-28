@@ -249,7 +249,9 @@ impl Debris {
             let kept = |b: &Body| {
                 b.drone
                     || b.rest.is_some()
-                    || b.worth.as_ref().is_some_and(|w| w.finds() || w.gold > 0.05)
+                    || b.worth
+                        .as_ref()
+                        .is_some_and(|w| w.finds() || w.metal() > 0.05)
             };
             let small = (0..self.bodies.len())
                 .filter(|i| !kept(&self.bodies[*i]))

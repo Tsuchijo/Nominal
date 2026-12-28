@@ -48,6 +48,8 @@ stats! {
     Fuel "fuel" "FUEL" "T" 0.08 true;
     // Fuel used when working flat out.
     Burn "burn" "BURN" "KG/S" 0.12 false;
+    // Sockets for energy plugs.
+    Plugs "plugs" "PLUGS" "" 0.0 true;
     Rounds "rounds" "ROUNDS" "" 0.10 true;
     // Loose scrap its compactor takes.
     Scrap "scrap" "COMPACTOR" "T" 0.0 true;
@@ -133,6 +135,8 @@ pub enum System {
     DroneStation,
     /// Screens on the walls, and seats to strap into.
     Viewing,
+    /// Makes energy plugs out of radioactives, in a hangar.
+    Refinery,
     /// A power port on an inner wall, for tools and devices.
     Socket,
     /// What a scan of another ship can tell. See scan.rs.
@@ -385,7 +389,11 @@ impl Spec {
         self.mount.is_some()
             && matches!(
                 self.system,
-                System::None | System::Camera | System::Floodlight | System::Socket
+                System::None
+                    | System::Camera
+                    | System::Floodlight
+                    | System::Socket
+                    | System::Refinery
             )
             && wide.x.max(wide.z) <= INDOORS
     }
@@ -436,6 +444,9 @@ pub struct ItemSpec {
     /// Refills its wire. Only stocked while copper takes any.
     #[serde(default)]
     pub wire: bool,
+    /// Goes in a reactor.
+    #[serde(default)]
+    pub plug: bool,
     /// Rounds for hand weapons.
     #[serde(default)]
     pub arms: bool,

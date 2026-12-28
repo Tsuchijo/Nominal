@@ -29,15 +29,19 @@ pub struct Contract {
     pub value: f32,
     /// Paid for beating the crew of a hostile ship. Nothing for a wreck.
     pub bounty: f32,
-    /// Tonnes of gold in an asteroid. Nothing for a ship.
-    pub gold: f32,
+    /// Tonnes of each metal in an asteroid. Nothing for a ship.
+    pub metals: crate::asteroid::Metals,
 }
 impl Contract {
+    /// Whether it is an asteroid.
+    pub fn rock(&self) -> bool {
+        crate::asteroid::tonnes(&self.metals) > 0.
+    }
     /// What it is about, in a few words.
     pub fn title(&self) -> String {
         if self.bounty > 0. {
             format!("BOUNTY ON A {}", self.name)
-        } else if self.gold > 0. {
+        } else if self.rock() {
             self.name.to_owned()
         } else {
             format!("WRECK OF A {}", self.name)
@@ -188,10 +192,10 @@ fn offers(round: u32) -> Vec<Contract> {
             parts: prices.iter().filter(|p| **p > 0.).count(),
             value: prices.iter().sum(),
             bounty: 0.,
-            gold: 0.,
+            metals: Default::default(),
         }
     };
-    // And somebody who would rather not be found, and a rock with gold in it.
+    // And somebody who would rather not be found, and a rock with metal in it.
     let wrecks = (0..OFFERS as u32 - 2).map(one);
     let others = [crate::bounty::offer(round), crate::asteroid::offer(round)];
     wrecks.chain(others).collect()
@@ -396,7 +400,10 @@ impl Sim {
         self.coolant = 20.;
         self.fires.clear();
         for i in &mut self.items {
-            (i.fill, i.wire) = (None, None);
+            // Energy plugs wear out for good.
+            if !i.spec().plug {
+                (i.fill, i.wire) = (None, None);
+            }
         }
         for u in &mut self.units {
             u.left = crate::backup::TANK;

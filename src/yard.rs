@@ -10,7 +10,7 @@ use crate::{
     life::{BAND, PIPE},
     modules::{item, Class, Module, Shape, Size, Stat, System, CASES},
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
-    press::Pile,
+    press::{Pile, Tray},
     ship::{Circuit, Device, Lever, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
     Volume, BRICKS,
 };
@@ -149,7 +149,7 @@ pub fn assemble(design: &Design) -> Built {
     let mut places: Vec<(Slot, Option<usize>)> = Vec::new();
     let mut guns = 0;
     // Corner, directions, size, and whether it is the tray of a compactor.
-    let mut stacks: Vec<(IVec3, [IVec3; 3], IVec3, bool)> = Vec::new();
+    let mut stacks: Vec<(IVec3, [IVec3; 3], IVec3, Tray)> = Vec::new();
     // Rows are ranked here and closed up once every circuit is known.
     let mut wire = |id: u16, module: Module, stats: &crate::modules::Stats, facing: IVec3| {
         let mut add = |device, label, rank: usize, mw, requested| {
@@ -243,6 +243,7 @@ pub fn assemble(design: &Design) -> Built {
             | System::LifeSensor
             | System::SystemSensor
             | System::DefenseSensor
+            | System::Refinery
             | System::Socket => {}
         }
         if module.mount.is_none() && module.walkable {
@@ -322,12 +323,12 @@ pub fn assemble(design: &Design) -> Built {
         }
         places.extend(shelves);
         for &(at, n) in &part.module.piles {
-            stacks.push((pen.cell(at), pen.basis.0, n, false));
+            stacks.push((pen.cell(at), pen.basis.0, n, Tray::Pen));
         }
         if part.module.shape == Shape::Hangar && !buyer(part.module) {
             let z = (part.module.size.z - 1) * TILE;
             let at = pen.cell(IVec3::new(-21, 9, z + 10));
-            stacks.push((at, pen.basis.0, IVec3::new(3, 2, 1), true));
+            stacks.push((at, pen.basis.0, IVec3::new(3, 2, 1), Tray::Cubes));
         }
         let tall = own[..part.module.enclosed().len()]
             .iter()
@@ -534,7 +535,11 @@ pub fn assemble(design: &Design) -> Built {
         }
         places.extend(pen.shelves(g.module));
         for &(p, n) in &g.module.piles {
-            stacks.push((pen.cell(p), pen.basis.0, n, false));
+            let tray = match g.module.system {
+                System::Refinery => Tray::Plugs,
+                _ => Tray::Pen,
+            };
+            stacks.push((pen.cell(p), pen.basis.0, n, tray));
         }
         let host = design
             .parts
@@ -606,6 +611,13 @@ pub fn assemble(design: &Design) -> Built {
         let far = *n * crate::press::CUBE - 1;
         let end = *at + axes[0] * far.x + axes[1] * far.y + axes[2] * far.z;
         full.push((at.min(end), at.max(end)));
+    }
+    // Nothing in the way of the energy plugs.
+    for s in pods
+        .iter()
+        .flat_map(|p| p.mount.plugs.into_iter().flatten())
+    {
+        full.push(s.front());
     }
     let mut vents = Vec::new();
     // Rooms that hold air get a vent in every tile, if there is space for one.
@@ -1694,6 +1706,38 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
         }
     }
     let has = |f: &str| module.fixtures.iter().any(|g| g == f);
+    // A bank of energy plugs, over the breaker panel or behind a large vessel.
+    let n = crate::plugs::count(&module.stats(0));
+    let mut plug = |p: &mut Pen, k: usize, at: [i32; 3], across: IVec3, out: IVec3| {
+        let s = crate::plugs::Socket {
+            base: p.cell(at.into()),
+            across: p.basis.apply(across),
+            up: p.basis.apply(IVec3::Y),
+            out: p.basis.apply(out),
+        };
+        s.draw(Some(crate::plugs::FULL), p.v);
+        m.plugs[k] = Some(s);
+    };
+    if has("reactor") {
+        p.rect([-26, 16, -22], [-18, 23, 22], 3);
+        p.rect([-17, 16, -22], [-17, 23, 22], 4);
+        // A full row leaves a gap at one end, for the air vent.
+        let aside = if n > 3 { 4 } else { 0 };
+        for (k, z) in crate::plugs::row(n).enumerate() {
+            plug(p, k, [-17, 19, aside - z], IVec3::NEG_Z, IVec3::X);
+        }
+    }
+    if has("large reactor") {
+        p.rect([8, -23, 50], [56, -5, 55], 3);
+        p.rect([8, -22, 56], [56, -6, 56], 4);
+        for (k, x) in crate::plugs::row(n.div_ceil(2)).enumerate() {
+            for (j, y) in [-11, -19].into_iter().enumerate() {
+                if 2 * k + j < n {
+                    plug(p, 2 * k + j, [32 + x, y, 56], IVec3::X, IVec3::Z);
+                }
+            }
+        }
+    }
     if has("bay lock") {
         // Clear of the riser in the far corner.
         let (a, b) = (

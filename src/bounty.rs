@@ -48,7 +48,7 @@ pub(crate) fn offer(round: u32) -> Contract {
         parts: prices.iter().filter(|p| **p > 0.).count(),
         value: prices.iter().sum(),
         bounty,
-        gold: 0.,
+        metals: Default::default(),
     }
 }
 pub(crate) fn hunted(number: u32) -> bool {

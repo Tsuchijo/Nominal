@@ -65,7 +65,39 @@ width = 14
 mass = 1
 color = [0.36, 0.33, 0.3]
 
-# Gold from an asteroid. The compactor throws the rock away.
+# Metal from asteroids. The compactor throws the rock away.
+[[item]]
+id = "ALUMINUM_CUBE"
+name = "ALUMINUM CUBE"
+size = "medium"
+width = 14
+mass = 1
+color = [0.5, 0.54, 0.6]
+
+[[item]]
+id = "IRON_CUBE"
+name = "IRON CUBE"
+size = "medium"
+width = 14
+mass = 1
+color = [0.27, 0.085, 0.045]
+
+[[item]]
+id = "TUNGSTEN_CUBE"
+name = "TUNGSTEN CUBE"
+size = "medium"
+width = 14
+mass = 1
+color = [0.055, 0.075, 0.125]
+
+[[item]]
+id = "RADIOACTIVE_CUBE"
+name = "RADIOACTIVE CUBE"
+size = "medium"
+width = 14
+mass = 1
+color = [0.12, 0.5, 0.05]
+
 [[item]]
 id = "GOLD_CUBE"
 name = "GOLD CUBE"
@@ -73,6 +105,16 @@ size = "medium"
 width = 14
 mass = 1
 color = [0.78, 0.33, 0.02]
+
+# What reactors run on. A refinery makes them out of radioactives.
+[[item]]
+id = "ENERGY_PLUG"
+name = "ENERGY PLUG"
+size = "small"
+width = 9
+mass = 0.03
+color = [0.16, 0.62, 0.07]
+plug = true
 
 [[item]]
 id = "PART_CRATE"

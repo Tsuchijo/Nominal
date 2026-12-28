@@ -610,6 +610,25 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if grid.tripped { "OPEN" } else { "SHUT" }
         ),
     );
+    // Every plug aboard, or the state of them when there are too many to list.
+    let sockets: usize = grid.pods.iter().map(|p| p.sockets()).sum();
+    if sockets > 0 {
+        let own = |p: &nominal::ship::Pod| (0..p.sockets()).map(|k| p.plugs[k]).collect::<Vec<_>>();
+        let all: Vec<_> = grid.pods.iter().flat_map(own).collect();
+        let good = all.iter().flatten().map(|n| nominal::plugs::percent(*n));
+        let worst = good.clone().min().unwrap_or(0);
+        let text = if sockets <= 6 {
+            let one = |n: &Option<f32>| match n {
+                Some(n) => format!("{:4}", nominal::plugs::percent(*n)),
+                None => "  --".to_owned(),
+            };
+            format!(" PLUGS{} %", all.iter().map(one).collect::<String>())
+        } else {
+            format!(" PLUGS {} OF {sockets}   LOWEST {worst} %", good.count())
+        };
+        let low = worst < 30 || all.iter().any(Option::is_none);
+        h.screen(1, 22, if low { 2 } else { 1 }, &text);
+    }
     h.screen(1, 23, 3, " TOUCH ROW TO SWITCH CIRCUIT");
     let packs: Vec<_> = grid.pods.iter().filter(|p| p.spec.capacity > 0.).collect();
     let top = 5 + j * pitch;
@@ -884,6 +903,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Wear => " PUT IT ON YOUR BACK ".to_owned(),
                         Offer::Fit(_) => " FIT IT TO THE PORT ".to_owned(),
                         Offer::Swap(_) => " REPLACE THE TANK ".to_owned(),
+                        Offer::Plug(p, k) => match grid.pods[p].plugs[k] {
+                            Some(n) => {
+                                let old = nominal::plugs::percent(n);
+                                format!(" SWAP PLUGS   /   THE OLD ONE HAS {old} % LEFT ")
+                            }
+                            None => " PLUG IT IN ".to_owned(),
+                        },
+                        Offer::Refine => " REFINE IT ".to_owned(),
                         Offer::Drone(k) => format!(" LOAD DRONE {} ", k + 1),
                         Offer::Rewire => " RESTOCK WIRE ".to_owned(),
                         Offer::Rearm => " TAKE THE ROUNDS ".to_owned(),
@@ -969,6 +996,38 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 };
                 h.center(51, style, &format!(" LIFE SUPPORT   /   {state} "));
                 h.center(48, 4, " CLICK TO TAKE IT DOWN ");
+            } else if let Some((pod, k)) = s.aimed_plug() {
+                let p = &grid.pods[pod];
+                let (style, text) = match p.plugs[k] {
+                    Some(n) => {
+                        let (left, gives) = (nominal::plugs::percent(n), nominal::plugs::output(n));
+                        let style = if gives < 1. { 2 } else { 3 };
+                        let gives = gives * 100.;
+                        (
+                            style,
+                            format!("{left} % LEFT   /   GIVES {gives:.0} % POWER"),
+                        )
+                    }
+                    None => (2, "NONE HERE   /   BRING ONE".to_owned()),
+                };
+                h.center(51, style, &format!(" ENERGY PLUG   /   {text} "));
+                if p.plugs[k].is_some() {
+                    h.center(47, 4, " CLICK TO PULL IT OUT ");
+                }
+            } else if let Some(pod) = s.aimed_refinery() {
+                let hot = s.press.hot;
+                let (style, text) = if hot < nominal::plugs::CHARGE - 1e-4 {
+                    (4, "BRING RADIOACTIVE CUBES".to_owned())
+                } else if !s.refining() {
+                    (2, "NO POWER".to_owned())
+                } else if s.press.cook >= nominal::plugs::COOK {
+                    (2, "TAKE A PLUG OFF ITS TRAY".to_owned())
+                } else {
+                    let t = nominal::plugs::COOK - s.press.cook;
+                    (3, format!("{hot:.2} T   /   NEXT PLUG IN {t:.0} S"))
+                };
+                let name = grid.pods[pod].spec.name;
+                h.center(51, style, &format!(" {name}   /   {text} "));
             } else if let Some(pod) = s.aimed_socket() {
                 if s.back.is_some_and(|p| p.spec().breather) && s.free_socket().is_some() {
                     h.center(48, 3, " 4   FIT EMERGENCY LIFE SUPPORT ");
@@ -1412,8 +1471,8 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
             None => (j.name, s.fighting()),
         };
         let rock = match j.chosen.and_then(|k| j.offers.get(k)) {
-            Some(c) => c.gold > 0.,
-            None => j.gold > 0.,
+            Some(c) => c.rock(),
+            None => nominal::asteroid::tonnes(&j.metals) > 0.,
         };
         let to = match to_wreck {
             true if hostile => format!("A HOSTILE {kind}"),
@@ -1499,9 +1558,9 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     let share = tonnes / j.tonnes.max(0.1) * 100.;
     let text = match j.place {
         Place::Wreck if s.mining_here() => {
-            let gold = s.gold_aboard();
-            let all = j.gold;
-            format!(" ABOARD {tonnes:.1} T   GOLD {gold:.2} OF {all:.0} T   {value:.0} CR ")
+            let have = s.metal_aboard();
+            let all = nominal::asteroid::tonnes(&j.metals);
+            format!(" ABOARD {tonnes:.1} T   METAL {have:.2} OF {all:.0} T   {value:.0} CR ")
         }
         Place::Wreck => format!(" ABOARD {tonnes:.1} T   {share:.0} %   {value:.0} CR "),
         Place::Station => format!(" ABOARD {tonnes:.1} T   {value:.0} CR "),
@@ -1533,15 +1592,31 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         let row = if s.mode == Mode::Suit { 46 } else { 47 };
         h.center(row, if works { 3 } else { 5 }, &text);
     }
-    if s.aimed_gold() {
+    if let Some(k) = s.aimed_ore() {
         let row = if s.mode == Mode::Suit { 46 } else { 47 };
-        let pay = nominal::asteroid::PAY;
-        h.center(row, 3, &format!(" GOLD   {pay:.0} CR A TONNE "));
+        let o = &nominal::asteroid::ORES[k];
+        h.center(row, 3, &format!(" {}   {:.0} CR A TONNE ", o.name, o.pay));
     }
     if s.mode == Mode::Console(Role::Bridge) {
         h.line(2, 6, 4, " J   LOCK ONTO THE EXIT ");
     }
     false
+}
+/// What is in an asteroid, on one line of the board. Without the tonnes if there is
+/// no room for them.
+fn ores(m: &nominal::asteroid::Metals) -> String {
+    let all = nominal::asteroid::present(m);
+    let name = |k: &usize| nominal::asteroid::ORES[*k].short;
+    let full: Vec<_> = all
+        .iter()
+        .map(|k| format!("{:.0} T {}", m[*k], name(k)))
+        .collect();
+    let full = format!("  {}", full.join(", "));
+    if full.len() <= 31 {
+        return full;
+    }
+    let names: Vec<_> = all.iter().map(name).collect();
+    format!("  {}", names.join(", "))
 }
 /// The screens of the station, in place of those of a ship.
 fn station(h: &mut Hud, s: &Sim) {
@@ -1569,8 +1644,8 @@ fn station(h: &mut Hud, s: &Sim) {
             );
         } else {
             h.screen(2, row, style, &format!(" {}", c.title()));
-            let text = match c.gold > 0. {
-                true => format!("  GOLD IN THE ROCK {:9.0} T", c.gold),
+            let text = match c.rock() {
+                true => ores(&c.metals),
                 false => format!("  PARTS THAT MAY WORK  {:7}", c.parts),
             };
             h.screen(2, row + 1, 1, &text);
@@ -1581,7 +1656,7 @@ fn station(h: &mut Hud, s: &Sim) {
             1,
             &if c.bounty > 0. {
                 format!("  PARTS, IF INTACT  {:7.0} CR", c.value)
-            } else if c.gold > 0. {
+            } else if c.rock() {
                 format!("  IF YOU GET IT ALL {:7.0} CR", c.value)
             } else {
                 format!("  IF ALL OF THEM DO {:7.0} CR", c.value)
@@ -1634,19 +1709,25 @@ fn station(h: &mut Hud, s: &Sim) {
             row += 1;
         }
     };
-    let scrap = r.tonnes - r.gold - r.rock;
-    if scrap > 0.05 || r.gold + r.rock <= 0. {
+    let found = nominal::asteroid::present(&r.metals);
+    let scrap = r.tonnes - nominal::asteroid::tonnes(&r.metals) - r.rock;
+    if scrap > 0.05 || found.is_empty() && r.rock <= 0. {
         line(h, 1, &format!("{scrap:.1} T SCRAP"), r.scrap);
     }
-    if r.gold + r.rock > 0. {
-        line(h, 4, &format!("{:.2} T GOLD", r.gold), r.ore);
+    for &k in &found {
+        let (o, t) = (&nominal::asteroid::ORES[k], r.metals[k]);
+        line(h, 4, &format!("{t:.2} T {}", o.name), t * o.pay);
+    }
+    if r.rock > 0. {
         line(h, 1, &format!("{:.1} T ROCK", r.rock), 0.);
     }
-    for (name, n, paid) in r.parts.iter().take(7) {
+    // Always with room for the total.
+    let most = 7.min(8 - found.len());
+    for (name, n, paid) in r.parts.iter().take(most) {
         line(h, 1, &format!("{n} X {name}"), *paid);
     }
-    if r.parts.len() > 7 {
-        let rest = r.parts[7..].iter().map(|p| p.2).sum();
+    if r.parts.len() > most {
+        let rest = r.parts[most..].iter().map(|p| p.2).sum();
         line(h, 1, "OTHER PARTS", rest);
     }
     if r.fees > 0. {

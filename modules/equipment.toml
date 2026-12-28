@@ -349,6 +349,30 @@ draw = [
   { box = [-22, 1, -22, -22, 30, -22], m = "orange", mirror = "xz" },
 ]
 
+# Cubes go in at the window. Plugs come out on the tray beside it.
+[[module]]
+id = "REFINERY"
+name = "REFINERY"
+group = "STORAGE"
+note = "MAKES ENERGY PLUGS OUT OF RADIOACTIVES. GOES INSIDE A HANGAR"
+system = "refinery"
+mount = "large"
+price = 6000
+stats = { mass = 2 }
+pile = [[-21, 13, -18, 3, 1, 1]]
+draw = [
+  { box = [-21, 0, -21, 21, 12, 21], m = "white" },
+  { box = [-21, 0, -21, 21, 1, 21], m = "dark" },
+  { box = [-21, 12, -21, 21, 12, -5], m = "black" },
+  { box = [-21, 12, -4, 21, 13, -3], m = "orange" },
+  { box = [-17, 9, 0, 5, 12, 18], m = "none" },
+  { box = [-17, 8, 0, 5, 8, 18], m = "dark" },
+  { box = [-15, 8, 2, 3, 8, 16], m = "mint" },
+  { box = [-18, 13, 19, 6, 13, 19], m = "orange" },
+  { drum = [14, 13, 13, 3], axis = "y", r = [5, 5], m = "grey" },
+  { drum = [14, 13, 3, 3], axis = "y", r = [4, 4], m = "copper" },
+]
+
 [[module]]
 id = "ROBOT_ARM"
 name = "ROBOT ARM"

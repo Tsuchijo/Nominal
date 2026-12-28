@@ -260,7 +260,14 @@ fn hemisphere(n:vec3f)->vec3f{
 }
 fn albedo(h:Hit)->vec3f{
     let c=vec3u(h.p-h.n*0.01);
-    // The rock and the gold of asteroids.
+    // The rock and the metals of asteroids.
+    if(h.m>=250u&&h.m<=253u){
+        let g=.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.;
+        if(h.m==250u){return vec3f(.5,.54,.6)*g;}
+        if(h.m==251u){return vec3f(.27,.085,.045)*g;}
+        if(h.m==252u){return vec3f(.055,.075,.125)*g;}
+        return vec3f(.12,.5,.05)*g;
+    }
     if(h.m==254u){
         let fleck=f32(hash(c.x/3u+(c.y/3u)*192u+(c.z/3u)*24576u)&255u)/255.;
         return vec3f(.075,.062,.052)*(.6+.7*fleck);
@@ -327,6 +334,7 @@ fn alert(p:vec3f)->f32{
 fn emission(h:Hit)->vec3f{
     let m=h.m;
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
+    if(m==253u){return vec3f(.05,.42,.02);}
     if(m>=30u||m==25u){return vec3f(0);}
     if(m==24u){return vec3f(1.5,.26,.03)*plant().x;}
     if(m==23u){return vec3f(6.,5.8,5.2)*plant().z;}
@@ -344,8 +352,8 @@ fn emission(h:Hit)->vec3f{
 fn spec(h:Hit,v:vec3f,l:vec3f)->vec3f{
     let half_dir=normalize(v+l);let nh=max(0.,dot(h.n,half_dir));
     let nv=max(.001,dot(h.n,v));let nl=max(.001,dot(h.n,l));
-    let a=select(.25,.07,h.m==8u||h.m==9u||h.m==3u||h.m==255u);
-    let f0=select(vec3f(.04),albedo(h),h.m==9u||h.m==255u);
+    let a=select(.25,.07,h.m==8u||h.m==9u||h.m==3u||h.m==255u||h.m==250u||h.m==252u);
+    let f0=select(vec3f(.04),albedo(h),h.m==9u||h.m==255u||h.m==250u||h.m==252u);
     let f=f0+(1.-f0)*pow(1.-clamp(dot(half_dir,v),0.,1.),5.);
     let denom=nh*nh*(a*a-1.)+1.;
     let k=a*.5;
@@ -572,7 +580,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         return vec3f(.006,.009,.011)*(.6+.8*f32(hash(u32(h.p.y*4.))&255u)/255.);
     }
     let base=albedo(h);
-    guide=f32(select(min(h.m,27u),28u,h.m==255u))*16.+dot(h.n,vec3f(1,2,3))+4.;
+    guide=f32(select(min(h.m,27u),h.m-222u,h.m>=250u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     let direct=solar(h,-d,true);
     if(direct.r>0.){guide+=256.;}
     var color=direct+cabin(h,-d)+flood(h)+emission(h);

@@ -40,7 +40,7 @@ pub struct Survey {
     pub entries: Vec<Entry>,
     /// Of the hull, with everything in it.
     pub tonnes: f32,
-    /// How much of that is rock or gold, and pays nothing as scrap.
+    /// How much of that is rock or ore, and pays nothing as scrap.
     pub ore: f32,
 }
 impl Survey {
@@ -203,12 +203,12 @@ impl Sim {
         let o = self.other.as_ref()?;
         let tonnes = o.hull.counts.iter().sum::<u32>() as f32 / DENSITY;
         if self.surveying_rock() {
-            let one = |(at, t): (Vec3, f32)| Entry {
-                name: "GOLD SEAM",
+            let one = |(k, at, t): (usize, Vec3, f32)| Entry {
+                name: crate::asteroid::ORES[k].seam,
                 weapon: false,
                 count: 1,
                 whole: 1,
-                price: t * crate::asteroid::PAY,
+                price: t * crate::asteroid::ORES[k].pay,
                 at: vec![at],
             };
             let entries = crate::asteroid::seams(&o.hull).into_iter().map(one);
@@ -223,7 +223,11 @@ impl Sim {
             let weapon = p.system.weapon() || p.system == System::PointDefense;
             let plain = matches!(
                 p.system,
-                System::None | System::Camera | System::Floodlight | System::Socket
+                System::None
+                    | System::Camera
+                    | System::Floodlight
+                    | System::Socket
+                    | System::Refinery
             );
             if plain && p.price <= 0. {
                 continue;

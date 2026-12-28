@@ -990,7 +990,15 @@ fn asteroid_view(s: &mut Sim, view: &str) {
     let text = PRESETS.iter().find(|p| p.0 == name).expect("a ship").1;
     let extra = if scan { nominal::scan::EXAMPLE } else { "" };
     let design = Design::from_text(&format!("{text}{extra}")).expect("a ship");
-    *s = Sim::mining(&design, 7, 1, false);
+    // Which asteroid: one with radioactives if nothing else is asked for.
+    let (view, round) = match view {
+        "asteroid-iron" => ("asteroid-cut", 2),
+        "asteroid-tungsten" => ("asteroid-cut", 4),
+        "asteroid-mixed" => ("asteroid-cut", 5),
+        "asteroid-scan" => (view, 5),
+        _ => (view, 1),
+    };
+    *s = Sim::mining(&design, 7, round, false);
     s.hull.refresh();
     s.other.as_mut().unwrap().hull.refresh();
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
@@ -1050,15 +1058,18 @@ fn asteroid_view(s: &mut Sim, view: &str) {
         _ => {
             for k in 0..s.piles.len() {
                 for i in 0..s.piles[k].cubes.len() {
-                    let room = if s.piles[k].outlet { 4 } else { 22 };
+                    let room = if s.piles[k].outlet() { 4 } else { 22 };
                     if i >= room || s.piles[k].next(i) != Some(i) {
                         continue;
                     }
-                    let w = nominal::salvage::Worth {
-                        tonnes: 0.25,
-                        gold: 0.25,
-                        ..Default::default()
-                    };
+                    if s.piles[k].tray == nominal::press::Tray::Plugs {
+                        continue;
+                    }
+                    // One column after another of each metal.
+                    let ore = (i % 3 + i / 3 * 2 + k) % nominal::asteroid::KINDS;
+                    let mut w = nominal::salvage::Worth::default();
+                    w.tonnes = nominal::asteroid::ORES[ore].load;
+                    w.metals[ore] = w.tonnes;
                     let c = nominal::press::cube(w, Vec3::ZERO).expect("a cube");
                     s.place_item(k, i, c);
                 }
@@ -1066,6 +1077,18 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
             let middle = (bay.0 + bay.1).as_vec3() * 0.5;
             let floor = bay.0.y as f32;
+            if view == "refinery" {
+                let system = nominal::modules::System::Refinery;
+                let mut pods = s.ship.pods.iter();
+                let p = pods.find(|p| p.system == system).expect("a refinery");
+                let (c, out) = (p.center, p.normal.as_vec3());
+                s.press.hot = 1.;
+                step(s, 60 * 13);
+                s.debris.bodies.clear();
+                look(s, c + out * 52. + Vec3::new(-14., 10., 0.), c);
+                step(s, 1);
+                return;
+            }
             let at = Vec3::new(middle.x + 4., floor + 78., bay.0.z as f32 + 26.);
             look(s, at, Vec3::new(middle.x, floor + 24., bay.1.z as f32));
         }
@@ -1182,8 +1205,9 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         "cubes" => {
             for k in 0..s.piles.len() {
                 for i in 0..s.piles[k].cubes.len() {
-                    let room = if s.piles[k].outlet { 4 } else { 40 - 24 * k };
-                    if i >= room || s.piles[k].next(i) != Some(i) {
+                    let room = if s.piles[k].outlet() { 4 } else { 40 - 24 * k };
+                    let plugs = s.piles[k].tray == nominal::press::Tray::Plugs;
+                    if plugs || i >= room || s.piles[k].next(i) != Some(i) {
                         continue;
                     }
                     let w = nominal::salvage::Worth {
@@ -1194,7 +1218,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
                     // Not only scrap.
                     let kind = nominal::modules::item(["AMMO", "PLATES", "TORPEDO"][i % 3]);
                     let mut c = nominal::press::cube(w, Vec3::ZERO).expect("a cube");
-                    if i % 5 == 4 && !s.piles[k].outlet {
+                    if i % 5 == 4 && !s.piles[k].outlet() {
                         c = nominal::items::Item::new(kind.expect("an item"), Vec3::ZERO);
                     }
                     s.place_item(k, i, c);
@@ -1694,7 +1718,8 @@ fn custom_view(
         | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes" | "button" => {
             job_view(s, &design, view)
         }
-        "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore" => {
+        "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore"
+        | "asteroid-iron" | "asteroid-tungsten" | "asteroid-mixed" | "refinery" => {
             asteroid_view(s, view)
         }
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
@@ -2157,6 +2182,36 @@ fn custom_view(
                 s.step(Default::default());
                 s.velocity = Vec3::ZERO;
             }
+        }
+        // The energy plugs of the first reactor, worn to different degrees, and one
+        // of them pulled out.
+        "plugs" | "plugs-pull" => {
+            let i = s.ship.pods.iter().position(|p| p.sockets() > 0);
+            let i = i.expect("a reactor");
+            let n = s.ship.pods[i].sockets();
+            for k in 0..n {
+                let left = [0.93, 0.55, 0.22, 0., 0.7, 0.4, 0.12, 1.][k];
+                s.set_plug(i, k, Some(left * nominal::plugs::FULL));
+            }
+            let all = s.ship.pods[i].mount.plugs;
+            let mid = all
+                .iter()
+                .flatten()
+                .fold(Vec3::ZERO, |a, p| a + p.base.as_vec3());
+            let (k, out) = (n / 2, all[0].unwrap().out.as_vec3());
+            let to = match view {
+                "plugs" => mid / n as f32 - Vec3::Y * 6.,
+                _ => all[k].unwrap().base.as_vec3() + 0.5,
+            };
+            let far = if view == "plugs" { 27. } else { 24. };
+            s.pos = (to + out * far).with_y(s.ship.pods[i].center.y - 2.);
+            let d = (to - s.pos).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+            if view == "plugs-pull" {
+                s.act(nominal::coop::Action::Primary);
+            }
+            s.step(Default::default());
         }
         // The large reactor, from the front and from a corner behind it.
         "reactor" | "reactor-side" => {

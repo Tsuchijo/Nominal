@@ -90,7 +90,7 @@ fn scrap(tonnes: f32) -> Worth {
 /// Fill the first free places in the pens of whatever ship is in front.
 fn stack(s: &mut Sim, w: Worth) {
     let (k, i) = (0..s.piles.len())
-        .filter(|k| !s.piles[*k].outlet)
+        .filter(|k| !s.piles[*k].outlet())
         .find_map(|k| {
             let p = &s.piles[k];
             let free = (0..p.cubes.len()).find(|i| p.next(*i) == Some(*i));

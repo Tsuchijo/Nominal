@@ -2,6 +2,7 @@
 //! that come home. Loose pieces remember which cells of the wreck they were, so
 //! what is in them can be told however often they are cut.
 use crate::{
+    asteroid::{self, Metals, ORES},
     encounter::Vessel,
     fracture::Body,
     parts::{Design, PRESETS},
@@ -61,8 +62,8 @@ pub struct Fitting {
 #[derive(Clone, Default, Debug)]
 pub struct Worth {
     pub tonnes: f32,
-    /// Tonnes of that which are gold, and which are plain rock.
-    pub gold: f32,
+    /// Tonnes of that which are metal from an asteroid, and which are plain rock.
+    pub metals: Metals,
     pub rock: f32,
     /// Working parts in it by number, and whether each is cut free.
     pub parts: Vec<(usize, bool)>,
@@ -73,23 +74,26 @@ impl Worth {
     }
     /// Whether it came off an asteroid.
     pub fn ore(&self) -> bool {
-        self.gold + self.rock > 0.
+        self.metal() + self.rock > 0.
     }
     /// Tonnes that pay as scrap.
     pub fn scrap(&self) -> f32 {
-        (self.tonnes - self.gold - self.rock).max(0.)
+        (self.tonnes - self.metal() - self.rock).max(0.)
+    }
+    /// Tonnes of every metal together.
+    pub fn metal(&self) -> f32 {
+        asteroid::tonnes(&self.metals)
     }
 }
 /// What was sold.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
-    /// All of it, and the gold and rock in it.
+    /// All of it, and the metal and rock in it.
     pub tonnes: f32,
-    pub gold: f32,
+    pub metals: Metals,
     pub rock: f32,
-    /// What the scrap and the gold fetched.
+    /// What the scrap fetched.
     pub scrap: f32,
-    pub ore: f32,
     /// Name, how many, and what they fetched together.
     pub parts: Vec<(&'static str, u32, f32)>,
     pub buried: u32,
@@ -108,8 +112,8 @@ pub struct Job {
     pub mounts: Vec<Fitting>,
     /// What the wreck weighed when it was found.
     pub tonnes: f32,
-    /// Tonnes of gold that were in it, for an asteroid.
-    pub gold: f32,
+    /// Tonnes of metal that were in it, for an asteroid.
+    pub metals: Metals,
     /// Owners of pieces that came off asteroids.
     pub rocks: Vec<usize>,
     /// Credits earned so far, and rescues still to be paid for.
@@ -148,7 +152,7 @@ impl Job {
             finds: Vec::new(),
             mounts: Vec::new(),
             tonnes: 0.,
-            gold: 0.,
+            metals: Default::default(),
             rocks: Vec::new(),
             bank: 0.,
             fees: 0.,
@@ -167,6 +171,15 @@ impl Job {
             fight: None,
         }
     }
+}
+/// What metal there is, such as "120 KG GOLD, 2.1 T IRON".
+fn list(m: &Metals) -> String {
+    let one = |k: usize| match m[k] {
+        t if t < 1. => format!("{:.0} KG {}", t * 1000., ORES[k].name),
+        t => format!("{t:.1} T {}", ORES[k].name),
+    };
+    let all: Vec<_> = asteroid::present(m).into_iter().map(one).collect();
+    all.join(", ")
 }
 fn weight(v: &Volume) -> f32 {
     v.counts.iter().sum::<u32>() as f32 / DENSITY
@@ -209,6 +222,14 @@ fn derelict(number: u32, seed: u32) -> (Sim, Vec<Find>, &'static str) {
     s.mine = false;
     s.slot = 1;
     s.derelict = true;
+    // Somebody has been running on the plugs in it.
+    for i in 0..s.ship.pods.len() {
+        for k in 0..s.ship.pods[i].sockets() {
+            let n = 31 * number as usize + 7 * i + k;
+            let left = 0.1 + 0.6 * crate::torpedo::noise(seed ^ n as u32);
+            s.set_plug(i, k, Some(left * crate::plugs::FULL));
+        }
+    }
     let roll = |k: u32| noise(seed.wrapping_mul(7919) ^ number.wrapping_mul(104_729) ^ k * 31);
     let pods = s.ship.pods.iter().skip(1).filter(|p| p.bounds.is_none());
     let rooms: Vec<Vec3> = pods.map(|p| p.center).collect();
@@ -304,7 +325,7 @@ impl Sim {
             .collect();
         job.finds.extend(finds);
         job.tonnes = weight(&b.hull);
-        job.gold = 0.;
+        job.metals = Default::default();
         job.number = number;
         job.name = name;
         job.place = Place::Wreck;
@@ -343,8 +364,8 @@ impl Sim {
             if b.owner != 0 && !b.drone {
                 w.tonnes = b.mass();
                 if self.is_rock(b) {
-                    w.gold = crate::asteroid::gold(self.debris.packing(b));
-                    w.rock = (w.tonnes - w.gold).max(0.);
+                    w.metals = asteroid::assay(self.debris.packing(b));
+                    w.rock = (w.tonnes - w.metal()).max(0.);
                 }
                 let end = b.origin + b.size - 1;
                 let mut inside = 0;
@@ -372,17 +393,17 @@ impl Sim {
     pub fn price(&self, w: &Worth) -> f32 {
         let Some(job) = &self.job else { return 0. };
         let part = |p: &(usize, bool)| job.finds[p.0].price * if p.1 { 1. } else { DISCOUNT };
-        let bulk = w.scrap() * SCRAP + w.gold * crate::asteroid::PAY;
+        let bulk = w.scrap() * SCRAP + asteroid::value(&w.metals);
         bulk + w.parts.iter().map(part).sum::<f32>()
     }
     /// What a piece is, how heavy, and what it is worth, in a few words.
     pub fn price_tag(&self, w: &Worth) -> String {
         let find = |p: &(usize, bool)| self.job.as_ref().map(|j| j.finds[p.0].name);
-        if w.gold > 0. && w.rock <= 0. && !w.finds() {
-            return format!("GOLD   {:.0} KG   {:.0} CR", w.gold * 1000., self.price(w));
+        if w.metal() > 0. && w.rock <= 0. && !w.finds() {
+            return format!("{}   {:.0} CR", list(&w.metals), self.price(w));
         }
         let what = match w.parts.as_slice() {
-            [] if w.gold > 0. => format!("ROCK WITH {:.0} KG GOLD", w.gold * 1000.),
+            [] if w.metal() > 0. => format!("ROCK WITH {}", list(&w.metals)),
             [] if w.ore() => "ROCK".to_owned(),
             [] => "SCRAP".to_owned(),
             [p] if p.1 => find(p).unwrap_or("PART").to_owned(),
@@ -470,10 +491,10 @@ impl Sim {
             all.iter().map(|w| self.price(w)).fold(0., |a, b| a + b),
         )
     }
-    /// Tonnes of gold that would come home now.
-    pub fn gold_aboard(&self) -> f32 {
+    /// Tonnes of metal from asteroids that would come home now.
+    pub fn metal_aboard(&self) -> f32 {
         let all = self.secured();
-        all.iter().map(|w| w.gold).fold(0., |a, b| a + b)
+        all.iter().map(Worth::metal).fold(0., |a, b| a + b)
     }
     /// What a load would fetch, less what is owed for rescues.
     pub(crate) fn tally(&self, load: &[Worth]) -> Option<Report> {
@@ -484,7 +505,9 @@ impl Sim {
         };
         for w in load {
             r.tonnes += w.tonnes;
-            r.gold += w.gold;
+            for (a, b) in r.metals.iter_mut().zip(w.metals) {
+                *a += b;
+            }
             r.rock += w.rock;
             r.scrap += w.scrap() * SCRAP;
             for &(k, free) in &w.parts {
@@ -501,8 +524,8 @@ impl Sim {
             }
         }
         r.parts.sort_by(|a, b| b.2.total_cmp(&a.2));
-        r.ore = r.gold * crate::asteroid::PAY;
-        r.total = r.scrap + r.ore + r.parts.iter().map(|p| p.2).sum::<f32>() - r.fees;
+        r.total = r.scrap + asteroid::value(&r.metals) + r.parts.iter().map(|p| p.2).sum::<f32>()
+            - r.fees;
         Some(r)
     }
     /// One tick of the job itself. The first crew member has to be in front.

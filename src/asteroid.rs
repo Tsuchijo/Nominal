@@ -1,79 +1,156 @@
-//! The third kind of contract: an asteroid with seams of gold in it. It is taken
-//! apart, hauled and sold like a wreck, but only the gold pays. Every cell of it
+//! The third kind of contract: an asteroid with seams of metal in it. It is taken
+//! apart, hauled and sold like a wreck, but only the metal pays. Every cell of it
 //! counts, wherever it ends up, so it pays to cut close to the seams.
 use crate::{
     brick_origin, encounter::Vessel, salvage::Job, sim::Sim, station::Contract, systems::DENSITY,
     torpedo::noise, Volume, BRICKS, CELLS, DIM,
 };
 use glam::{IVec3, Quat, Vec3};
-/// Materials. Numbers this high are not used by anything else.
+/// Material of plain rock. Numbers this high are not used by anything else.
 pub const ROCK: u8 = 254;
-pub const GOLD: u8 = 255;
-/// Credits for a tonne of gold. Rock is worth nothing.
-pub const PAY: f32 = 12_000.;
+/// Something worth digging for.
+pub struct Ore {
+    pub name: &'static str,
+    /// For places with little room, and in a list of what a scan found.
+    pub short: &'static str,
+    pub seam: &'static str,
+    /// The item that it is pressed into, and the tonnes in one.
+    pub cube: &'static str,
+    pub load: f32,
+    pub material: u8,
+    /// Credits for a tonne.
+    pub pay: f32,
+}
+const fn ore(
+    name: &'static str,
+    short: &'static str,
+    seam: &'static str,
+    cube: &'static str,
+    load: f32,
+    material: u8,
+    pay: f32,
+) -> Ore {
+    Ore {
+        name,
+        short,
+        seam,
+        cube,
+        load,
+        material,
+        pay,
+    }
+}
+pub const KINDS: usize = 5;
+pub const ALUMINUM: usize = 0;
+pub const IRON: usize = 1;
+pub const TUNGSTEN: usize = 2;
+pub const RADIOACTIVE: usize = 3;
+pub const GOLD: usize = 4;
+/// Rock is worth nothing. What pays less is pressed into heavier cubes.
+#[rustfmt::skip]
+pub const ORES: [Ore; KINDS] = [
+    ore("ALUMINUM", "ALU", "ALUMINUM SEAM", "ALUMINUM_CUBE", 1., 250, 2000.),
+    ore("IRON", "IRON", "IRON SEAM", "IRON_CUBE", 1., 251, 1200.),
+    ore("TUNGSTEN", "TUNG", "TUNGSTEN SEAM", "TUNGSTEN_CUBE", 0.5, 252, 6000.),
+    ore("RADIOACTIVES", "RAD", "RADIOACTIVE SEAM", "RADIOACTIVE_CUBE", 0.25, 253, 8000.),
+    ore("GOLD", "GOLD", "GOLD SEAM", "GOLD_CUBE", 0.25, 255, 12_000.),
+];
+/// Tonnes of each.
+pub type Metals = [f32; KINDS];
+pub fn tonnes(m: &Metals) -> f32 {
+    m.iter().fold(0., |a, b| a + b)
+}
+/// What they sell for.
+pub fn value(m: &Metals) -> f32 {
+    m.iter().zip(&ORES).fold(0., |a, (t, o)| a + t * o.pay)
+}
+/// The ones there are any of, the most valuable first.
+pub fn present(m: &Metals) -> Vec<usize> {
+    let mut all: Vec<usize> = (0..KINDS).filter(|k| m[*k] > 1e-6).collect();
+    all.sort_by(|a, b| (m[*b] * ORES[*b].pay).total_cmp(&(m[*a] * ORES[*a].pay)));
+    all
+}
+pub fn ore_of(material: u8) -> Option<usize> {
+    ORES.iter().position(|o| o.material == material)
+}
 /// Asteroids in the order they come up: name, rough radius in cells, and the
-/// tonnes of gold in them.
-const KINDS: [(&str, f32, f32); 3] = [
-    ("SMALL ASTEROID", 64., 5.),
-    ("ASTEROID", 80., 8.),
-    ("LARGE ASTEROID", 98., 12.),
+/// tonnes of aluminum, iron, tungsten, radioactives and gold in them.
+const TYPES: [(&str, f32, Metals); 6] = [
+    ("GOLD ASTEROID", 64., [0., 0., 0., 0., 5.]),
+    ("HOT ASTEROID", 72., [0., 8., 0., 6., 0.]),
+    ("IRON ASTEROID", 80., [12., 24., 2., 0., 0.]),
+    ("LARGE ASTEROID", 98., [8., 0., 0., 0., 8.]),
+    ("TUNGSTEN ASTEROID", 80., [0., 10., 8., 0., 1.]),
+    ("MIXED ASTEROID", 98., [10., 20., 3., 3., 3.]),
 ];
 /// Contracts for asteroids are numbered from here.
 const FIRST: u32 = 1 << 21;
 /// Where it floats, in metres from the ship.
 const POST: Vec3 = Vec3::new(7., -4., -90.);
-/// Seams that the gold is spread over, more or less.
+/// Seams that each metal is spread over, more or less.
 const SEAMS: u32 = 9;
 /// How far the surface is worn in and out, in cells.
 const ROUGH: f32 = 7.;
-/// Width in cells of the boxes that a scan sorts gold into.
+/// Width in cells of the boxes that a scan sorts metal into.
 const GRAIN: i32 = 32;
 /// An asteroid for the board.
 pub(crate) fn offer(round: u32) -> Contract {
-    let (name, _, gold) = KINDS[round as usize % KINDS.len()];
+    let (name, _, metals) = TYPES[round as usize % TYPES.len()];
     Contract {
         number: FIRST + round,
         name,
         parts: 0,
-        value: gold * PAY,
+        value: value(&metals),
         bounty: 0.,
-        gold,
+        metals,
     }
 }
 pub(crate) fn mined(number: u32) -> bool {
     number >= FIRST
 }
-/// Tonnes of gold among some cells.
-pub(crate) fn gold(cells: &[u8]) -> f32 {
-    cells.iter().filter(|c| **c == GOLD).count() as f32 / DENSITY
+/// Tonnes of each metal among some cells.
+pub(crate) fn assay(cells: &[u8]) -> Metals {
+    let mut n = [0u32; KINDS];
+    // Nearly all of it is something else.
+    for c in cells.iter().filter(|c| **c >= ORES[0].material) {
+        if let Some(k) = ore_of(*c) {
+            n[k] += 1;
+        }
+    }
+    n.map(|n| n as f32 / DENSITY)
 }
-/// Tonnes of gold in a hull.
-pub(crate) fn gold_in(v: &Volume) -> f32 {
-    let full = (0..BRICKS).filter(|b| v.counts[*b] > 0);
-    full.map(|b| gold(&v.cells[b * CELLS..][..CELLS]))
-        .fold(0., |a, b| a + b)
+/// Tonnes of each metal in a hull.
+pub(crate) fn metals_in(v: &Volume) -> Metals {
+    let mut sum = [0.; KINDS];
+    for b in (0..BRICKS).filter(|b| v.counts[*b] > 0) {
+        for (s, m) in sum.iter_mut().zip(assay(&v.cells[b * CELLS..][..CELLS])) {
+            *s += m;
+        }
+    }
+    sum
 }
-/// Places in a hull with a good deal of gold, richest first, and the tonnes.
-pub(crate) fn seams(v: &Volume) -> Vec<(Vec3, f32)> {
+/// Places in a hull with a good deal of a metal, the most valuable first: which,
+/// where, and the tonnes.
+pub(crate) fn seams(v: &Volume) -> Vec<(usize, Vec3, f32)> {
     let n = (DIM + GRAIN - 1) / GRAIN;
-    let mut bins = vec![(Vec3::ZERO, 0u32); n.element_product() as usize];
+    let mut bins = vec![[(Vec3::ZERO, 0f32); KINDS]; n.element_product() as usize];
     for b in (0..BRICKS).filter(|b| v.counts[*b] > 0) {
         let at = brick_origin(b);
         let k = at / GRAIN;
         let bin = &mut bins[(k.x + n.x * (k.y + n.y * k.z)) as usize];
-        let found = v.cells[b * CELLS..][..CELLS]
-            .iter()
-            .filter(|c| **c == GOLD)
-            .count();
-        bin.0 += (at.as_vec3() + 4.) * found as f32;
-        bin.1 += found as u32;
+        let found = assay(&v.cells[b * CELLS..][..CELLS]);
+        for (bin, t) in bin.iter_mut().zip(found) {
+            bin.0 += (at.as_vec3() + 4.) * t;
+            bin.1 += t;
+        }
     }
+    let bins = bins.into_iter().flat_map(|b| b.into_iter().enumerate());
     let mut out: Vec<_> = bins
-        .into_iter()
-        .filter(|b| b.1 as f32 > DENSITY * 0.05)
-        .map(|(sum, n)| (sum / n as f32, n as f32 / DENSITY))
+        .filter(|(_, b)| b.1 > 0.05)
+        .map(|(k, (sum, t))| (k, sum / t, t))
         .collect();
-    out.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let pay = |s: &(usize, Vec3, f32)| s.2 * ORES[s.0].pay;
+    out.sort_by(|a, b| pay(b).total_cmp(&pay(a)));
     out
 }
 /// Smooth noise from -1 to 1 that changes over about one unit.
@@ -147,8 +224,8 @@ fn carve(v: &mut Volume, radius: f32, dice: &mut Dice) {
         }
     }
 }
-/// Seams wind through the rock until all of the gold is in it.
-fn enrich(v: &mut Volume, radius: f32, tonnes: f32, dice: &mut Dice) {
+/// Seams wind through the rock until all of a metal is in it.
+fn enrich(v: &mut Volume, radius: f32, metal: u8, tonnes: f32, dice: &mut Dice) {
     let mut left = (tonnes * DENSITY) as u32;
     let share = left / SEAMS;
     let center = (DIM / 2).as_vec3();
@@ -167,7 +244,7 @@ fn enrich(v: &mut Volume, radius: f32, tonnes: f32, dice: &mut Dice) {
                         let c = IVec3::new(x, y, z);
                         let near = (c.as_vec3() + 0.5).distance(p) < r;
                         if due > 0 && near && v.get(c) == ROCK {
-                            v.set(c, GOLD);
+                            v.set(c, metal);
                             due -= 1;
                         }
                     }
@@ -186,11 +263,13 @@ fn enrich(v: &mut Volume, radius: f32, tonnes: f32, dice: &mut Dice) {
 }
 /// The same number and seed give the same asteroid.
 fn asteroid(number: u32, seed: u32) -> (Sim, &'static str) {
-    let (name, radius, tonnes) = KINDS[(number - FIRST) as usize % KINDS.len()];
+    let (name, radius, metals) = TYPES[(number - FIRST) as usize % TYPES.len()];
     let mut dice = Dice(seed.wrapping_mul(7919) ^ number.wrapping_mul(104_729));
     let mut v = Volume::empty();
     carve(&mut v, radius, &mut dice);
-    enrich(&mut v, radius, tonnes, &mut dice);
+    for (o, t) in ORES.iter().zip(metals) {
+        enrich(&mut v, radius, o.material, t, &mut dice);
+    }
     let mut s = Sim::adrift(v);
     s.name = "ASTEROID";
     s.mine = false;
@@ -219,7 +298,7 @@ impl Sim {
         let (b, name) = asteroid(number, seed);
         self.survey_wreck(&b, number, name);
         let job = self.job.as_mut().unwrap();
-        job.gold = gold_in(&b.hull);
+        job.metals = metals_in(&b.hull);
         job.rocks.push(1);
         self.meet(Vessel::from(b));
         self.visit(|s| s.fracture());
@@ -234,11 +313,9 @@ impl Sim {
         let job = self.job.as_ref();
         b.owner != 0 && !b.drone && job.is_some_and(|j| j.rocks.contains(&b.owner))
     }
-    /// Whether gold is under the crosshair.
-    pub fn aimed_gold(&self) -> bool {
-        let Some((hit, body)) = self.in_sight() else {
-            return false;
-        };
+    /// Which metal is under the crosshair.
+    pub fn aimed_ore(&self) -> Option<usize> {
+        let (hit, body) = self.in_sight()?;
         let c = hit.at.floor().as_ivec3();
         let m = match body {
             Some(i) => self.debris.cell(&self.debris.bodies[i], c),
@@ -249,6 +326,6 @@ impl Sim {
             None if self.derelict => self.hull.get(c),
             None => 0,
         };
-        m == GOLD
+        ore_of(m)
     }
 }

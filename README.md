@@ -32,7 +32,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | Scrap | 300 CR a tonne |
 | A working part, cut free | Its full price, up to 30 000 CR for a large reactor |
 | A working part still stuck in a lot of wreck | About a third of that |
-| Gold from an asteroid | 12 000 CR a tonne. The rock around it pays nothing |
+| Metal from an asteroid | 1 200 to 12 000 CR a tonne. See [Asteroids](#asteroids). The rock around it pays nothing |
 | A bounty | 9000 or 16 000 CR once her crew is beaten |
 | Dying | You are revived aboard for a 1500 CR fee |
 | Losing the ship | A tow home and a new ship for 4000 CR |
@@ -88,7 +88,7 @@ These rules apply to ships from the yard. The stock ship flies as before.
 - **Heat** Reactors, engines, thrusters and guns heat up, and coolant carries heat to the radiators. Radiators glow and work better when hot. Anything above 120 °C shuts down until it cools to 95 °C. An evaporator burns fuel for extra cooling and starts switched off.
 - **Toughness** Tough modules take shallower and narrower cuts. Armor slabs protect the hull below.
 - **Power ports** A POWER PORT goes on the inner side wall of a room, one on each side where there is space and no door. Press V to cut the decks away and point at the wall. EMERGENCY LIFE SUPPORT runs off them. A thin copper wire runs from it to the trunk of the room. Cut that and the port is dead until the REPAIR TOOL mends it. Look at a port to see whether it is live.
-- **Power** Reactors come in four sizes, from 6 to 45 MW. The LARGE REACTOR takes two by two tiles, with the vessel in the middle, a walkway around it and doors on every side. It needs a lot of radiators. Solar wings work only when they face the sun. Each kind of equipment has its own row on the breaker panel.
+- **Power** Reactors come in four sizes, from 6 to 45 MW, and run on [energy plugs](#energy-plugs). The LARGE REACTOR takes two by two tiles, with the vessel in the middle, a walkway around it and doors on every side. It needs a lot of radiators. Solar wings work only when they face the sun. Each kind of equipment has its own row on the breaker panel.
 
 ### Flying
 
@@ -238,16 +238,36 @@ The enemy crew are people like you. A pilot and gunners sit at their consoles, a
 
 If your own ship loses every bridge, engine or trunk hub for good, a tug takes you home.
 
+### Energy plugs
+
+A compact reactor runs on 1 energy plug, a standard one on 2, a heavy one on 4 and a large one on 8. Each plug gives an equal share of the power. The sockets are above the breaker panel, or behind the vessel of a large reactor.
+
+- The gauge beside each plug shows how much of it is left. Point at one for the exact number and the power it gives. The breaker panel lists the plugs too.
+- With empty hands, click a plug to pull it out. With a plug in hand, click a socket to put it in. If there was one in it, you get the old one in return.
+- A plug lasts an hour with the reactor flat out, and longer with less load. It gives full power down to 30 %, and then less and less. A spent one still gives a quarter. An empty socket gives nothing.
+- New ships have new plugs. Docking does not refresh them.
+- Reactors use ship fuel as before.
+- The REFINERY makes new ones. It is equipment for a large slot inside a hangar, and the SALVAGE TUG has one. Click it with a RADIOACTIVE CUBE in hand. Each 250 kg becomes a plug in 10 seconds, on the tray in front.
+- Reactors in wrecks have worn plugs that you can take.
+
 ### Asteroids
 
-There is always an asteroid on the board too: a small one with 5 tonnes of gold in it, a middling one with 8, or a large one with 12. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes. What pays is the gold, wherever it ends up, at 12 000 CR a tonne. The rock pays nothing, and the compactor throws it away: only GOLD CUBES come out, of 250 kg each.
+There is always an asteroid on the board too. Each kind holds different metals, and the board lists them. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes. The rock pays nothing, and the compactor throws it away. It presses each metal into cubes of its own.
 
-- The gold runs through the rock in winding seams. Some of them reach the surface, and cuts show the rest. The gunner and anyone on foot see GOLD when they point at some.
-- A ship with a **system sensor** lists the richest spots on the SCAN page, with what each would fetch, and shows where they are.
-- Cutters burn away what they pass through, gold as well, so cut beside a seam and not along it.
+| Metal | A tonne pays | A cube holds |
+| --- | --- | --- |
+| Iron, rust red | 1 200 CR | 1 t |
+| Aluminum, pale grey | 2 000 CR | 1 t |
+| Tungsten, dark blue | 6 000 CR | 500 kg |
+| Radioactives, glowing green | 8 000 CR | 250 kg |
+| Gold | 12 000 CR | 250 kg |
+
+- Radioactives do no harm. A refinery turns them into [energy plugs](#energy-plugs).
+- Metal runs through the rock in winding seams. Some of them reach the surface, and cuts show the rest. The gunner and anyone on foot see the name of a metal and what it pays when they point at some.
+- Cutters burn away what they pass through, metal as well, so cut beside a seam and not along it.
 - Rock is solid where ships are hollow, so chunks are heavier than they look. The largest piece that fits in the compactor can weigh 20 tonnes, and it holds 40.
-- Pointing at a loose piece tells how much gold is in it. Whatever gold is left in the compactor comes out as a lighter cube a few seconds after the last piece went in. Rock that is sold in one piece pays for its gold too.
-- The top right shows how much of the gold is secured so far.
+- Pointing at a loose piece tells how much metal is in it. Whatever metal is left in the compactor comes out as a lighter cube a few seconds after the last piece went in. Rock that is sold in one piece pays for its metal too.
+- The top right shows how much of the metal is secured so far.
 
 ### Wounds
 
@@ -330,7 +350,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, ore, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, ore, refinery, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

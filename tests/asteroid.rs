@@ -1,14 +1,14 @@
-//! Asteroids: gold in rock, taken apart and sold like scrap.
+//! Asteroids: metal in rock, taken apart and sold like scrap.
 mod common;
 use common::supplied;
 use glam::{IVec3, Quat, Vec3};
 use nominal::{
-    asteroid::{GOLD, PAY, ROCK},
+    asteroid::{self, tonnes, value, Metals, KINDS, ORES, RADIOACTIVE, ROCK},
     coop::Action,
     flight::Input,
     modules::System,
     parts::{Design, PRESETS},
-    press::{cube, INGOT},
+    press::cube,
     salvage::Worth,
     scan::EXAMPLE,
     sensors::{Key, Page},
@@ -17,6 +17,18 @@ use nominal::{
     station::{Dock, Place},
     systems::DENSITY,
 };
+const GOLD: u8 = ORES[asteroid::GOLD].material;
+const PAY: f32 = ORES[asteroid::GOLD].pay;
+/// So many tonnes of one metal.
+fn only(k: usize, t: f32) -> Worth {
+    let mut metals = Metals::default();
+    metals[k] = t;
+    Worth {
+        tonnes: t,
+        metals,
+        ..Default::default()
+    }
+}
 fn ship(name: &str, extra: &str) -> Design {
     let p = PRESETS.iter().find(|p| p.0 == name).expect("example");
     Design::from_text(&format!("{}{extra}", p.1)).unwrap()
@@ -36,6 +48,9 @@ fn look(s: &mut Sim, at: Vec3, to: Vec3) {
     s.velocity = Vec3::ZERO;
     let d = (to - at).normalize();
     s.head = Quat::from_rotation_y((-d.x).atan2(-d.z)) * Quat::from_rotation_x(d.y.asin());
+}
+fn gold(w: &Worth) -> f32 {
+    w.metals[asteroid::GOLD]
 }
 /// Tonnes of a material in the asteroid itself.
 fn left(s: &Sim, m: u8) -> f32 {
@@ -57,30 +72,33 @@ fn half(s: &mut Sim) -> usize {
     all.max_by_key(|i| s.debris.bodies[*i].cells).expect("half")
 }
 #[test]
-fn an_asteroid_holds_the_gold_it_was_sold_with() {
+fn an_asteroid_holds_the_metal_it_was_sold_with() {
     let tug = ship("SALVAGE TUG", "");
     let make = |seed, n| Sim::mining(&tug, seed, n, false).digest();
     assert_eq!(make(7, 0), make(7, 0));
     assert_ne!(make(7, 0), make(8, 0));
-    for seed in [3, 4] {
-        for n in 0..3 {
-            let t = std::time::Instant::now();
-            let s = Sim::mining(&tug, seed, n, false);
-            let j = s.job.as_ref().unwrap();
-            println!(
-                "{} {:.0} T, {:.2} gold, {} loose, {:?}",
-                j.name,
-                j.tonnes,
-                j.gold,
-                s.debris.bodies.len(),
-                t.elapsed()
-            );
-            assert!(s.mining_here() && j.finds.is_empty());
-            assert!(j.gold > 0. && j.gold < j.tonnes * 0.2, "mostly rock");
-            assert!(s.debris.bodies.len() < 5, "it hangs together");
-            assert!((left(&s, GOLD) + left(&s, ROCK) - s.wreck_left()).abs() < 0.1);
+    let mut seen = Metals::default();
+    for n in 0..6 {
+        let s = Sim::mining(&tug, 3 + n % 2, n, false);
+        let j = s.job.as_ref().unwrap();
+        println!("{} {:.0} T, {:?}", j.name, j.tonnes, j.metals);
+        assert!(s.mining_here() && j.finds.is_empty());
+        let all = tonnes(&j.metals);
+        assert!(all > 0. && all < j.tonnes * 0.3, "mostly rock");
+        assert!(s.debris.bodies.len() < 5, "it hangs together");
+        let mut sum = left(&s, ROCK);
+        for k in 0..KINDS {
+            let t = left(&s, ORES[k].material);
+            assert!((t - j.metals[k]).abs() < 0.1, "{}", ORES[k].name);
+            sum += t;
+            seen[k] += t;
         }
+        assert!((sum - s.wreck_left()).abs() < 0.1);
     }
+    assert!(
+        seen.iter().all(|t| *t > 0.),
+        "every kind somewhere {seen:?}"
+    );
 }
 /// Rock pays nothing, and the gold is counted wherever the cuts go.
 #[test]
@@ -89,9 +107,9 @@ fn only_the_gold_pays() {
     let whole = left(&s, GOLD);
     let i = half(&mut s);
     let w = s.debris.bodies[i].worth.clone().expect("a price");
-    assert!(w.gold > 0. && w.rock > w.gold && w.scrap() < 1e-3);
-    assert!((s.price(&w) - w.gold * PAY).abs() < 1.);
-    assert!(w.gold + left(&s, GOLD) <= whole + 1e-3);
+    assert!(gold(&w) > 0. && w.rock > w.metal() && w.scrap() < 1e-3);
+    assert!((s.price(&w) - gold(&w) * PAY).abs() < 1.);
+    assert!(gold(&w) + left(&s, GOLD) <= whole + 1e-3);
     assert!(s.describe(&s.debris.bodies[i]).contains("GOLD"));
     // Cut once more, and what was not burnt away is still there.
     let c = s.debris.bodies[i].middle();
@@ -101,18 +119,18 @@ fn only_the_gold_pays() {
     rest(&mut s, 0.5);
     let i = s.debris.find(id).unwrap();
     let less = s.debris.bodies[i].worth.as_ref().unwrap();
-    assert!(less.gold <= w.gold && less.rock < w.rock);
+    assert!(gold(less) <= gold(&w) && less.rock < w.rock);
 }
-/// The compactor keeps the gold, down to the last of it, and no rock.
+/// The compactor keeps the metals apart, down to the last of them, and no rock.
 #[test]
-fn only_gold_comes_out_of_the_compactor() {
+fn only_metal_comes_out_of_the_compactor() {
     let mut s = mine();
     // A block cut out around some gold, in hand in front of the compactor.
     let o = s.other.as_mut().unwrap();
     let c = o.flight.pivot.as_ivec3();
     let near = (0..40i32.pow(3)).map(|n| c - 20 + IVec3::new(n % 40, n / 40 % 40, n / 1600));
-    let mut gold = near.filter(|p| o.hull.get(*p) == GOLD);
-    let c = gold.next().expect("gold near the middle");
+    let mut nuggets = near.filter(|p| o.hull.get(*p) == GOLD);
+    let c = nuggets.next().expect("gold near the middle");
     let (lo, hi) = (c - 20, c + 20);
     for k in 0..3 {
         for side in [lo[k] - 2, hi[k] + 1] {
@@ -127,7 +145,7 @@ fn only_gold_comes_out_of_the_compactor() {
     let i = all.position(|b| b.origin == lo).expect("a block");
     let id = s.debris.bodies[i].id;
     let w = s.debris.bodies[i].worth.clone().unwrap();
-    assert!(w.gold > 0. && w.rock > 0., "{w:?}");
+    assert!(gold(&w) > 0. && w.rock > 0., "{w:?}");
     let pod = s.ship.pods.iter().find_map(|p| p.mount.hopper).unwrap();
     let mouth = (pod.0 + pod.1).as_vec3() * 0.5;
     look(&mut s, mouth - Vec3::Z * 60., mouth);
@@ -139,17 +157,26 @@ fn only_gold_comes_out_of_the_compactor() {
     assert!(s.grab.is_some(), "{}", s.message);
     s.act(Action::Primary);
     assert!(s.debris.find(id).is_none(), "{}", s.message);
-    assert!((s.hoppers().0 - w.gold).abs() < 1e-4, "the rock is gone");
-    s.press.gold += 0.6;
-    let gold = w.gold + 0.6;
+    assert!((s.hoppers().0 - gold(&w)).abs() < 1e-4, "the rock is gone");
+    s.press.metals[asteroid::GOLD] += 0.1;
+    s.press.metals[asteroid::IRON] += 1.3;
+    let gold = gold(&w) + 0.1;
     rest(&mut s, 20.);
+    println!("{gold} T of gold, {} T left", s.hoppers().0);
     assert!(s.hoppers().0 < 1e-5, "nothing stays behind");
     let cubes = s.piles.iter().flat_map(|p| p.cubes.iter().flatten());
     let cubes: Vec<Worth> = cubes.filter_map(|c| c.item.worth.clone()).collect();
-    assert!(cubes.len() >= (gold / INGOT) as usize);
-    assert!(cubes.iter().all(|w| w.gold == w.tonnes && w.gold <= INGOT));
-    assert!((s.gold_aboard() - gold).abs() < 1e-3);
-    assert!((s.takings().1 - gold * PAY).abs() < 2.);
+    for w in &cubes {
+        let k = asteroid::present(&w.metals);
+        assert!(k.len() == 1 && w.metal() == w.tonnes, "{w:?}");
+        assert!(w.tonnes <= ORES[k[0]].load);
+    }
+    let sum = |k: usize| cubes.iter().map(|w| w.metals[k]).sum::<f32>();
+    assert!((sum(asteroid::GOLD) - gold).abs() < 1e-3);
+    assert!((sum(asteroid::IRON) - 1.3).abs() < 1e-3);
+    assert!((s.metal_aboard() - gold - 1.3).abs() < 1e-3);
+    let iron = 1.3 * ORES[asteroid::IRON].pay;
+    assert!((s.takings().1 - gold * PAY - iron).abs() < 2.);
 }
 /// The same tools work on it as on a wreck, and it can be walked around on.
 #[test]
@@ -239,7 +266,7 @@ fn a_contract_leads_to_gold_and_back() {
         panic!("{}", s.message);
     };
     let offers = &s.job.as_ref().unwrap().offers;
-    let k = offers.iter().position(|c| c.gold > 0.).expect("a rock");
+    let k = offers.iter().position(|c| c.rock()).expect("a rock");
     let deal = offers[k];
     let p = s.ship.pods.iter().find(|p| p.spec.name == "CONTRACTS");
     let p = p.unwrap();
@@ -261,14 +288,17 @@ fn a_contract_leads_to_gold_and_back() {
     assert!(place(&s) == Place::Wreck && s.mining_here());
     let j = s.job.as_ref().unwrap();
     assert_eq!(j.name, deal.name);
-    assert!((j.gold - deal.gold).abs() < 0.01, "as promised");
+    assert!(
+        (tonnes(&j.metals) - tonnes(&deal.metals)).abs() < 0.01,
+        "as promised"
+    );
     // Half of it goes home, on the magnets of the hangar.
     let i = half(&mut s);
     let hold = s.ship.pods.iter().find_map(|p| p.hold).unwrap();
     let middle = (hold.0 + hold.1).as_vec3() * 0.5;
     s.debris.bodies[i].rest = Some((0, middle, Quat::IDENTITY));
     let (id, price) = (s.debris.bodies[i].id, s.takings().1);
-    assert!(price > 0. && s.gold_aboard() > 0.);
+    assert!(price > 0. && s.metal_aboard() > 0.);
     travel(&mut s);
     assert!(place(&s) == Place::Station && !s.mining_here());
     // Looked at again, it is still a piece of that rock.
@@ -282,17 +312,13 @@ fn a_contract_leads_to_gold_and_back() {
     let i = s.debris.find(id).unwrap();
     s.debris.bodies[i].rest = Some((1, (hold.0 + hold.1).as_vec3() * 0.5, Quat::IDENTITY));
     // And a cube of it, from the pens.
-    let w = Worth {
-        tonnes: 0.25,
-        gold: 0.25,
-        ..Default::default()
-    };
+    let w = only(asteroid::GOLD, 0.25);
     s.place_item(0, 0, cube(w, Vec3::ZERO).unwrap());
     s.sell();
     let j = s.job.as_ref().unwrap();
     let r = j.report.as_ref().expect("a sale");
     assert!((j.bank - price - 0.25 * PAY).abs() < 1., "{}", j.bank);
-    assert!(r.scrap.abs() < 1. && r.ore > 0. && r.rock > r.gold);
+    assert!(r.scrap.abs() < 1. && value(&r.metals) > 0. && r.rock > tonnes(&r.metals));
 }
 #[test]
 fn a_system_sensor_finds_the_seams() {
@@ -304,7 +330,7 @@ fn a_system_sensor_finds_the_seams() {
     s.press(Key::Scan);
     rest(&mut s, 5.);
     let v = s.survey_of_other().expect("a scan");
-    let all = s.job.as_ref().unwrap().gold * PAY;
+    let all = value(&s.job.as_ref().unwrap().metals);
     println!("{} seams, {:.0} of {all:.0} CR", v.entries.len(), v.total());
     assert!(v.entries.len() > 3);
     assert!(v.total() <= all + 1. && v.total() > all * 0.7);
@@ -313,6 +339,15 @@ fn a_system_sensor_finds_the_seams() {
         let at = e.at[0] / 64.;
         assert!(at.cmpge(lo).all() && at.cmple(hi).all(), "in the box");
     }
+}
+/// Radioactives are only another metal for now.
+#[test]
+fn radioactives_hurt_nobody() {
+    let mut s = mine();
+    s.place_item(0, 0, cube(only(RADIOACTIVE, 0.25), Vec3::ZERO).unwrap());
+    let before = s.crew.health.clone();
+    rest(&mut s, 10.);
+    assert_eq!(format!("{before:?}"), format!("{:?}", s.crew.health));
 }
 /// Both of a crew see the same rock.
 #[test]

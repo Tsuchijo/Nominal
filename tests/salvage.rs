@@ -535,7 +535,7 @@ fn the_saw_works_on_loose_pieces() {
 fn scrap_becomes_cubes_that_stack() {
     let mut s = job();
     let filled = |s: &Sim, tray: bool| -> usize {
-        let p = s.piles.iter().filter(|p| p.outlet == tray);
+        let p = s.piles.iter().filter(|p| p.outlet() == tray);
         p.map(|p| p.count().0).sum()
     };
     let (_, room) = s.penned();
@@ -551,9 +551,9 @@ fn scrap_becomes_cubes_that_stack() {
     assert!((s.takings().0 - t).abs() < 1e-3);
     let hull = s.hull.counts.iter().sum::<u32>();
     // Carry some over, one on top of the other.
-    let pen = s.piles.iter().position(|p| !p.outlet).unwrap();
+    let pen = s.piles.iter().position(|p| !p.outlet()).unwrap();
     for n in 0..3 {
-        let from = s.piles.iter().position(|p| p.outlet).unwrap();
+        let from = s.piles.iter().position(|p| p.outlet()).unwrap();
         let k = (0..s.piles[from].cubes.len())
             .rev()
             .find(|&k| s.piles[from].top(k) == Some(k))
@@ -613,7 +613,7 @@ fn scrap_cube() -> Item {
 fn anything_stacks_in_a_pen() {
     use nominal::modules::catalog;
     let mut s = job();
-    let pen = s.piles.iter().position(|p| !p.outlet).unwrap();
+    let pen = s.piles.iter().position(|p| !p.outlet()).unwrap();
     let (lo, hi) = s.piles[pen].place(0);
     let floor = ((lo + hi + 1).as_vec3() * 0.5).with_y(lo.y as f32);
     let eye = floor + Vec3::new(30., 58., 0.);
@@ -700,10 +700,18 @@ fn scrap_racks_take_items() {
 #[test]
 fn every_item_has_a_use() {
     for i in &nominal::modules::catalog().items {
-        let sells = ["SCRAP_CUBE", "GOLD_CUBE", "PART_CRATE"].contains(&i.id.as_str());
+        let sells = ["SCRAP_CUBE", "PART_CRATE"].contains(&i.id.as_str())
+            || nominal::asteroid::ORES.iter().any(|o| o.cube == i.id);
         let used = !i.feeds.is_empty() || i.foam || i.plate || i.tool.is_some();
-        let used =
-            used || i.arms || i.heals || i.oxygen || i.charge || i.wire || i.breather || i.tank;
+        let used = used
+            || i.arms
+            || i.heals
+            || i.oxygen
+            || i.charge
+            || i.wire
+            || i.breather
+            || i.tank
+            || i.plug;
         assert!(used || sells, "{}", i.name);
     }
 }
