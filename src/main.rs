@@ -14,6 +14,7 @@ mod desktop;
 mod diagnostics;
 mod glass;
 mod hud;
+mod outline;
 mod radar;
 mod renderer;
 mod replay;
@@ -66,8 +67,10 @@ const CHIPS: usize = 28;
 const LAMPS: usize = 4;
 /// Leaks the visor can mark at once, and rows of the buffer that lists them.
 const LEAKS: usize = 8;
-/// The last row is the welding arc.
-const LEAK_ROWS: usize = MARKS_AT + 2 + MARKS;
+const LEAK_ROWS: usize = OUTLINES + outline::ROWS;
+/// The welding arc, then the people that the life sensor shows.
+const ARC: usize = MARKS_AT + 1 + MARKS;
+const OUTLINES: usize = ARC + 1;
 /// Flight marks on the window share that buffer, since they move every frame too.
 const MARKS_AT: usize = 1 + 2 * LEAKS;
 const MARKS: usize = 8;
@@ -203,10 +206,7 @@ impl Game {
             use nominal::station::{Place, RING};
             const PARTS: usize = 20;
             let ready = j.place == Place::Wreck || j.chosen.is_some();
-            let way = match j.place {
-                Place::Station => Vec3::NEG_Z,
-                Place::Wreck => j.gate.normalize(),
-            };
+            let way = s.gate_way();
             let (side, up) = way.any_orthonormal_pair();
             let spot = |k: usize| {
                 let a = k as f32 / PARTS as f32 * std::f32::consts::TAU;
@@ -299,9 +299,12 @@ impl Game {
         let hurt = h.pain.max(if h.burning || h.bare { 0.6 } else { 0. });
         a[MARKS_AT][1] = hurt.max((0.5 - h.part(nominal::body::Part::Torso)) * 1.2);
         if let Some(p) = s.weld.arc.filter(|_| self.yard.is_none()) {
-            a[LEAK_ROWS - 1] = p.extend(1.).into();
+            a[ARC] = p.extend(1.).into();
         }
         if self.overlay && self.yard.is_none() && !s.help {
+            if let Some(rows) = outline::rows(s) {
+                a[OUTLINES..].copy_from_slice(&rows);
+            }
             let marks = radar::marks(s);
             a[MARKS_AT][0] = marks.len().min(MARKS) as f32;
             for (i, (p, kind, size)) in marks.into_iter().take(MARKS).enumerate() {
@@ -1194,6 +1197,96 @@ fn custom_view(
             for _ in 0..30 {
                 s.step(Default::default());
             }
+        }
+        // A gunner looking at a hostile ship with a life sensor aboard, and what the
+        // scan itself shows with every sensor.
+        "outlines" | "outlines-helm" | "outlines-room" | "nav-scan" => {
+            let text = nominal::parts::PRESETS.iter().find(|p| p.0 == "GUNSHIP");
+            let text = format!("{}{}", text.unwrap().1, nominal::scan::EXAMPLE);
+            let design = nominal::parts::Design::from_text(&text).expect("room for sensors");
+            *s = Sim::hunt(&design, 7, 0, false);
+            s.hull.refresh();
+            let o = s.other.as_mut().unwrap();
+            o.hull.refresh();
+            s.truce = 1e9;
+            use nominal::sensors::{Key, Page};
+            let nav = s.ship.pods[0].mount.nav.expect("a radar");
+            s.pos = nav.seat;
+            s.head = nav.facing;
+            s.mode = Mode::Console(Role::Nav);
+            s.press(Key::Scan);
+            s.press(Key::Page(Page::Scan));
+            let hold = |s: &mut Sim, n: usize| {
+                for _ in 0..n {
+                    let way = s.flight.attitude * Vec3::new(-0.1, 0.25, -1.) * 45.;
+                    let at = s.flight.pos + way;
+                    let o = s.other.as_mut().unwrap();
+                    o.flight.pos = at;
+                    o.flight.velocity = Vec3::ZERO;
+                    s.step(Default::default());
+                }
+            };
+            hold(s, 60);
+            let desk = |s: &mut Sim, role| {
+                let pod = s.ship.pods.iter().position(|p| p.spec.role == role);
+                s.station = pod.expect("a desk");
+                s.pos = s.ship.pods[s.station].mount.seat;
+                s.head = s.ship.pods[s.station].mount.facing;
+                s.mode = Mode::Console(role);
+                s.zoom = 1.;
+            };
+            if view == "outlines" {
+                desk(s, Role::Weapons);
+                hold(s, 2);
+                s.zoom = 5.;
+                hold(s, 90);
+                let to = s.other.as_ref().unwrap().flight.pos;
+                for k in 0..s.guns.len() {
+                    let way = s.local(to) - s.guns[k].pivot;
+                    let d = s.guns[k].base.inverse() * way.normalize();
+                    s.guns[k].yaw = (-d.x).atan2(-d.z);
+                    s.guns[k].pitch = d.y.asin();
+                }
+                hold(s, 1);
+            } else if view == "outlines-helm" {
+                desk(s, Role::Bridge);
+                hold(s, 30);
+            } else if view == "outlines-room" {
+                // One of them got aboard, and is in the next room.
+                let rooms = s.rooms();
+                s.press(Key::Page(Page::Camera));
+                s.press(Key::Room(rooms[1]));
+                s.press(Key::Page(Page::Camera));
+                hold(s, 2);
+                let (eye, turn) = s.nav_view().expect("a camera");
+                let ahead = |r: &&usize| {
+                    let to = s.ship.pods[**r].center - eye;
+                    to.normalize().dot(turn * Vec3::NEG_Z)
+                };
+                let others = rooms.iter().filter(|r| **r != rooms[1]);
+                let best = others.max_by(|a, b| ahead(a).total_cmp(&ahead(b)));
+                let at = s.ship.pods[*best.unwrap()].center;
+                let slot = s.slot;
+                let p = &mut s.foes[0].person;
+                (p.slot, p.pos) = (slot, at);
+            }
+        }
+        // The ring far out of range.
+        "nav-gate" => {
+            *s = Sim::hunt(&design, 7, 0, false);
+            s.hull.refresh();
+            s.truce = 1e9;
+            use nominal::sensors::{Key, Page};
+            let nav = s.ship.pods[0].mount.nav.expect("a radar");
+            s.pos = nav.seat;
+            s.head = nav.facing;
+            s.mode = Mode::Console(Role::Nav);
+            s.press(Key::Page(Page::Radar));
+            let gate = s.job.as_ref().unwrap().gate;
+            s.flight.pos = gate + Vec3::new(-0.8, -0.3, 0.6) * 5000.;
+            let at = s.flight.pos + Vec3::new(60., 40., -130.);
+            s.other.as_mut().unwrap().flight.pos = at;
+            s.step(Default::default());
         }
         // The pages of the sensor station, with a raider near and a room on fire.
         "nav-rooms" | "nav-camera" | "nav-life" | "nav-locks" | "nav-vent" | "nav-ship"

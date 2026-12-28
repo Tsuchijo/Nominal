@@ -234,6 +234,8 @@ pub fn assemble(design: &Design) -> Built {
             | System::ArmStation
             | System::WeaponsStation
             | System::Solar
+            | System::LifeSensor
+            | System::SystemSensor
             | System::Socket => {}
         }
         if module.mount.is_none() && module.walkable {
@@ -658,8 +660,10 @@ pub fn assemble(design: &Design) -> Built {
     ship.vents = vents;
     ship.eyes = eyes;
     for p in &mut ship.pods {
-        if matches!(p.system, System::PointDefense | System::Camera)
-            || p.bounds.is_some() && p.system.weapon()
+        if matches!(
+            p.system,
+            System::PointDefense | System::Camera | System::LifeSensor | System::SystemSensor
+        ) || p.bounds.is_some() && p.system.weapon()
         {
             p.whole = p.cells_left(&v);
         }

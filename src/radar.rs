@@ -5,7 +5,7 @@ use nominal::{
     sensors::{Model, Page},
     ship::Role,
     sim::{Mode, Sim},
-    track::{Target, LIST, SCREEN},
+    track::{Blip, Target, LIST, SCREEN},
 };
 /// Pixels of the picture to one of the characters over it. Places are given in the
 /// latter.
@@ -141,6 +141,39 @@ impl Picture<'_> {
         }
     }
 }
+/// The ring that leads away from here: the way it faces while it is in range, or
+/// else an arrow on the rim that points to it.
+fn gate(p: &mut Picture, s: &Sim, m: &Model, scale: f32, b: &Blip, hot: bool) {
+    let turn = s.flight.attitude.inverse();
+    let at = turn * (b.pos - s.flight.pos) / scale;
+    let (far, near) = (at.length(), at.length() <= 1.);
+    let way = if near { turn * s.gate_way() } else { at / far };
+    let (side, up) = way.any_orthonormal_pair();
+    // Never too small to tell what it is.
+    let r = if near { b.size / scale } else { 0. };
+    let r = r.max(5. / m.size);
+    let middle = if near { at } else { way * 0.96 };
+    let round = |k: usize| {
+        let (s, c) = (k as f32 / 20. * std::f32::consts::TAU).sin_cos();
+        m.place(middle + (side * c + up * s) * r).0
+    };
+    if near {
+        p.stroke(m.place(at.with_y(0.)).0, m.place(at).0, hot, 4., 1.4, 0.);
+        for k in 0..20 {
+            p.stroke(round(k), round(k + 1), hot, 7., 3.4, 0.);
+        }
+    } else {
+        p.stroke(m.place(way * 0.8).0, m.place(middle).0, hot, 6., 2.4, 0.);
+        let tip = m.place(way * (0.96 + 13. / m.size)).0;
+        for k in 0..20 {
+            p.tint(&[round(k), round(k + 1), tip], hot, 1.);
+            p.stroke(round(k), round(k + 1), hot, 7., 1.8, 0.);
+        }
+        for k in (0..20).step_by(5) {
+            p.stroke(round(k), tip, hot, 7., 1.8, 0.);
+        }
+    }
+}
 pub fn draw(h: &mut Hud, s: &Sim) {
     if !s.nav_lit() {
         h.screen(4, 9, 2, "           NO POWER");
@@ -199,6 +232,15 @@ pub fn draw(h: &mut Hud, s: &Sim) {
             continue;
         };
         let locked = s.lock == Some(b.target);
+        if b.target == Target::Gate {
+            gate(&mut p, s, m, scale, b, locked);
+            if locked {
+                p.frame(tip, 8., true);
+            } else if aimed == Some(b.target) {
+                p.frame(tip, 8., false);
+            }
+            continue;
+        }
         let hot = locked
             || matches!(
                 b.target,
@@ -249,9 +291,9 @@ pub fn draw(h: &mut Hud, s: &Sim) {
         h.screen(4, LIST.0 + 1, 1, "     NOTHING WITHIN 2 KM");
     }
     let text = match reach {
-        Some(m) if s.scanning() => format!("   SCANNING FOR LIFE  {m:4.0} M"),
+        Some(m) if s.scanning() => format!("       SCANNING   {m:4.0} M"),
         Some(_) => "   SCAN DONE   /   SCAN AGAIN".into(),
-        None => "        SCAN FOR LIFE".into(),
+        None => "         SCAN ALL SHIPS".into(),
     };
     h.screen(4, 23, 3, &text);
 }
@@ -269,13 +311,13 @@ pub enum Kind {
 /// A mark on the window: place with y down and 1 at the bottom, kind, and size
 /// or angle.
 pub type Mark = (Vec2, Kind, f32);
-fn project(lens: f32, head: Quat, way: Vec3) -> Option<Vec2> {
+pub fn project(lens: f32, head: Quat, way: Vec3) -> Option<Vec2> {
     let v = head.inverse() * way;
     (v.z < -0.05).then(|| Vec2::new(v.x, -v.y) / (-v.z * lens))
 }
 /// Where part of the picture ends up in the view, and how much smaller. At the
 /// helm the picture is on the large screen, and marks stay on the glass.
-fn frame(s: &Sim) -> Option<(impl Fn(Vec2) -> Option<Vec2> + '_, f32)> {
+pub fn frame(s: &Sim) -> Option<(impl Fn(Vec2) -> Option<Vec2> + '_, f32)> {
     let screen = s.monitors().filter(|_| s.on_screens()).map(|m| m[0]);
     let half = screen.map_or(1., |m| m.size.y * 0.5);
     let middle = screen.map(|m| m.corner + m.across * (m.size.x * 0.5) + m.down * half);

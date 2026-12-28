@@ -191,6 +191,44 @@ draw = [
   { box = [-1, 7, -1, 1, 8, 1], m = "gloss" },
 ]
 
+# Without these a scan tells only the name of a ship and how many are aboard. See
+# src/scan.rs.
+[[module]]
+id = "LIFE_SENSOR"
+name = "LIFE SENSOR"
+group = "SENSORS"
+note = "SCANS SHOW WHERE PEOPLE ARE, AND OUTLINE THEM ON CAMERAS"
+system = "lifesensor"
+mount = "small"
+price = 4000
+stats = { mass = 0.4 }
+draw = [
+  { box = [-5, 0, -5, 5, 1, 5], m = "dark" },
+  { drum = [0, 2, 0, 5], axis = "y", r = [3, 3], m = "white" },
+  { drum = [0, 7, 0, 3], axis = "y", r = [4, 7], m = "white" },
+  { drum = [0, 10, 0, 1], axis = "y", r = [7, 7], m = "mint" },
+  { drum = [0, 10, 0, 1], axis = "y", r = [5, 5], m = "black" },
+  { box = [0, 10, 0, 0, 14, 0], m = "orange" },
+]
+
+[[module]]
+id = "SYSTEM_SENSOR"
+name = "SYSTEM SENSOR"
+group = "SENSORS"
+note = "SCANS LIST WEAPONS AND SYSTEMS, AND WHAT THEY WOULD FETCH"
+system = "systemsensor"
+mount = "medium"
+price = 7000
+stats = { mass = 0.9 }
+draw = [
+  { box = [-8, 0, -8, 8, 1, 8], m = "dark" },
+  { box = [-3, 2, -3, 3, 8, 3], m = "white" },
+  { box = [-12, 9, -9, 12, 11, 9], m = "white" },
+  { box = [-11, 12, -8, 11, 12, 8], m = "black" },
+  { box = [-11, 12, -8, -11, 12, 8], m = "orange", repeat = [3, 11, 0, 0] },
+  { box = [-10, 12, 0, 10, 12, 0], m = "mint" },
+]
+
 [[module]]
 id = "FLOODLIGHT"
 name = "FLOODLIGHT"

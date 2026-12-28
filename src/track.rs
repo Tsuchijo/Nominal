@@ -76,7 +76,8 @@ impl Sim {
         let mut add = |target, name, pos: Vec3, velocity: Vec3, size| {
             let to = pos - f.pos;
             let range = to.length();
-            if range < RANGE {
+            // The ring can be made out from anywhere.
+            if range < RANGE || target == Target::Gate {
                 out.push(Blip {
                     target,
                     name,
@@ -98,7 +99,13 @@ impl Sim {
             }
         };
         if let Some(o) = &self.other {
-            add(Target::Ship, o.name, o.flight.pos, o.flight.velocity, 11.);
+            add(
+                Target::Ship,
+                self.other_name(),
+                o.flight.pos,
+                o.flight.velocity,
+                11.,
+            );
         }
         if let Some(j) = &self.job {
             use crate::station::{Dock, Place, RING};
@@ -270,7 +277,10 @@ impl Sim {
     fn fitting(&self, all: &[Blip]) -> f32 {
         let lock = all.iter().find(|b| Some(b.target) == self.lock);
         let far = lock.map_or_else(
-            || all.iter().map(|b| b.range).fold(0., f32::max),
+            || {
+                let near = all.iter().map(|b| b.range).filter(|r| *r < RANGE);
+                near.fold(0., f32::max)
+            },
             |b| b.range,
         );
         *SCALES.iter().find(|s| **s >= far * 1.05).unwrap_or(&RANGE)
@@ -287,25 +297,39 @@ impl Sim {
         let (least, most) = (log(fit / RANGE), log(fit / CLOSEST));
         self.nav.near = (self.nav.near + by).clamp(least, most);
     }
-    /// Where a contact is from this ship, in its axes, with the rim at 1.
-    fn relative(&self, b: &Blip, scale: f32) -> Vec3 {
-        self.flight.attitude.inverse() * (b.pos - self.flight.pos) / scale
+    /// Where a contact is from this ship, in its axes, with the rim at 1. None when
+    /// it is out of range, except that the ring then sits on the rim.
+    fn relative(&self, b: &Blip, scale: f32) -> Option<Vec3> {
+        let p = self.flight.attitude.inverse() * (b.pos - self.flight.pos) / scale;
+        let far = p.length();
+        match b.target {
+            _ if far <= 1. => Some(p),
+            Target::Gate => Some(p / far),
+            _ => None,
+        }
+    }
+    /// Which way the ring faces, among the stars.
+    pub fn gate_way(&self) -> Vec3 {
+        match &self.job {
+            Some(j) if j.place == crate::station::Place::Wreck => j.gate.normalize_or(Vec3::Z),
+            _ => Vec3::NEG_Z,
+        }
     }
     pub fn scope(&self, all: &[Blip]) -> Scope {
         let scale = self.scale(all);
-        let marks = all.iter().map(|b| self.relative(b, scale));
+        let marks = all.iter().filter_map(|b| self.relative(b, scale));
         Scope {
             scale,
-            model: self.sphere(marks.filter(|p| p.length() <= 1.)),
+            model: self.sphere(marks),
         }
     }
     /// Pixels on the radar: the point on the ship's own plane, and the contact
     /// above or below it, with how near the viewer it is. None when it is out of
     /// range.
     pub fn plot(&self, b: &Blip, scope: &Scope) -> Option<(Vec2, Vec2, f32)> {
-        let p = self.relative(b, scope.scale);
+        let p = self.relative(b, scope.scale)?;
         let (tip, near) = scope.model.place(p);
-        (p.length() <= 1.).then(|| (scope.model.place(p.with_y(0.)).0, tip, near))
+        Some((scope.model.place(p.with_y(0.)).0, tip, near))
     }
     /// Contact on the radar under a place on the glass, in columns and rows.
     pub fn radar_pick(&self, u: f32, v: f32) -> Option<Target> {

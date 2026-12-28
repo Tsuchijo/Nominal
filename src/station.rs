@@ -319,6 +319,9 @@ impl Sim {
             next.hull.succeed(&h);
         }
         self.other = Some(Box::new(next));
+        // Nobody has looked at this one yet.
+        self.nav.named = false;
+        self.nav.scan = None;
     }
     /// Swap whatever is nearby for the station, and find a berth. The crew has to
     /// be on their own ship.

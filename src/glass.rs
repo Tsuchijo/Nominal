@@ -6,13 +6,13 @@ use crate::{
 use glam::Vec3;
 use nominal::{
     life::{Supply, LOW},
-    sensors::{Key, Model, Page, DOOR, LAST, LEAF, MORE, NAME, ORDERS, PAGES},
+    sensors::{Key, Model, Page, DOOR, LAST, LEAF, MORE, NAME, ORDERS, PAGES, TABS},
     sim::Sim,
 };
 pub fn tabs(h: &mut Hud, s: &Sim) {
     for (k, (page, name)) in PAGES.iter().enumerate() {
         let style = if s.nav.page == *page { 3 } else { 4 };
-        let (col, wide) = [(0, 11), (11, 11), (22, 10)][k];
+        let (col, wide) = TABS[k];
         h.cells(ID, 0, col, style, &format!(" {name:0$.0$}", wide - 1));
     }
 }
@@ -41,6 +41,9 @@ fn life(s: &Sim, pod: usize) -> String {
     }
 }
 pub fn draw(h: &mut Hud, s: &Sim) {
+    if s.nav.page == Page::Scan {
+        return scan(h, s);
+    }
     let Some(pod) = s.chosen() else {
         h.screen(ID, 9, 1, "     NO ROOMS TO SHOW");
         return;
@@ -67,6 +70,86 @@ fn camera(h: &mut Hud, s: &Sim, pod: usize) {
     h.screen(ID, 21, style, &format!(" {:16}{fire:>14}", life(s, pod)));
     h.screen(ID, 22, 4, " <  PREVIOUS           NEXT  >");
     h.screen(ID, 23, 3, "   CONTROLS FOR THIS ROOM");
+}
+/// The ship nearby, as far as the sensors aboard can tell.
+fn scan(h: &mut Hud, s: &Sim) {
+    let button = |h: &mut Hud, text| h.screen(ID, 23, 3, text);
+    if !s.sensing() {
+        return h.screen(ID, 9, 2, "        SENSORS OFFLINE");
+    }
+    let Some(o) = &s.other else {
+        return h.screen(ID, 9, 1, "       NO SHIP TO SCAN");
+    };
+    let far = o.flight.pos.distance(s.flight.pos);
+    h.screen(ID, 1, 3, &format!(" {:19.19}", s.other_name()));
+    h.cells(ID, 1, 21, 4, " TURN VIEW ");
+    if !s.read() {
+        let text = match s.scanned() {
+            Some(m) if s.scanning() => format!("       SCANNING   {m:4.0} M"),
+            Some(_) => "          OUT OF RANGE".into(),
+            None => "        NOT SCANNED YET".into(),
+        };
+        h.screen(ID, 9, 1, &text);
+        h.screen(ID, 11, 1, &format!("          {far:6.0} M AWAY"));
+        return button(h, "           SCAN IT");
+    }
+    let n = s.head_count().unwrap_or(0);
+    let crew = match n {
+        0 => "NOBODY ABOARD".to_owned(),
+        n => format!("{n} ABOARD"),
+    };
+    h.screen(ID, 12, 5, &format!(" {crew:18}{far:8.0} M"));
+    let (survey, people) = (s.survey_of_other(), s.located());
+    let (at, top) = s.listed_part();
+    let (first, rows) = nominal::scan::ROWS;
+    if let Some(v) = survey {
+        h.screen(ID, 13, 1, " PARTS            WHOLE    VALUE");
+        for (k, e) in v.entries.iter().enumerate().skip(top).take(rows) {
+            let style = match (k == at, e.weapon) {
+                (true, _) => 3,
+                (_, true) => 5,
+                _ => 4,
+            };
+            let share = format!("{}/{}", e.whole, e.count);
+            let text = format!(" {:17.17}{share:>5}{:9.0}", e.name, e.price);
+            h.screen(ID, first + k - top, style, &text);
+        }
+        let hull = format!("HULL {:.0} T", v.tonnes);
+        h.screen(ID, 22, 1, &format!(" {hull:13}ALL {:10.0} CR", v.total()));
+    } else {
+        h.screen(ID, 16, 1, " FIT A SYSTEM SENSOR TO LIST");
+        h.screen(ID, 17, 1, " WEAPONS, SYSTEMS AND VALUE");
+    }
+    if !s.life_sensor() {
+        let row = if survey.is_some() { 11 } else { 19 };
+        h.screen(ID, row, 1, " FIT A LIFE SENSOR TO SEE WHERE");
+        if survey.is_none() {
+            h.screen(ID, 20, 1, " PEOPLE ARE");
+        }
+    }
+    button(h, "            SCAN AGAIN");
+    let Some(m) = s.other_model() else { return };
+    let mut p = Picture(h.picture());
+    for b in s.other_rooms() {
+        shape(&mut p, &m, b, false, Look::Near);
+    }
+    for (k, e) in survey.iter().flat_map(|v| v.entries.iter().enumerate()) {
+        for c in &e.at {
+            let c = m.place(*c / 64.).0;
+            let (r, light) = if k == at { (2.4, 7.) } else { (1.2, 5.) };
+            p.spot(c, r, e.weapon, light);
+            if k == at {
+                p.frame(c, 5., e.weapon);
+            }
+        }
+    }
+    for (c, hostile) in people {
+        // Somebody standing up, with a head.
+        let (c, foot) = (m.place(c / 64.).0, m.place(c / 64. - Vec3::Y * 0.3).0);
+        p.stroke(c, foot, hostile, 7., 3., 0.);
+        p.spot(c, 1.3, hostile, 7.);
+    }
+    p.keep(8 * 11, 0);
 }
 fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
     let p = &s.ship.pods[pod];

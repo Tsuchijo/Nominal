@@ -1,7 +1,7 @@
 # Rooms with a job. Stats are listed in src/modules.rs.
 # Order of groups in the yard.
 groups = [
-  "SYSTEMS", "CAMERAS", "MANEUVER", "THERMAL", "POWER", "DEFENSE", "STORAGE", "CONNECTORS", "ROOMS", "UTILITY",
+  "SYSTEMS", "CAMERAS", "SENSORS", "MANEUVER", "THERMAL", "POWER", "DEFENSE", "STORAGE", "CONNECTORS", "ROOMS", "UTILITY",
 ]
 
 # Two wide and three long: helm and navigator in front, bunks and lockers aft.

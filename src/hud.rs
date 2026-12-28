@@ -946,7 +946,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             let t = s.guiding().unwrap();
             h.center(2, 3, " TV LINK ");
             let range = s.other.as_ref().map_or(String::new(), |o| {
-                format!("{} {:.0} M    ", o.name, o.flight.pos.distance(t.pos))
+                format!(
+                    "{} {:.0} M    ",
+                    s.other_name(),
+                    o.flight.pos.distance(t.pos)
+                )
             });
             let state = if t.age < ARM {
                 "ARMING"
@@ -1063,11 +1067,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 53,
                 3,
                 if s.nav.page == nominal::sensors::Page::Radar {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT CONTACT    2 ROOMS    3 CAMERA    F RELEASE "
+                    " WASD TURN    SPACE / C ZOOM    T NEXT CONTACT    1 TO 4 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Rooms {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 RADAR    3 CAMERA    F RELEASE "
+                    " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 TO 4 PAGES    F RELEASE "
                 } else {
-                    " SENSORS    1 RADAR    2 ROOMS    3 CAMERA    T NEXT    F RELEASE "
+                    " SENSORS    1 TO 4 PAGES    T NEXT    F RELEASE "
                 },
             );
             use nominal::sensors::Key;
@@ -1540,7 +1544,8 @@ fn track(h: &mut Hud, s: &Sim) {
         return;
     }
     let locked = s.lock == Some(nominal::track::Target::Ship);
-    mark(h, s, o.name, o.flight.pos, locked);
+    let name = s.other_name();
+    mark(h, s, name, o.flight.pos, locked);
     // Out here it is easy to lose sight of the way back.
     let home = s.flight.pos;
     let gone = s.global(s.pos).distance(home);
@@ -1550,8 +1555,8 @@ fn track(h: &mut Hud, s: &Sim) {
     if s.mode == Mode::Console(Role::Weapons) {
         // Under the large screen, or in the corner without one.
         let (mut x, y) = if s.on_screens() { (32, 46) } else { (2, 7) };
-        h.line(x, y, 4, &format!(" {} ", o.name));
-        x += o.name.len() + 3;
+        h.line(x, y, 4, &format!(" {name} "));
+        x += name.len() + 3;
         for (name, up) in o.vital() {
             let text = format!(" {name} {} ", if up { "UP" } else { "DOWN" });
             h.line(x, y, if up { 2 } else { 3 }, &text);

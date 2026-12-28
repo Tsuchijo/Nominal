@@ -130,6 +130,9 @@ pub enum System {
     WeaponsStation,
     /// A power port on an inner wall, for tools and devices.
     Socket,
+    /// What a scan of another ship can tell. See scan.rs.
+    LifeSensor,
+    SystemSensor,
 }
 impl System {
     /// Something a gunner aims.

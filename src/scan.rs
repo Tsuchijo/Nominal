@@ -1,0 +1,210 @@
+//! What a scan finds out about the ship nearby. Any helm can tell its name and how
+//! many people are aboard. A life sensor on the hull also shows where they are,
+//! and a system sensor what the ship is fitted with and what that would fetch.
+use crate::{
+    body::{Frame, FOE},
+    modules::System,
+    salvage::SCRAP,
+    sensors::{boxed, tiles_of, Model},
+    sim::{Sim, DT},
+    station::Place,
+    systems::DENSITY,
+    track::Target,
+};
+use glam::{IVec3, Vec3};
+/// Share of a part's cells that must be left for it to be worth its price.
+const INTACT: f32 = 0.9;
+/// Seconds between looks at what still works over there.
+const LOOK: f32 = 1.;
+/// Text rows of the list on the glass: the first, and how many.
+pub const ROWS: (usize, usize) = (14, 8);
+/// Both sensors on the hull of the gunship, for tests and pictures.
+pub const EXAMPLE: &str = "\n@LIFE_SENSOR 2 0 3 down 0 0 0\n@SYSTEM_SENSOR -1 0 3 up 0 0 0\n";
+/// Parts of one kind.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub name: &'static str,
+    pub weapon: bool,
+    pub count: usize,
+    /// How many are in one piece, and what those fetch together.
+    pub whole: usize,
+    pub price: f32,
+    /// Where they are, in cells of that ship.
+    pub at: Vec<Vec3>,
+}
+#[derive(Clone, Debug, Default)]
+pub struct Survey {
+    pub entries: Vec<Entry>,
+    /// Of the hull, with everything in it.
+    pub tonnes: f32,
+}
+impl Survey {
+    pub fn total(&self) -> f32 {
+        self.tonnes * SCRAP + self.entries.iter().map(|e| e.price).sum::<f32>()
+    }
+}
+impl Sim {
+    /// Whether this ship has a sensor of a kind that works.
+    fn fitted(&self, system: System) -> bool {
+        let on = self.sensing() && self.ship.supply && !self.ship.tripped;
+        let mut pods = self.ship.pods.iter();
+        on && pods.any(|p| p.system == system && p.terminal && p.connected)
+    }
+    pub fn life_sensor(&self) -> bool {
+        self.fitted(System::LifeSensor)
+    }
+    pub fn system_sensor(&self) -> bool {
+        self.fitted(System::SystemSensor)
+    }
+    /// Whether a scan has reached the ship nearby.
+    pub fn read(&self) -> bool {
+        let far = self.other.as_ref();
+        let far = far.map(|o| o.flight.pos.distance(self.flight.pos));
+        far.zip(self.scanned()).is_some_and(|(far, r)| far <= r)
+    }
+    /// What the sensors call the ship nearby.
+    pub fn other_name(&self) -> &'static str {
+        let Some(o) = &self.other else { return "" };
+        let docked = self.job.as_ref().is_some_and(|j| j.place == Place::Station);
+        if o.mine || o.derelict || docked || self.nav.named {
+            o.name
+        } else {
+            "UNKNOWN SHIP"
+        }
+    }
+    /// How many are alive aboard it.
+    pub fn head_count(&self) -> Option<usize> {
+        let all = self.contacts();
+        all.iter().find(|b| b.target == Target::Ship)?.life
+    }
+    /// Where they are, in cells of that ship, and whether they are hostile. Takes a
+    /// life sensor.
+    pub fn located(&self) -> Vec<(Vec3, bool)> {
+        let (Some(o), Some(link)) = (&self.other, self.link()) else {
+            return Vec::new();
+        };
+        if !self.life_sensor() || !self.read() {
+            return Vec::new();
+        }
+        let all = self.living().into_iter();
+        let all = all.map(|(id, p)| (link.point(p), id >= FOE));
+        all.filter(|p| o.ship.tile_pod(p.0).is_some()).collect()
+    }
+    /// The bodies that the life sensor shows through walls, in cells of this ship,
+    /// and whether they are hostile. People on this ship are only of interest to
+    /// the cameras `inside`.
+    pub fn outlined(&self, inside: bool) -> Vec<(Frame, bool)> {
+        let Some(reach) = self.scanned().filter(|_| self.life_sensor()) else {
+            return Vec::new();
+        };
+        let alive: Vec<usize> = self.living().iter().map(|p| p.0).collect();
+        let all = self.folk().into_iter();
+        all.filter(|(id, f)| {
+            let near = self.global(f.eye).distance(self.flight.pos) <= reach;
+            let own = self.ship.tile_pod(f.eye).is_some();
+            *id != self.id && near && alive.contains(id) && (inside || !own)
+        })
+        .map(|(id, f)| (f, id >= FOE))
+        .collect()
+    }
+    /// The model of the ship nearby.
+    pub fn other_model(&self) -> Option<Model> {
+        Some(self.portrait(&tiles_of(&self.other.as_ref()?.ship)))
+    }
+    /// Its rooms, in tiles.
+    pub fn other_rooms(&self) -> Vec<(Vec3, Vec3)> {
+        let Some(o) = &self.other else {
+            return Vec::new();
+        };
+        let tiles = tiles_of(&o.ship);
+        let mut pods: Vec<usize> = tiles.iter().map(|t| t.1).collect();
+        pods.sort_unstable();
+        pods.dedup();
+        pods.into_iter().filter_map(|p| boxed(&tiles, p)).collect()
+    }
+    /// What the system sensor found.
+    pub fn survey_of_other(&self) -> Option<&Survey> {
+        let ready = self.system_sensor() && self.read();
+        self.nav.survey.as_ref().filter(|_| ready)
+    }
+    /// One tick of the sensors, after the scan itself.
+    pub(crate) fn step_scan(&mut self) {
+        let read = self.read();
+        self.nav.named |= read;
+        if !read || !self.system_sensor() || self.nav.page != crate::sensors::Page::Scan {
+            (self.nav.look, self.nav.survey) = (0., None);
+            return;
+        }
+        self.nav.look -= DT;
+        if self.nav.look <= 0. {
+            self.nav.look = LOOK;
+            self.nav.survey = self.take_stock();
+        }
+    }
+    fn take_stock(&self) -> Option<Survey> {
+        let o = self.other.as_ref()?;
+        let mut entries: Vec<Entry> = Vec::new();
+        for p in &o.ship.pods {
+            let weapon = p.system.weapon() || p.system == System::PointDefense;
+            let plain = matches!(
+                p.system,
+                System::None | System::Camera | System::Floodlight | System::Socket
+            );
+            if plain && p.price <= 0. {
+                continue;
+            }
+            // As much of it as was built has to be left.
+            let whole = !p.wrecked
+                && p.core.is_none_or(|(lo, hi)| {
+                    let (mut built, mut left) = (0, 0);
+                    for z in lo.z..=hi.z {
+                        for y in lo.y..=hi.y {
+                            for x in lo.x..=hi.x {
+                                let c = IVec3::new(x, y, z);
+                                if crate::inside(c) && o.blueprint[crate::index(c)] != 0 {
+                                    built += 1;
+                                    left += (o.hull.get(c) != 0) as u32;
+                                }
+                            }
+                        }
+                    }
+                    left as f32 >= built as f32 * INTACT
+                });
+            let at = p.bounds.map_or(p.center, |(a, b)| (a + b).as_vec3() * 0.5);
+            let k = entries.iter().position(|e| e.name == p.spec.name);
+            let k = k.unwrap_or_else(|| {
+                entries.push(Entry {
+                    name: p.spec.name,
+                    weapon,
+                    count: 0,
+                    whole: 0,
+                    price: 0.,
+                    at: Vec::new(),
+                });
+                entries.len() - 1
+            });
+            let e = &mut entries[k];
+            e.count += 1;
+            e.at.push(at);
+            if whole {
+                e.whole += 1;
+                e.price += p.price;
+            }
+        }
+        // Weapons first, and then whatever is worth the most.
+        entries.sort_by(|a, b| {
+            let first = b.weapon.cmp(&a.weapon);
+            first.then(b.price.total_cmp(&a.price))
+        });
+        Some(Survey {
+            entries,
+            tonnes: o.hull.counts.iter().sum::<u32>() as f32 / DENSITY,
+        })
+    }
+    /// The line of the list that is picked, and the first one shown.
+    pub fn listed_part(&self) -> (usize, usize) {
+        let n = self.nav.survey.as_ref().map_or(0, |s| s.entries.len());
+        let at = self.nav.pick.min(n.max(1) - 1);
+        (at, (at + 1).saturating_sub(ROWS.1))
+    }
+}

@@ -14,7 +14,10 @@ struct View {
 @group(0) @binding(3) var<storage,read> hud:array<u32>;
 struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
 struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, unused and lack of air
-    marks:vec4f, mark:array<vec4f,8>, arc:vec4f } // count; place, kind, size or angle; welding arc
+    marks:vec4f, mark:array<vec4f,8>, arc:vec4f, // count; place, kind, size or angle; welding arc
+    // People seen through walls: how many bars, corners of the picture they are in,
+    // then both ends of each bar, its radii, whose it is, and whether they are hostile.
+    seen:vec4f, clip:array<vec4f,2>, bone:array<vec4f,120> }
 @group(0) @binding(4) var<uniform> leaks:Leaks;
 fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
 // Leak vision. A bright rim around each hole, with rings and streaks running into
@@ -147,6 +150,33 @@ fn flight_marks(p:vec2u,rgb:vec3f)->vec3f{
     }
     return col;
 }
+// The outline of everybody that the life sensor sees.
+fn people(p:vec2u,rgb:vec3f)->vec3f{
+    let n=u32(leaks.seen.x);
+    if(n==0u){return rgb;}
+    let uv=(2.*(vec2f(p)+.5)-cam.frame.xy)/cam.frame.y;
+    // Only on the glass.
+    let corners=array<vec2f,4>(leaks.clip[0].xy,leaks.clip[0].zw,leaks.clip[1].xy,leaks.clip[1].zw);
+    for(var k=0u;k<4u;k++){
+        let a=corners[k];let e=corners[(k+1u)%4u]-a;let q=uv-a;
+        if(e.x*q.y-e.y*q.x<0.){return rgb;}
+    }
+    let w=max(.0022,1./cam.frame.y);
+    var col=rgb;
+    var d=1e3;
+    for(var i=0u;i<n;i++){
+        let ends=leaks.bone[2u*i];let look=leaks.bone[2u*i+1u];
+        let e=ends.zw-ends.xy;
+        let t=clamp(dot(uv-ends.xy,e)/max(dot(e,e),1e-9),0.,1.);
+        d=min(d,length(uv-ends.xy-t*e)-mix(look.x,look.y,t));
+        if(i+1u==n||leaks.bone[2u*i+3u].z!=look.z){
+            let tint=select(vec3f(.42,1.,.82),vec3f(1.,.45,.16),look.w>.5);
+            col=mix(col,tint,max(stroke(d,w),select(0.,.22,d<0.)));
+            d=1e3;
+        }
+    }
+    return col;
+}
 // Fixed 100 x 56 glyph grid. The CPU sends glyph IDs, not a full image.
 fn overlay(p:vec2u,rgb:vec3f)->vec3f{
     let offset=abs(vec2f(p)+.5-cam.frame.xy*.5)*450./cam.frame.y;
@@ -203,5 +233,5 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let x=(sum/weight+halo*.00074)*cam.sun.w;
     let mapped=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),vec3f(0),vec3f(1));
     let srgb=select(mapped*12.92,1.055*pow(mapped,vec3f(1./2.4))-.055,mapped>vec3f(.0031308));
-    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,leak_vision(id.xy,glare(id.xy,faint(id.xy,ache(id.xy,srgb)))))),1.));
+    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,people(id.xy,leak_vision(id.xy,glare(id.xy,faint(id.xy,ache(id.xy,srgb))))))),1.));
 }

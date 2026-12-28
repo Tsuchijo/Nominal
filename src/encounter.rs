@@ -363,6 +363,10 @@ impl Sim {
             item
         });
         self.exchange();
+        // Its name is on the wall.
+        if let Some(o) = self.other.as_mut().filter(|o| o.mine) {
+            o.nav.named = true;
+        }
         if let Some(item) = held {
             self.items.push(item);
             self.carry = Some(self.items.len() - 1);

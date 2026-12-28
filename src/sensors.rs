@@ -27,6 +27,8 @@ const LENS: u8 = 11;
 pub const VIDEO: (f32, Vec2) = (1., Vec2::new(32., 19.));
 /// Part of it that shows the model of the ship, in pixels: middle, and half its size.
 const MODEL: (Vec2, Vec2) = (Vec2::new(128., 69.), Vec2::new(122., 57.));
+/// The same for the model of another ship.
+const PORTRAIT: (Vec2, Vec2) = (Vec2::new(128., 56.), Vec2::new(122., 39.));
 /// Where the model is seen from to begin with, around and above, in radians.
 const FROM: [f32; 2] = [0.6, 0.65];
 /// The same for the radar, from behind and a little to one side.
@@ -49,12 +51,17 @@ pub enum Page {
     Radar,
     Rooms,
     Camera,
+    /// What a scan tells about the ship nearby.
+    Scan,
 }
-pub const PAGES: [(Page, &str); 3] = [
+pub const PAGES: [(Page, &str); 4] = [
     (Page::Radar, "1 RADAR"),
     (Page::Rooms, "2 ROOMS"),
     (Page::Camera, "3 CAMERA"),
+    (Page::Scan, "4 SCAN"),
 ];
+/// First column of each tab, and how wide it is.
+pub const TABS: [(usize, usize); 4] = [(0, 8), (8, 8), (16, 9), (25, 7)];
 /// Something on the glass that can be clicked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
@@ -84,6 +91,8 @@ pub enum Key {
     /// Make the doors of somebody else's ship take orders from here.
     TakeOver,
     Next(i32),
+    /// A line in the list of a ship's parts.
+    Entry(usize),
 }
 #[derive(Clone, Default)]
 pub struct Station {
@@ -100,7 +109,16 @@ pub struct Station {
     /// From 0 for a close look at the room to 1 for the whole ship.
     wide: f32,
     /// Seconds since a life scan began.
-    scan: Option<f32>,
+    pub(crate) scan: Option<f32>,
+    /// How far the model of the ship nearby has been turned.
+    pose: [f32; 2],
+    /// A scan has told the name of the ship nearby.
+    pub(crate) named: bool,
+    /// What it is fitted with, seconds until that is looked at again, and the line
+    /// that is picked.
+    pub(crate) survey: Option<crate::scan::Survey>,
+    pub(crate) look: f32,
+    pub(crate) pick: usize,
     /// Waiting for a second click, and for how long.
     sure: Option<(Key, f32)>,
 }
@@ -161,6 +179,35 @@ impl Model {
         let at = Vec2::new(x, z * up - q.y * flat);
         (self.at + at * self.size, z * flat + q.y * up)
     }
+}
+/// Pods of any ship that people can be in, in the order they were built.
+fn rooms_of(ship: &crate::ship::Ship) -> Vec<usize> {
+    let lights = ship.circuits.iter().filter_map(|c| match c.device {
+        Device::Light(pod) => Some(pod as usize),
+        _ => None,
+    });
+    let mut all: Vec<usize> = lights.collect();
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+/// Every tile with a room in it, and which.
+pub(crate) fn tiles_of(ship: &crate::ship::Ship) -> Vec<(IVec3, usize)> {
+    let rooms = rooms_of(ship);
+    let g = crate::parts::GRID;
+    let all = ship.tiles.iter().enumerate();
+    all.filter_map(|(i, pod)| {
+        let (i, pod) = (i as i32, *pod as usize);
+        let at = IVec3::new(i % g.x, i / g.x % g.y, i / g.x / g.y);
+        rooms.contains(&pod).then_some((at, pod))
+    })
+    .collect()
+}
+/// Lowest and highest corner of a room, in tiles. All of them are boxes.
+pub(crate) fn boxed(tiles: &[(IVec3, usize)], pod: usize) -> Option<(Vec3, Vec3)> {
+    let own = || tiles.iter().filter(|t| t.1 == pod).map(|t| t.0);
+    let (lo, hi) = (own().reduce(IVec3::min)?, own().reduce(IVec3::max)?);
+    Some((lo.as_vec3(), hi.as_vec3() + 1.))
 }
 /// Hang a camera in an upper corner of a room, wherever it sees the most of it.
 pub(crate) fn hang(
@@ -313,14 +360,7 @@ impl Sim {
     }
     /// Pods that people can be in, in the order they were built.
     pub fn rooms(&self) -> Vec<usize> {
-        let lights = self.ship.circuits.iter().filter_map(|c| match c.device {
-            Device::Light(pod) => Some(pod as usize),
-            _ => None,
-        });
-        let mut all: Vec<usize> = lights.collect();
-        all.sort_unstable();
-        all.dedup();
-        all
+        rooms_of(&self.ship)
     }
     /// The room chosen at the station.
     pub fn chosen(&self) -> Option<usize> {
@@ -427,13 +467,41 @@ impl Sim {
     }
     pub(crate) fn step_station(&mut self) {
         let on = self.sensing();
+        // The better sensors do not let go of what they found.
+        let keep = self.life_sensor() || self.system_sensor();
         let n = &mut self.nav;
-        n.scan = n.scan.map(|t| t + DT).filter(|t| on && *t < SWEEP + KEEP);
+        n.scan = n.scan.map(|t| t + DT);
+        n.scan = n.scan.filter(|t| on && (keep || *t < SWEEP + KEEP));
         n.sure = n.sure.map(|(k, t)| (k, t - DT)).filter(|s| s.1 > 0.);
+        self.step_scan();
     }
     /// Whether a key was clicked once and waits for the second time.
     pub fn unsure(&self, key: Key) -> bool {
         self.nav.sure.is_some_and(|s| s.0 == key)
+    }
+    /// The whole of another ship, from its tiles.
+    pub(crate) fn portrait(&self, tiles: &[(IVec3, usize)]) -> Model {
+        let mid = |t: &(IVec3, usize)| t.0.as_vec3() + 0.5;
+        let lo = tiles
+            .iter()
+            .map(mid)
+            .reduce(Vec3::min)
+            .unwrap_or(Vec3::ZERO);
+        let hi = tiles.iter().map(mid).reduce(Vec3::max).unwrap_or(Vec3::ONE);
+        let middle = (lo + hi) * 0.5;
+        let [a, b] = [0, 1].map(|k| FROM[k] + self.nav.pose[k]);
+        let above = (crate::maths::sin(b), crate::maths::cos(b));
+        let far = tiles.iter().map(|t| (mid(t) - middle).with_y(0.).length());
+        // Equipment sticks out past the rooms.
+        let r = far.fold(0., f32::max) + 1.;
+        let tall = r * above.0 + ((hi.y - lo.y) * 0.5 + 0.8) * above.1;
+        Model {
+            at: PORTRAIT.0,
+            middle,
+            size: (PORTRAIT.1.x / r).min(PORTRAIT.1.y / tall),
+            around: (crate::maths::sin(a), crate::maths::cos(a)),
+            above,
+        }
     }
     /// The radar's sphere, with its rim at 1. It is as big as it can be with every
     /// one of `marks` still on the glass.
@@ -486,9 +554,7 @@ impl Sim {
     }
     /// Lowest and highest corner of a room, in tiles. All of them are boxes.
     pub fn room_box(&self, pod: usize) -> Option<(Vec3, Vec3)> {
-        let own = || self.room_tiles().filter(|t| t.1 == pod).map(|t| t.0);
-        let (lo, hi) = (own().reduce(IVec3::min)?, own().reduce(IVec3::max)?);
-        Some((lo.as_vec3(), hi.as_vec3() + 1.))
+        boxed(&tiles_of(&self.ship), pod)
     }
     /// Whether two rooms share a deck.
     pub fn level(&self, a: usize, b: usize) -> bool {
@@ -545,15 +611,8 @@ impl Sim {
         best.filter(|b| b.1 < 0.8).map(|b| Key::Room(b.0))
     }
     /// Every tile with a room in it, and which.
-    pub fn room_tiles(&self) -> impl Iterator<Item = (IVec3, usize)> + '_ {
-        let rooms = self.rooms();
-        let g = crate::parts::GRID;
-        let all = self.ship.tiles.iter().enumerate();
-        all.filter_map(move |(i, pod)| {
-            let (i, pod) = (i as i32, *pod as usize);
-            let at = IVec3::new(i % g.x, i / g.x % g.y, i / g.x / g.y);
-            rooms.contains(&pod).then_some((at, pod))
-        })
+    pub fn room_tiles(&self) -> impl Iterator<Item = (IVec3, usize)> {
+        tiles_of(&self.ship).into_iter()
     }
     /// What is under a place on the glass, in columns and rows.
     pub fn nav_key(&self, u: f32, v: f32) -> Option<Key> {
@@ -562,7 +621,8 @@ impl Sim {
         }
         let row = v as usize;
         if row == 0 {
-            return Some(Key::Page(PAGES[((u / 32. * 3.) as usize).min(2)].0));
+            let at = TABS.iter().rposition(|t| u >= t.0 as f32)?;
+            return Some(Key::Page(PAGES[at].0));
         }
         match self.nav.page {
             Page::Radar if !self.sensing() => None,
@@ -589,6 +649,15 @@ impl Sim {
             Page::Camera if row == 22 => Some(Key::Next(if u < 16. { -1 } else { 1 })),
             Page::Camera if row >= 23 => Some(Key::View),
             Page::Camera => None,
+            Page::Scan if row >= 23 => Some(Key::Scan),
+            Page::Scan if row == 1 && u >= 21. => Some(Key::Turn),
+            Page::Scan => {
+                let n = self.survey_of_other()?.entries.len();
+                let (first, rows) = crate::scan::ROWS;
+                let at = row.checked_sub(first).filter(|k| *k < rows)?;
+                let at = at + self.listed_part().1;
+                (at < n).then_some(Key::Entry(at))
+            }
         }
     }
     /// The same for whatever is under the crosshair.
@@ -607,6 +676,12 @@ impl Sim {
         if self.nav.page == Page::Radar {
             return self.cycle(by);
         }
+        if self.nav.page == Page::Scan {
+            let n = self.nav.survey.as_ref().map_or(0, |s| s.entries.len());
+            let at = self.listed_part().0 as i32 + by;
+            self.nav.pick = at.rem_euclid(n.max(1) as i32) as usize;
+            return;
+        }
         let all = self.rooms();
         let Some(room) = self.chosen() else { return };
         let at = all.iter().position(|r| *r == room).unwrap_or(0) as i32;
@@ -617,6 +692,7 @@ impl Sim {
     fn spin(&mut self, by: [f32; 2]) {
         let (t, from) = match self.nav.page {
             Page::Radar => (&mut self.nav.swing, BEHIND),
+            Page::Scan => (&mut self.nav.pose, FROM),
             _ => (&mut self.nav.turn, FROM),
         };
         t[0] = crate::maths::wrap(t[0] + by[0]);
@@ -629,14 +705,16 @@ impl Sim {
             let by = axes.y * SPIN * DT;
             if self.nav.page == Page::Rooms {
                 self.nav.wide = (self.nav.wide - by).clamp(0., 1.);
-            } else if by != 0. {
+            } else if by != 0. && self.nav.page == Page::Radar {
                 self.zoom_radar(by);
             }
         }
     }
-    pub(crate) fn turned(&self) -> [f32; 6] {
+    pub(crate) fn turned(&self) -> [f32; 9] {
         let ([a, b], [c, d]) = (self.nav.turn, self.nav.swing);
-        [a, b, self.nav.wide, c, d, self.nav.near]
+        let [e, f] = self.nav.pose;
+        let pick = self.nav.pick as f32;
+        [a, b, self.nav.wide, c, d, self.nav.near, e, f, pick]
     }
     /// Whether the model shows the whole ship rather than one room.
     pub fn wide(&self) -> bool {
@@ -704,7 +782,7 @@ impl Sim {
             Key::Contact(t) => self.set_lock(Some(t)),
             Key::Scan => {
                 self.nav.scan = Some(0.);
-                self.notify("SCANNING FOR LIFE");
+                self.notify("SCANNING");
             }
             Key::Room(pod) => (self.nav.room, self.nav.door) = (pod, None),
             Key::Turn => self.spin([std::f32::consts::FRAC_PI_4, 0.]),
@@ -719,6 +797,7 @@ impl Sim {
                 }
             }
             Key::Next(by) => self.leaf(by),
+            Key::Entry(n) => self.nav.pick = n,
             Key::View => {
                 self.nav.page = match self.nav.page {
                     Page::Camera => Page::Rooms,

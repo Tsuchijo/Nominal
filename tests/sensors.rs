@@ -46,8 +46,9 @@ fn the_pages_flip_by_key_and_by_click() {
     let mut s = seated(SHIP);
     assert_eq!(s.nav.page, Page::Radar);
     for (key, u, page) in [
-        (2, 16., Page::Rooms),
-        (3, 27., Page::Camera),
+        (2, 12., Page::Rooms),
+        (3, 20., Page::Camera),
+        (4, 29., Page::Scan),
         (1, 4., Page::Radar),
     ] {
         s.nav.page = Page::Radar;

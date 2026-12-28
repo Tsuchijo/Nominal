@@ -232,6 +232,7 @@ mod tests {
     }
 }
 pub mod flight;
+pub mod scan;
 pub mod sensors;
 pub mod ship;
 pub mod sim;
