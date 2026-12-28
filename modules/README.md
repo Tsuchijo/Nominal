@@ -17,7 +17,7 @@ stats = { power = 13, heat = 11 }
 
 To try modules without rebuilding, put them in any folder and run with `NOMINAL_MODULES=/path/to/folder`. A module with an existing `id` replaces the built-in one. Mistakes are skipped and shown in orange at the bottom of the shipyard, with the file and module name.
 
-After adding one, run `cargo test --release`. The tests dock every hull module and mount every piece of equipment, then check that nothing floats free.
+After adding one, run `cargo test --release`, and for a room add `-- --include-ignored`. The tests dock every hull module and mount every piece of equipment, then check that nothing floats free.
 
 ## Fields
 

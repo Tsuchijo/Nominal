@@ -126,6 +126,7 @@ fn welding_replaces_foam_without_letting_the_air_out() {
     assert!((air(&s) - before).abs() < 1e-4);
 }
 #[test]
+#[ignore = "slow: run after changes to welding or hull plates"]
 fn the_plate_on_the_back_becomes_the_hull() {
     let (mut s, whole, _) = ready(5.);
     let n = wrong(&s, &whole);

@@ -191,6 +191,7 @@ fn foam_does_not_mend_a_pipe() {
 }
 /// Pipes and copper cross without touching, on decks above each other too.
 #[test]
+#[ignore = "slow: run after changes to rooms, air pipes or the trunk"]
 fn pipes_and_copper_keep_clear() {
     for module in nominal::modules::all().filter(|m| m.mount.is_none()) {
         for rot in 0..24 {

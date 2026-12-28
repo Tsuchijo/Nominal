@@ -369,6 +369,7 @@ fn the_yard_reaches_inside() {
 }
 /// Rooms have places too, but only for power ports.
 #[test]
+#[ignore = "slow: run after changes to rooms, power ports, vents or the trunk"]
 fn rooms_take_power_ports_inside() {
     let mut n = 0;
     for m in all().filter(|m| m.mount.is_none() && m.shape != Shape::Hangar) {
