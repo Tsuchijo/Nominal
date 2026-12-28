@@ -620,3 +620,41 @@ fn stock_keys_apply_to_new_magazines() {
     assert!(cases[0] == 0 && cases[1] > 0 && cases[2] == 0, "{cases:?}");
     assert_eq!(e.magazine().unwrap().cases(), cases);
 }
+/// It needs a moment to lock on, so torpedoes from close by get through.
+#[test]
+fn torpedoes_from_close_by_beat_point_defense() {
+    let mut s = Sim::from_design(&preset("GUNSHIP"));
+    let g = pod(&s, System::PointDefense);
+    let up = s.ship.pods[g].normal.as_vec3();
+    for (far, through) in [(25., true), (85., false)] {
+        step(&mut s, 120, Input::default());
+        let target = s.global(s.ship.pods[g].center);
+        let inbound = Quat::from_rotation_arc(Vec3::NEG_Z, -up);
+        s.ordnance.torpedoes.push(Torpedo {
+            id: far as u32,
+            pos: target + up * far,
+            velocity: up * -14.,
+            rotation: inbound,
+            aim: inbound,
+            age: 0.,
+            guided: false,
+            operator: 0,
+            owner: 1,
+            base: Vec3::ZERO,
+        });
+        let mut nearest = far;
+        for _ in 0..600 {
+            s.step(Input::default());
+            let Some(t) = s.ordnance.torpedoes.first() else {
+                break;
+            };
+            nearest = nearest.min(t.pos.distance(target));
+            if nearest < 6. {
+                break;
+            }
+        }
+        assert_eq!(nearest < 6., through, "from {far} m, to {nearest} m");
+        s.ordnance.torpedoes.clear();
+        s.ordnance.frags.clear();
+    }
+}

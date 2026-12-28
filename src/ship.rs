@@ -257,6 +257,8 @@ pub struct Pod {
     /// follows with its guess at how that moves.
     pub aim: Vec3,
     pub mark: Option<(u32, Vec3)>,
+    /// Seconds until it has a lock on that one.
+    pub lock: f32,
     /// What it is worth whole, and the cells that make it up.
     pub price: f32,
     pub core: Option<Bounds>,
@@ -383,6 +385,10 @@ impl Pod {
     fn lost(&self, v: &Volume) -> f32 {
         1. - self.cells_left(v) as f32 / self.whole as f32
     }
+    /// Where point defense shoots from.
+    pub fn muzzle(&self) -> Vec3 {
+        self.center + self.normal.as_vec3() * 14.
+    }
     /// The layer it is bolted down by, once there is too little of it to hold.
     pub fn torn_off(&self, v: &Volume) -> Option<Bounds> {
         let (a, b) = self
@@ -442,6 +448,7 @@ impl Pod {
             view: (Vec3::ZERO, Quat::IDENTITY),
             aim: Vec3::ZERO,
             mark: None,
+            lock: 0.,
             price: 0.,
             core: None,
             hold: None,

@@ -20,7 +20,7 @@ const TURN: f32 = 1.5;
 /// Range of point defense, in metres.
 pub const GUARD: f32 = 90.;
 /// It covers a cone 60 degrees to every side of straight up. This is the cosine.
-const COVER: f32 = 0.5;
+pub const COVER: f32 = 0.5;
 /// Seconds between launches.
 const RELOAD: f32 = 4.;
 /// The nose fuse sets it off this far short of a hull, in cells, so that the
@@ -130,6 +130,13 @@ pub fn noise(n: u32) -> f32 {
     x = (x ^ (x >> 16)).wrapping_mul(0x7feb352d);
     x = (x ^ (x >> 15)).wrapping_mul(0x846ca68b);
     (x ^ (x >> 16)) as f32 / u32::MAX as f32
+}
+/// How far point defense can shoot in a direction before its own hull is in the
+/// way, in cells.
+pub fn open(hull: &crate::Volume, muzzle: Vec3, way: Vec3) -> f32 {
+    let far = GUARD * 20.;
+    let hit = hull.pick_within(muzzle, way, far);
+    hit.map_or(far, |at| at.distance(muzzle))
 }
 impl Sim {
     /// Cells of the current ship for a point in space.
@@ -460,9 +467,7 @@ impl Sim {
             .map(|(i, t)| (i, self.local(t.pos) - muzzle))
             .filter(|(_, to)| {
                 let (far, d) = (to.length(), to.normalize_or_zero());
-                far < GUARD * 20.
-                    && d.dot(normal) > COVER
-                    && self.hull.pick_within(muzzle, d, far).is_none()
+                far < GUARD * 20. && d.dot(normal) > COVER && open(&self.hull, muzzle, d) >= far
             })
             .min_by(|a, b| a.1.length().total_cmp(&b.1.length()))
             .map(|(i, _)| i)

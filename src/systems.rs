@@ -145,6 +145,9 @@ impl Ship {
 const SWING: f32 = 1.1;
 const BEARING: f32 = 0.05;
 const SETTLE: f32 = 0.6;
+/// Seconds it has to follow each torpedo before it may fire. At this many, one
+/// launched from within about 50 m gets there first, and one from 60 m does not.
+const LOCK_ON: f32 = 1.4;
 /// Seconds it takes to notice a change of course. Weaving stays ahead of it.
 const NOTICE: f32 = 0.6;
 /// How much wider it shoots, in radians, for each metre per second sideways by
@@ -354,8 +357,7 @@ impl Sim {
             if p.system != System::PointDefense {
                 continue;
             }
-            let (id, normal, center) = (p.spec.id, p.normal.as_vec3(), p.center);
-            let muzzle = center + normal * 14.;
+            let (id, normal, muzzle) = (p.spec.id, p.normal.as_vec3(), p.muzzle());
             let target = (!self.ordnance.torpedoes.is_empty()
                 && p.rounds >= 1.
                 && self.ship.live_at(Device::PointDefense, id))
@@ -382,6 +384,10 @@ impl Sim {
                 Some((n, v)) if n == serial => v + (seen - v) * (DT / NOTICE),
                 _ => seen,
             };
+            if p.mark.is_none_or(|m| m.0 != serial) {
+                p.lock = LOCK_ON;
+            }
+            p.lock -= DT;
             p.mark = Some((serial, course));
             let mut lead = to;
             for _ in 0..2 {
@@ -394,8 +400,8 @@ impl Sim {
                 continue;
             }
             let fooled = (seen - course).reject_from(to).length();
-            p.timer -= DT;
-            if p.timer > 0. {
+            p.timer = (p.timer - DT).max(0.);
+            if p.timer > 0. || p.lock > 0. {
                 continue;
             }
             p.timer += GUARD_CYCLE;
