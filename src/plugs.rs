@@ -1,6 +1,6 @@
 //! What reactors run on. Every reactor has sockets for energy plugs, which wear out
 //! with the power it makes. They can be pulled out and swapped, and each has a
-//! gauge beside it. A refinery makes new ones. See craft.rs.
+//! gauge beside it. A crafter makes new ones. See craft.rs.
 use crate::{
     items::Item,
     modules::{catalog, Stat},

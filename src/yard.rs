@@ -247,7 +247,6 @@ pub fn assemble(design: &Design) -> Built {
             | System::LifeSensor
             | System::SystemSensor
             | System::DefenseSensor
-            | System::Refinery
             | System::Socket => {}
         }
         if module.mount.is_none() && module.walkable {
@@ -546,8 +545,7 @@ pub fn assemble(design: &Design) -> Built {
         places.extend(pen.shelves(g.module));
         for &(p, n) in &g.module.piles {
             let tray = match g.module.system {
-                System::Refinery => Tray::Plugs,
-                System::Crafter => Tray::Slugs,
+                System::Crafter => Tray::Made,
                 _ => Tray::Pen,
             };
             stacks.push((pen.cell(p), pen.basis.0, n, tray));

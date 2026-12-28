@@ -135,9 +135,7 @@ pub enum System {
     DroneStation,
     /// Screens on the walls, and seats to strap into.
     Viewing,
-    /// Makes energy plugs out of radioactives, in a hangar.
-    Refinery,
-    /// Rolls slugs for railguns out of tungsten there.
+    /// Makes plugs out of radioactives in a hangar, and slugs out of tungsten.
     Crafter,
     /// A power port on an inner wall, for tools and devices.
     Socket,
@@ -790,7 +788,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
     for (k, text) in raw.built.iter().enumerate() {
         let w: Vec<&str> = text.split_whitespace().collect();
         let [id, wall, a, b] = w[..] else {
-            return Err(format!("write {text:?} as \"REFINERY aft 0 0\""));
+            return Err(format!("write {text:?} as \"CRAFTER aft 0 0\""));
         };
         let (tile, out) = face(wall)?;
         let (Ok(a), Ok(b)) = (a.parse(), b.parse()) else {

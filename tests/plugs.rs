@@ -175,14 +175,10 @@ fn a_plug_can_be_destroyed() {
 }
 /// A radioactive cube goes in, and a plug comes out on the tray.
 #[test]
-fn the_refinery_makes_plugs() {
+fn the_crafter_makes_plugs() {
     let mut s = tug();
-    let i = s
-        .ship
-        .pods
-        .iter()
-        .position(|p| p.system == System::Refinery);
-    let i = i.expect("a refinery on the tug");
+    let i = s.ship.pods.iter().position(|p| p.system == System::Crafter);
+    let i = i.expect("a crafter on the tug");
     let metals = {
         let mut m = Metals::default();
         m[RADIOACTIVE] = 2. * CHARGE;
@@ -200,7 +196,7 @@ fn the_refinery_makes_plugs() {
     let to = (lo + hi).as_vec3() * 0.5;
     let out = s.ship.pods[i].normal.as_vec3();
     look(&mut s, to + out * 45., to);
-    assert_eq!(s.aimed_machine(), Some((0, i)));
+    assert_eq!(s.aimed_crafter(), Some(i));
     s.act(Action::Primary);
     assert!(
         s.carry.is_none() && s.press.vats[0].held > 0.,
@@ -209,7 +205,7 @@ fn the_refinery_makes_plugs() {
     );
     assert!((s.takings().1 - worth).abs() < 1., "it still sells");
     let plugs = |s: &Sim| {
-        let trays = s.piles.iter().filter(|p| p.tray == Tray::Plugs);
+        let trays = s.piles.iter().filter(|p| p.tray == Tray::Made);
         trays.map(|p| p.count().0).sum::<usize>()
     };
     rest(&mut s, COOK * 0.5);
@@ -218,7 +214,7 @@ fn the_refinery_makes_plugs() {
     assert_eq!(plugs(&s), 2);
     assert!(s.press.vats[0].held < 1e-4);
     // Off the tray and into a reactor.
-    let k = s.piles.iter().position(|p| p.tray == Tray::Plugs).unwrap();
+    let k = s.piles.iter().position(|p| p.tray == Tray::Made).unwrap();
     let (lo, hi) = s.piles[k].place(0);
     let to = (lo + hi + 1).as_vec3() * 0.5;
     let out = s.ship.pods[i].normal.as_vec3();
@@ -229,15 +225,11 @@ fn the_refinery_makes_plugs() {
 }
 /// Nothing else goes in.
 #[test]
-fn the_refinery_wants_radioactives() {
+fn the_crafter_leaves_other_metals() {
     let mut s = tug();
-    let i = s
-        .ship
-        .pods
-        .iter()
-        .position(|p| p.system == System::Refinery);
+    let i = s.ship.pods.iter().position(|p| p.system == System::Crafter);
     let i = i.unwrap();
-    for k in (0..ORES.len()).filter(|k| *k != RADIOACTIVE) {
+    for k in (0..ORES.len()).filter(|k| ![RADIOACTIVE, TUNGSTEN].contains(k)) {
         let mut w = Worth {
             tonnes: 0.25,
             ..Default::default()
@@ -249,9 +241,10 @@ fn the_refinery_wants_radioactives() {
         let to = (lo + hi).as_vec3() * 0.5;
         let out = s.ship.pods[i].normal.as_vec3();
         look(&mut s, to + out * 45., to);
-        assert_ne!(s.offer(), Some(nominal::items::Offer::Feed(0)));
+        let offer = s.offer();
+        assert!(!matches!(offer, Some(nominal::items::Offer::Feed(_))));
         s.act(Action::Primary);
-        assert_eq!(s.press.vats[0].held, 0.);
+        assert!(s.press.vats.iter().all(|v| v.held == 0.));
         s.carry = None;
     }
 }
@@ -282,7 +275,7 @@ fn the_crafter_rolls_slugs() {
     let (mut s, _) = rolling();
     let r = &RECIPES[1];
     let made = |s: &Sim| {
-        let trays = s.piles.iter().filter(|p| p.tray == Tray::Slugs);
+        let trays = s.piles.iter().filter(|p| p.tray == Tray::Made);
         trays.map(|p| p.count().0).sum::<usize>()
     };
     rest(&mut s, r.time * 0.8);
@@ -320,7 +313,7 @@ fn the_crafter_is_hungry() {
     let work = s.press.vats[1].work;
     rest(&mut s, 1.);
     assert_eq!(s.press.vats[1].work, work);
-    assert_eq!(s.craft_state(1), nominal::craft::State::NoPower);
+    assert_eq!(s.craft_state(), nominal::craft::State::NoPower);
     s.ship.switch(row);
     rest(&mut s, RECIPES[1].time);
     assert_eq!(s.press.vats[1].held, 0.);
@@ -363,9 +356,9 @@ fn the_tug_has_the_power_for_it() {
     assert!(!s.ship.tripped && s.press.vats[1].held < 1e-4);
     assert!(s.coolant < 90., "{}", s.coolant);
 }
-/// Whichever hangar it is and however it is turned, both machines are in it.
+/// Whichever hangar it is and however it is turned, there is a crafter in it.
 #[test]
-fn every_hangar_has_its_machines() {
+fn every_hangar_has_a_crafter() {
     let (mut tried, mut done) = (0, None);
     for rot in 0..24 {
         for x in -3..=3 {
@@ -379,14 +372,12 @@ fn every_hangar_has_its_machines() {
                 done = Some(rot);
                 tried += 1;
                 let mut s = Sim::from_design(&d);
-                for r in &RECIPES {
-                    let mut pods = s.ship.pods.iter();
-                    let p = pods.find(|p| p.system == r.system).expect("a machine");
-                    let state = (p.connected, p.terminal, p.inside);
-                    assert_eq!(state, (true, true, true), "{text} {}", r.name);
-                    let pile = s.piles.iter().find(|p| p.tray == r.tray).unwrap();
-                    assert_eq!(pile.count().1, 3, "room on the tray, {rot} {}", r.name);
-                }
+                let mut pods = s.ship.pods.iter();
+                let p = pods.find(|p| p.system == System::Crafter).unwrap();
+                let state = (p.connected, p.terminal, p.inside);
+                assert_eq!(state, (true, true, true), "{text}");
+                let pile = s.piles.iter().find(|p| p.tray == Tray::Made).unwrap();
+                assert_eq!(pile.count().1, 3, "room on the tray, {rot}");
                 s.fracture();
                 assert!(s.debris.bodies.is_empty(), "loose, {rot}");
             }
@@ -395,10 +386,47 @@ fn every_hangar_has_its_machines() {
     println!("{tried} ways round");
     assert!(tried > 3);
 }
-/// A ship saved with something where the machines are now still loads.
+/// A ship saved with something where the crafter is now still loads.
 #[test]
 fn older_hangars_still_load() {
     let text = "COMMAND_DECK 0 0 0 0\nBAY_LOCK 0 -1 1 0\nHANGAR -1 -2 -2 0\n";
     let d = Design::from_text(&format!("{text}@SCRAP_CAGE 1 -2 0 fore 8 0 0\n"));
     assert!(d.expect("a ship").gear.is_empty());
+}
+/// Worn plugs and a half rolled case must not leave a ship stuck: plugs go first and
+/// take little power, and the case is finished afterwards.
+#[test]
+fn plugs_go_before_slugs() {
+    let (mut s, i) = rolling();
+    let full = s.ship.pods[i].stats.get(Stat::Draw);
+    let draw = |s: &Sim| {
+        let mut all = s.ship.circuits.iter();
+        all.find(|c| c.device == Device::Crafter).unwrap().mw
+    };
+    rest(&mut s, 5.);
+    assert_eq!((s.job(), draw(&s)), (Some(1), full));
+    let work = s.press.vats[1].work;
+    s.press.vats[0].held = CHARGE;
+    rest(&mut s, 1.);
+    assert_eq!(s.job(), Some(0));
+    assert!(draw(&s) > 0. && draw(&s) < full * 0.2);
+    rest(&mut s, COOK - 1.5);
+    assert_eq!(s.press.vats[1].work, work, "the case waits");
+    rest(&mut s, 1. + RECIPES[1].time - work);
+    let tray = s.piles.iter().find(|p| p.tray == Tray::Made).unwrap();
+    assert_eq!(tray.count().0, 2, "a plug and a case");
+    rest(&mut s, 0.1);
+    assert_eq!((s.job(), draw(&s)), (None, 0.));
+}
+/// With nowhere to put the next piece it waits, and draws nothing.
+#[test]
+fn a_full_tray_stops_the_crafter() {
+    let mut s = tug();
+    s.press.vats[0].held = CHARGE * 4.;
+    rest(&mut s, COOK * 4.2);
+    assert_eq!(s.craft_state(), nominal::craft::State::Full);
+    let mut all = s.ship.circuits.iter();
+    assert_eq!(all.find(|c| c.device == Device::Crafter).unwrap().mw, 0.);
+    let k = s.piles.iter().position(|p| p.tray == Tray::Made).unwrap();
+    assert_eq!(s.piles[k].count().0, 3);
 }

@@ -1017,17 +1017,18 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 if p.plugs[k].is_some() {
                     h.center(47, 4, " CLICK TO PULL IT OUT ");
                 }
-            } else if let Some((k, pod)) = s.aimed_machine() {
-                use nominal::craft::State;
-                let r = &nominal::craft::RECIPES[k];
+            } else if let Some(pod) = s.aimed_crafter() {
+                use nominal::craft::{State, RECIPES};
                 let p = &grid.pods[pod];
-                let (style, text) = match s.craft_state(k) {
-                    State::Empty => (4, format!("BRING {}", r.cubes)),
-                    State::NoPower => (2, "NO POWER".to_owned()),
+                let job = s.job().map(|k| &RECIPES[k]);
+                let name = job.map_or("", |r| r.name);
+                let (style, text) = match s.craft_state() {
+                    State::Empty => (4, "BRING TUNGSTEN OR RADIOACTIVES".to_owned()),
+                    State::NoPower => (2, format!("NO POWER FOR {name}")),
                     State::Full => (2, "CLEAR ITS TRAY".to_owned()),
-                    State::Busy(t) => (3, format!("{} IN {t:.0} S", r.name)),
+                    State::Busy(t) => (3, format!("{name} IN {t:.0} S")),
                 };
-                let draw = p.stats.get(Stat::Draw);
+                let draw = job.map_or(0., |r| r.effort) * p.stats.get(Stat::Draw);
                 let draw = match draw > 0. {
                     true => format!("   /   {draw:.0} MW"),
                     false => String::new(),

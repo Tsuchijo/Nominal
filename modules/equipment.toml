@@ -349,51 +349,31 @@ draw = [
   { box = [-22, 1, -22, -22, 30, -22], m = "orange", mirror = "xz" },
 ]
 
-# Cubes go in at the window. Plugs come out on the tray beside it.
-[[module]]
-id = "REFINERY"
-name = "REFINERY"
-group = "STORAGE"
-note = "MAKES ENERGY PLUGS OUT OF RADIOACTIVES. PART OF EVERY HANGAR"
-retired = true
-system = "refinery"
-mount = "large"
-stats = { mass = 2 }
-pile = [[-21, 13, -18, 3, 1, 1]]
-draw = [
-  { box = [-21, 0, -21, 21, 12, 21], m = "white" },
-  { box = [-21, 0, -21, 21, 1, 21], m = "dark" },
-  { box = [-21, 12, -21, 21, 12, -5], m = "black" },
-  { box = [-21, 12, -4, 21, 13, -3], m = "orange" },
-  { box = [-17, 9, 0, 5, 12, 18], m = "none" },
-  { box = [-17, 8, 0, 5, 8, 18], m = "dark" },
-  { box = [-15, 8, 2, 3, 8, 16], m = "mint" },
-  { box = [-18, 13, 19, 6, 13, 19], m = "orange" },
-  { drum = [14, 13, 13, 3], axis = "y", r = [5, 5], m = "grey" },
-  { drum = [14, 13, 3, 3], axis = "y", r = [4, 4], m = "copper" },
-]
-
-# The same for slugs. The rollers are behind the window.
+# Cubes go in at the rollers. What it makes comes out on the tray beside them. The
+# small window is for radioactives.
 [[module]]
 id = "CRAFTER"
 name = "CRAFTER"
 group = "STORAGE"
-note = "ROLLS RAILGUN SLUGS OUT OF TUNGSTEN. 14 MW. PART OF EVERY HANGAR"
+note = "MAKES RAILGUN SLUGS OUT OF TUNGSTEN AND ENERGY PLUGS OUT OF RADIOACTIVES"
 retired = true
 system = "crafter"
 mount = "large"
-stats = { mass = 4, draw = 14, heat = 4 }
+stats = { mass = 5, draw = 14, heat = 4 }
 pile = [[-21, 13, -18, 3, 1, 1]]
 draw = [
   { box = [-21, 0, -21, 21, 12, 21], m = "orange" },
   { box = [-21, 0, -21, 21, 1, 21], m = "dark" },
   { box = [-21, 12, -21, 21, 12, -5], m = "black" },
   { box = [-21, 12, -4, 21, 13, -3], m = "white" },
-  { box = [-17, 5, 0, 17, 12, 18], m = "none" },
-  { box = [-17, 4, 0, 17, 4, 18], m = "dark" },
-  { drum = [-17, 8, 4, 35], axis = "x", r = [3, 3], m = "grey" },
-  { drum = [-17, 8, 13, 35], axis = "x", r = [3, 3], m = "grey" },
-  { box = [-17, 7, 8, 17, 9, 9], m = "copper" },
+  { box = [-17, 5, 0, 5, 12, 18], m = "none" },
+  { box = [-17, 4, 0, 5, 4, 18], m = "dark" },
+  { drum = [-17, 8, 4, 23], axis = "x", r = [3, 3], m = "grey" },
+  { drum = [-17, 8, 13, 23], axis = "x", r = [3, 3], m = "grey" },
+  { box = [-17, 7, 8, 5, 9, 9], m = "copper" },
+  { box = [9, 9, 0, 17, 12, 18], m = "none" },
+  { box = [9, 8, 0, 17, 8, 18], m = "dark" },
+  { box = [11, 8, 2, 15, 8, 16], m = "mint" },
   { box = [-18, 13, 19, 18, 13, 19], m = "white" },
 ]
 

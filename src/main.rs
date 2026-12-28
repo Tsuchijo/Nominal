@@ -1080,12 +1080,15 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
             let middle = (bay.0 + bay.1).as_vec3() * 0.5;
             let floor = bay.0.y as f32;
-            if view == "refinery" || view == "crafter" {
-                let r = &nominal::craft::RECIPES[(view == "crafter") as usize];
+            if view == "crafter" || view == "crafter-plugs" {
+                let k = (view == "crafter") as usize;
+                let r = &nominal::craft::RECIPES[k];
                 let mut pods = s.ship.pods.iter();
-                let p = pods.find(|p| p.system == r.system).expect("a machine");
+                let p = pods
+                    .find(|p| p.system == System::Crafter)
+                    .expect("a crafter");
                 let (c, out) = (p.center, p.normal.as_vec3());
-                s.press.vats[(view == "crafter") as usize].held = r.need * 3.;
+                s.press.vats[k].held = r.need * 3.;
                 step(s, (60. * r.time * 1.3) as usize);
                 s.debris.bodies.clear();
                 look(s, c + out * 52. + Vec3::new(-14., 10., 0.), c);
@@ -1749,9 +1752,8 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
         "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore"
-        | "asteroid-iron" | "asteroid-tungsten" | "asteroid-mixed" | "refinery" | "crafter" => {
-            asteroid_view(s, view)
-        }
+        | "asteroid-iron" | "asteroid-tungsten" | "asteroid-mixed" | "crafter"
+        | "crafter-plugs" => asteroid_view(s, view),
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
         | "exit" | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         "enemy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),

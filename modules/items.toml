@@ -106,7 +106,7 @@ width = 14
 mass = 1
 color = [0.78, 0.33, 0.02]
 
-# What reactors run on. A refinery makes them out of radioactives.
+# What reactors run on. A crafter makes them out of radioactives.
 [[item]]
 id = "ENERGY_PLUG"
 name = "ENERGY PLUG"

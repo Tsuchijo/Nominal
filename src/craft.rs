@@ -1,6 +1,6 @@
-//! Machines in a hangar that turn metal into something of use. The refinery makes
-//! energy plugs out of radioactives, and the crafter rolls railgun slugs out of
-//! tungsten, which takes a great deal of power.
+//! The crafter in a hangar turns metal into something of use: energy plugs out of
+//! radioactives, and railgun slugs out of tungsten, which takes a great deal of
+//! power. The metal that goes in decides what comes out.
 use crate::{
     asteroid::{Metals, KINDS, RADIOACTIVE, TUNGSTEN},
     items::Item,
@@ -11,53 +11,50 @@ use crate::{
 };
 use glam::{IVec3, Vec3};
 const REACH: f32 = 60.;
-/// What a machine does.
+/// One thing that it makes.
 pub struct Recipe {
-    pub system: System,
-    /// The metal it takes, the cubes that come in, and the tonnes for one piece.
+    /// The metal for it, and the tonnes for one piece.
     pub ore: usize,
-    pub cubes: &'static str,
     pub need: f32,
     /// The most tonnes it holds.
     pub most: f32,
-    /// Seconds for one piece, which item that is, and its tray.
+    /// Seconds for one piece, and the share of its full power that takes.
     pub time: f32,
+    pub effort: f32,
     pub item: &'static str,
     pub name: &'static str,
-    pub tray: Tray,
 }
+/// The first one that there is enough metal for is next. Plugs come before slugs and
+/// take little power, so a ship that is short of it can always make some.
 pub const RECIPES: [Recipe; 2] = [
     Recipe {
-        system: System::Refinery,
         ore: RADIOACTIVE,
-        cubes: "RADIOACTIVE CUBES",
         need: 0.25,
         most: 2.,
         time: 10.,
+        effort: 0.15,
         item: "ENERGY_PLUG",
         name: "ENERGY PLUG",
-        tray: Tray::Plugs,
     },
     // As heavy as the case that comes out.
     Recipe {
-        system: System::Crafter,
         ore: TUNGSTEN,
-        cubes: "TUNGSTEN CUBES",
         need: 0.6,
         most: 3.,
         time: 20.,
+        effort: 1.,
         item: "SLUGS",
         name: "SLUG CASE",
-        tray: Tray::Slugs,
     },
 ];
-/// What is in a machine: tonnes of its metal, and seconds spent on the next piece.
+/// What is in the crafter for one recipe: tonnes of metal, and seconds spent on the
+/// next piece.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Vat {
     pub held: f32,
     pub work: f32,
 }
-/// How a machine is doing.
+/// How the crafter is doing.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
     Empty,
@@ -67,7 +64,7 @@ pub enum State {
     /// Seconds left for this piece.
     Busy(f32),
 }
-/// Metal in all of the machines together.
+/// All of the metal in it.
 pub(crate) fn held(vats: &[Vat; RECIPES.len()]) -> Metals {
     let mut m = [0.; KINDS];
     for (r, v) in RECIPES.iter().zip(vats) {
@@ -76,8 +73,8 @@ pub(crate) fn held(vats: &[Vat; RECIPES.len()]) -> Metals {
     m
 }
 impl Sim {
-    /// The machine under the crosshair, within reach: its recipe and its pod.
-    pub fn aimed_machine(&self) -> Option<(usize, usize)> {
+    /// The crafter under the crosshair, within reach.
+    pub fn aimed_crafter(&self) -> Option<usize> {
         if self.mode != Mode::Suit {
             return None;
         }
@@ -88,29 +85,30 @@ impl Sim {
         let on = |(a, b): (IVec3, IVec3)| {
             hit.cmpge(a.as_vec3() - 0.5).all() && hit.cmple(b.as_vec3() + 1.5).all()
         };
-        self.ship.pods.iter().enumerate().find_map(|(i, p)| {
-            let k = RECIPES.iter().position(|r| r.system == p.system)?;
-            (p.terminal && p.bounds.is_some_and(on)).then_some((k, i))
-        })
-    }
-    /// The first machine of this kind that is whole and on the trunk.
-    fn machine(&self, k: usize) -> Option<usize> {
-        let on = |p: &Pod| p.system == RECIPES[k].system && p.connected && p.running();
+        let on = |p: &Pod| p.system == System::Crafter && p.terminal && p.bounds.is_some_and(on);
         self.ship.pods.iter().position(on)
     }
-    fn powered(&self, pod: usize) -> bool {
-        let p = &self.ship.pods[pod];
-        match p.system {
-            System::Crafter => self.ship.live_at(Device::Crafter, p.spec.id),
-            _ => self.ship.supply && !self.ship.tripped,
-        }
+    /// The first crafter that is whole and on the trunk.
+    fn crafter(&self) -> Option<usize> {
+        let on = |p: &Pod| p.system == System::Crafter && p.connected && p.running();
+        self.ship.pods.iter().position(on)
     }
-    pub fn craft_state(&self, k: usize) -> State {
-        let (r, v) = (&RECIPES[k], &self.press.vats[k]);
+    /// The recipe it is on.
+    pub fn job(&self) -> Option<usize> {
+        let mut all = RECIPES.iter().zip(&self.press.vats);
         // The last crumbs of several small cubes count as well.
-        if v.held < r.need - 1e-4 {
-            State::Empty
-        } else if !self.machine(k).is_some_and(|p| self.powered(p)) {
+        all.position(|(r, v)| v.held >= r.need - 1e-4)
+    }
+    pub fn craft_state(&self) -> State {
+        let Some(k) = self.job() else {
+            return State::Empty;
+        };
+        let (r, v) = (&RECIPES[k], &self.press.vats[k]);
+        let live = |p: usize| {
+            self.ship
+                .live_at(Device::Crafter, self.ship.pods[p].spec.id)
+        };
+        if !self.crafter().is_some_and(live) {
             State::NoPower
         } else if v.work >= r.time {
             State::Full
@@ -118,12 +116,12 @@ impl Sim {
             State::Busy(r.time - v.work)
         }
     }
-    /// Which machine ahead takes the thing in hand.
-    pub(crate) fn machine_wants(&self, item: &Item) -> Option<usize> {
-        let (k, _) = self.aimed_machine()?;
-        let has = item.worth.as_ref()?.metals[RECIPES[k].ore];
-        let room = self.press.vats[k].held + has <= RECIPES[k].most + 1e-3;
-        (has > 0. && room).then_some(k)
+    /// Which recipe the thing in hand is for, if the crafter is ahead and has room.
+    pub(crate) fn crafter_wants(&self, item: &Item) -> Option<usize> {
+        self.aimed_crafter()?;
+        let metals = &item.worth.as_ref()?.metals;
+        let mut all = RECIPES.iter().zip(&self.press.vats);
+        all.position(|(r, v)| metals[r.ore] > 0. && v.held + metals[r.ore] <= r.most + 1e-3)
     }
     pub(crate) fn feed(&mut self, i: usize, k: usize) {
         let item = self.remove_item(i);
@@ -135,42 +133,44 @@ impl Sim {
             _ => format!("{}   /   {n} ON THE WAY", r.name),
         });
     }
-    /// One tick of every machine.
+    /// One tick of the crafter.
     pub(crate) fn step_craft(&mut self) {
-        for (k, r) in RECIPES.iter().enumerate() {
-            let v = self.press.vats[k];
-            let busy = v.held >= r.need - 1e-4 && v.work < r.time;
-            let at = self.machine(k);
-            // It only draws power while it is at work.
-            for i in 0..self.ship.pods.len() {
-                let p = &self.ship.pods[i];
-                if p.system == r.system && r.system == System::Crafter {
-                    let on = busy && at == Some(i);
-                    let mw = if on { p.stats.get(Stat::Draw) } else { 0. };
-                    let id = p.spec.id;
-                    self.ship.set_load(Device::Crafter, id, mw);
-                }
+        let (state, at) = (self.craft_state(), self.crafter());
+        // It only draws power while it is at work.
+        let job = self.job().filter(|_| state != State::Full);
+        for i in 0..self.ship.pods.len() {
+            let p = &self.ship.pods[i];
+            if p.system == System::Crafter {
+                let effort = job
+                    .filter(|_| at == Some(i))
+                    .map_or(0., |k| RECIPES[k].effort);
+                let (id, mw) = (p.spec.id, effort * p.stats.get(Stat::Draw));
+                self.ship.set_load(Device::Crafter, id, mw);
             }
-            if v.held < r.need - 1e-4 || !at.is_some_and(|p| self.powered(p)) {
-                continue;
-            }
-            let v = &mut self.press.vats[k];
-            v.work = (v.work + DT).min(r.time);
-            if v.work < r.time {
-                continue;
-            }
-            // It waits for room on its tray.
-            let Some((pile, i)) = self.free_tray(r.tray) else {
-                continue;
-            };
-            let Some(kind) = modules::item(r.item) else {
-                continue;
-            };
-            let v = &mut self.press.vats[k];
-            v.held = (v.held - r.need).max(0.);
-            v.work = 0.;
-            self.place_item(pile, i, Item::new(kind, Vec3::ZERO));
-            self.announce(format!("{} READY", r.name));
         }
+        if !matches!(state, State::Busy(_) | State::Full) {
+            return;
+        }
+        let Some(k) = self.job() else {
+            return;
+        };
+        let r = &RECIPES[k];
+        let v = &mut self.press.vats[k];
+        v.work = (v.work + DT).min(r.time);
+        if v.work < r.time {
+            return;
+        }
+        // It waits for room on its tray.
+        let Some((pile, i)) = self.free_tray(Tray::Made) else {
+            return;
+        };
+        let Some(kind) = modules::item(r.item) else {
+            return;
+        };
+        let v = &mut self.press.vats[k];
+        v.held = (v.held - r.need).max(0.);
+        v.work = 0.;
+        self.place_item(pile, i, Item::new(kind, Vec3::ZERO));
+        self.announce(format!("{} READY", r.name));
     }
 }

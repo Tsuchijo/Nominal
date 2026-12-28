@@ -227,7 +227,6 @@ impl Sim {
                     | System::Camera
                     | System::Floodlight
                     | System::Socket
-                    | System::Refinery
                     | System::Crafter
             );
             if plain && p.price <= 0. {

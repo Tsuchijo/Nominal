@@ -102,7 +102,7 @@ holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "AMMO", "BREATHER", "AIR_TA
 id = "HANGAR"
 name = "SALVAGE HANGAR"
 group = "STORAGE"
-note = "OPEN BAY, 9 M WIDE. WITH COMPACTOR, REFINERY, CRAFTER, PENS"
+note = "OPEN BAY, 9 M WIDE. WITH A COMPACTOR, A CRAFTER AND PENS"
 shape = "hangar"
 size = [3, 2, 3]
 ports = ["aft@1,1,2", "aft@1,0,2"]
@@ -120,9 +120,10 @@ inside = [
   "large up@0,1,1 3 0", "large up@0,1,2 3 0", "large up@1,1,0 0 0",
   "large up@1,1,1 0 0", "large up@1,1,2 0 0", "large up@2,1,0 -3 0",
   "large up@2,1,1 -3 0", "large aft@0,1,2 4 0",
+  "large up@2,1,2 -3 0", "large aft@2,1,2 -4 0",
 ]
 # In the corner beside the doors.
-built = ["REFINERY aft@2,0,2 -4 0", "CRAFTER aft@2,1,2 -4 0"]
+built = ["CRAFTER aft@2,0,2 -4 0"]
 hold = [-24, -24, -20, 152, 88, 152]
 # A pen along each side: 3 items wide, 5 high and 6 long. The grating is
 # just above the power trunk.

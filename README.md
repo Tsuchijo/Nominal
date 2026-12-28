@@ -247,14 +247,21 @@ A compact reactor runs on 1 energy plug, a standard one on 2, a heavy one on 4 a
 - A plug lasts an hour with the reactor flat out, and longer with less load. It gives full power down to 30 %, and then less and less. A spent one still gives a quarter. An empty socket gives nothing.
 - New ships have new plugs. Docking does not refresh them.
 - Reactors use no ship fuel. The plugs are all they need.
-- The REFINERY makes new ones. It is part of every hangar, in the corner beside the doors. Click it with a RADIOACTIVE CUBE in hand. Each 250 kg becomes a plug in 10 seconds, on the tray in front.
+- The [crafter](#the-crafter) makes new ones out of radioactives.
 - Reactors in wrecks have worn plugs that you can take.
 
-### Rolling slugs
+### The crafter
 
-The CRAFTER turns tungsten into railgun ammunition. It is part of every hangar, above the refinery. Click it with a TUNGSTEN CUBE in hand. Each 600 kg becomes a SLUG CASE of 6 rounds in 20 seconds, on the tray in front.
+Every hangar has a CRAFTER, in the corner beside the doors. Click it with a cube in hand. The metal decides what comes out on the tray in front.
 
-It draws 14 MW while it rolls and nothing while it waits, and it makes heat. The cabin lights dim. If the reactors and batteries cannot keep up, the breaker trips. It has a row of its own on the breaker panel, so you can stop it there. It carries on where it left off.
+| Cube | Makes | Time | Power |
+| --- | --- | --- | --- |
+| Tungsten, 600 kg | A SLUG CASE of 6 railgun rounds | 20 s | 14 MW |
+| Radioactives, 250 kg | An [energy plug](#energy-plugs) | 10 s | 2 MW |
+
+- It makes one thing at a time. Plugs go first, even if it has begun on a case, so that a ship short of power can always make some. It finishes the case afterwards.
+- It draws nothing while it waits. Rolling slugs dims the cabin lights and makes heat, and if the reactors and batteries cannot keep up, the breaker trips.
+- It has a row of its own on the breaker panel, so you can stop it there. It carries on where it left off.
 
 ### Asteroids
 
@@ -270,7 +277,7 @@ There is always an asteroid on the board too. Each kind holds different metals, 
 | Radioactives, glowing green | 8 000 CR | 250 kg |
 | Gold | 12 000 CR | 250 kg |
 
-- Radioactives do no harm. A refinery turns them into [energy plugs](#energy-plugs).
+- Radioactives do no harm. The crafter turns them into [energy plugs](#energy-plugs).
 - Metal runs through the rock in winding seams. Some of them reach the surface, and cuts show the rest. The gunner and anyone on foot see the name of a metal and what it pays when they point at some.
 - Cutters burn away what they pass through, metal as well, so cut beside a seam and not along it.
 - Rock is solid where ships are hollow, so chunks are heavier than they look. The largest piece that fits in the compactor can weigh 20 tonnes, and it holds 40.
@@ -358,7 +365,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, strays, ore, refinery, crafter, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, strays, ore, crafter, crafter-plugs, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

@@ -6,7 +6,7 @@ use crate::{
     asteroid::{present, tonnes, Metals, ORES, ROCK},
     craft::{self, Vat, RECIPES},
     items::Item,
-    modules::{catalog, item, Stat},
+    modules::{catalog, item, Stat, System},
     salvage::Worth,
     sim::{Mode, Sim, Tool, DT},
     systems::DENSITY,
@@ -30,7 +30,7 @@ pub struct Press {
     pub scrap: f32,
     /// Tonnes of each metal. The rock around it is ground up and thrown out.
     pub metals: Metals,
-    /// What the other machines are working on. See craft.rs.
+    /// What the crafter is working on, by recipe. See craft.rs.
     pub vats: [Vat; RECIPES.len()],
     /// Seconds since something was fed in.
     idle: f32,
@@ -54,10 +54,9 @@ pub struct Stored {
 pub enum Tray {
     /// Anything that people put there.
     Pen,
-    /// What comes out of a compactor, a refinery and a crafter.
+    /// What comes out of a compactor, and out of a crafter.
     Cubes,
-    Plugs,
-    Slugs,
+    Made,
 }
 /// A place where things stand on top of each other.
 pub struct Pile {
@@ -413,11 +412,9 @@ impl Sim {
         });
         let hopper = self.ship.pods.iter().find_map(|p| p.mount.hopper);
         let inside = hopper.map(|(a, b)| (self.press.tonnes(), (a + b).as_vec3() * 0.5));
-        let vats = RECIPES.iter().zip(&self.press.vats);
-        let vats = vats.filter_map(|(r, v)| {
-            let p = self.ship.pods.iter().find(|p| p.system == r.system)?;
-            Some((v.held, p.center))
-        });
+        let mut pods = self.ship.pods.iter();
+        let crafter = pods.find(|p| p.system == System::Crafter);
+        let vats = crafter.map(|p| (tonnes(&craft::held(&self.press.vats)), p.center));
         cubes.chain(inside).chain(vats)
     }
 }
@@ -428,7 +425,7 @@ pub(crate) fn stored(press: &Press, piles: &[Pile], items: &[Item]) -> Vec<Worth
     // Racks take them too.
     let racked = items.iter().filter(|i| i.slot.is_some());
     let racked = racked.filter_map(|i| i.worth.as_ref());
-    // Whatever the machines have not used yet still sells.
+    // Whatever the crafter has not used yet still sells.
     let mut metals = press.metals;
     for (a, b) in metals.iter_mut().zip(craft::held(&press.vats)) {
         *a += b;

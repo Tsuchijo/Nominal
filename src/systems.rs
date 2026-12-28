@@ -294,9 +294,11 @@ impl Sim {
                 System::PointDefense if live(ship, Device::PointDefense, i) => 1.,
                 System::LifeSupport if live(ship, Device::LifeSupport, i) => 1.,
                 System::Crafter => {
-                    let on = |c: &&crate::ship::Circuit| c.device == Device::Crafter;
-                    let mut own = ship.circuits.iter().filter(on);
-                    own.any(|c| c.pod == p.spec.id && c.live && c.mw > 0.) as u8 as f32
+                    let own = |c: &&crate::ship::Circuit| {
+                        c.device == Device::Crafter && c.pod == p.spec.id && c.live
+                    };
+                    let mw = ship.circuits.iter().find(own).map_or(0., |c| c.mw);
+                    mw / p.stats.get(Stat::Draw).max(0.1)
                 }
                 System::Torpedo if live(ship, Device::Tube, i) => 1.,
                 System::Arm if live(ship, Device::Arm, i) => 1.,

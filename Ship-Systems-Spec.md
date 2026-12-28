@@ -171,15 +171,17 @@ Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each
 - Built, in `src/plugs.rs`. Sockets: compact 1, standard 2, heavy 4, large 8, about 5 MW each. The number is the `plugs` stat.
 - A plug lasts an hour at full load. It gives full output down to 30 % left, then falls to a quarter when spent. An empty socket gives nothing.
 - Plugs and gauges are hull cells, so they can be shot to pieces. Repairs do not bring a plug back.
-- A refinery in a hangar makes one plug from 250 kg of radioactives in 10 seconds. It needs power.
+- The crafter in a hangar makes one plug from 250 kg of radioactives in 10 seconds.
 - Radioactives do not hurt anyone yet.
 - Reactors burn no ship fuel.
 
 ## Crafter
 
-- Built, in `src/craft.rs`, which also runs the refinery. Both are part of every hangar. Each machine is a line in a table: a metal, how much, how long and which item.
-- It rolls one case of railgun slugs from 600 kg of tungsten in 20 seconds and draws 14 MW, on a breaker row of its own. A ship that cannot spare that trips its breaker.
-- **Later:** let the refinery and the crafter be mounted on walls or placed in rooms. They are ordinary equipment underneath (`built` in `modules/storage.toml` puts them in the hangar), so this needs places in rooms that take them.
+- Built, in `src/craft.rs`. One machine, part of every hangar, in the vacuum beside the cubes. The metal decides what it makes. Each recipe is a line in a table: a metal, how much, how long, how much power and which item.
+- Tungsten: one case of railgun slugs from 600 kg in 20 seconds, at 14 MW. Radioactives: one energy plug from 250 kg in 10 seconds, at 2 MW.
+- Plugs go before slugs. Otherwise a ship with worn plugs could be stuck behind a case that it has no power for.
+- It has a breaker row of its own. A ship that cannot spare the power trips its breaker.
+- **May change:** a workshop room or equipment on the hull instead. It is ordinary equipment underneath (`built` in `modules/storage.toml` puts it in the hangar).
 
 ## Large reactor
 
