@@ -571,3 +571,59 @@ fn build_a_tower_by_mouse() {
     let text = e.design.to_text();
     assert_eq!(Design::from_text(&text), Some(e.design.clone()));
 }
+
+/// A hangar is never full of air, so only something that pumps out may lead to it.
+#[test]
+fn hangars_only_go_on_airlocks() {
+    let lock = Design::from_text("COMMAND_DECK 0 0 0 0\nBAY_LOCK 0 -1 1 0\n").unwrap();
+    let hangar = Part::new("HANGAR", [-1, -2, -2], 0);
+    assert_eq!(lock.fits(hangar), Ok(()));
+    assert_eq!(lock.sealed(hangar), Ok(()));
+    let hall = Design::from_text("COMMAND_DECK 0 0 0 0\nHUB 0 -1 1 0\n").unwrap();
+    assert_eq!(hall.fits(hangar), Ok(()));
+    assert!(hall.sealed(hangar).unwrap_err().contains("BAY LOCK"));
+    // Nor may a room be put on the other door of a hangar.
+    let mut d = lock;
+    d.parts.push(hangar);
+    let room = Part::new("HUB", [0, -2, 1], 0);
+    assert_eq!(d.fits(room), Ok(()));
+    assert!(d.sealed(room).unwrap_err().contains("OPEN TO SPACE"));
+    // Ships from before the rule still load.
+    let old = "COMMAND_DECK 0 0 0 0\nHUB 0 -1 1 0\nHANGAR -1 -2 -2 0\n";
+    assert!(Design::from_text(old).is_some());
+}
+#[test]
+fn rooms_can_be_inspected() {
+    use nominal::editor::Act;
+    let text = PRESETS.iter().find(|p| p.0 == "SCOUT").unwrap().1;
+    let mut e = Editor::new(Design::from_text(text).unwrap());
+    let before = e.design.clone();
+    assert!(e.inspect, "nothing in hand at first");
+    let tags = e.tags();
+    assert!(tags.len() > 3, "{tags:?}");
+    // Each name is on the room that it belongs to.
+    for (uv, name, _) in &tags {
+        e.aim(Some(*uv));
+        let h = e.hover.expect("a room");
+        assert!(h.gear.is_some() || e.design.parts[h.part].module.name == *name);
+    }
+    let uv = tags[0].0;
+    let start = e.pose();
+    e.aim(Some(uv));
+    let seen = e.target().unwrap();
+    assert!(e.ghost.is_none() && e.frame().is_some());
+    e.place();
+    while e.glide() {}
+    assert!(e.close_up() && e.design == before);
+    e.aim(None);
+    assert_eq!(e.target(), Some(seen), "it stays up with the mouse away");
+    e.place();
+    while e.glide() {}
+    assert!(!e.close_up() && e.cut == 0);
+    assert!(e.pose().0.distance(start.0) < 5.);
+    // Picking a part goes back to building.
+    e.show("HALLWAY");
+    assert!(!e.inspect && e.tags().is_empty());
+    e.act(Act::Inspect);
+    assert!(e.inspect);
+}

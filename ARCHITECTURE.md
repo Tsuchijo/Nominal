@@ -38,7 +38,7 @@ items.rs has loose objects in the ship frame. They sweep one axis at a time as u
 
 A tool is an Item while it is stored and a place in Sim::belt while it is carried, never both. Sim::tool is the one in hand. Item::fill keeps the level of a sprayer, plate or tank that was put away, and the level of the one carried is in Sim::foam or Sim::back, so nobody can carry two of a kind. Sim::outfit makes sure each ship starts with one of each. Hardpoints with a slot number of INSIDE or more are on the inner walls of a hangar, and their `dir` points into the room. Such gear skips the checks for hull around it, and Pod::inside marks it for the cameras and lamps.
 
-editor.rs has the camera, picking and edits, without window types. Picking tests boxes so the previewed part cannot get under the mouse. Each change assembles a whole new ship, and Volume::succeed uploads only the bricks that differ. To add a module, see modules/README.md. To add a behavior, extend System, give it a circuit in yard.rs and act on its stats in systems.rs.
+editor.rs has the camera, picking and edits, without window types. Picking tests boxes so the previewed part cannot get under the mouse. Each change assembles a whole new ship, and Volume::succeed uploads only the bricks that differ. To add a module, see modules/README.md. To add a behavior, extend System, give it a circuit in yard.rs and act on its stats in systems.rs. Editor::inspect is the mode with nothing in hand. Design::sealed is a rule for placing only, apart from fits, because loading a saved ship uses fits.
 
 ## Two ships
 
@@ -66,7 +66,11 @@ On the GPU each ship keeps its own cell buffer, numbered by Sim::slot, so boardi
 
 life.rs runs the life support plants each tick from Sim::breathe. yard.rs lays air pipes, materials 30 and 31, in ship axes right after the copper: along the ceiling center, around deck hatches, and between decks beside the copper and across from its riser. yard::vent hangs a grille under the pipe in each tile of a room that holds air, wherever storage and machines leave space, and Ship::vents lists them. They are for show: the plant fills a room through its pipe. In a hangar they only join its doors and the oxygen station, along the walls beside them and around the edge of the ceiling between different walls. After damage Cabin::check_pipes floods them from each plant's Mount::air, and the plant reaches every pod whose own box the flood touches. Air::fill shares its output, and the fuel comes from Ship::drink. Valves live in Cabin and are touched through panel material 27.
 
-airlock.rs runs the pressure switch in every pod with an airlock or cargo door fixture, and the buttons that yard.rs finds a place for outside each of its hatches. Its state sits in Cabin::locks, and Cabin::held keeps life support out while it is in use.
+switches.rs lists every switch that is thrown by hand: the main breaker, the circuits on a panel and those of the airlocks. They are not hull cells. Each has a Plate, a place and two directions in cells, and goes when the wall behind it does. Sim::aimed_handle meets them with a ray on the CPU, and Game::handles sends the nearest 48 to switches() in trace.wgsl in a uniform buffer of its own. The easing of a lever is only for show and is not part of the simulation.
+
+Ship::step_drives starts the engines and turns their generators. Pod::start and Pod::spin are in the co-op digest.
+
+airlock.rs runs the pressure switch in every pod with an airlock or cargo door fixture, and the others that yard.rs finds a place for outside each of its hatches. Its state sits in Cabin::locks, and Cabin::held keeps life support out while it is in use.
 
 locker.rs holds the crew member's suit, the change timer, its oxygen and the time spent without air. This belongs to the crew rather than a ship, so it is not swapped when boarding. On a job Sim::rescue brings somebody who blacks out back to the deck.
 

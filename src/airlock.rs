@@ -5,6 +5,7 @@ use crate::{
     breach::Cabin,
     life::LOW,
     sim::{Sim, DT},
+    switches::Work,
 };
 /// Most air the tank holds, in rooms full.
 const TANK: f32 = 2.;
@@ -36,6 +37,17 @@ impl Cabin {
     /// out of a pod.
     pub(crate) fn held(&self, pod: usize) -> bool {
         self.dump[pod] || self.locks[pod].is_some_and(|l| l.phase != Phase::Normal)
+    }
+    pub(crate) fn phase(&self, pod: usize) -> Option<Phase> {
+        Some(self.locks.get(pod).copied()??.phase)
+    }
+    /// Whether the switch of a pod would let air in rather than pump it out.
+    pub(crate) fn fills(&self, pod: usize) -> bool {
+        match self.phase(pod) {
+            Some(Phase::Emptying | Phase::Empty) => true,
+            Some(Phase::Filling) | None => false,
+            Some(Phase::Normal) => self.air.pressure(pod) < LOW,
+        }
     }
     /// Hand the room behind a hatch back to life support.
     pub(crate) fn free_lock(&mut self, hatch: usize) {
@@ -116,25 +128,18 @@ impl Sim {
     }
     /// Pod whose pressure switch is under the crosshair, within reach.
     pub fn aimed_switch(&self) -> Option<usize> {
-        let inside = self.aimed_box(|m| [m.switch, None, None, None]);
-        let pod = inside.or_else(|| self.aimed_box(|m| m.buttons))?.0;
+        let aimed = self.aimed_handle();
+        let pod = aimed.filter(|w| w.work == Work::Airlock)?.pod;
         self.cabin.as_ref()?.locks[pod].map(|_| pod)
     }
     /// What the pressure switch in a pod is doing, and the seconds it has left.
     pub fn airlock(&self, pod: usize) -> Option<(Phase, f32)> {
         let c = self.cabin.as_ref()?;
-        Some((c.locks.get(pod).copied()??.phase, c.wait(pod)))
+        Some((c.phase(pod)?, c.wait(pod)))
     }
     /// Whether the switch would let air in rather than pump it out.
     pub fn switch_fills(&self, pod: usize) -> bool {
-        match self.airlock(pod) {
-            Some((Phase::Emptying | Phase::Empty, _)) => true,
-            Some((Phase::Filling, _)) | None => false,
-            Some((Phase::Normal, _)) => self
-                .cabin
-                .as_ref()
-                .is_some_and(|c| c.air.pressure(pod) < LOW),
-        }
+        self.cabin.as_ref().is_some_and(|c| c.fills(pod))
     }
     /// Pump a room out or fill it again, from a desk. False without power.
     pub(crate) fn pump(&mut self, pod: usize, out: bool) -> bool {

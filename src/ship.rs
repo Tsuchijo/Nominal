@@ -3,6 +3,8 @@ use crate::{
     modules::{Stat, Stats, System},
     parts::Bounds,
     scene,
+    sim::DT,
+    switches::Plate,
     systems::Fault,
     Volume,
 };
@@ -173,13 +175,15 @@ pub struct Mount {
     pub reach: Vec3,
     pub panel: Option<Panel>,
     pub lever: Option<Lever>,
+    /// The main breaker, on a wall next to the panel.
+    pub breaker: Option<Plate>,
     /// Corner cells of each suit locker.
     pub lockers: [Option<(IVec3, IVec3)>; 4],
-    /// Corner cells of the pressure switch.
-    pub switch: Option<(IVec3, IVec3)>,
+    /// The pressure switch.
+    pub switch: Option<Plate>,
     pub nav: Option<Nav>,
     /// The same outside each of its hatches.
-    pub buttons: [Option<(IVec3, IVec3)>; 4],
+    pub buttons: [Option<Plate>; 4],
     /// Corner cells of an oxygen station.
     pub oxygen: Option<(IVec3, IVec3)>,
     /// Box of cells where the air pipe reaches it.
@@ -245,6 +249,11 @@ pub struct Pod {
     pub temp: f32,
     pub fault: Option<Fault>,
     pub rounds: f32,
+    /// How far an engine has got with starting, 0 to 1, and whether it runs.
+    pub start: f32,
+    pub lit: bool,
+    /// How fast its generator turns, 0 to 1.
+    pub spin: f32,
     /// Seconds flat out left in each energy plug of a reactor. See plugs.rs.
     pub plugs: [Option<f32>; crate::plugs::MOST],
     pub timer: f32,
@@ -370,7 +379,7 @@ impl PodSpec {
                 m.core = Some(IVec3::new(70, 64, self.socket));
                 m.reach = Vec3::new(16., 13., 24.);
                 m.panel = panel(16, Vec3::new(76., 76., 162.), Vec3::NEG_Z);
-                m.lever = lever(IVec3::new(75, 64, 167), IVec3::X, IVec3::Z, 20);
+                m.breaker = Some(Plate::new(Vec3::new(75., 64.5, 167.5), Vec3::X, Vec3::Y));
             }
             Role::Engine => {
                 m.panel = panel(17, Vec3::new(112., 75., 279.), Vec3::NEG_X);
@@ -393,6 +402,11 @@ impl PodSpec {
 }
 /// Screen cells showing what a camera sees on the other side of the armor.
 pub const FEED: u8 = 28;
+/// Seconds that an engine takes to start, and to go cold again without power.
+pub const START: f32 = 3.;
+const COLD: f32 = 6.;
+/// Seconds its generator takes to follow the throttle.
+const SPIN: f32 = 0.8;
 /// How much tougher the armor in front of a station is than the room behind it.
 const PLATE: f32 = 2.;
 /// Share of a delicate piece of equipment that can go before it stops working,
@@ -458,6 +472,9 @@ impl Pod {
             temp: 20.,
             fault: None,
             rounds: 0.,
+            start: 1.,
+            lit: true,
+            spin: 0.,
             timer: 0.,
             loading: 0.,
             host: None,
@@ -500,6 +517,10 @@ pub struct Row {
     pub live: bool,
     pub requested: bool,
     pub drive: bool,
+    /// What the engines on it feed into the trunk.
+    pub gives: f32,
+    /// An engine on it is still starting.
+    pub starting: bool,
 }
 /// Conductor cells reachable through copper from `feed`.
 fn energize(v: &Volume, feed: (IVec3, IVec3)) -> Cells {
@@ -660,10 +681,17 @@ impl Ship {
                     live: false,
                     requested: false,
                     drive: matches!(c.device, Device::Propulsion | Device::Boost),
+                    gives: 0.,
+                    starting: false,
                 });
             }
             let r = &mut out[c.row];
             r.mw += c.mw;
+            if c.device == Device::Propulsion && c.live {
+                let engine = self.pods.iter().find(|p| p.spec.id == c.pod);
+                r.gives += engine.map_or(0., |p| p.spin * p.stats.get(Stat::Power));
+                r.starting |= engine.is_some_and(|p| !p.lit);
+            }
             r.live |= c.live;
             r.requested |= c.requested;
         }
@@ -818,6 +846,28 @@ impl Ship {
             };
             let net = energize(v, p.mount.feed);
             self.pods[i].wired = touches(&net, self.pods[h].mount.feed);
+        }
+    }
+    /// One tick of the engines. They take power to start, and none after that. The
+    /// harder one pushes the more it feeds into the trunk. `work` is how hard.
+    pub(crate) fn step_drives(&mut self, work: impl Fn(usize) -> f32) {
+        for i in 0..self.pods.len() {
+            if self.pods[i].system != System::Engine {
+                continue;
+            }
+            let id = self.pods[i].spec.id;
+            let live = self.live_at(Device::Propulsion, id);
+            let p = &mut self.pods[i];
+            let step = if live { DT / START } else { -DT / COLD };
+            p.start = (p.start + step).clamp(0., 1.);
+            p.lit = live && (p.lit || p.start >= 1.);
+            let goal = if p.lit { work(i).min(1.) } else { 0. };
+            p.spin += (goal - p.spin) * DT / SPIN;
+            if goal == 0. && p.spin < 0.01 {
+                p.spin = 0.;
+            }
+            let mw = if p.lit { 0. } else { p.stats.get(Stat::Draw) };
+            self.set_load(Device::Propulsion, id, mw);
         }
     }
     pub fn reset(&mut self) {
@@ -999,7 +1049,6 @@ fn outfit(v: &mut Volume, s: PodSpec) {
             v.rect([61, 50, z - 23], [73, 78, z + 23], 3);
             v.rect([74, 51, 128], [74, 77, 172], 4);
             v.rect([75, 52, 130], [75, 75, 161], 16);
-            pull(v, s, true);
         }
         Role::Engine => {
             v.rect([73, 37, 281], [119, 86, 294], 3);

@@ -11,6 +11,8 @@ pub const LENS: f32 = 0.72;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Act {
     Launch,
+    /// Look at what is there instead of adding to it.
+    Inspect,
     Turn,
     /// Tip the part over about the port it docks with.
     Tip,
@@ -28,7 +30,7 @@ pub enum Act {
     Join,
 }
 /// Text buttons as (column, row, label), on the 100 x 56 glyph screen.
-pub const BUTTONS: [(usize, usize, &str, Act); 12] = [
+pub const BUTTONS: [(usize, usize, &str, Act); 13] = [
     (73, 39, " ENTER   ORDER THIS SHIP ", Act::Launch),
     (73, 40, " R       TURN PART       ", Act::Turn),
     (73, 41, " T       ROLL PART       ", Act::Tip),
@@ -39,6 +41,7 @@ pub const BUTTONS: [(usize, usize, &str, Act); 12] = [
     (73, 46, " N       NEXT EXAMPLE    ", Act::Preset),
     (73, 47, " BKSP    START OVER      ", Act::Clear),
     (73, 48, " ESC     KEEP THE OLD ONE", Act::Leave),
+    (73, 49, " I       INSPECT ROOMS   ", Act::Inspect),
     (32, 2, " H  HOST A CREW ", Act::Host),
     (51, 2, " J  JOIN A CREW ", Act::Join),
 ];
@@ -78,6 +81,17 @@ pub struct Hover {
     /// Equipment under the mouse, in front of the hull.
     pub gear: Option<usize>,
 }
+/// Something in the ship, and the view to go back to after a close look at it.
+#[derive(Clone, Copy, Debug)]
+struct Close {
+    part: usize,
+    gear: Option<usize>,
+    pitch: f32,
+    distance: f32,
+    cut: i32,
+}
+/// How a close look is framed.
+const STEEP: f32 = -0.95;
 pub struct Editor {
     pub design: Design,
     pub pick: usize,
@@ -108,6 +122,11 @@ pub struct Editor {
     distance: f32,
     focus: Vec3,
     mouse: Option<[f32; 2]>,
+    /// Nothing is held, and a click looks into what is under the mouse.
+    pub inspect: bool,
+    close: Option<Close>,
+    /// Pitch and distance that the camera is on its way to.
+    goal: Option<(f32, f32)>,
 }
 impl Editor {
     pub fn new(design: Design) -> Self {
@@ -134,8 +153,13 @@ impl Editor {
             distance: 0.,
             focus: Vec3::ZERO,
             mouse: None,
+            inspect: false,
+            close: None,
+            goal: None,
         };
         e.show("HALLWAY");
+        // Nothing is placed until a part is picked.
+        e.inspect = true;
         e.focus = e.middle();
         e.step_back();
         e
@@ -253,8 +277,115 @@ impl Editor {
     pub fn preview(&self) -> Sim {
         Sim::from_design(&self.draft())
     }
-    /// Center of the placed parts, in design cells.
+    /// The part or equipment being inspected: the one up close, or else the one
+    /// under the mouse.
+    pub fn target(&self) -> Option<(usize, Option<usize>)> {
+        let close = self.close.map(|c| (c.part, c.gear));
+        let over = self.hover.map(|h| (h.part, h.gear));
+        close.or(over).filter(|_| self.inspect)
+    }
+    /// What it is, and the run it was made in.
+    pub fn target_module(&self) -> Option<(Module, u32)> {
+        Some(match self.target()? {
+            (_, Some(g)) => (self.design.gear[g].module, self.design.gear[g].run),
+            (p, _) => (self.design.parts[p].module, self.design.parts[p].run),
+        })
+    }
+    pub fn close_up(&self) -> bool {
+        self.close.is_some()
+    }
+    /// Name tags for the rooms in view, nearest first: where on the screen, as from
+    /// aim(), and whether it is the one being inspected.
+    pub fn tags(&self) -> Vec<([f32; 2], &'static str, bool)> {
+        if !self.inspect {
+            return Vec::new();
+        }
+        let (eye, head) = self.camera();
+        let ceiling = self.ceiling().unwrap_or(f32::INFINITY);
+        let mut boxes = Vec::new();
+        for (i, p) in self.design.parts.iter().enumerate() {
+            for t in p.tiles() {
+                let lo = (t * TILE).as_vec3() + 4.;
+                let hi = lo + TILE as f32 - 8.;
+                if lo.y < ceiling {
+                    boxes.push((i, lo, hi.min(Vec3::new(hi.x, ceiling, hi.z))));
+                }
+            }
+        }
+        // The room that is seen first on the way to a point.
+        let first = |at: Vec3| {
+            let inv = (at - eye).map(|v| 1. / if v.abs() < 1e-4 { 1e-4 } else { v });
+            let met = boxes.iter().filter_map(|(i, lo, hi)| {
+                let (a, b) = ((*lo - eye) * inv, (*hi - eye) * inv);
+                let near = a.min(b).max_element();
+                (near > 0. && near < a.max(b).min_element()).then_some((near, *i))
+            });
+            met.min_by(|a, b| a.0.total_cmp(&b.0)).map(|m| m.1)
+        };
+        let mut out = Vec::new();
+        for (i, p) in self.design.parts.iter().enumerate() {
+            let marked = self.target() == Some((i, None));
+            // In the middle, or else on a side that nothing is in front of.
+            let sides = boxes.iter().filter(|b| b.0 == i).flat_map(|(_, lo, hi)| {
+                let (c, half) = ((*lo + *hi) * 0.5, (*hi - *lo) * 0.5);
+                let axes = [Vec3::Y, Vec3::X, Vec3::Z];
+                let all = axes.into_iter().flat_map(|a| [a, -a]);
+                all.map(move |a| c + a * half * 0.9)
+            });
+            let mut spots = std::iter::once(center(p)).chain(sides);
+            let Some(at) = spots.find(|at| marked || first(*at) == Some(i)) else {
+                continue;
+            };
+            let to = head.inverse() * (at - eye);
+            if to.z < -1. {
+                let uv = [to.x / -to.z / LENS, to.y / to.z / LENS];
+                out.push((-to.z, (uv, p.module.name, marked)));
+            }
+        }
+        out.sort_by(|a, b| (!a.1 .2, a.0).partial_cmp(&(!b.1 .2, b.0)).unwrap());
+        out.into_iter().map(|t| t.1).collect()
+    }
+    /// Go up to what is under the mouse, with the decks above it cut away. Again, or
+    /// on nothing, goes back.
+    fn look_closer(&mut self) {
+        let over = self.hover.map(|h| (h.part, h.gear));
+        let now = self.close.map(|c| (c.part, c.gear));
+        let Some((part, gear)) = over.filter(|_| over != now) else {
+            return self.step_away();
+        };
+        let was = self.close.unwrap_or(Close {
+            part,
+            gear,
+            pitch: self.pitch,
+            distance: self.distance,
+            cut: self.cut,
+        });
+        self.close = Some(Close { part, gear, ..was });
+        let p = self.design.parts[part];
+        let tiles = || p.tiles().map(|t| t.y);
+        let (low, high) = (tiles().min().unwrap(), tiles().max().unwrap());
+        // Equipment outside may be on the very roof that a cut would hide.
+        let outside = gear.is_some_and(|g| !self.design.gear[g].inside());
+        self.cut = match outside {
+            true => 0,
+            false => self.design.core().1.y - high + 1,
+        };
+        let size = p.module.size.max_element().max(high - low + 1);
+        self.goal = Some((STEEP, 90. + 75. * size as f32));
+        self.refresh();
+    }
+    /// Back to where a close look began.
+    fn step_away(&mut self) {
+        if let Some(c) = self.close.take() {
+            self.cut = c.cut;
+            self.goal = Some((c.pitch, c.distance));
+        }
+    }
+    /// What the camera turns about.
     fn middle(&self) -> Vec3 {
+        if let Some(c) = self.close {
+            return center(&self.design.parts[c.part]);
+        }
         let (lo, hi) = self.design.core();
         (lo + hi + 1).as_vec3() * TILE as f32 * 0.5
     }
@@ -265,12 +396,20 @@ impl Editor {
     }
     /// Ease the view toward the middle of the ship. True while moving.
     pub fn glide(&mut self) -> bool {
-        let to = self.middle() - self.focus;
-        if to.length() < 0.3 {
-            return false;
+        let mut moving = false;
+        if let Some((pitch, distance)) = self.goal {
+            let (a, b) = (pitch - self.pitch, distance - self.distance);
+            self.pitch += a * 0.18;
+            self.distance += b * 0.18;
+            moving = a.abs() > 0.003 || b.abs() > 0.3;
+            self.goal = self.goal.filter(|_| moving);
         }
-        self.focus += to * 0.18;
-        true
+        let to = self.middle() - self.focus;
+        if to.length() >= 0.3 {
+            self.focus += to * 0.18;
+            moving = true;
+        }
+        moving
     }
     /// Design cells to hull cells. The draft may be centered differently.
     pub fn shift(&self) -> Vec3 {
@@ -298,13 +437,14 @@ impl Editor {
     pub fn frame(&self) -> Option<(Vec3, Vec3, bool)> {
         let s = self.shift();
         let cells = |(lo, hi): Bounds, ok| (lo.as_vec3() + s, (hi + 1).as_vec3() + s, ok);
+        if let Some((part, gear)) = self.target() {
+            let Some(g) = gear.map(|g| self.design.gear[g]) else {
+                return Some(cells(around(&self.design.parts[part]), true));
+            };
+            return Some(cells(g.bounds(&self.design.hardpoint(&g)?), true));
+        }
         Some(match (self.ghost?, self.hover) {
-            (Ok(Ghost::Part(p)), _) => {
-                let (lo, hi) = p
-                    .tiles()
-                    .fold((IVec3::MAX, IVec3::MIN), |(a, b), t| (a.min(t), b.max(t)));
-                cells((lo * TILE, hi * TILE + TILE - 1), true)
-            }
+            (Ok(Ghost::Part(p)), _) => cells(around(&p), true),
             (Ok(Ghost::Gear(g)), _) => cells(g.bounds(&self.design.hardpoint(&g)?), true),
             (Err(_), Some(h)) => {
                 let host = self.design.parts[h.part];
@@ -320,10 +460,12 @@ impl Editor {
         })
     }
     pub fn orbit(&mut self, dx: f32, dy: f32) {
+        self.goal = None;
         self.yaw -= dx;
         self.pitch = (self.pitch - dy).clamp(-1.5, 1.5);
     }
     pub fn zoom(&mut self, n: f32) {
+        self.goal = None;
         self.distance = (self.distance * (-n * 0.08).exp()).clamp(120., 1100.);
     }
     /// Which text control is at a glyph cell.
@@ -361,7 +503,7 @@ impl Editor {
         self.refresh();
     }
     fn refresh(&mut self) {
-        let ghost = self.hover.map(|h| {
+        let ghost = self.hover.filter(|_| !self.inspect).map(|h| {
             if self.module().mount.is_some() {
                 return self.mounting(h).map(Ghost::Gear);
             }
@@ -373,7 +515,7 @@ impl Editor {
                 good if good.is_empty() => Err(options
                     .first()
                     .and_then(|o| o.first())
-                    .map_or_else(|| self.no_port(h), |p| self.design.fits(*p).unwrap_err())),
+                    .map_or_else(|| self.no_port(h), |p| self.allows(*p).unwrap_err())),
                 good => {
                     let ways = &good[self.turn % good.len()];
                     Ok(Ghost::Part(ways[self.tip % ways.len()]))
@@ -385,6 +527,9 @@ impl Editor {
             self.ghost = ghost;
         }
     }
+    fn allows(&self, p: Part) -> Result<(), &'static str> {
+        self.design.fits(p).and_then(|_| self.design.sealed(p))
+    }
     /// Only the options that fit, still grouped by port.
     fn good(&self, options: &[Vec<Part>]) -> Vec<Vec<Part>> {
         options
@@ -392,7 +537,7 @@ impl Editor {
             .map(|o| {
                 o.iter()
                     .copied()
-                    .filter(|p| self.design.fits(*p).is_ok())
+                    .filter(|p| self.allows(*p).is_ok())
                     .collect::<Vec<_>>()
             })
             .filter(|o| !o.is_empty())
@@ -572,7 +717,7 @@ impl Editor {
         // Free places only matter with something to put there.
         let free = p
             .hardpoints()
-            .filter(|h| h.inside() && self.module().indoors() && !taken(h))
+            .filter(|h| h.inside() && !self.inspect && self.module().indoors() && !taken(h))
             .filter(|_| bay || self.module().system == System::Socket)
             .filter(|h| ray.dot(h.dir.as_vec3()) < 0.)
             .filter_map(|h| Some((h, None, meets(plate(&h))?)));
@@ -593,6 +738,7 @@ impl Editor {
     }
     /// Indices moved, so anything derived from them has to be found again.
     fn settle(&mut self) {
+        self.step_away();
         self.hover = None;
         self.ghost = None;
         self.stale = true;
@@ -601,6 +747,9 @@ impl Editor {
         self.aim(self.mouse);
     }
     pub fn place(&mut self) {
+        if self.inspect {
+            return self.look_closer();
+        }
         match self.ghost {
             Some(Ok(_)) => {
                 self.message = format!("{} ADDED", self.module().name);
@@ -634,6 +783,9 @@ impl Editor {
         over.map(|h| self.design.parts[h.part])
             .filter(is)
             .or_else(|| {
+                if self.inspect {
+                    return None;
+                }
                 let mut p = Part::new(self.module().id, [0; 3], 0);
                 p.stock = self.cases;
                 Some(p).filter(is)
@@ -666,6 +818,8 @@ impl Editor {
     pub fn select(&mut self, i: usize) {
         let c = catalog();
         self.pick = i % c.specs.len();
+        self.inspect = false;
+        self.step_away();
         self.turn = 0;
         self.tip = 0;
         self.message.clear();
@@ -677,6 +831,12 @@ impl Editor {
     /// Everything but launching and leaving, which belong to the window loop.
     pub fn act(&mut self, act: Act) {
         match act {
+            Act::Inspect => {
+                self.step_away();
+                self.inspect = !self.inspect;
+                self.message.clear();
+                self.aim(self.mouse);
+            }
             Act::Turn | Act::Tip => {
                 // With a single port to dock by, both keys roll the part.
                 let ports = self.hover.map_or(0, |h| self.good(&self.options(h)).len());
@@ -735,6 +895,16 @@ impl Editor {
             Act::Launch | Act::Leave | Act::Host | Act::Join => {}
         }
     }
+}
+/// The cells of all tiles of a part.
+fn around(p: &Part) -> Bounds {
+    let ends = (IVec3::MAX, IVec3::MIN);
+    let (lo, hi) = p.tiles().fold(ends, |(a, b), t| (a.min(t), b.max(t)));
+    (lo * TILE, hi * TILE + TILE - 1)
+}
+fn center(p: &Part) -> Vec3 {
+    let (lo, hi) = around(p);
+    (lo + hi + 1).as_vec3() * 0.5
 }
 /// The space over the brackets of a hardpoint inside.
 fn plate(h: &Hardpoint) -> Bounds {

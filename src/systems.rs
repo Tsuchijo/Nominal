@@ -103,13 +103,14 @@ impl Ship {
         let p = &mut self.pods[i];
         p.fuel = (p.fuel - need.max(0.)).max(0.);
     }
-    /// Megawatts from reactors and sunlight right now.
+    /// Megawatts from reactors, sunlight and engines right now.
     pub fn generate(&mut self, sun: Vec3) {
         let mut total = 0.;
         for p in self.pods.iter().filter(|p| p.connected && p.running()) {
             let exposure = match p.system {
                 System::Reactor => p.plugged(),
                 System::Solar => sun.dot(p.normal.as_vec3()).max(0.),
+                System::Engine => p.spin,
                 _ => 0.,
             };
             total += exposure * p.stats.get(Stat::Power);
@@ -235,7 +236,7 @@ impl Sim {
                 })
             };
             match p.system {
-                System::Engine if self.ship.live_at(Device::Propulsion, id) => {
+                System::Engine if p.lit && self.ship.live_at(Device::Propulsion, id) => {
                     let boost = self.ship.live_at(Device::Boost, id);
                     let force = p.stats.get(Stat::Thrust) * if boost { BOOST } else { 1. };
                     add(Kind::Engine, p.facing.as_vec3() * force);

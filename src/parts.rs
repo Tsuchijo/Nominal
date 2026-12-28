@@ -372,6 +372,28 @@ impl Design {
         }
         Ok(())
     }
+    /// Whether the doors of a part that is about to be added keep the air in: a hangar
+    /// is open to space, so only a room that can be pumped out may lead to it. Ships
+    /// saved before this rule still load.
+    pub fn sealed(&self, part: Part) -> Result<(), &'static str> {
+        let mut next = self.clone();
+        next.parts.push(part);
+        let me = self.parts.len();
+        for j in next.joints().iter().filter(|j| j.open) {
+            let (a, b) = j.parts;
+            if a != me && b != me {
+                continue;
+            }
+            let (a, b) = (next.parts[a].module, next.parts[b].module);
+            if a.vacuum() && !b.airlock() || b.vacuum() && !a.airlock() {
+                return Err(match part.module.vacuum() {
+                    true => "OPEN TO SPACE. PUT IT ON A BAY LOCK",
+                    false => "THAT ROOM IS OPEN TO SPACE. PUT A BAY LOCK HERE",
+                });
+            }
+        }
+        Ok(())
+    }
     /// Whether another part is docked where equipment stands inside.
     fn doorway(&self, g: &Gear) -> bool {
         let out = -g.dir;
