@@ -133,6 +133,15 @@ Built, in `src/backup.rs`.
 
 Built. Every pod people can enter has a red light with its own cell, so it works without power until it is shot away. It flashes for a fire, a tripped breaker, lost life support, or low air in that room.
 
+## Sensor station
+
+Built, in `src/sensors.rs`. The radar beside the helm now has three pages: radar with a life scan, room status and controls, and room cameras.
+
+- It covers part of the diagnostics chain: the plan lists each room with its air, power and doors. A room cut off from the copper trunk shows NO LINK, and takes no orders. Once data cables exist, this should depend on them instead.
+- Venting takes 8 seconds and goes out through the air pipes. It loses the air for good. Airlocks use their pump instead.
+- Venting, and opening a door with no air on one side, need a second click.
+- **Proposed:** locking doors from here, against boarders. For now they can always be opened by hand.
+
 ## Large reactor
 
 Built. Two by two tiles and 45 MW, with the vessel in the middle, a walkway around it and doors on all four sides. The breaker panel is on a cabinet in front. Its heat of 28 MW takes about four radiator wings. The numbers are a first guess, in `modules/systems.toml`.

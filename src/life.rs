@@ -34,6 +34,8 @@ pub enum Supply {
     Backup,
     /// Airless on purpose.
     Pumped,
+    /// Being emptied into space by the sensor station.
+    Vented,
 }
 impl Supply {
     pub fn label(self) -> &'static str {
@@ -46,6 +48,7 @@ impl Supply {
             Supply::Open => "OPEN",
             Supply::Backup => "SPARE",
             Supply::Pumped => "PUMPED",
+            Supply::Vented => "VENTED",
         }
     }
 }
@@ -156,6 +159,8 @@ impl Sim {
                 let air = c.air.pressure(pod);
                 let supply = if c.open(pod) {
                     Supply::Open
+                } else if c.dump[pod] {
+                    Supply::Vented
                 } else if c.held(pod) {
                     Supply::Pumped
                 } else if c.backup[pod] && air >= LOW && c.holes.iter().all(|h| h.pod != pod) {

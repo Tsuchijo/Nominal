@@ -215,7 +215,7 @@ impl Sim {
     }
 }
 /// Side names that fit a small screen.
-fn short(side: &str) -> &'static str {
+pub(crate) fn short(side: &str) -> &'static str {
     match side {
         "fore" => "FORE",
         "aft" => "AFT",

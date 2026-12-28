@@ -32,9 +32,10 @@ impl Default for Lock {
     }
 }
 impl Cabin {
-    /// Whether the pressure switch is keeping life support out of a pod.
+    /// Whether the pressure switch or the sensor station is keeping life support
+    /// out of a pod.
     pub(crate) fn held(&self, pod: usize) -> bool {
-        self.locks[pod].is_some_and(|l| l.phase != Phase::Normal)
+        self.dump[pod] || self.locks[pod].is_some_and(|l| l.phase != Phase::Normal)
     }
     /// Seconds until a change of pressure is done.
     fn wait(&self, pod: usize) -> f32 {

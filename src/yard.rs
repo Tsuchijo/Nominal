@@ -453,6 +453,27 @@ pub fn assemble(design: &Design) -> Built {
             }
         }
     }
+    // A camera in every room, before equipment, so that it stays where it is when
+    // the crew adds some.
+    let kept: Vec<(IVec3, IVec3)> = places
+        .iter()
+        .map(|(s, _)| {
+            let h = IVec3::splat(crate::modules::slot_half(s.size) + 1);
+            let c = s.pos.floor().as_ivec3();
+            (c - h, c + h)
+        })
+        .collect();
+    let rooms: Vec<(usize, Vec<IVec3>)> = (design.parts.iter().enumerate())
+        .filter(|(_, p)| p.module.walkable)
+        .map(|(i, p)| {
+            let own = p.tiles().take(p.module.enclosed().len());
+            (i, own.map(|t| t + shift).collect())
+        })
+        .collect();
+    let mut eyes: Vec<crate::sensors::Eye> = Vec::new();
+    for (i, own) in &rooms {
+        eyes.extend(crate::sensors::hang(&mut v, *i, own, &kept));
+    }
     // Equipment goes on over the finished skin.
     for g in &design.gear {
         let Some(h) = design.hardpoint(g) else {
@@ -592,6 +613,16 @@ pub fn assemble(design: &Design) -> Built {
             beacons.extend(beacon(&mut v, *t, &places, &vents).map(|c| (tile, c)));
         }
     }
+    // Whatever came later may have knocked a camera off its corner.
+    for (i, own) in &rooms {
+        let at = eyes.iter().position(|e| e.pod == *i);
+        if at.is_some_and(|k| !eyes[k].whole(&v)) || at.is_none() {
+            if let Some(k) = at {
+                eyes.remove(k).clear(&mut v);
+            }
+            eyes.extend(crate::sensors::hang(&mut v, *i, own, &full));
+        }
+    }
     let piles = stacks
         .into_iter()
         .map(|(at, axes, n, tray)| Pile::new(at, axes, n, tray, &v))
@@ -625,6 +656,7 @@ pub fn assemble(design: &Design) -> Built {
     ship.tiles = tiles;
     ship.beacons = beacons;
     ship.vents = vents;
+    ship.eyes = eyes;
     for p in &mut ship.pods {
         if matches!(p.system, System::PointDefense | System::Camera)
             || p.bounds.is_some() && p.system.weapon()

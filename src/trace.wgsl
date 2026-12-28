@@ -24,7 +24,7 @@ struct View {
     glow:vec4f, // sparks
     sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
     feeds:array<vec4f,7>, // working screens, one bit per tile
-    monitors:array<vec4f,35>, // screens at the desk in use, five rows each. See main.rs
+    monitors:array<vec4f,40>, // screens at the desk in use, five rows each, and the sensor station. See main.rs
     beacons:array<vec4f,7>, // emergency lights that are lit, one bit per tile
 }
 const DIM=vec3u(448,448,512);
@@ -449,8 +449,8 @@ fn raster(h:Hit,d:vec3f)->f32{
     return 1.-.2*show*step(.5,fract(v*2.));
 }
 // Which of the screens at the helm p is on, and where from its top left corner.
-fn monitor(p:vec3f)->vec3f{
-    for(var i=0u;i<7u;i++){
+fn monitor(p:vec3f,first:u32,end:u32)->vec3f{
+    for(var i=first;i<end;i++){
         let c=cam.monitors[5u*i];
         if(c.w<.5){continue;}
         let a=cam.monitors[5u*i+1u];let b=cam.monitors[5u*i+2u];
@@ -458,6 +458,13 @@ fn monitor(p:vec3f)->vec3f{
         if(u>=0.&&u<a.w&&v>=0.&&v<b.w&&abs(dot(r,cross(a.xyz,b.xyz)))<1.6){return vec3f(u,v,f32(i));}
     }
     return vec3f(0.,0.,-1.);
+}
+// The ray that a place on a screen stands for.
+fn through(at:vec3f)->vec3f{
+    let i=u32(at.z);
+    let w=cam.monitors[5u*i+1u].w;let t=cam.monitors[5u*i+2u].w;
+    let q=vec2f(2.*at.x-w,t-2.*at.y)/t*cam.monitors[5u*i+3u].w;
+    return normalize(turn(cam.monitors[5u*i+4u],vec3f(q,-1.)));
 }
 fn render(eye:vec3f,way:vec3f)->vec3f{
     var o=eye;var d=way;
@@ -476,7 +483,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         o=h.p+d*jump;past=h.t+jump;
         h=trace(o,d,1e5);
     }else if(h.m==29u){
-        let at=monitor(h.p);
+        let at=monitor(h.p,0u,7u);
         if(at.z<0.){return vec3f(.004);}
         let i=u32(at.z);
         if(at.y<1.){
@@ -495,10 +502,16 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         if(cam.monitors[5u*i].w>1.5){
             // Carry on from the camera instead.
             feed=raster(h,d);
-            let lens=cam.monitors[5u*i+3u];
-            let w=cam.monitors[5u*i+1u].w;let t=cam.monitors[5u*i+2u].w;
-            let q=vec2f(2.*at.x-w,t-2.*at.y)/t*lens.w;
-            o=lens.xyz;d=normalize(turn(cam.monitors[5u*i+4u],vec3f(q,-1.)));
+            d=through(at);o=cam.monitors[5u*i+3u].xyz;
+            ray_o=o;ray_d=d;
+            h=trace(o,d,1e5);
+        }
+    }else if(h.m==26u){
+        // The camera of a room, on the sensor station.
+        let at=monitor(h.p,7u,8u);
+        if(at.z>0.&&cam.monitors[35].w>1.5){
+            feed=raster(h,d);
+            d=through(at);o=cam.monitors[38].xyz;
             ray_o=o;ray_d=d;
             h=trace(o,d,1e5);
         }

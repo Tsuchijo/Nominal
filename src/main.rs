@@ -12,6 +12,7 @@ use std::sync::Arc;
 use winit::window::Window;
 mod desktop;
 mod diagnostics;
+mod glass;
 mod hud;
 mod radar;
 mod renderer;
@@ -48,8 +49,9 @@ const SPARKS: usize = 64;
 /// Rows of the View uniform in trace.wgsl.
 const ROWS: usize = BEACONS + 7;
 /// Emergency lights that are lit.
-const BEACONS: usize = MONITORS + 5 * nominal::camera::SCREENS;
-/// Screens at the helm: corner and state, two sides, camera, and its turn.
+const BEACONS: usize = MONITORS + 5 * (nominal::camera::SCREENS + 1);
+/// Screens at the helm: corner and state, two sides, camera, and its turn. The
+/// last is the picture on the sensor station.
 const MONITORS: usize = FEEDS + 7;
 /// Which tiles have working screens.
 const FEEDS: usize = EFFECTS + 8 + 2 * SPARKS;
@@ -622,6 +624,17 @@ impl Game {
                 row[4] = turn.into();
             }
         }
+        let glass = s.ship.pods.iter().find_map(|p| p.mount.nav);
+        let watched = s.nav_view().filter(|_| self.yard.is_none());
+        if let (Some(n), Some((eye, turn))) = (glass, watched) {
+            let row = &mut a[MONITORS + 5 * nominal::camera::SCREENS..];
+            let (top, size) = nominal::sensors::VIDEO;
+            row[0] = (n.panel.corner + n.panel.down * top).extend(2.).into();
+            row[1] = n.panel.across.extend(size.x).into();
+            row[2] = n.panel.down.extend(size.y).into();
+            row[3] = eye.extend(nominal::editor::LENS).into();
+            row[4] = turn.into();
+        }
         if s.design.is_some() {
             mark(&s.ship, &mut a[FEEDS..], |pod| s.ship.picture(pod as usize));
         } else {
@@ -670,7 +683,8 @@ impl Game {
                         (frame.moved(l, true), l.turn.inverse() * m.head)
                     }
                 };
-                (frame.eye.distance(s.pos) < NEAR).then_some((m.id, frame, head))
+                let near = |p: Vec3| frame.eye.distance(p) < NEAR;
+                (near(s.pos) || watched.is_some_and(|w| near(w.0))).then_some((m.id, frame, head))
             })
             .take(PEOPLE);
         let people = people.flat_map(|(id, frame, head)| {
@@ -1160,6 +1174,47 @@ fn custom_view(
             s.pos = nav.seat;
             s.head = nav.facing;
             s.mode = Mode::Console(Role::Nav);
+        }
+        // The pages of the sensor station, with a raider near and a room on fire.
+        "nav-rooms" | "nav-camera" | "nav-life" => {
+            if view == "nav-life" {
+                *s = Sim::hunt(&design, 7, 0, false);
+                s.hull.refresh();
+                if let Some(o) = &mut s.other {
+                    o.hull.refresh();
+                }
+            }
+            let nav = s.ship.pods[0].mount.nav.expect("a radar");
+            s.pos = nav.seat;
+            s.head = nav.facing;
+            s.mode = Mode::Console(Role::Nav);
+            for _ in 0..30 {
+                s.step(Default::default());
+            }
+            use nominal::sensors::{Key, Page};
+            let rooms = s.rooms();
+            let room = rooms
+                .iter()
+                .copied()
+                .find(|r| !matches!(s.ship.pods[*r].system, System::Helm));
+            let room = room.unwrap_or(0);
+            s.press(Key::Scan);
+            if view == "nav-life" {
+                s.press(Key::Page(Page::Radar));
+            } else {
+                let c = s.ship.pods[room].center + Vec3::new(0.5, -4., 0.5);
+                if let Some(at) = s.hull.pick_within(c, Vec3::new(0.4, -1., 0.3), 60.) {
+                    s.ignite(at - Vec3::new(0.4, -1., 0.3), Vec3::NEG_Y);
+                }
+                s.press(Key::Page(Page::Rooms));
+                s.press(Key::Room(room));
+                if view == "nav-camera" {
+                    s.press(Key::View);
+                }
+            }
+            for _ in 0..if view == "nav-life" { 100 } else { 300 } {
+                s.step(Default::default());
+            }
         }
         // The deck from behind the chairs, the bunks, and the way in from aft.
         "deck" | "bunks" | "lockers" | "quarters" => {

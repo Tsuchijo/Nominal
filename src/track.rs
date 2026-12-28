@@ -26,6 +26,8 @@ pub enum Target {
     Torpedo(u32),
     Wreck(u32),
     Item(u32),
+    /// Somebody adrift, for as long as a life scan shows them.
+    Person(u32),
     /// The ring that leads away from here, and the ship's place at the station.
     Gate,
     Berth,
@@ -44,12 +46,25 @@ pub struct Blip {
     pub range: f32,
     /// Speed at which the gap shrinks.
     pub closing: f32,
+    /// How many are alive aboard, once a life scan has reached it.
+    pub life: Option<usize>,
 }
 impl Sim {
     /// Everything nearby, ships first and then by distance.
     pub fn contacts(&self) -> Vec<Blip> {
         let f = &self.flight;
         let mut out = Vec::new();
+        let reach = self.scanned().unwrap_or(-1.);
+        let living = if reach >= 0. {
+            self.living()
+        } else {
+            Vec::new()
+        };
+        let link = self.link();
+        let theirs = |p: Vec3| {
+            let o = self.other.as_ref()?;
+            o.ship.tile_pod(link?.point(p))
+        };
         let mut add = |target, name, pos: Vec3, velocity: Vec3, size| {
             let to = pos - f.pos;
             let range = to.length();
@@ -62,6 +77,15 @@ impl Sim {
                     size,
                     range,
                     closing: (f.velocity - velocity).dot(to.normalize_or_zero()),
+                    life: match target {
+                        _ if range > reach => None,
+                        Target::Ship => {
+                            Some(living.iter().filter(|p| theirs(p.1).is_some()).count())
+                        }
+                        Target::Person(_) => Some(1),
+                        Target::Wreck(_) => Some(0),
+                        _ => None,
+                    },
                 });
             }
         };
@@ -85,6 +109,15 @@ impl Sim {
         for b in &self.debris.bodies {
             let size = b.size.as_vec3().length() * 0.025;
             add(Target::Wreck(b.id), "WRECKAGE", b.pos, b.velocity, size);
+        }
+        for &(id, p) in &living {
+            if self.ship.tile_pod(p).is_some() || theirs(p).is_some() {
+                continue;
+            }
+            let pos = self.global(p);
+            if pos.distance(f.pos) <= reach {
+                add(Target::Person(id as u32), "LIFE SIGN", pos, f.velocity, 1.);
+            }
         }
         // Loose freight that has left either ship.
         let mut adrift =
@@ -148,6 +181,8 @@ impl Sim {
         };
         self.contacts()
             .into_iter()
+            // Not whoever is looking.
+            .filter(|b| b.target != Target::Person(self.id as u32))
             .map(|b| (off(&b), b))
             .filter(|b| b.0 < CONE)
             .min_by(|a, b| a.0.total_cmp(&b.0))

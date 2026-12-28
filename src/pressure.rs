@@ -41,6 +41,8 @@ pub struct Settings {
     pub refill: f32,
     /// Seconds for an airlock to pump out all its air, and to let it back in.
     pub pump: f32,
+    /// Seconds to vent a full room into space from the sensor station.
+    pub dump: f32,
     pub vent: f32,
 }
 /// Kilograms of oxygen in a cubic metre at one atmosphere and 20 C.
@@ -67,6 +69,7 @@ impl Default for Settings {
             thrust: 1.,
             refill: 20.,
             pump: 1.5,
+            dump: 8.,
             vent: 1.5,
         }
     }

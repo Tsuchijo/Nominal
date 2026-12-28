@@ -132,6 +132,8 @@ pub struct Sim {
     pub items: Vec<crate::items::Item>,
     /// Emergency life support on the walls.
     pub units: Vec<crate::backup::Unit>,
+    /// What the sensor station is showing.
+    pub nav: crate::sensors::Station,
     pub slots: Vec<crate::items::Slot>,
     /// Item in the player's hands.
     pub carry: Option<usize>,
@@ -287,6 +289,7 @@ impl Sim {
             rejecting: 0.,
             items: Vec::new(),
             units: Vec::new(),
+            nav: Default::default(),
             slots: Vec::new(),
             carry: None,
             cabin: None,
@@ -743,16 +746,18 @@ impl Sim {
     }
     /// Contact on the radar screen under the crosshair.
     pub fn radar_aim(&self) -> Option<crate::track::Target> {
-        let (m, p) = self.point().filter(|p| p.0 == 26)?;
-        let (u, v) = self.panel_at(m, p)?.locate(p)?;
-        self.radar_pick(u, v)
-    }
-    fn touch_radar(&mut self) -> bool {
-        let target = self.radar_aim().filter(|_| self.sensing());
-        if target.is_some() {
-            self.set_lock(target);
+        match self.nav_aim()? {
+            crate::sensors::Key::Contact(t) => Some(t),
+            _ => None,
         }
-        target.is_some()
+    }
+    /// Use whatever is under the crosshair on the sensor station.
+    fn touch_radar(&mut self) -> bool {
+        let key = self.nav_aim();
+        if let Some(k) = key {
+            self.press(k);
+        }
+        key.is_some()
     }
     fn sync_breaker(&mut self) {
         if self.breaker_up == self.ship.tripped {
@@ -1100,6 +1105,7 @@ impl Sim {
     /// One tick of the ship itself and of everything aboard but the crew.
     pub(crate) fn step_vessel(&mut self) -> crate::flight::Motion {
         self.settle();
+        self.step_station();
         let mut jam = false;
         let crowd: Vec<Vec3> = self.crowd().collect();
         for h in &mut self.hatches {

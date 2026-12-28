@@ -20,6 +20,7 @@ fn settings() -> Settings {
         thrust: 1.,
         refill: 20.,
         pump: 6.,
+        dump: 8.,
         vent: 6.,
     }
 }

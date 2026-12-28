@@ -21,7 +21,7 @@ pub enum Action {
     Assist,
     /// R: free spin at the helm, or put away the tool or what is on the back.
     Spin,
-    /// T: lock on, or the next contact at the radar.
+    /// T: lock on, or the next contact or room at the sensor station.
     Lock,
     Follow,
     Lamp,
@@ -211,18 +211,19 @@ impl Sim {
                 self.unload()
             }
             Action::Spin => self.stash_tool(),
-            Action::Lock if nav => self.cycle(1),
+            Action::Lock if nav => self.leaf(1),
             Action::Lock if !on_foot => self.lock_on(),
             Action::Follow if !on_foot => self.toggle_follow(),
             Action::Lock | Action::Follow => {}
             Action::Lamp => self.flash = !self.flash,
             Action::Snap => self.snap_zoom(),
+            Action::Draw(n) if nav => self.flip(n.max(1) as usize - 1),
             Action::Draw(n) if self.on_screens() => self.watch(n.max(1) as usize - 1),
             Action::Draw(n @ 2..=3) if on_foot => self.draw_tool(n as usize - 2),
             Action::Draw(1) if on_foot => self.tool = Tool::Hands,
             Action::Draw(4) if on_foot => self.use_back(),
             Action::Draw(_) => {}
-            Action::Cycle(n) if nav => self.cycle(n as i32),
+            Action::Cycle(n) if nav => self.leaf(n as i32),
             Action::Cycle(_) => {}
             Action::Wheel(n) if on_foot && self.tool == Tool::Laser => {
                 self.radius = (self.radius + n).clamp(1., 4.)
@@ -262,6 +263,9 @@ impl Sim {
                 add(&[t.leg as u8 as f32, t.t]);
             }
         }
+        let reach = self.scanned().unwrap_or(-1.);
+        let room = self.chosen().map_or(-1., |r| r as f32);
+        add(&[self.nav.page as u8 as f32, room, reach]);
         for u in &self.units {
             add(&[u.port as f32, u.left]);
         }

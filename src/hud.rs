@@ -44,6 +44,12 @@ impl Hud {
             self.0[LABELS + screen * LABEL + k] = c as u32 + style * 256;
         }
     }
+    /// Part of a line, from a column on.
+    pub fn cells(&mut self, id: usize, row: usize, col: usize, style: u32, text: &str) {
+        for (k, c) in text.bytes().take(32 - col).enumerate() {
+            self.0[5856 + id * 768 + 32 * row + col + k] = c as u32 + style * 256;
+        }
+    }
     pub fn screen(&mut self, id: usize, row: usize, style: u32, text: &str) {
         for (k, c) in text
             .bytes()
@@ -863,6 +869,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     16 | 20 | 27 if deck => " STATION STAFF ONLY ",
                     15 | 19 => " TAKE HELM ",
                     26 if s.radar_aim().is_some() => " LOCK ON ",
+                    26 if s.nav_aim().is_some() => " TOUCH SCREEN ",
                     16 | 17 => " TOUCH CIRCUIT ",
                     27 => " TOUCH VALVE ",
                     18 | 21 if s.focus() == Some(Role::Arm) => " TAKE ARM ",
@@ -877,7 +884,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     }
                     _ => match s.focus() {
                         Some(Role::Bridge) => " TAKE HELM ",
-                        Some(Role::Nav) => " TAKE NAVIGATION ",
+                        Some(Role::Nav) => " TAKE SENSORS ",
                         Some(Role::Arm) => " TAKE ARM ",
                         Some(Role::Weapons) => " TAKE WEAPONS ",
                         _ => "",
@@ -1051,8 +1058,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             h.center(
                 53,
                 3,
-                " NAVIGATION    CLICK A CONTACT    T NEXT    F RELEASE ",
+                " SENSORS    1 RADAR    2 ROOMS    3 CAMERA    T NEXT    F RELEASE ",
             );
+            if let Some(nominal::sensors::Key::Room(r)) = s.nav_aim() {
+                h.center(50, 4, &format!(" {} ", s.room_name(r)));
+            }
             lock_line(&mut h, s);
         }
         _ => {

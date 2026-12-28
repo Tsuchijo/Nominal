@@ -124,6 +124,8 @@ pub struct Cabin {
     pub(crate) backup: Vec<bool>,
     /// Why life support is down.
     pub(crate) alarm: Option<&'static str>,
+    /// Pods being vented into space, or kept empty that way.
+    pub(crate) dump: Vec<bool>,
     /// Page of the valve panel.
     pub(crate) page: usize,
 }
@@ -243,6 +245,7 @@ impl Cabin {
             valves: vec![true; pods],
             fed: vec![false; pods],
             backup: vec![false; pods],
+            dump: vec![false; pods],
             alarm: None,
             page: 0,
         }
@@ -492,6 +495,15 @@ impl Cabin {
             }
         }
         open
+    }
+    /// Hatches of a pod, what is past each, and which way that is.
+    pub(crate) fn ways(&self, pod: usize) -> Vec<(usize, Option<usize>, Vec3)> {
+        let ways = self.doors.iter().filter_map(|d| match d.outer {
+            to if d.inner == pod => Some((d.hatch, to, d.out)),
+            Some(q) if q == pod => Some((d.hatch, Some(d.inner), -d.out)),
+            _ => None,
+        });
+        ways.collect()
     }
     /// Pods that share air with this one through open doors, itself included. Those
     /// that are open to space or pumped out are left out, and so is what lies beyond.
@@ -777,6 +789,10 @@ impl Sim {
             push(g.pos, &mut g.velocity);
         }
         self.step_locks(&mut cabin);
+        if let Some(pod) = cabin.step_dumps() {
+            let name = self.room_name(pod);
+            self.announce(format!("{name}   /   PIPE CUT, VENTING STOPPED"));
+        }
         self.replenish(&mut cabin);
         if damaged {
             if let Some(text) = cabin.news(&self.ship) {

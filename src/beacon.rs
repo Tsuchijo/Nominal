@@ -23,7 +23,7 @@ impl Sim {
         let mut on = vec![all; ship.pods.len()];
         for v in self.valves() {
             let thin = v.air < LOW && v.supply != Supply::Pumped;
-            on[v.pod] |= thin || v.supply == Supply::Leaking;
+            on[v.pod] |= thin || matches!(v.supply, Supply::Leaking | Supply::Vented);
         }
         on
     }

@@ -67,6 +67,7 @@ vessel! {
     /// A wreck: no power, no air, and nobody's.
     derelict: bool,
     fires: Vec<crate::fire::Fire>,
+    nav: crate::sensors::Station,
 }
 macro_rules! crew {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
