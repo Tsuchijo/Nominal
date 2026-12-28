@@ -75,6 +75,17 @@ impl Motion {
         self.turn
     }
 }
+impl Flight {
+    /// How it goes on without a push from anything.
+    pub(crate) fn steady(&self, dt: f32) -> Motion {
+        let w = self.spin();
+        Motion {
+            turn: Quat::from_scaled_axis(-w * dt),
+            push: Vec3::ZERO,
+            spin: (w, w),
+        }
+    }
+}
 impl Default for Flight {
     fn default() -> Self {
         Self {

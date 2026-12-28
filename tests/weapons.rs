@@ -8,12 +8,12 @@ use nominal::{
     flight::Input,
     items::Offer,
     modules::{module, Stat, System},
-    parts::{rotate, Design, Gear, Part, PRESETS, SIDES},
+    parts::{rotate, Design, Gear, Part, HULLS, SIDES},
     ship::Role,
     sim::{Mode, Sim},
 };
 fn preset(name: &str) -> Sim {
-    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
     supplied(Sim::from_design(
         &Design::from_text(text).expect("valid ship"),
     ))
@@ -79,7 +79,7 @@ fn one_desk_works_every_gun() {
 /// Two desks, and never two people on one gun.
 #[test]
 fn two_gunners_take_different_guns() {
-    let text = PRESETS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
     let mut s = Sim::salvage(&Design::from_text(text).unwrap(), 5, 1, true);
     let desks: Vec<usize> = (0..s.ship.pods.len())
         .filter(|&i| s.ship.pods[i].system == System::WeaponsStation)
@@ -302,7 +302,7 @@ fn the_yard_knows_what_guns_need() {
 }
 #[test]
 fn presets_have_working_guns() {
-    for (name, _) in PRESETS {
+    for (name, _) in HULLS {
         let mut s = preset(name);
         step(&mut s, 60);
         for k in 0..s.guns.len() {

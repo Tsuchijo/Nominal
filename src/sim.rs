@@ -13,8 +13,10 @@ pub(crate) const RADIUS: f32 = 5.2;
 const ZOOM: f32 = 10.;
 const QUICK: f32 = 4.;
 /// How far the laser cutter reaches, and how deep it goes, in cells.
-pub const TORCH: f32 = 60.;
+const TORCH: f32 = 60.;
 const DEPTH: f32 = 50.;
+use crate::airlock::FLING;
+use crate::drone::FOCUS;
 /// Most lines it burns in a tick to keep up with a sweep.
 const LINES: i32 = 32;
 /// Reach of the mount saw, and the seconds it takes to free something.
@@ -57,6 +59,8 @@ pub struct Sim {
     pub grab: Option<crate::haul::Grab>,
     /// Seconds the saw has been held on one spot.
     pub(crate) sawing: f32,
+    /// Set while a drone's tools are used in place of the crew's own.
+    pub(crate) remote: bool,
     /// The robot arm, if the ship has one.
     pub arm: Option<crate::arm::Arm>,
     /// The compactor, and the stacks of cubes.
@@ -274,6 +278,7 @@ impl Sim {
             job: None,
             grab: None,
             sawing: 0.,
+            remote: false,
             arm: None,
             press: Default::default(),
             piles: Vec::new(),
@@ -837,6 +842,14 @@ impl Sim {
         );
         self.survey();
     }
+    /// How far the laser cutter in use reaches, in cells.
+    pub fn torch(&self) -> f32 {
+        if self.remote {
+            TORCH * FOCUS
+        } else {
+            TORCH
+        }
+    }
     /// Hold the laser on scrap. It burns deep at once, and joins this tick's line
     /// to the last, so that a sweep leaves one clean cut.
     pub(crate) fn step_torch(&mut self, i: Input) {
@@ -844,11 +857,13 @@ impl Sim {
         if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Laser {
             return;
         }
-        let Some(hit) = self.scrap_ahead(TORCH) else {
+        let Some(hit) = self.scrap_ahead(self.torch()) else {
             if self.remaining <= 0. {
-                let near = self.reach(self.pos, self.basis()[0], TORCH);
+                let near = self.reach(self.pos, self.basis()[0], self.torch());
                 self.notify(if near.is_some() {
                     "THE LASER ONLY CUTS SCRAP"
+                } else if self.remote {
+                    "GET CLOSER   /   THIS LASER REACHES 6 M"
                 } else {
                     "GET CLOSER   /   THE LASER REACHES 3 M"
                 });
@@ -866,7 +881,8 @@ impl Sim {
             .filter(|l| (l.body, l.other) == (now.body, now.other))
             .unwrap_or(now);
         let radius = self.radius;
-        let along = from.dir.distance(now.dir) * (now.range + DEPTH);
+        let depth = if self.remote { DEPTH * FOCUS } else { DEPTH };
+        let along = from.dir.distance(now.dir) * (now.range + depth);
         let moved = from.eye.distance(now.eye) + along;
         let n = (moved / radius).ceil().clamp(1., LINES as f32) as i32;
         let lines = (1..=n).map(|k| {
@@ -874,7 +890,7 @@ impl Sim {
             let eye = from.eye.lerp(now.eye, t);
             let dir = from.dir.lerp(now.dir, t).normalize_or(now.dir);
             let near = from.range.min(now.range) - radius;
-            let far = from.range + (now.range - from.range) * t + DEPTH;
+            let far = from.range + (now.range - from.range) * t + depth;
             (eye + dir * near, eye + dir * far)
         });
         if let Some(i) = hit.body.and_then(|id| self.debris.find(id)) {
@@ -915,7 +931,9 @@ impl Sim {
             self.derelict
         };
         let own = |id: u32| self.fleet.all.iter().any(|d| d.id == id);
-        let piece = hit.body.is_some_and(|id| !own(id));
+        let owner = |id: u32| self.debris.find(id).map(|i| self.debris.bodies[i].owner);
+        let goods = |id: u32| owner(id).is_some_and(crate::salvage::special);
+        let piece = hit.body.is_some_and(|id| !own(id) && !goods(id));
         (piece || wreck).then_some(hit)
     }
     /// Equipment on the outside of the wreck, or of a piece of it, that the saw
@@ -1107,7 +1125,7 @@ impl Sim {
     }
     /// Ease the view toward the zoom. Turning slows by the same amount, so a
     /// hand movement covers as much of the picture as before.
-    fn focus_view(&mut self) {
+    pub(crate) fn focus_view(&mut self) {
         let mut i = self.input;
         let now = (self.mode, self.guiding().is_some());
         if now != self.outlook {
@@ -1129,7 +1147,7 @@ impl Sim {
         self.input = i;
     }
     /// Turn the head of someone who is seated.
-    fn look_about(&mut self, i: Input) {
+    pub(crate) fn look_about(&mut self, i: Input) {
         if self.mode == Mode::Console(Role::Nav) {
             self.turn_model(i.axes);
         }
@@ -1168,8 +1186,13 @@ impl Sim {
         let mut jam = false;
         let crowd: Vec<Vec3> = self.crowd().collect();
         self.step_doors(&crowd);
-        for h in &mut self.hatches {
-            jam |= h.advance(&mut self.hull, &mut self.blueprint, &crowd);
+        for i in 0..self.hatches.len() {
+            // Pressure throws a door open.
+            let n = if self.blown(i) { FLING } else { 1 };
+            for _ in 0..n {
+                let h = &mut self.hatches[i];
+                jam |= h.advance(&mut self.hull, &mut self.blueprint, &crowd);
+            }
         }
         if jam {
             self.announce("HATCH OBSTRUCTED / REVERSING")

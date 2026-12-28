@@ -5,12 +5,12 @@ use glam::{Quat, Vec3};
 use nominal::{
     flight::Input,
     modules::System,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     ship::{Device, Role},
     sim::{Mode, Sim, Tool, DT},
 };
 fn preset(name: &str) -> Sim {
-    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
     supplied(Sim::from_design(&Design::from_text(text).expect("valid ship")).with_raider())
 }
 fn step(s: &mut Sim, n: usize) {

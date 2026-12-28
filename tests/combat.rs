@@ -10,7 +10,7 @@ use nominal::{
     gunnery::Shot,
     items::Offer,
     modules::{catalog, System},
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     ship::{Device, Role},
     sim::{Mode, Sim, Tool},
     torpedo::{open, Torpedo, COVER, GUARD},
@@ -18,7 +18,7 @@ use nominal::{
 mod common;
 use common::supplied;
 fn design(name: &str) -> Design {
-    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
     Design::from_text(text).unwrap()
 }
 fn hunt(two: bool) -> Sim {
@@ -752,4 +752,96 @@ fn turrets_work_together() {
     let (many, both) = first(false);
     assert!(both);
     assert!(many < first(true).0);
+}
+/// Stations of this kind that they are working.
+fn posted(s: &Sim, role: Role) -> Vec<usize> {
+    let all = s
+        .foes
+        .iter()
+        .filter(|f| f.person.mode == Mode::Console(role));
+    all.map(|f| f.person.station).collect()
+}
+#[test]
+fn every_gunner_has_a_station_and_a_gun_of_their_own() {
+    let mut s = supplied(Sim::hunt_heavy(&design("GUNSHIP"), 7, false));
+    s.truce = 1e9;
+    step(&mut s, 60 * 8);
+    let mut at = posted(&s, Role::Weapons);
+    let n = at.len();
+    assert!(n > 1);
+    at.sort();
+    at.dedup();
+    assert_eq!(at.len(), n);
+    // And a gun, once there is something to shoot at.
+    s.truce = 0.;
+    step(&mut s, 60 * 3);
+    let all = s.foes.iter().map(|f| &f.person);
+    let all = all.filter(|p| p.mode == Mode::Console(Role::Weapons));
+    let mut guns: Vec<usize> = all.map(|p| p.camera).collect();
+    let n = guns.len();
+    assert!(n > 1);
+    guns.sort();
+    guns.dedup();
+    assert_eq!(guns.len(), n);
+}
+#[test]
+fn somebody_takes_over_from_a_dead_pilot() {
+    let mut s = calm();
+    step(&mut s, 60 * 5);
+    let i = s
+        .foes
+        .iter()
+        .position(|f| f.person.mode == Mode::Console(Role::Bridge));
+    s.foes[i.expect("a pilot")].person.crew.lost = true;
+    let able = |s: &Sim| {
+        let mut all = s.foes.iter().filter(|f| f.able());
+        all.any(|f| f.person.mode == Mode::Console(Role::Bridge))
+    };
+    assert!(!able(&s));
+    assert!(until(&mut s, Input::default(), 60, able));
+}
+#[test]
+fn they_keep_their_stations_without_air() {
+    let mut s = calm();
+    step(&mut s, 60 * 5);
+    for _ in 0..60 * 40 {
+        let air = &mut s.other.as_mut().unwrap().cabin.as_mut().unwrap().air;
+        for k in 0..air.volumes.len() {
+            let all = air.pressure(k);
+            air.add(k, -all);
+        }
+        s.step(Input::default());
+    }
+    assert!(!posted(&s, Role::Bridge).is_empty() && !posted(&s, Role::Weapons).is_empty());
+    assert!(s.foes.iter().all(|f| f.able()));
+}
+#[test]
+fn they_set_a_tripped_breaker_again() {
+    let mut s = calm();
+    s.other.as_mut().unwrap().ship.tripped = true;
+    let on = |s: &Sim| !s.other.as_ref().unwrap().ship.tripped;
+    assert!(until(&mut s, Input::default(), 60, on));
+}
+/// A ship that can neither fly nor shoot gives up, however many are left aboard.
+#[test]
+fn a_crippled_ship_surrenders() {
+    let mut s = calm();
+    let ship = |s: &mut Sim, hit: &dyn Fn(&nominal::ship::Pod) -> bool| {
+        for p in &mut s.other.as_mut().unwrap().ship.pods {
+            if hit(p) {
+                p.wrecked = true;
+                p.terminal = false;
+            }
+        }
+    };
+    let won = |s: &Sim| !s.fighting();
+    ship(&mut s, &|p| p.spec.role == Role::Engine);
+    assert!(
+        !until(&mut s, Input::default(), 5, won),
+        "it still has guns"
+    );
+    ship(&mut s, &|p| p.system.weapon());
+    let before = s.job.as_ref().unwrap().bank;
+    assert!(until(&mut s, Input::default(), 6, won));
+    assert!(s.job.as_ref().unwrap().bank > before);
 }

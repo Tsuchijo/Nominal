@@ -44,6 +44,13 @@ pub struct Settings {
     /// Seconds to vent a full room into space from the sensor station.
     pub dump: f32,
     pub vent: f32,
+    /// How quickly a lock empties through its open outer door: the share of what is
+    /// in it, for each second.
+    pub rush: f32,
+    /// Speed that this gives to somebody in it, or in front of it, in cells/s.
+    pub blast: f32,
+    /// How much harder air pulls through the inner door of a lock.
+    pub slam: f32,
 }
 /// Kilograms of oxygen in a cubic metre at one atmosphere and 20 C.
 const DENSITY: f32 = 1.33;
@@ -71,6 +78,9 @@ impl Default for Settings {
             pump: 1.5,
             dump: 8.,
             vent: 1.5,
+            rush: 12.,
+            blast: 280.,
+            slam: 2.5,
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::{
     asteroid::{self, Metals, ORES},
     encounter::Vessel,
     fracture::Body,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     ship::{Role, Ship},
     sim::{Mode, Sim, DT},
     station::{Contract, Dock, Place, Trip},
@@ -69,6 +69,15 @@ pub struct Worth {
     pub parts: Vec<(usize, bool)>,
 }
 impl Worth {
+    /// A cube of one metal, as heavy as the compactor makes them.
+    pub(crate) fn pure(metal: usize) -> Self {
+        let mut w = Self {
+            tonnes: asteroid::ORES[metal].load,
+            ..Default::default()
+        };
+        w.metals[metal] = w.tonnes;
+        w
+    }
     pub fn finds(&self) -> bool {
         !self.parts.is_empty()
     }
@@ -144,6 +153,11 @@ pub struct Job {
     pub husk: Option<Box<Volume>>,
     /// Set while the other ship is a hostile one, or was.
     pub fight: Option<crate::bounty::Fight>,
+    /// A delivery that is under way.
+    pub haul: Option<crate::freight::Haul>,
+    pub cart: crate::cart::Cart,
+    /// Page of the price list in the station's shop.
+    pub page: usize,
 }
 impl Job {
     pub(crate) fn new(seed: u32) -> Self {
@@ -172,6 +186,9 @@ impl Job {
             locker: None,
             husk: None,
             fight: None,
+            haul: None,
+            cart: Default::default(),
+            page: 0,
         }
     }
 }
@@ -183,6 +200,10 @@ fn list(m: &Metals) -> String {
     };
     let all: Vec<_> = asteroid::present(m).into_iter().map(one).collect();
     all.join(", ")
+}
+/// Loose pieces that are no scrap, whoever cuts them up.
+pub(crate) fn special(owner: usize) -> bool {
+    matches!(owner, crate::freight::FREIGHT | crate::cart::CART)
 }
 fn weight(v: &Volume) -> f32 {
     v.counts.iter().sum::<u32>() as f32 / DENSITY
@@ -218,7 +239,7 @@ fn count(lo: IVec3, hi: IVec3, solid: impl Fn(IVec3) -> bool) -> u32 {
 /// A dead ship with holes in it. The same number and seed give the same wreck.
 fn derelict(number: u32, seed: u32) -> (Sim, Vec<Find>, &'static str) {
     let kind = WRECKS[(number.max(1) as usize - 1) % WRECKS.len()];
-    let text = PRESETS.iter().find(|p| p.0 == kind).expect("a wreck").1;
+    let text = HULLS.iter().find(|p| p.0 == kind).expect("a wreck").1;
     let mut s = Sim::from_design(&Design::from_text(text).expect("a wreck"));
     let finds = finds(&s.ship, &s.hull);
     s.name = "WRECK";
@@ -364,7 +385,7 @@ impl Sim {
             }
             let mut w = Worth::default();
             // Nobody pays for bits of their own ship.
-            if b.owner != 0 && !b.drone {
+            if b.owner != 0 && !b.drone && !special(b.owner) {
                 w.tonnes = b.mass();
                 if self.is_rock(b) {
                     w.metals = asteroid::assay(self.debris.packing(b));
@@ -418,6 +439,12 @@ impl Sim {
     pub fn describe(&self, b: &Body) -> String {
         if b.drone {
             return self.drone_name(b.id);
+        }
+        if b.owner == crate::cart::CART {
+            return self.cart_tag();
+        }
+        if b.owner == crate::freight::FREIGHT {
+            return format!("CONTAINER   {:.1} T", b.mass());
         }
         match &b.worth {
             Some(w) if b.owner != 0 && self.job.is_some() => self.price_tag(w),
@@ -483,6 +510,7 @@ impl Sim {
             None => crate::press::stored(&self.press, &self.piles, &self.items),
         };
         all.extend(kept.filter_map(|b| b.worth.clone()));
+        all.extend(self.carted(0).iter().filter_map(|i| i.worth.clone()));
         all
     }
     /// Tonnes and credits that would come home now.
@@ -546,6 +574,7 @@ impl Sim {
         });
         self.crumble();
         self.step_fight();
+        self.step_freight();
     }
     /// Bring somebody who blacked out back to the deck of their own ship.
     fn rescue(&mut self) {

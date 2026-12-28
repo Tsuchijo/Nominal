@@ -111,6 +111,19 @@ struct Door {
     /// Points from `inner` to `outer`.
     out: Vec3,
 }
+/// How far a jet of air reaches from a door, in cells.
+const JET: f32 = 160.;
+impl Door {
+    /// How much of it is open enough to matter: none until a third is, since
+    /// nobody fits through before that.
+    fn gap(&self) -> f32 {
+        let whole = match self.class {
+            Class::Crew => 1141.,
+            Class::Cargo => 1500.,
+        };
+        ((self.area as f32 / whole - 0.35) / 0.65).clamp(0., 1.)
+    }
+}
 pub struct Cabin {
     pub air: Air,
     pub holes: Vec<Hole>,
@@ -488,17 +501,22 @@ impl Cabin {
     }
     /// Everything that pulls on something floating at `p`, in cells/s².
     fn pull(&self, hatches: &[crate::hatch::Hatch], p: Vec3) -> Vec3 {
-        let Some(pod) = self.at(p) else {
-            return Vec3::ZERO;
+        let room = self.at(p);
+        let jet = self.blast(p, room);
+        let Some(pod) = room else {
+            return jet;
         };
         let s = &self.air.settings;
         let here = self.air.pressure(pod);
         if here <= 0. {
-            return Vec3::ZERO;
+            return jet;
         }
         let holes = self.holes.iter().filter(|h| h.pod == pod);
-        let mut sum: Vec3 = holes.map(|h| s.pull(h.area, here, h.at - p)).sum();
+        let mut sum = jet + holes.map(|h| s.pull(h.area, here, h.at - p)).sum::<Vec3>();
         for d in &self.doors {
+            if self.blows(d) {
+                continue;
+            }
             let next = match d.outer {
                 None if d.inner == pod => match self.bridge {
                     Some((h, air)) if h == d.hatch => air,
@@ -509,7 +527,10 @@ impl Cabin {
                 _ => continue,
             };
             let to = hatches[d.hatch].center.as_vec3() + 0.5 - p;
-            sum += s.pull(d.area, (here - next).max(0.), to);
+            let lock = |i: usize| self.locks[i].is_some();
+            let slam = lock(d.inner) || d.outer.is_some_and(lock);
+            let more = if slam { s.slam } else { 1. };
+            sum += s.pull(d.area, (here - next).max(0.), to) * more;
         }
         sum
     }
@@ -540,7 +561,53 @@ impl Cabin {
                 None => {}
             }
         }
-        self.air.step(DT, &areas, &links)
+        let bursts = self.air.step(DT, &areas, &links);
+        // An airlock is empty at once.
+        for k in 0..self.doors.len() {
+            let d = &self.doors[k];
+            let (pod, gap) = (d.inner, d.gap());
+            if gap <= 0. || !self.blows(d) {
+                continue;
+            }
+            let had = self.air.pressure(pod);
+            let part = 1. - crate::maths::exp(-self.air.settings.rush * gap * DT);
+            let lost = -self.air.add(pod, -had * part);
+            self.air.vented[pod] += lost * self.air.volumes[pod];
+        }
+        bursts
+    }
+    /// Whether a door leads from a lock straight out into space, with the ship shut
+    /// off from it.
+    fn blows(&self, d: &Door) -> bool {
+        self.locks[d.inner].is_some() && self.exit(d) && !self.ajar(d.inner).0
+    }
+    /// Whether a lock with a good deal of air in it is behind a door that leads out.
+    pub(crate) fn loaded(&self, hatch: usize) -> bool {
+        let full = self.air.settings.full;
+        let mut doors = self.doors.iter().filter(|d| d.hatch == hatch);
+        doors.any(|d| self.blows(d) && self.air.pressure(d.inner) > full * 0.02)
+    }
+    /// The jet out of a lock that is thrown open, on something in it or in front
+    /// of its door.
+    fn blast(&self, p: Vec3, room: Option<usize>) -> Vec3 {
+        let s = &self.air.settings;
+        let mut sum = Vec3::ZERO;
+        for d in self.doors.iter().filter(|d| d.gap() > 0. && self.blows(d)) {
+            let held = self.air.pressure(d.inner) / s.full;
+            let to = p - d.at;
+            let far = to.dot(d.out);
+            let aside = (to - d.out * far).length();
+            let way = if room == Some(d.inner) {
+                // Through the middle of the door.
+                (d.out * 24. - to).normalize_or(d.out)
+            } else if (-4. ..JET).contains(&far) && aside < 26. + far * 0.4 {
+                (d.out * 40. + to).normalize_or(d.out) * (1. - far.max(0.) / JET)
+            } else {
+                continue;
+            };
+            sum += way * s.blast * s.rush * d.gap() * held;
+        }
+        sum
     }
     /// Whether any hatch of a pod is open to another pod, and to space.
     pub(crate) fn ajar(&self, pod: usize) -> (bool, bool) {
@@ -872,6 +939,7 @@ impl Sim {
             push(g.pos, &mut g.velocity);
         }
         self.step_locks(&mut cabin);
+        self.step_lamps(&cabin);
         if let Some(pod) = cabin.step_dumps() {
             let name = self.room_name(pod);
             self.announce(format!("{name}   /   PIPE CUT, VENTING STOPPED"));

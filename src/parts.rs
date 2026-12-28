@@ -640,8 +640,11 @@ pub fn tray(center: IVec3, size: crate::modules::Size) -> Bounds {
         center + IVec3::new(h, -h - 1, h),
     )
 }
-/// Example ships for the yard.
-pub const PRESETS: [(&str, &str); 8] = [
+/// Ships that the yard sells.
+pub const PRESETS: [(&str, &str); 4] = [HULLS[6], HULLS[2], HULLS[7], HULLS[3]];
+/// Every ship there is a plan of. The ones nobody sells any more still turn up as
+/// wrecks.
+pub const HULLS: [(&str, &str); 8] = [
     ("SCOUT", include_str!("../ships/scout.txt")),
     ("RING RUNNER", include_str!("../ships/ring_runner.txt")),
     ("GUNSHIP", include_str!("../ships/gunship.txt")),
@@ -649,5 +652,5 @@ pub const PRESETS: [(&str, &str); 8] = [
     ("COMPASS", include_str!("../ships/compass.txt")),
     ("RAIDER", include_str!("../ships/raider.txt")),
     ("SALVAGE TUG", include_str!("../ships/tug.txt")),
-    ("CARRIER", include_str!("../ships/carrier.txt")),
+    ("DRONE SHIP", include_str!("../ships/drone_ship.txt")),
 ];

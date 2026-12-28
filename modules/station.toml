@@ -53,6 +53,28 @@ fixtures = ["shipyard desk"]
 retired = true
 stats = { mass = 2 }
 
+[[module]]
+id = "SUPPLY_SHOP"
+inside = ["small port 0 -4"]
+name = "SUPPLY SHOP"
+group = "STATION"
+note = "SELLS WHAT A CREW CAN CARRY. IT LANDS ON THE SHELVES"
+shape = "room"
+size = [1, 1, 2]
+ports = ["aft@0,0,1"]
+fixtures = ["shop counter"]
+retired = true
+stats = { mass = 2 }
+draw = [
+  { box = [22, 0, -10, 23, 0, 80], m = "orange" },
+]
+
+[[module.store]]
+size = "medium"
+at = [12, -10, 0]
+count = [1, 2, 4]
+step = [0, 20, 21]
+
 # Like a salvage hangar, but shorter, with a desk in place of the compactor.
 [[module]]
 id = "TRADE_BAY"

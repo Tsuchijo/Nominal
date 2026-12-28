@@ -6,7 +6,7 @@ use nominal::{
     flight::Input,
     items::{Item, Offer},
     modules::{all, catalog, item, module, Catalog, Stat, System, STATS},
-    parts::{Basis, Design, Gear, Part, PRESETS},
+    parts::{Basis, Design, Gear, Part, HULLS},
     ship::Device,
     sim::{Sim, Tool},
     systems::Fault,
@@ -23,7 +23,7 @@ fn preset(name: &str) -> Design {
     if name == "SCOUT" {
         return Design::from_text(include_str!("old_scout.txt")).unwrap();
     }
-    let p = PRESETS.iter().find(|p| p.0 == name).unwrap();
+    let p = HULLS.iter().find(|p| p.0 == name).unwrap();
     Design::from_text(p.1).unwrap()
 }
 fn step(s: &mut Sim, n: usize, i: Input) {
@@ -415,7 +415,7 @@ fn stored_items_have_room() {
             }
         }
     };
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         check(name, &Sim::from_design(&Design::from_text(text).unwrap()));
     }
     for id in ["STORAGE_SMALL", "STORAGE_MEDIUM", "HOLD"] {
@@ -462,9 +462,29 @@ fn take_carry_and_stow() {
     assert_eq!(s.carry, None);
     assert_eq!(back, from);
 }
+/// A hold behind a loading bay.
+const LOADER: &str = "
+COMMAND_DECK 0 0 0 0
+HUB 0 0 -1 0
+HOLD 0 0 3 0
+LOADING_BAY 0 0 5 2
+REACTOR_HEAVY 1 0 5 0
+TEE -1 0 4 0
+TEE 2 0 4 2
+FUEL_TANK -1 0 3 0
+FUEL_TANK 2 0 3 0
+ENGINE -1 0 5 0
+ENGINE 2 0 5 0
+LIFE_SUPPORT -1 0 1 1 0
+@RCS_HEAVY 0 0 -1 port 0 0
+@RCS_HEAVY 0 0 -1 up 0 0
+@RCS_HEAVY -1 0 5 port 0 0
+@RCS_HEAVY 2 0 5 up 0 0
+@CAMERA_DOME 1 0 1 up 0 0
+";
 #[test]
 fn loose_items_shift_under_thrust() {
-    let mut s = Sim::from_design(&preset("FREIGHTER"));
+    let mut s = Sim::from_design(&Design::from_text(LOADER).unwrap());
     let i = s.items.iter().position(|i| i.spec().id == "AMMO").unwrap();
     let bay = s
         .ship
@@ -488,7 +508,7 @@ fn loose_items_shift_under_thrust() {
 }
 #[test]
 fn a_broken_tray_lets_go() {
-    let mut s = Sim::from_design(&preset("FREIGHTER"));
+    let mut s = Sim::from_design(&Design::from_text(LOADER).unwrap());
     let i = s.items.iter().position(|i| i.slot.is_some()).unwrap();
     let root = s.slots[s.items[i].slot.unwrap()].root;
     s.hull.set(root, 0);
@@ -498,7 +518,7 @@ fn a_broken_tray_lets_go() {
 /// The largest case passes through the bay door and into the hold.
 #[test]
 fn freight_fits_through_cargo_ports() {
-    let mut s = Sim::from_design(&preset("FREIGHTER"));
+    let mut s = Sim::from_design(&Design::from_text(LOADER).unwrap());
     let bay = s
         .ship
         .pods

@@ -245,8 +245,8 @@ impl Sim {
             self.notify("NOTHING WITHIN 2 M OF THE GRIPPER");
             return;
         };
-        if what == Held::Ship && self.at_station() {
-            self.notify("THE STATION STAYS WHERE IT IS");
+        if what == Held::Ship && (self.at_station() || self.at_depot()) {
+            self.notify("THAT STAYS WHERE IT IS");
             return;
         }
         let place = match what {

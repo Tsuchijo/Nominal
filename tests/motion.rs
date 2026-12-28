@@ -4,7 +4,7 @@ use common::supplied;
 use glam::{IVec3, Mat3, Quat, Vec3};
 use nominal::{
     flight::Input,
-    parts::{rotate, Design, Part, PRESETS, TURNS},
+    parts::{rotate, Design, Part, HULLS, TURNS},
     ship::Role,
     sim::{Mode, Sim, DT},
     thrust::way,
@@ -23,7 +23,7 @@ fn preset(name: &str) -> Sim {
     if name == "SCOUT" {
         return ship(include_str!("old_scout.txt"));
     }
-    ship(PRESETS.iter().find(|p| p.0 == name).unwrap().1)
+    ship(HULLS.iter().find(|p| p.0 == name).unwrap().1)
 }
 fn fly(s: &mut Sim) {
     s.mode = Mode::Console(Role::Bridge);
@@ -117,7 +117,7 @@ fn off_center_thrust_turns_the_ship() {
 /// Six engines on three axes move the ship every way without any RCS.
 #[test]
 fn engines_alone_give_every_direction() {
-    let mut d = Design::from_text(PRESETS.iter().find(|p| p.0 == "COMPASS").unwrap().1).unwrap();
+    let mut d = Design::from_text(HULLS.iter().find(|p| p.0 == "COMPASS").unwrap().1).unwrap();
     d.gear.retain(|g| g.module.id != "RCS_HEAVY");
     let mut s = Sim::from_design(&d);
     fly(&mut s);
@@ -249,7 +249,7 @@ fn loose_freight_is_flung_outward() {
         .ship
         .pods
         .iter()
-        .position(|p| p.spec.name == "LOADING BAY")
+        .position(|p| p.spec.name == "LARGE STORAGE")
         .unwrap();
     s.items[i].slot = None;
     s.items[i].pos = s.ship.pods[bay].center;
@@ -430,7 +430,7 @@ fn gravity_is_waiting_when_you_leave_the_helm() {
 /// holds the spin, and a dead one does not.
 #[test]
 fn the_bridge_holds_a_spin() {
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         for axis in [Vec3::X, Vec3::Y] {
             let mut s = ship(text);
             fly(&mut s);

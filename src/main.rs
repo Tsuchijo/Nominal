@@ -858,7 +858,7 @@ fn viewing_view(s: &mut Sim, view: &str) {
 /// The carrier's drones, as each of the `drone` views shows them.
 fn drone_view(s: &mut Sim, view: &str) {
     use nominal::{coop::Action, pack::Pack, sim::Tool};
-    let text = nominal::parts::PRESETS.iter().find(|p| p.0 == "CARRIER");
+    let text = nominal::parts::HULLS.iter().find(|p| p.0 == "DRONE SHIP");
     let design = nominal::parts::Design::from_text(text.unwrap().1).expect("a carrier");
     *s = Sim::from_design(&design);
     s.hull.refresh();
@@ -989,12 +989,12 @@ fn drone_view(s: &mut Sim, view: &str) {
 /// and cubes of it in the hangar.
 fn asteroid_view(s: &mut Sim, view: &str) {
     use nominal::{
-        parts::{Design, PRESETS},
+        parts::{Design, HULLS},
         sensors::{Key, Page},
     };
     let scan = view == "asteroid-scan";
     let name = if scan { "GUNSHIP" } else { "SALVAGE TUG" };
-    let text = PRESETS.iter().find(|p| p.0 == name).expect("a ship").1;
+    let text = HULLS.iter().find(|p| p.0 == name).expect("a ship").1;
     let extra = if scan { nominal::scan::EXAMPLE } else { "" };
     let design = Design::from_text(&format!("{text}{extra}")).expect("a ship");
     // Which asteroid: one with radioactives if nothing else is asked for.
@@ -1320,6 +1320,51 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     }
     step(s, 2);
 }
+/// Offscreen poses on a delivery: the depot from the deck and from close by, the
+/// outpost, and the ship itself with a container in its bay.
+fn freight_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
+    *s = Sim::deliver(design, 7, 0, false);
+    let look = |s: &mut Sim, at: Vec3, to: Vec3| {
+        s.pos = s.local(at);
+        s.velocity = Vec3::ZERO;
+        s.head = nominal::camera::level((s.local(to) - s.pos).normalize());
+    };
+    s.crew.suited = true;
+    let hold = s.ship.pods.iter().find_map(|p| p.hold);
+    if let (Some((lo, hi)), "freighter" | "outpost") = (hold, view) {
+        let middle = (lo + hi).as_vec3() * 0.5;
+        for k in 0..2 {
+            let at = middle.with_y(lo.y as f32 + 24.) + Vec3::X * (56. * k as f32 - 28.);
+            let pos = s.global(at);
+            let b = &mut s.debris.bodies[k];
+            (b.rest, b.pos) = (Some((0, at, glam::Quat::IDENTITY)), pos);
+        }
+    }
+    let away = s.other.as_ref().unwrap().flight.pos;
+    match view {
+        "depot" => look(s, Vec3::new(14., 9., -12.), away),
+        "depot-near" => look(s, away + Vec3::new(9., 6., 16.), away + Vec3::X * 2.),
+        "outpost" => {
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            s.flight.pos = s.job.as_ref().unwrap().gate;
+            for _ in 0..60 * 18 {
+                s.step(Default::default());
+            }
+            s.mode = Mode::Suit;
+            let away = s.other.as_ref().unwrap().flight.pos;
+            look(s, away + Vec3::new(9., 6., 24.), away);
+        }
+        _ => {
+            s.step(Default::default());
+            let (lo, hi) = hold.expect("a bay");
+            let middle = s.global((lo + hi).as_vec3() * 0.5);
+            look(s, middle + Vec3::new(6., 3., -19.), middle);
+        }
+    }
+    s.hull.refresh();
+    s.other.as_mut().unwrap().hull.refresh();
+}
 /// Offscreen poses in a fight: the hostile ship from the helm, its crew at work, a
 /// fight aboard, a fire on deck, and a module that blew apart.
 fn fight_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
@@ -1435,6 +1480,14 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             let c = room(s, "CONTRACTS");
             look(s, c + Vec3::new(14., 3., 4.), c + Vec3::new(-20., 1., 0.));
             s.choose(1);
+        }
+        "shop" => {
+            let c = room(s, "SUPPLY SHOP");
+            s.job.as_mut().unwrap().bank = 2000.;
+            for k in [0, 1, 3, 4] {
+                s.buy(k);
+            }
+            look(s, c + Vec3::new(2., 4., 12.), c + Vec3::new(-50., -2., 0.));
         }
         "desk" => {
             let c = room(s, "SHIPYARD");
@@ -1586,7 +1639,7 @@ fn custom_view(
         // scan itself shows with every sensor.
         "cover" | "cover-inside" | "cover-firing" | "outlines" | "outlines-helm"
         | "outlines-room" | "nav-scan" => {
-            let text = nominal::parts::PRESETS.iter().find(|p| p.0 == "GUNSHIP");
+            let text = nominal::parts::HULLS.iter().find(|p| p.0 == "GUNSHIP");
             let text = format!("{}{}", text.unwrap().1, nominal::scan::EXAMPLE);
             let design = nominal::parts::Design::from_text(&text).expect("room for sensors");
             *s = Sim::hunt(&design, 7, 0, false);
@@ -1830,15 +1883,17 @@ fn custom_view(
         | "crafter-plugs" | "crafter-plates" | "crafter-foam" | "crafter-fuel" => {
             asteroid_view(s, view)
         }
-        "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
-        | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit" | "spool" | "burn"
-        | "transit" | "brake" => station_view(s, &design, view),
+        "depot" | "depot-near" | "outpost" | "freighter" => freight_view(s, &design, view),
+        "hall" | "board" | "shop" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
+        | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
+        | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         "enemy" | "heavy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),
         // The shipyard while a friend is connected.
         "lobby" => {
             game.notes = vec![
-                (3, "YOUR FRIEND IS HERE    PING 4 MS".into()),
-                (4, "YOU BOTH FLY THIS SHIP. PRESS ENTER TO BEGIN".into()),
+                (3, "WAITING FOR A FRIEND TO JOIN".into()),
+                (3, "ONLINE CODE  K7QM-2XPD-9RTA    C COPIES IT".into()),
+                (4, "SAME NETWORK: PRESS J, OR TYPE 192.168.1.20".into()),
             ];
             game.yard = Some(Editor::new(design));
             game.show_yard();
@@ -2468,7 +2523,7 @@ fn main() {
         let design = a.iter().position(|s| s == "--ship").map(|i| {
             let name = a.get(i + 1).expect("--ship needs a file or example number");
             let text = match name.parse::<usize>() {
-                Ok(n) => nominal::parts::PRESETS[n].1.to_owned(),
+                Ok(n) => nominal::parts::HULLS[n].1.to_owned(),
                 Err(_) => std::fs::read_to_string(name).expect("cannot read ship"),
             };
             nominal::parts::Design::from_text(&text).expect("not a valid ship")

@@ -7,7 +7,7 @@ use nominal::{
     flight::Input,
     modules::item,
     pack::Pack,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     ship::Role,
     sim::{Mode, Sim, Tool},
 };
@@ -17,7 +17,7 @@ fn step(s: &mut Sim, n: usize) {
     }
 }
 fn design() -> Design {
-    let text = PRESETS.iter().find(|p| p.0 == "CARRIER").unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == "DRONE SHIP").unwrap().1;
     Design::from_text(text).unwrap()
 }
 fn sit(s: &mut Sim) {
@@ -509,6 +509,43 @@ fn people_get_around_the_drone() {
                     assert!(!s.hull.solid_at(p, 5.2), "{}", p - room);
                     assert!(!s.debris.blocks(&s.flight, p, 5.2), "{}", p - room);
                 }
+            }
+        }
+    }
+}
+/// A drone comes through the hole that a charge makes, and the room is still there.
+#[test]
+fn a_breaching_charge_makes_way_for_a_drone() {
+    let mut s = carrier();
+    // A small room, and a wall of it with nothing but space behind.
+    let ways = [Vec3::Y, Vec3::NEG_Y, Vec3::X, Vec3::NEG_X];
+    let (room, c, out) = (1..s.ship.pods.len())
+        .filter(|i| s.ship.pods[*i].bounds.is_none())
+        .flat_map(|i| ways.map(|d| (i, s.ship.pods[i].center + 0.5, d)))
+        .find(|(i, c, d)| {
+            let lit = |k: i32| s.ship.tile_pod(*c + *d * k as f32);
+            let clear =
+                |k: i32| lit(k).is_none() && s.hull.get((*c + *d * k as f32).as_ivec3()) == 0;
+            lit(28) == Some(*i) && (36..90).all(clear)
+        })
+        .expect("an outer wall");
+    let at = s.hull.pick(c, out).expect("a wall");
+    s.charges.push(nominal::arms::Charge {
+        slot: 0,
+        at: at - out,
+        dir: out,
+        left: 0.05,
+    });
+    step(&mut s, 60);
+    assert!(!s.ship.pods[room].wrecked);
+    let size = nominal::drone::SIZE.as_vec3() * 0.5;
+    let up = if out.x.abs() > 0.5 { Vec3::Z } else { Vec3::X };
+    let side = out.cross(up);
+    for k in 0..24 {
+        for x in -(size.x as i32)..=size.x as i32 {
+            for y in -(size.y as i32)..=size.y as i32 {
+                let p = at + out * k as f32 + up * x as f32 + side * y as f32;
+                assert_eq!(s.hull.get(p.floor().as_ivec3()), 0, "{k} {x} {y}");
             }
         }
     }

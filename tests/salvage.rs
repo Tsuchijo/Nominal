@@ -9,16 +9,13 @@ use nominal::{
     flight::Input,
     items::{Item, Offer},
     modules::System,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     salvage::SCRAP,
     ship::Role,
     sim::{Mode, Sim, Tool, DT},
 };
 fn tug() -> Design {
-    let p = PRESETS
-        .iter()
-        .find(|p| p.0 == "SALVAGE TUG")
-        .expect("a tug");
+    let p = HULLS.iter().find(|p| p.0 == "SALVAGE TUG").expect("a tug");
     Design::from_text(p.1).unwrap()
 }
 fn job() -> Sim {
@@ -453,7 +450,7 @@ fn the_laser_cuts_the_wreck() {
     rest(&mut s, 5.);
     meet(&mut s, 0);
     let before = mass(&s);
-    assert!(s.scrap_ahead(nominal::sim::TORCH).is_some());
+    assert!(s.scrap_ahead(s.torch()).is_some());
     work(&mut s, Tool::Laser, 30, [0.01, 0.]);
     let after = mass(&s);
     assert!(after.1 < before.1);
@@ -738,9 +735,9 @@ fn working_parts_are_crated() {
 fn the_oxygen_station_needs_its_pipe() {
     use nominal::{
         life::{BAND, PIPE},
-        parts::{Design, PRESETS},
+        parts::{Design, HULLS},
     };
-    let text = PRESETS.iter().find(|p| p.0 == "SALVAGE TUG").unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == "SALVAGE TUG").unwrap().1;
     let mut s = Sim::from_design(&Design::from_text(text).unwrap());
     s.step(Default::default());
     let k = s.ship.pods.iter().position(|p| p.mount.hose.is_some());
@@ -1016,7 +1013,7 @@ fn the_arm_turns_what_it_holds() {
 /// Ships without a hangar bring a piece home in a cage on the outside.
 #[test]
 fn cages_bring_pieces_home() {
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         let d = Design::from_text(text).unwrap();
         let bay = |p: &nominal::parts::Part| p.module.shape == nominal::modules::Shape::Hangar;
         if d.parts.iter().any(bay) {

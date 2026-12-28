@@ -6,13 +6,13 @@ use nominal::{
     coop::Action,
     flight::Input,
     items::Offer,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     ship::{Device, Role},
     sim::{Mode, Sim, Tool},
     track::Target,
 };
 fn preset(name: &str) -> Sim {
-    let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
     supplied(Sim::from_design(&Design::from_text(text).expect("valid ship")).with_raider())
 }
 fn fly(s: &mut Sim) {
@@ -40,7 +40,7 @@ fn nose(s: &Sim) -> Vec3 {
 /// Every example ship turns to where the mouse points, stops there and stays.
 #[test]
 fn the_nose_goes_where_you_point() {
-    for (name, _) in PRESETS {
+    for (name, _) in HULLS {
         for [x, y] in [[0.4, 0.], [-0.1, 0.35]] {
             let mut s = preset(name);
             fly(&mut s);

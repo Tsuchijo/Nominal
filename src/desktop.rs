@@ -8,11 +8,16 @@ use nominal::{
     net::{Event, Net, PORT},
     sim::DT,
 };
-use std::{collections::HashSet, time::Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
+/// Between two looks at the clock while the window is out of sight.
+const UNSEEN: Duration = Duration::from_millis(8);
 use winit::{
     application::ApplicationHandler,
     event::{DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     keyboard::{KeyCode as K, PhysicalKey},
     window::{CursorGrabMode, WindowId},
 };
@@ -40,7 +45,10 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
         lobby,
         eager: ready,
         record: Record::default(),
+        hidden: false,
+        command: false,
     };
+    stay_awake();
     diagnostics::note("Starting window loop");
     EventLoop::new().unwrap().run_app(&mut client).unwrap();
     diagnostics::note("Closed");
@@ -48,9 +56,7 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
 }
 /// The ship everyone starts with.
 fn tug() -> nominal::parts::Design {
-    let text = nominal::parts::PRESETS
-        .iter()
-        .find(|p| p.0 == "SALVAGE TUG");
+    let text = nominal::parts::HULLS.iter().find(|p| p.0 == "SALVAGE TUG");
     let design = text.and_then(|p| nominal::parts::Design::from_text(p.1));
     design.expect("the tug")
 }
@@ -97,6 +103,9 @@ struct Client {
     lobby: Option<Option<String>>,
     eager: bool,
     record: Record,
+    /// The window is covered or minimized, and Command is held.
+    hidden: bool,
+    command: bool,
 }
 /// Position in the letterboxed 16:9 image, 0 to 1 each way.
 fn place(w: &Window, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
@@ -193,7 +202,7 @@ impl Client {
             return;
         }
         self.net = if host {
-            match Net::host(PORT) {
+            match Net::invite(PORT) {
                 Ok(n) => Some(n),
                 Err(e) => {
                     let why = format!("CANNOT HOST   /   {:?}", e.kind()).to_uppercase();
@@ -275,7 +284,7 @@ impl Client {
         game.notes = if game.yard.is_some() && !net.playing() {
             net.status()
         } else if net.stalled() > 0.5 {
-            vec![(2, "WAITING FOR YOUR FRIEND'S COMPUTER".into())]
+            vec![(2, "NOTHING HEARD FROM YOUR FRIEND'S COMPUTER".into())]
         } else {
             Vec::new()
         };
@@ -297,6 +306,115 @@ impl Client {
             }
             self.say(why);
         }
+    }
+    /// Keep up with the clock and the network, and draw a picture if anyone can see.
+    fn frame(&mut self) {
+        self.network();
+        if let Some(n) = self.net.as_ref().filter(|n| n.playing()) {
+            self.record.crew(n.clock(), n.behind(), self.hidden);
+        }
+        let Some((window, app)) = &mut self.session else {
+            return;
+        };
+        let mut game = app.world_mut().resource_mut::<Game>();
+        if game.yard.is_some() {
+            drop(game);
+            // The other player does not wait.
+            let now = Instant::now();
+            let together = self.net.as_ref().is_some_and(Net::playing);
+            if let Some(s) = self.shelf.as_mut().filter(|_| together) {
+                let pace = self.net.as_ref().map_or(1., Net::pace);
+                self.accum += (now - self.last).as_secs_f32().min(0.15) * pace;
+                run(
+                    &mut self.net,
+                    &mut self.accum,
+                    &mut self.actions,
+                    s,
+                    &mut [0.; 2],
+                    |_, _| Input::default(),
+                );
+            }
+            self.last = now;
+            self.record.pause();
+            if !self.hidden {
+                app.update();
+                window.request_redraw();
+            }
+            return;
+        }
+        let s = &mut game.sim;
+        let now = Instant::now();
+        let pace = self.net.as_ref().map_or(1., Net::pace);
+        self.accum += (now - self.last).as_secs_f32().min(0.15) * pace;
+        self.last = now;
+        let key = |k| self.keys.contains(&k) as i32 as f32;
+        let trigger = self.grab && (self.held || key(K::KeyF) > 0.);
+        let button = self.grab && self.held;
+        let controls = |s: &Sim, a: [f32; 2]| Input {
+            axes: Vec3::new(
+                key(K::KeyD) - key(K::KeyA),
+                key(K::Space) - key(K::KeyC),
+                key(K::KeyS) - key(K::KeyW),
+            ),
+            roll: key(K::KeyQ) - key(K::KeyE),
+            brake: key(K::KeyX) > 0.,
+            fast: key(K::ShiftLeft) > 0.,
+            look: key(K::AltLeft) + key(K::AltRight) > 0.,
+            // F also takes a gun, so it only works tools on foot.
+            trigger: if s.mode == Mode::Suit {
+                trigger
+            } else {
+                button
+            },
+            turn: [
+                a[0] + (key(K::ArrowRight) - key(K::ArrowLeft)) * DT * 1.3,
+                a[1] + (key(K::ArrowDown) - key(K::ArrowUp)) * DT * 1.3,
+            ],
+        };
+        let begun = Instant::now();
+        let (ticks, waited) = run(
+            &mut self.net,
+            &mut self.accum,
+            &mut self.actions,
+            s,
+            &mut self.turn,
+            controls,
+        );
+        let step = begun.elapsed().as_secs_f32() * 1e3;
+        if std::mem::take(&mut s.desk) {
+            drop(game);
+            self.open_yard();
+            return;
+        }
+        if self.hidden {
+            self.record.pause();
+            return;
+        }
+        // This side's own controls show at once, however long they take to come back.
+        let ahead = self.net.as_ref().filter(|n| n.playing());
+        let ahead = ahead.map(|n| s.foresee(n.pending()));
+        drop(game);
+        let begun = Instant::now();
+        app.update();
+        if let Some(now) = ahead {
+            app.world_mut().resource_mut::<Game>().sim.recall(now);
+        }
+        let work = Work {
+            ticks,
+            step,
+            draw: begun.elapsed().as_secs_f32() * 1e3,
+            screen: app.world().resource::<Gpu>().waited,
+            waited,
+        };
+        let s = &app.world().resource::<Game>().sim;
+        if s.paused {
+            // Hidden windows are not drawn.
+            self.record.pause();
+        } else {
+            let net = self.net.as_ref().filter(|n| n.playing());
+            self.record.frame(work, s, net.map(Net::clock));
+        }
+        window.request_redraw();
     }
     /// Shipyard input. The simulation is not stepped while it is open.
     fn yard_event(&mut self, event: &WindowEvent) {
@@ -373,9 +491,29 @@ impl Client {
                 let PhysicalKey::Code(k) = event.physical_key else {
                     return;
                 };
-                // An address is made of the same keys as some shortcuts.
+                if let Some(code) = self.net.as_ref().and_then(Net::code) {
+                    if k == K::KeyC && !e.typing {
+                        e.message = match copy(code) {
+                            true => "COPIED THE CODE   /   SEND IT TO YOUR FRIEND".into(),
+                            false => format!("COULD NOT COPY   /   THE CODE IS {code}"),
+                        };
+                        return;
+                    }
+                }
+                // A code is made of the same keys as the shortcuts.
                 if let Some(n) = self.net.as_mut().filter(|n| n.searching() && !e.typing) {
                     match k {
+                        K::KeyV if self.command => {
+                            if let Some(text) = pasted() {
+                                n.paste(&text);
+                            }
+                            return;
+                        }
+                        K::Escape => {
+                            self.net = None;
+                            e.message = "LEFT THE CREW".into();
+                            return;
+                        }
                         K::Backspace => {
                             n.typed(None);
                             return;
@@ -387,7 +525,7 @@ impl Client {
                         _ => {}
                     }
                     let text = event.text.as_deref().unwrap_or_default();
-                    let part = |c: char| c.is_ascii_digit() || c == '.' || c == ':';
+                    let part = |c: char| c.is_ascii_alphanumeric() || ".:-".contains(c);
                     if !text.is_empty() && text.chars().all(part) {
                         for c in text.chars() {
                             n.typed(Some(c));
@@ -500,7 +638,7 @@ impl Client {
 }
 /// Catch up with the clock. With a friend, both computers run the game in step.
 /// `turn` is how far the mouse has moved, and `input` makes controls of that.
-/// Returns how many ticks went by, and whether the friend's controls were late.
+/// Returns how many ticks went by, and whether nothing has come from the friend.
 fn run(
     net: &mut Option<Net>,
     accum: &mut f32,
@@ -519,23 +657,49 @@ fn run(
             ticks += 1;
             continue;
         };
-        // Asked for only once per tick, however long that takes.
-        let moved = net.advance(s, || {
+        ticks += net.advance(s, || {
             *turn = [0.; 2];
             let n = actions.len().min(BUSY);
             Frame {
                 input: now,
                 actions: actions.drain(..n).collect(),
             }
-        });
-        if !moved {
-            // Nothing to catch up on once their controls arrive.
-            *accum = 0.;
-            return (ticks, true);
-        }
-        ticks += 1;
+        }) as u32;
     }
-    (ticks, false)
+    (
+        ticks,
+        net.as_ref()
+            .is_some_and(|n| n.playing() && n.stalled() > 0.1),
+    )
+}
+/// What the pasteboard holds, and putting something there.
+fn pasted() -> Option<String> {
+    let out = std::process::Command::new("pbpaste").output().ok()?;
+    String::from_utf8(out.stdout).ok()
+}
+fn copy(text: &str) -> bool {
+    use std::{io::Write, process};
+    let mut go = process::Command::new("pbcopy");
+    let Ok(mut child) = go.stdin(process::Stdio::piped()).spawn() else {
+        return false;
+    };
+    let sent = child.stdin.take().map(|mut i| i.write_all(text.as_bytes()));
+    child.wait().is_ok_and(|s| s.success()) && sent.is_some_and(|r| r.is_ok())
+}
+/// Ask macOS not to slow the game down while its window is out of sight. A friend
+/// may be playing on.
+fn stay_awake() {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+        // User initiated, but the computer may still go to sleep.
+        let how = NSActivityOptions(0x00FF_FFFF & !(1 << 20));
+        let why = NSString::from_str("Playing with a friend");
+        let info = NSProcessInfo::processInfo();
+        // It lasts for as long as this is kept.
+        // SAFETY: both arguments are valid, and nothing ends the activity.
+        std::mem::forget(unsafe { info.beginActivityWithOptions_reason(how, &why) });
+    }
 }
 fn save(design: &nominal::parts::Design) {
     if let Err(why) = editor::save(design) {
@@ -553,6 +717,15 @@ fn cursor(w: &Window, grab: bool) {
     w.set_cursor_visible(!grab);
 }
 impl ApplicationHandler for Client {
+    /// The game and the network go on behind other windows, without a picture.
+    fn about_to_wait(&mut self, e: &ActiveEventLoop) {
+        if self.hidden && self.session.is_some() {
+            self.frame();
+            e.set_control_flow(ControlFlow::WaitUntil(Instant::now() + UNSEEN));
+        } else {
+            e.set_control_flow(ControlFlow::Wait);
+        }
+    }
     fn resumed(&mut self, e: &ActiveEventLoop) {
         if self.session.is_some() || self.pending.is_some() {
             return;
@@ -578,9 +751,24 @@ impl ApplicationHandler for Client {
         }
     }
     fn window_event(&mut self, e: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        if matches!(event, WindowEvent::CloseRequested) {
-            e.exit();
-            return;
+        match event {
+            WindowEvent::CloseRequested => {
+                e.exit();
+                return;
+            }
+            // Drawing to a window nobody can see waits for a second each time.
+            WindowEvent::Occluded(hidden) => {
+                self.hidden = hidden;
+                if let Some((w, _)) = &self.session {
+                    w.request_redraw();
+                }
+                return;
+            }
+            WindowEvent::ModifiersChanged(m) => {
+                self.command = m.state().super_key();
+                return;
+            }
+            _ => {}
         }
         // Let AppKit attach the window before configuring its CAMetalLayer.
         if self.pending.is_some() && !self.failed && matches!(event, WindowEvent::RedrawRequested) {
@@ -617,7 +805,10 @@ impl ApplicationHandler for Client {
             return;
         }
         if matches!(event, WindowEvent::RedrawRequested) {
-            self.network();
+            if !self.hidden {
+                self.frame();
+            }
+            return;
         }
         let Some((window, app)) = &mut self.session else {
             return;
@@ -668,28 +859,6 @@ impl ApplicationHandler for Client {
         }
         if game.yard.is_some() {
             match event {
-                WindowEvent::RedrawRequested => {
-                    drop(game);
-                    // The other player does not wait.
-                    let now = Instant::now();
-                    if let Some(s) = self.shelf.as_mut().filter(|_| together) {
-                        let pace = self.net.as_ref().map_or(1., Net::pace);
-                        self.accum += (now - self.last).as_secs_f32().min(0.15) * pace;
-                        run(
-                            &mut self.net,
-                            &mut self.accum,
-                            &mut self.actions,
-                            s,
-                            &mut [0.; 2],
-                            |_, _| Input::default(),
-                        );
-                    }
-                    self.last = now;
-                    self.record.pause();
-                    app.update();
-                    window.request_redraw();
-                    return;
-                }
                 // Resizing is shared with flight, below.
                 WindowEvent::Resized(_) => {}
                 _ => {
@@ -838,70 +1007,6 @@ impl ApplicationHandler for Client {
                 button: MouseButton::Left,
                 ..
             } => self.held = false,
-            WindowEvent::RedrawRequested => {
-                let now = Instant::now();
-                let pace = self.net.as_ref().map_or(1., Net::pace);
-                self.accum += (now - self.last).as_secs_f32().min(0.15) * pace;
-                self.last = now;
-                let key = |k| self.keys.contains(&k) as i32 as f32;
-                let trigger = self.grab && (self.held || key(K::KeyF) > 0.);
-                let button = self.grab && self.held;
-                let controls = |s: &Sim, a: [f32; 2]| Input {
-                    axes: Vec3::new(
-                        key(K::KeyD) - key(K::KeyA),
-                        key(K::Space) - key(K::KeyC),
-                        key(K::KeyS) - key(K::KeyW),
-                    ),
-                    roll: key(K::KeyQ) - key(K::KeyE),
-                    brake: key(K::KeyX) > 0.,
-                    fast: key(K::ShiftLeft) > 0.,
-                    look: key(K::AltLeft) + key(K::AltRight) > 0.,
-                    // F also takes a gun, so it only works tools on foot.
-                    trigger: if s.mode == Mode::Suit {
-                        trigger
-                    } else {
-                        button
-                    },
-                    turn: [
-                        a[0] + (key(K::ArrowRight) - key(K::ArrowLeft)) * DT * 1.3,
-                        a[1] + (key(K::ArrowDown) - key(K::ArrowUp)) * DT * 1.3,
-                    ],
-                };
-                let begun = Instant::now();
-                let (ticks, waited) = run(
-                    &mut self.net,
-                    &mut self.accum,
-                    &mut self.actions,
-                    s,
-                    &mut self.turn,
-                    controls,
-                );
-                let step = begun.elapsed().as_secs_f32() * 1e3;
-                if std::mem::take(&mut s.desk) {
-                    drop(game);
-                    self.open_yard();
-                    return;
-                }
-                drop(game);
-                let begun = Instant::now();
-                app.update();
-                let work = Work {
-                    ticks,
-                    step,
-                    draw: begun.elapsed().as_secs_f32() * 1e3,
-                    screen: app.world().resource::<Gpu>().waited,
-                    waited,
-                };
-                let s = &app.world().resource::<Game>().sim;
-                if s.paused {
-                    // Hidden windows are not drawn.
-                    self.record.pause();
-                } else {
-                    let net = self.net.as_ref().filter(|n| n.playing());
-                    self.record.frame(work, s, net.map(Net::clock));
-                }
-                window.request_redraw();
-            }
             _ => {}
         }
     }

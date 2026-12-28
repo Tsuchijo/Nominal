@@ -3,7 +3,7 @@ use glam::{Vec3, Vec3Swizzles};
 use nominal::{
     flight::Input,
     modules::{all, System},
-    parts::{Design, Part, PRESETS},
+    parts::{Design, Part, HULLS},
     pressure::Breach,
     ship::Role,
     sim::{Mode, Sim},
@@ -74,7 +74,7 @@ fn every_room_is_airtight() {
 }
 #[test]
 fn preset_ships_hold_air_with_hatches_moving() {
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         let mut s = ship(text);
         sit(&mut s);
         let rooms: Vec<usize> = (0..s.design.as_ref().unwrap().parts.len())
@@ -198,7 +198,7 @@ fn stations_and_grips_hold() {
 }
 #[test]
 fn loose_freight_goes_and_secured_freight_stays() {
-    let mut s = Sim::from_design(&Design::from_text(PRESETS[3].1).unwrap());
+    let mut s = Sim::from_design(&Design::from_text(HULLS[3].1).unwrap());
     step(&mut s, 1);
     sit(&mut s);
     let i = s.items.iter().position(|i| i.slot.is_some()).unwrap();
@@ -217,7 +217,7 @@ fn loose_freight_goes_and_secured_freight_stays() {
 #[test]
 #[ignore = "prints timings"]
 fn timing() {
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         let mut s = Sim::from_design(&Design::from_text(text).unwrap());
         sit(&mut s);
         let ms = |f: &mut dyn FnMut()| {
@@ -387,7 +387,7 @@ fn an_open_airlock_pushes_the_other_way() {
 #[test]
 #[ignore = "prints how far each example ship is pushed"]
 fn recoil_table() {
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         let mut s = ship(text);
         sit(&mut s);
         shut(&mut s);

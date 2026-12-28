@@ -39,7 +39,7 @@ const HAND: Part = ([13, 0, 1], [17, 2, 14]);
 /// Part of the cells of something that has to be there for it to work.
 const WORKS: f32 = 0.6;
 /// Seconds that a full battery lasts at rest, and that it takes to charge.
-pub const BATTERY_LIFE: f32 = 360.;
+pub const BATTERY_LIFE: f32 = 900.;
 const CHARGING: f32 = 60.;
 /// Farthest it can be from the ship, in metres.
 pub const RANGE: f32 = 2000.;
@@ -47,6 +47,12 @@ pub const RANGE: f32 = 2000.;
 /// m/s2, and how fast it turns in radians per second.
 const SPEED: (f32, f32) = (4., 30.);
 const PUSH: f32 = 6.;
+/// The most that its thrusters push with a load, and its manipulator pulls, in kN,
+/// and twists, in kNm. Between a person and the robot arm.
+pub(crate) const HAUL: f32 = 40.;
+/// How much farther its laser cutter reaches than one in the hand, and how much
+/// deeper that burns.
+pub(crate) const FOCUS: f32 = 2.;
 const TURN: f32 = 1.6;
 const TWIST: f32 = 6.;
 /// From this near a ship it moves along with that as it turns, in metres.
@@ -453,6 +459,7 @@ impl Sim {
         let crew = std::mem::take(&mut self.crew);
         (self.pos, self.velocity, self.head) = (eye, own, turn);
         self.mode = Mode::Suit;
+        self.remote = true;
         let d = &self.fleet.all[k];
         self.belt = d.mounts.map(|m| match m {
             Some(Fit::Tool(t)) => Some(t),
@@ -465,6 +472,7 @@ impl Sim {
         self.trade_kit(k);
         let out = f(self);
         self.trade_kit(k);
+        self.remote = false;
         let kick = self.flight.attitude * (self.velocity - own) * 0.05;
         (self.pos, self.velocity, self.head, self.mode, self.tool) = kept;
         (self.belt, self.carry, self.input, self.crew) = (belt, carry, input, crew);
@@ -816,7 +824,7 @@ impl Sim {
             .grab
             .and_then(|g| self.debris.find(g.id));
         let load = load.map_or(0., |i| self.debris.bodies[i].mass());
-        let share = b.mass().max(0.05) / (b.mass().max(0.05) + load);
+        let share = (HAUL / (b.mass() + load).max(0.05) / PUSH).min(1.);
         let d = &mut self.fleet.all[k];
         let thrust = d.state.thrust * share;
         // It goes around with the ship, and then turns as it is told.

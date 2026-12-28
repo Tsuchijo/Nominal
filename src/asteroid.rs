@@ -113,11 +113,13 @@ pub(crate) fn offer(round: u32) -> Contract {
         parts: 0,
         value: value(&metals),
         bounty: 0.,
+        loot: 0.,
+        freight: 0,
         metals,
     }
 }
 pub(crate) fn mined(number: u32) -> bool {
-    number >= FIRST
+    (FIRST..2 * FIRST).contains(&number)
 }
 /// Tonnes of each metal among some cells.
 pub(crate) fn assay(cells: &[u8]) -> Metals {

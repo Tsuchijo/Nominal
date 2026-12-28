@@ -2,7 +2,7 @@
 use glam::{IVec3, Vec3};
 use nominal::{
     flight::Input,
-    parts::{Basis, Design, PRESETS, TURNS},
+    parts::{Basis, Design, HULLS, TURNS},
     ship::Role,
     sim::{Mode, Sim},
     station::Dock,
@@ -14,7 +14,7 @@ fn port(text: &str, two: bool) -> Sim {
     supplied(Sim::station(&Design::from_text(text).unwrap(), 5, two))
 }
 fn preset(name: &str) -> &'static str {
-    PRESETS.iter().find(|p| p.0 == name).unwrap().1
+    HULLS.iter().find(|p| p.0 == name).unwrap().1
 }
 fn ready(s: &Sim) -> bool {
     s.job.as_ref().unwrap().bridge.ready()
@@ -69,7 +69,7 @@ fn cross(s: &mut Sim) -> Option<f32> {
 }
 #[test]
 fn every_airlock_can_be_reached_without_a_suit() {
-    let mut all: Vec<(String, String)> = PRESETS
+    let mut all: Vec<(String, String)> = HULLS
         .iter()
         .map(|p| (p.0.to_owned(), p.1.to_owned()))
         .collect();

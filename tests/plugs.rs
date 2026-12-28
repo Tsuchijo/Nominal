@@ -9,7 +9,7 @@ use nominal::{
     craft::RECIPES,
     flight::Input,
     modules::{item, Stat, System},
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     plugs::{output, FULL},
     press::{cube, Tray},
     salvage::Worth,
@@ -25,10 +25,7 @@ fn ship(reactor: &str) -> (Sim, usize) {
     (s, i.unwrap())
 }
 fn tug() -> Sim {
-    let p = PRESETS
-        .iter()
-        .find(|p| p.0 == "SALVAGE TUG")
-        .expect("a tug");
+    let p = HULLS.iter().find(|p| p.0 == "SALVAGE TUG").expect("a tug");
     supplied(Sim::mining(&Design::from_text(p.1).unwrap(), 7, 0, false))
 }
 fn rest(s: &mut Sim, seconds: f32) {
@@ -346,10 +343,7 @@ fn a_weak_ship_cannot_run_the_crafter() {
 /// The tug can run its own, as it comes from the yard and at rest.
 #[test]
 fn the_tug_has_the_power_for_it() {
-    let p = PRESETS
-        .iter()
-        .find(|p| p.0 == "SALVAGE TUG")
-        .expect("a tug");
+    let p = HULLS.iter().find(|p| p.0 == "SALVAGE TUG").expect("a tug");
     let mut s = Sim::mining(&Design::from_text(p.1).unwrap(), 7, 0, false);
     rest(&mut s, 1.);
     println!("{:.1} of {:.1} MW before", s.ship.load, s.ship.capacity);

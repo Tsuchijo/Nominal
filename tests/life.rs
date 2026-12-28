@@ -6,7 +6,7 @@ use nominal::{
     flight::Input,
     life::{Supply, BAND, PIPE},
     modules::System,
-    parts::{Design, Part, PRESETS},
+    parts::{Design, Part, HULLS},
     ship::Device,
     sim::Sim,
 };
@@ -227,11 +227,7 @@ fn pipes_and_copper_keep_clear() {
 #[test]
 fn every_example_ship_is_supplied_in_full() {
     let raider = include_str!("../ships/raider.txt");
-    for (name, text) in PRESETS
-        .iter()
-        .map(|p| (p.0, p.1))
-        .chain([("RAIDER", raider)])
-    {
+    for (name, text) in HULLS.iter().map(|p| (p.0, p.1)).chain([("RAIDER", raider)]) {
         let s = ship(text);
         assert_eq!(s.alarm(), None, "{name}");
         for v in s.valves() {
@@ -265,7 +261,7 @@ fn lines_meet_however_parts_are_turned() {
 /// The raider's troubles are not ours, until we board it.
 #[test]
 fn the_other_ship_does_not_sound_our_alarm() {
-    let mut s = ship(PRESETS[0].1).with_raider();
+    let mut s = ship(HULLS[0].1).with_raider();
     step(&mut s, 2);
     s.message.clear();
     s.visit(|s| s.ship.tripped = true);
@@ -278,11 +274,7 @@ fn the_other_ship_does_not_sound_our_alarm() {
 #[test]
 fn doorways_have_air() {
     let raider = include_str!("../ships/raider.txt");
-    for (name, text) in PRESETS
-        .iter()
-        .map(|p| (p.0, p.1))
-        .chain([("RAIDER", raider)])
-    {
+    for (name, text) in HULLS.iter().map(|p| (p.0, p.1)).chain([("RAIDER", raider)]) {
         let mut s = ship(text);
         for h in s.hatches.iter_mut().filter(|h| !h.outer) {
             h.closing = false;

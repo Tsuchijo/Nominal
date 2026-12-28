@@ -22,6 +22,7 @@ fn settings() -> Settings {
         pump: 6.,
         dump: 8.,
         vent: 6.,
+        ..Default::default()
     }
 }
 fn air(n: usize) -> Air {

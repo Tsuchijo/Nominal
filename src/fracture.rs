@@ -254,6 +254,7 @@ impl Debris {
             let kept = |b: &Body| {
                 b.drone
                     || b.rest.is_some()
+                    || crate::salvage::special(b.owner)
                     || b.worth
                         .as_ref()
                         .is_some_and(|w| w.finds() || w.metal() > 0.05)

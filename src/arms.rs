@@ -61,7 +61,7 @@ pub const PACK: f32 = 120.;
 /// makes and how deep, in cells. A docked wall is about twenty thick.
 const ARM: f32 = 48.;
 pub const FUSE: f32 = 5.;
-const HOLE: f32 = 15.;
+const HOLE: f32 = 21.;
 const DEPTH: f32 = 26.;
 impl Tool {
     pub fn make(self) -> Option<Make> {

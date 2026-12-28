@@ -3,7 +3,7 @@ use glam::{Quat, Vec3};
 use nominal::{
     flight::Input,
     locker::{BREATH, CHANGE},
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     ship::Role,
     sim::{Mode, Sim, Tool},
 };
@@ -42,7 +42,7 @@ fn change(s: &mut Sim) {
     assert_eq!(s.crew.suited, !was);
 }
 fn scout() -> Sim {
-    let mut s = Sim::from_design(&Design::from_text(PRESETS[0].1).unwrap());
+    let mut s = Sim::from_design(&Design::from_text(HULLS[0].1).unwrap());
     for h in &mut s.hatches {
         h.closing = true;
     }
@@ -52,7 +52,7 @@ fn scout() -> Sim {
 #[test]
 fn every_ship_has_a_locker_in_reach() {
     let raider = include_str!("../ships/raider.txt");
-    for (_, text) in PRESETS.iter().map(|p| (p.0, p.1)).chain([("", raider)]) {
+    for (_, text) in HULLS.iter().map(|p| (p.0, p.1)).chain([("", raider)]) {
         change(&mut Sim::from_design(&Design::from_text(text).unwrap()));
     }
     change(&mut Sim::default());
@@ -148,7 +148,7 @@ fn the_suit_comes_along_to_the_other_ship() {
 /// Every locker works, and the room leads from the deck to the airlock.
 #[test]
 fn the_locker_room_holds_four_suits() {
-    let gunship = PRESETS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
+    let gunship = HULLS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
     let mut s = Sim::from_design(&Design::from_text(gunship).unwrap());
     let room = |s: &Sim, name: &str| {
         let mut pods = s.ship.pods.iter();

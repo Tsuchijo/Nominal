@@ -279,6 +279,7 @@ fn albedo(h:Hit)->vec3f{
         return vec3f(.075,.062,.052)*(.6+.7*fleck);
     }
     if(h.m==255u){return vec3f(.78,.33,.018)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
+    if(h.m==247u||h.m==248u){return vec3f(.3);}
     if(h.m>=100u){return paint(h.m-100u)*(0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=32u){
         let i=3u*(h.m-32u);let c=cam.items[i];let q=cam.items[i+1u];
@@ -341,6 +342,9 @@ fn emission(h:Hit)->vec3f{
     let m=h.m;
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
     if(m==253u){return vec3f(.05,.42,.02);}
+    // Lamps of airlocks: air inside, and none.
+    if(m==247u){return vec3f(6.,.75,.06);}
+    if(m==248u){return vec3f(.25,3.2,1.5);}
     if(m>=30u||m==25u){return vec3f(0);}
     if(m==24u){return vec3f(1.5,.26,.03)*plant().x;}
     if(m==23u){return vec3f(6.,5.8,5.2)*plant().z;}

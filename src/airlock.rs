@@ -3,11 +3,16 @@
 //! pressure, and then the air simply rushes out.
 use crate::{
     breach::Cabin,
+    hatch::{AIR, VACUUM},
     life::LOW,
     sim::{Sim, DT},
 };
 /// Most air the tank holds, in rooms full.
 const TANK: f32 = 2.;
+/// Cells that a door moves in one tick with the pressure of a lock behind it.
+pub(crate) const FLING: usize = 5;
+/// Share of full pressure at which the lamps say that there is air.
+const TELLS: f32 = 0.05;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
     /// An ordinary room, supplied by life support.
@@ -30,6 +35,10 @@ impl Default for Lock {
             tank: 1.,
         }
     }
+}
+/// Whether a cell is on the edge of a flat box.
+fn on_rim(p: glam::IVec3, a: glam::IVec3, b: glam::IVec3) -> bool {
+    (0..3).any(|k| a[k] != b[k] && (p[k] == a[k] || p[k] == b[k]))
 }
 impl Cabin {
     /// Whether the pressure switch or the sensor station is keeping life support
@@ -56,6 +65,42 @@ impl Cabin {
     }
 }
 impl Sim {
+    /// Whether a door out of a lock is being opened with air behind it.
+    pub(crate) fn blown(&self, hatch: usize) -> bool {
+        let c = self.cabin.as_ref();
+        !self.hatches[hatch].closing && c.is_some_and(|c| c.loaded(hatch))
+    }
+    /// The lamps on the doors and switches of every lock.
+    pub(crate) fn step_lamps(&mut self, cabin: &Cabin) {
+        for pod in 0..cabin.locks.len() {
+            if cabin.locks[pod].is_none() {
+                continue;
+            }
+            let air = cabin.air.pressure(pod) > cabin.air.settings.full * TELLS;
+            let color = if air { AIR } else { VACUUM };
+            for (h, ..) in cabin.ways(pod) {
+                self.hatches[h].signal(color, &mut self.hull, &mut self.blueprint);
+            }
+            for (a, b) in self.ship.pods[pod].mount.buttons.into_iter().flatten() {
+                // The rim stays dark. One cell in it tells what is shown.
+                let mid = (a + b) / 2;
+                let plan = self.blueprint[crate::index(mid)];
+                if plan == color {
+                    continue;
+                }
+                let size = b - a + 1;
+                let all = (0..size.element_product()).map(|k| {
+                    a + glam::IVec3::new(k % size.x, k / size.x % size.y, k / (size.x * size.y))
+                });
+                for p in all.filter(|p| *p == mid || !on_rim(*p, a, b)) {
+                    self.blueprint[crate::index(p)] = color;
+                    if self.hull.get(p) != 0 {
+                        self.hull.set(p, color);
+                    }
+                }
+            }
+        }
+    }
     fn pump_power(&self) -> bool {
         self.ship.supply && !self.ship.tripped
     }

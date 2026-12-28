@@ -27,6 +27,8 @@ pub struct Item {
     pub wire: Option<u32>,
     /// What a cube of scrap or a crate of parts would fetch.
     pub worth: Option<crate::salvage::Worth>,
+    /// Seconds that the magnets of a hold have had it.
+    pub(crate) caught: f32,
 }
 impl Item {
     /// At rest and unsecured.
@@ -42,6 +44,7 @@ impl Item {
             fill: None,
             wire: None,
             worth: None,
+            caught: 0.,
         }
     }
     /// Rest on the tray of slot `i` rather than hang in the middle of it.

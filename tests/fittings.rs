@@ -9,7 +9,7 @@ use nominal::{
     locker::TANK,
     modules::{item, Shape},
     pack::Pack,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     sim::{Sim, Tool},
     weld::SPOOL,
 };
@@ -42,7 +42,7 @@ fn hold(axes: Vec3, brake: bool) -> Input {
 }
 #[test]
 fn rooms_have_an_emergency_light() {
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         let d = Design::from_text(text).unwrap();
         let s = Sim::from_design(&d);
         for (i, part) in d.parts.iter().enumerate() {

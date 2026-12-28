@@ -6,7 +6,7 @@ use nominal::{
     airlock::Phase,
     flight::Input,
     life::Supply,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     sim::Sim,
 };
 /// A shut ship with the crew in front of the first pressure switch.
@@ -29,7 +29,7 @@ fn cycle(s: &mut Sim) {
     run(s, time);
 }
 fn scout() -> (Sim, usize) {
-    ready(PRESETS.iter().find(|p| p.0 == "SCOUT").unwrap().1)
+    ready(HULLS.iter().find(|p| p.0 == "SCOUT").unwrap().1)
 }
 fn run(s: &mut Sim, seconds: f32) {
     let place = s.pos;
@@ -63,8 +63,8 @@ fn swing(s: &mut Sim, pod: usize, outer: bool, shut: bool) {
 #[test]
 fn out_and_back_in() {
     let raider = include_str!("../ships/raider.txt");
-    let gunship = PRESETS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
-    for text in [PRESETS[0].1, gunship, raider] {
+    let gunship = HULLS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
+    for text in [HULLS[0].1, gunship, raider] {
         let (mut s, pod) = ready(text);
         assert!(!s.switch_fills(pod));
         press(&mut s, pod);
@@ -170,8 +170,8 @@ fn no_suit_is_dangerous() {
 /// From both sides of an airlock, so nobody has to be inside to work it.
 #[test]
 fn buttons_outside_the_hatches() {
-    for (name, _) in PRESETS {
-        let text = PRESETS.iter().find(|p| p.0 == name).unwrap().1;
+    for (name, _) in HULLS {
+        let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
         let s = Sim::from_design(&Design::from_text(text).unwrap());
         for p in s.ship.pods.iter().filter(|p| p.mount.switch.is_some()) {
             let n = p.mount.buttons.iter().flatten().count();
@@ -202,4 +202,69 @@ fn buttons_outside_the_hatches() {
         assert_ne!(phase(&s, pod), was, "{}", s.message);
         cycle(&mut s);
     }
+}
+/// The outer door of a lock at full pressure, or one that was pumped out first, and
+/// how fast somebody goes after it opens.
+fn opened(emptied: bool, outside: bool) -> (Sim, usize, Vec3, Vec3) {
+    let (mut s, pod) = scout();
+    s.crew.suited = true;
+    if emptied {
+        press(&mut s, pod);
+        cycle(&mut s);
+    }
+    let c = s.ship.pods[pod].center;
+    let near = |h: &nominal::hatch::Hatch| h.outer && (h.center.as_vec3() - c).length() < 40.;
+    let i = s.hatches.iter().position(near).expect("an outer hatch");
+    let out = (s.hatches[i].center.as_vec3() - c).normalize();
+    s.pos = if outside { c + out * 75. } else { c };
+    s.velocity = Vec3::ZERO;
+    s.hatches[i].closing = false;
+    (s, pod, c, out)
+}
+/// Without holding on, unlike `run`.
+fn float(s: &mut Sim, seconds: f32) {
+    for _ in 0..(seconds * 60.) as usize {
+        s.step(Input::default());
+    }
+}
+#[test]
+fn a_lock_with_air_in_it_blows_out_at_once() {
+    for outside in [false, true] {
+        let (mut s, pod, c, out) = opened(false, outside);
+        let from = (s.pos - c).dot(out);
+        let mut left = 0.;
+        while s.cabin.as_ref().unwrap().air.pressure(pod) > 0.01 {
+            float(&mut s, 0.1);
+            left += 0.1;
+            assert!(left < 1.5, "still venting");
+        }
+        float(&mut s, 0.5);
+        let gone = (s.pos - c).dot(out) - from;
+        println!("outside {outside}: empty in {left:.1} s, moved {gone:.0} cells");
+        assert!(gone > 40., "outside {outside}: {gone}");
+        // Without air there is nothing to throw anyone.
+        let (mut s, _, c, out) = opened(true, outside);
+        let from = (s.pos - c).dot(out);
+        float(&mut s, 1.);
+        assert!(((s.pos - c).dot(out) - from).abs() < 10.);
+    }
+}
+#[test]
+fn lamps_outside_show_the_pressure() {
+    use nominal::hatch::{AIR, VACUUM};
+    let (mut s, pod) = scout();
+    let shown = |s: &Sim, m: u8| {
+        s.ship.pods[pod]
+            .mount
+            .buttons
+            .into_iter()
+            .flatten()
+            .all(|(a, b)| s.hull.get((a + b) / 2) == m)
+    };
+    run(&mut s, 0.1);
+    assert!(shown(&s, AIR));
+    press(&mut s, pod);
+    cycle(&mut s);
+    run(&mut s, 0.1);
+    assert!(shown(&s, VACUUM));
 }

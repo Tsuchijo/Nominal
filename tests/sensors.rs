@@ -5,7 +5,7 @@ use nominal::{
     flight::Input,
     life::Supply,
     modules::System,
-    parts::{Design, PRESETS},
+    parts::{Design, HULLS},
     sensors::{Key, Page, DOOR, LEAF, ORDERS},
     ship::Role,
     sim::{Mode, Sim},
@@ -217,7 +217,7 @@ fn a_room_that_is_cut_off_does_not_answer() {
 #[test]
 fn every_room_has_a_camera_that_can_be_shot_out() {
     let mut bad = Vec::new();
-    for (name, text) in PRESETS {
+    for (name, text) in HULLS {
         let mut s = Sim::from_design(&Design::from_text(text).unwrap());
         step(&mut s, 1);
         if s.ship.pods[0].mount.nav.is_none() {

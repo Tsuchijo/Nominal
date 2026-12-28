@@ -12,6 +12,9 @@ pub fn opening(class: Class, a: i32, b: i32) -> bool {
         Class::Cargo => a.abs() <= 19 && b.abs() <= 19 && a.abs() + b.abs() <= 36,
     }
 }
+/// A lamp for a room with air behind the door, and for an empty one.
+pub const AIR: u8 = 247;
+pub const VACUUM: u8 = 248;
 /// The strip on a door that is free to open, and on a locked one.
 const FREE: u8 = 11;
 const LOCKED: u8 = 5;
@@ -24,6 +27,8 @@ struct LeafCell {
     actual: u8,
     /// Part of the strip that shows whether it is locked.
     strip: bool,
+    /// Part of the lamp for the pressure behind it.
+    lamp: bool,
 }
 pub struct Hatch {
     /// Center cell of the leaf, and the axis (0, 1, 2) it closes across.
@@ -41,6 +46,8 @@ pub struct Hatch {
     pub(crate) idle: f32,
     /// Whether the strip is orange.
     lit: bool,
+    /// What the lamp shows, on doors that have one.
+    lamp: u8,
     cells: Vec<LeafCell>,
     class: Class,
 }
@@ -73,6 +80,7 @@ impl Hatch {
                     design,
                     actual: design,
                     strip: design == FREE,
+                    lamp: (12..=14).contains(&y) && x.abs() <= 9,
                 });
             }
         }
@@ -86,6 +94,7 @@ impl Hatch {
             locked: false,
             idle: 0.,
             lit: false,
+            lamp: 0,
             cells,
             class,
         }
@@ -161,8 +170,24 @@ impl Hatch {
         }
         self.lit = lit;
         let color = if lit { LOCKED } else { FREE };
+        self.paint(color, |c| c.strip, hull, original);
+    }
+    /// Show whether there is air in the lock behind this door.
+    pub(crate) fn signal(&mut self, color: u8, hull: &mut Volume, original: &mut [u8]) {
+        if self.lamp != color && !self.dead {
+            self.lamp = color;
+            self.paint(color, |c| c.lamp, hull, original);
+        }
+    }
+    fn paint(
+        &mut self,
+        color: u8,
+        which: impl Fn(&LeafCell) -> bool,
+        hull: &mut Volume,
+        original: &mut [u8],
+    ) {
         let at = self.anchor();
-        for c in self.cells.iter_mut().filter(|c| c.strip) {
+        for c in self.cells.iter_mut().filter(|c| which(c)) {
             c.design = color;
             if c.actual != 0 {
                 c.actual = color;
