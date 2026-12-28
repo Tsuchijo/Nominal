@@ -240,13 +240,13 @@ If your own ship loses every bridge, engine or trunk hub for good, a tug takes y
 
 ### Asteroids
 
-There is always an asteroid on the board too: a small one with 5 tonnes of gold in it, a middling one with 8, or a large one with 12. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes. What pays is the gold, wherever it ends up, at 12 000 CR a tonne. The rock pays nothing, so it only takes up room and weighs the ship down.
+There is always an asteroid on the board too: a small one with 5 tonnes of gold in it, a middling one with 8, or a large one with 12. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes. What pays is the gold, wherever it ends up, at 12 000 CR a tonne. The rock pays nothing, and the compactor throws it away: only GOLD CUBES come out, of 250 kg each.
 
 - The gold runs through the rock in winding seams. Some of them reach the surface, and cuts show the rest. The gunner and anyone on foot see GOLD when they point at some.
 - A ship with a **system sensor** lists the richest spots on the SCAN page, with what each would fetch, and shows where they are.
 - Cutters burn away what they pass through, gold as well, so cut beside a seam and not along it.
 - Rock is solid where ships are hollow, so chunks are heavier than they look. The largest piece that fits in the compactor can weigh 20 tonnes, and it holds 40.
-- Pointing at a loose piece tells how much gold is in it. The compactor mixes all of the rock that is in it, so every ORE CUBE holds the same share of gold as the load it came from. Scrap is kept apart.
+- Pointing at a loose piece tells how much gold is in it. Whatever gold is left in the compactor comes out as a lighter cube a few seconds after the last piece went in. Rock that is sold in one piece pays for its gold too.
 - The top right shows how much of the gold is secured so far.
 
 ### Wounds

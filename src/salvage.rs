@@ -378,6 +378,9 @@ impl Sim {
     /// What a piece is, how heavy, and what it is worth, in a few words.
     pub fn price_tag(&self, w: &Worth) -> String {
         let find = |p: &(usize, bool)| self.job.as_ref().map(|j| j.finds[p.0].name);
+        if w.gold > 0. && w.rock <= 0. && !w.finds() {
+            return format!("GOLD   {:.0} KG   {:.0} CR", w.gold * 1000., self.price(w));
+        }
         let what = match w.parts.as_slice() {
             [] if w.gold > 0. => format!("ROCK WITH {:.0} KG GOLD", w.gold * 1000.),
             [] if w.ore() => "ROCK".to_owned(),

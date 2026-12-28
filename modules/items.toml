@@ -65,14 +65,14 @@ width = 14
 mass = 1
 color = [0.36, 0.33, 0.3]
 
-# Rock from an asteroid, with whatever gold was in it.
+# Gold from an asteroid. The compactor throws the rock away.
 [[item]]
-id = "ORE_CUBE"
-name = "ORE CUBE"
+id = "GOLD_CUBE"
+name = "GOLD CUBE"
 size = "medium"
 width = 14
 mass = 1
-color = [0.5, 0.33, 0.1]
+color = [0.78, 0.33, 0.02]
 
 [[item]]
 id = "PART_CRATE"

@@ -15,6 +15,10 @@ use glam::{IVec3, Vec3};
 /// Width of a cube in cells, 70 cm, and the tonnes of plain scrap in it.
 pub const CUBE: i32 = 14;
 pub const LOAD: f32 = 1.;
+/// Tonnes of gold in a cube of it. What is left over comes out as a lighter one
+/// once nothing has been fed in for this many seconds.
+pub const INGOT: f32 = 0.25;
+const LAST: f32 = 8.;
 /// Seconds between cubes coming out of the compactor.
 const PRESS: f32 = 0.8;
 /// How far away a pen can be reached, in cells.
@@ -24,16 +28,17 @@ const REACH: f32 = 70.;
 pub struct Press {
     /// Tonnes of plain scrap. The last bit stays until there is more.
     pub scrap: f32,
-    /// The same for gold and the rock around it, which are pressed together.
+    /// Tonnes of gold. The rock around it is ground up and thrown out.
     pub gold: f32,
-    pub rock: f32,
+    /// Seconds since something was fed in.
+    idle: f32,
     /// Working parts, each to be packed in a crate of its own.
     pub crates: Vec<Worth>,
     wait: f32,
 }
 impl Press {
     pub fn tonnes(&self) -> f32 {
-        let bulk = self.scrap + self.gold + self.rock;
+        let bulk = self.scrap + self.gold;
         bulk + self.crates.iter().map(|w| w.tonnes).fold(0., |a, b| a + b)
     }
 }
@@ -140,13 +145,13 @@ fn look(kind: usize, p: IVec3) -> u8 {
         let rim = p.min(w - 1 - p);
         (0..3).filter(|k| rim[*k] == 0).count()
     };
-    if spec.id == "ORE_CUBE" {
-        // Crushed rock that glitters here and there.
+    if spec.id == "GOLD_CUBE" {
+        // Pressed nuggets, with some dirt left between them.
         let mix = p.x * p.y + p.y * p.z + 2 * p.x * p.z;
         return match (p.x * 7 + p.y * 13 + p.z * 5 + mix) % 7 {
             _ if faces(p, CUBE) > 1 => 4,
-            0 | 1 => GOLD,
-            _ => ROCK,
+            0 => ROCK,
+            _ => GOLD,
         };
     }
     if spec.id == "SCRAP_CUBE" {
@@ -182,7 +187,7 @@ pub fn cube(w: Worth, pos: Vec3) -> Option<Item> {
     let kind = item(if w.finds() {
         "PART_CRATE"
     } else if w.ore() {
-        "ORE_CUBE"
+        "GOLD_CUBE"
     } else {
         "SCRAP_CUBE"
     })?;
@@ -204,12 +209,12 @@ impl Sim {
     }
     /// Feed a piece to the compactor.
     pub(crate) fn crush(&mut self, w: Worth) {
+        self.press.idle = 0.;
         if w.finds() {
             self.press.crates.push(w);
         } else {
             self.press.scrap += w.scrap();
             self.press.gold += w.gold;
-            self.press.rock += w.rock;
         }
     }
     /// Whether nobody and nothing loose is in the way of a cube.
@@ -239,8 +244,11 @@ impl Sim {
     /// Cubes come out of the compactor for as long as there is room on its tray.
     pub(crate) fn step_press(&mut self) {
         self.press.wait = (self.press.wait - DT).max(0.);
-        let ore = self.press.gold + self.press.rock;
-        let ready = !self.press.crates.is_empty() || self.press.scrap >= LOAD || ore >= LOAD;
+        self.press.idle += DT;
+        // Less than a gram is dust.
+        let rest = self.press.idle > LAST && self.press.gold > 1e-6;
+        let ingot = self.press.gold >= INGOT || rest;
+        let ready = !self.press.crates.is_empty() || self.press.scrap >= LOAD || ingot;
         if !ready || self.press.wait > 0. {
             return;
         }
@@ -259,15 +267,11 @@ impl Sim {
                 ..Default::default()
             }
         } else {
-            // As rich as everything that is in there.
-            let gold = (self.press.gold * LOAD / ore).min(LOAD);
-            let rock = LOAD - gold;
-            self.press.gold = (self.press.gold - gold).max(0.);
-            self.press.rock = (self.press.rock - rock).max(0.);
+            let gold = self.press.gold.min(INGOT);
+            self.press.gold -= gold;
             Worth {
-                tonnes: LOAD,
+                tonnes: gold,
                 gold,
-                rock,
                 ..Default::default()
             }
         };
@@ -383,9 +387,8 @@ pub(crate) fn stored(press: &Press, piles: &[Pile], items: &[Item]) -> Vec<Worth
     let racked = items.iter().filter(|i| i.slot.is_some());
     let racked = racked.filter_map(|i| i.worth.as_ref());
     let waiting = Worth {
-        tonnes: press.scrap + press.gold + press.rock,
+        tonnes: press.scrap + press.gold,
         gold: press.gold,
-        rock: press.rock,
         ..Default::default()
     };
     let all = cubes.chain(racked).chain(&press.crates).cloned();

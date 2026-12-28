@@ -1,14 +1,14 @@
 //! Asteroids: gold in rock, taken apart and sold like scrap.
 mod common;
 use common::supplied;
-use glam::{Quat, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use nominal::{
     asteroid::{GOLD, PAY, ROCK},
     coop::Action,
     flight::Input,
     modules::System,
     parts::{Design, PRESETS},
-    press::{cube, LOAD},
+    press::{cube, INGOT},
     salvage::Worth,
     scan::EXAMPLE,
     sensors::{Key, Page},
@@ -103,27 +103,53 @@ fn only_the_gold_pays() {
     let less = s.debris.bodies[i].worth.as_ref().unwrap();
     assert!(less.gold <= w.gold && less.rock < w.rock);
 }
+/// The compactor keeps the gold, down to the last of it, and no rock.
 #[test]
-fn rock_is_pressed_into_cubes_with_its_gold() {
+fn only_gold_comes_out_of_the_compactor() {
     let mut s = mine();
-    s.press.gold = 0.9 * LOAD;
-    s.press.rock = 3.6 * LOAD;
-    s.press.scrap = 1.5 * LOAD;
-    let (t, cr) = s.takings();
-    let gold = s.gold_aboard();
-    rest(&mut s, 10.);
-    let (t2, cr2) = s.takings();
-    assert!((t - t2).abs() < 1e-2 && (cr - cr2).abs() < 2., "{cr} {cr2}");
-    assert!((s.gold_aboard() - gold).abs() < 1e-3);
+    // A block cut out around some gold, in hand in front of the compactor.
+    let o = s.other.as_mut().unwrap();
+    let c = o.flight.pivot.as_ivec3();
+    let near = (0..40i32.pow(3)).map(|n| c - 20 + IVec3::new(n % 40, n / 40 % 40, n / 1600));
+    let mut gold = near.filter(|p| o.hull.get(*p) == GOLD);
+    let c = gold.next().expect("gold near the middle");
+    let (lo, hi) = (c - 20, c + 20);
+    for k in 0..3 {
+        for side in [lo[k] - 2, hi[k] + 1] {
+            let (mut a, mut b) = (lo - 2, hi + 2);
+            (a[k], b[k]) = (side, side + 1);
+            o.hull.rect(a.into(), b.into(), 0);
+        }
+    }
+    s.visit(|s| s.fracture());
+    s.step(Input::default());
+    let mut all = s.debris.bodies.iter();
+    let i = all.position(|b| b.origin == lo).expect("a block");
+    let id = s.debris.bodies[i].id;
+    let w = s.debris.bodies[i].worth.clone().unwrap();
+    assert!(w.gold > 0. && w.rock > 0., "{w:?}");
+    let pod = s.ship.pods.iter().find_map(|p| p.mount.hopper).unwrap();
+    let mouth = (pod.0 + pod.1).as_vec3() * 0.5;
+    look(&mut s, mouth - Vec3::Z * 60., mouth);
+    let at = s.pos + Vec3::NEG_Y * 5.;
+    s.debris.bodies[i].pos = s.global(at);
+    s.debris.bodies[i].velocity = Vec3::ZERO;
+    s.tool = Tool::Hands;
+    s.act(Action::Primary);
+    assert!(s.grab.is_some(), "{}", s.message);
+    s.act(Action::Primary);
+    assert!(s.debris.find(id).is_none(), "{}", s.message);
+    assert!((s.hoppers().0 - w.gold).abs() < 1e-4, "the rock is gone");
+    s.press.gold += 0.6;
+    let gold = w.gold + 0.6;
+    rest(&mut s, 20.);
+    assert!(s.hoppers().0 < 1e-5, "nothing stays behind");
     let cubes = s.piles.iter().flat_map(|p| p.cubes.iter().flatten());
-    let ore: Vec<Worth> = cubes
-        .filter_map(|c| c.item.worth.clone())
-        .filter(|w| w.ore())
-        .collect();
-    assert!(ore.len() > 1, "{}", ore.len());
-    assert!(ore.iter().all(|w| (w.gold / w.tonnes - 0.2).abs() < 1e-3));
-    // Scrap stays apart from it.
-    assert!(ore.iter().all(|w| w.scrap() < 1e-3));
+    let cubes: Vec<Worth> = cubes.filter_map(|c| c.item.worth.clone()).collect();
+    assert!(cubes.len() >= (gold / INGOT) as usize);
+    assert!(cubes.iter().all(|w| w.gold == w.tonnes && w.gold <= INGOT));
+    assert!((s.gold_aboard() - gold).abs() < 1e-3);
+    assert!((s.takings().1 - gold * PAY).abs() < 2.);
 }
 /// The same tools work on it as on a wreck, and it can be walked around on.
 #[test]
@@ -257,9 +283,8 @@ fn a_contract_leads_to_gold_and_back() {
     s.debris.bodies[i].rest = Some((1, (hold.0 + hold.1).as_vec3() * 0.5, Quat::IDENTITY));
     // And a cube of it, from the pens.
     let w = Worth {
-        tonnes: 1.,
+        tonnes: 0.25,
         gold: 0.25,
-        rock: 0.75,
         ..Default::default()
     };
     s.place_item(0, 0, cube(w, Vec3::ZERO).unwrap());

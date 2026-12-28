@@ -1055,9 +1055,8 @@ fn asteroid_view(s: &mut Sim, view: &str) {
                         continue;
                     }
                     let w = nominal::salvage::Worth {
-                        tonnes: 1.,
-                        gold: 0.2,
-                        rock: 0.8,
+                        tonnes: 0.25,
+                        gold: 0.25,
                         ..Default::default()
                     };
                     let c = nominal::press::cube(w, Vec3::ZERO).expect("a cube");
