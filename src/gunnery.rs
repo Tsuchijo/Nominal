@@ -81,7 +81,7 @@ pub struct Turret {
     /// Railgun, Chaingun, Beam or Torpedo.
     pub kind: System,
     /// Where the beam last cut: a line in the axes of the ship it is cutting.
-    pub line: Option<(Vec3, Vec3)>,
+    line: Option<(Vec3, Vec3)>,
     pub arc: Arc,
     /// On the hull, and worked from a weapons station.
     pub outside: bool,
@@ -451,8 +451,8 @@ impl Sim {
             link.as_ref()
                 .map_or((o, d), |l| (l.back(o), l.turn.inverse() * d))
         });
-        let now = self.reach(aim.0, aim.1, BEAM_REACH);
-        let old = last.and_then(|(o, d)| self.reach(o, d, BEAM_REACH));
+        let now = self.beam_hit(aim);
+        let old = last.and_then(|l| self.beam_hit(l));
         let Some(last) = last else {
             if let Some(hit) = now {
                 self.slice(hit);
@@ -464,7 +464,12 @@ impl Sim {
         // The gunner may have swung past the ship by now, so with nothing in line
         // go by the full reach.
         let deep = now.or(old).map_or(BEAM_REACH, |h| h.range) + SLICE_REACH * 0.5;
-        let gap = (last.0 + last.1 * deep).distance(aim.0 + aim.1 * deep);
+        // The cut stays where it was, but the beam comes out of the muzzle, wherever
+        // that is by now. From where it was, it could pass through this ship.
+        let cut = last.0 + last.1 * deep;
+        let last = (aim.0, (cut - aim.0).normalize_or(aim.1));
+        let old = self.beam_hit(last);
+        let gap = cut.distance(aim.0 + aim.1 * deep);
         if gap < SLICE_STEP {
             if let Some(hit) = now.filter(|_| self.guns[k].cooldown <= 0.) {
                 self.slice(hit);
@@ -477,13 +482,18 @@ impl Sim {
         for j in 1..=n {
             let t = j as f32 / n as f32;
             let line = (last.0.lerp(aim.0, t), last.1.lerp(aim.1, t).normalize());
-            if let Some(hit) = self.reach(line.0, line.1, BEAM_REACH) {
+            if let Some(hit) = self.beam_hit(line) {
                 self.slice(hit);
                 self.guns[k].cooldown = DWELL;
                 return (line, Some(hit));
             }
         }
         (aim, None)
+    }
+    /// What the beam meets along a line. Never the ship that it is mounted on.
+    fn beam_hit(&self, line: (Vec3, Vec3)) -> Option<Strike> {
+        let hit = self.reach(line.0, line.1, BEAM_REACH)?;
+        (hit.other || hit.body.is_some()).then_some(hit)
     }
     /// What a shot at some place in this ship hits, as the gunner is told.
     fn name_at(&self, p: Vec3) -> &'static str {

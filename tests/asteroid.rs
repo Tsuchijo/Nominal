@@ -420,3 +420,32 @@ fn a_small_asteroid_pays_for_its_metal() {
     assert!((s.takings().1 - value(&w.metals)).abs() < 1.);
     assert!((s.metal_aboard() - w.metal()).abs() < 1e-3);
 }
+/// Closing in while the gunner sweeps fast, so that the cut lags behind the aim. The
+/// beam must not start inside the ship that it is mounted on.
+#[test]
+fn the_beam_cutter_spares_its_own_ship() {
+    for speed in [6., 8., 10.] {
+        let mut s = mine();
+        let k = s.guns.iter().position(|g| g.kind == System::Beam).unwrap();
+        let (out, from) = (s.guns[k].base * Vec3::NEG_Z, s.guns[k].pivot);
+        let there = s.global(from) + s.flight.attitude * out * 20.;
+        let o = s.other.as_mut().unwrap();
+        o.flight.pos = there;
+        o.flight.omega = Vec3::Y * 0.15;
+        s.take_gun(k);
+        let cells = |v: &nominal::Volume| v.counts.iter().sum::<u32>();
+        let (ship, rock) = (cells(&s.hull), left(&s, ROCK));
+        for t in 0..(660. / speed) as usize {
+            let v = s.other.as_ref().unwrap().flight.velocity;
+            s.flight.velocity = v + s.flight.attitude * out * speed;
+            let way = if (t + 20) / 40 % 2 == 0 { 0.06 } else { -0.06 };
+            s.step(Input {
+                trigger: true,
+                turn: [way, 0.],
+                ..Default::default()
+            });
+            assert_eq!(cells(&s.hull), ship, "{speed} m/s, tick {t}: {}", s.message);
+        }
+        assert!(left(&s, ROCK) < rock - 1., "it still cuts the rock");
+    }
+}
