@@ -82,7 +82,7 @@ The first time, macOS may ask whether Nominal may find devices on your local net
 
 These rules apply to ships from the yard. The stock ship flies as before.
 
-- **Fuel** Engines, thrusters and evaporators share every connected tank. Reactors have their own supply, topped up from the tanks. Fuel has mass, so a full ship is slower. Losing a tank loses what was in it.
+- **Fuel** Engines, thrusters and evaporators share every connected tank. Fuel has mass, so a full ship is slower. Losing a tank loses what was in it.
 - **Engines** An engine pushes away from its nozzle, and can face any way. Anything that does not push through the center of mass also turns the ship, harder the farther out it is. The flight computer combines engines, thrusters and flywheels to do what you ask and cancels unwanted spin when it can. Point at an engine or thruster in the shipyard to see what it gives. Up to eight engines, with a breaker for each direction.
 - **Thrusters** An RCS cluster pushes both ways along the surface it sits on. The helm has flywheels that turn the ship slowly without fuel.
 - **Heat** Reactors, engines, thrusters and guns heat up, and coolant carries heat to the radiators. Radiators glow and work better when hot. Anything above 120 °C shuts down until it cools to 95 °C. An evaporator burns fuel for extra cooling and starts switched off.
@@ -246,11 +246,13 @@ A compact reactor runs on 1 energy plug, a standard one on 2, a heavy one on 4 a
 - With empty hands, click a plug to pull it out. With a plug in hand, click a socket to put it in. If there was one in it, you get the old one in return.
 - A plug lasts an hour with the reactor flat out, and longer with less load. It gives full power down to 30 %, and then less and less. A spent one still gives a quarter. An empty socket gives nothing.
 - New ships have new plugs. Docking does not refresh them.
-- Reactors use ship fuel as before.
+- Reactors use no ship fuel. The plugs are all they need.
 - The REFINERY makes new ones. It is equipment for a large slot inside a hangar, and the SALVAGE TUG has one. Click it with a RADIOACTIVE CUBE in hand. Each 250 kg becomes a plug in 10 seconds, on the tray in front.
 - Reactors in wrecks have worn plugs that you can take.
 
 ### Asteroids
+
+Small asteroids, up to 3 m across, also drift about near wrecks, in fights and around larger asteroids. There are up to four of them in one place, and most hold some metal. They are loose pieces like any other, so grab them by hand or with the arm. The radar calls them ROCK.
 
 There is always an asteroid on the board too. Each kind holds different metals, and the board lists them. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes. The rock pays nothing, and the compactor throws it away. It presses each metal into cubes of its own.
 
@@ -350,7 +352,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, ore, refinery, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-iron, asteroid-tungsten, asteroid-mixed, strays, ore, refinery, plugs, plugs-pull, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

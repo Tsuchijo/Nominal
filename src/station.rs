@@ -684,6 +684,7 @@ impl Sim {
                 } else {
                     self.find_wreck(number);
                 }
+                self.strew();
                 (Vec3::ZERO, Quat::IDENTITY)
             }
             Place::Wreck => {

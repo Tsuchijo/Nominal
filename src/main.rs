@@ -1718,6 +1718,30 @@ fn custom_view(
         | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes" | "button" => {
             job_view(s, &design, view)
         }
+        // Small asteroids on the way to a hostile ship.
+        "strays" => {
+            let seed = (0..50).find(|n| {
+                let mut a = Sim::hunt(&design, *n, 0, false);
+                a.strew();
+                let mut all = a.debris.bodies.iter();
+                all.len() > 2 && all.all(|b| b.worth.as_ref().is_some_and(|w| w.metal() > 0.))
+            });
+            *s = Sim::hunt(&design, seed.expect("rocks"), 0, false);
+            s.strew();
+            s.hull.refresh();
+            s.other.as_mut().unwrap().hull.refresh();
+            let all = s.debris.bodies.iter();
+            let near = all.min_by(|a, b| a.pos.length().total_cmp(&b.pos.length()));
+            let b = near.unwrap();
+            let sun = Vec3::new(1., 0.35, 0.8).normalize();
+            let (to, at) = (s.local(b.pos), s.local(b.pos + sun * 6.));
+            s.mode = Mode::Suit;
+            s.crew.suited = true;
+            s.pos = at;
+            let d = (to - at).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+        }
         "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore"
         | "asteroid-iron" | "asteroid-tungsten" | "asteroid-mixed" | "refinery" => {
             asteroid_view(s, view)

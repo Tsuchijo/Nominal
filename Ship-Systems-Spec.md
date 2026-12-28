@@ -173,7 +173,7 @@ Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each
 - Plugs and gauges are hull cells, so they can be shot to pieces. Repairs do not bring a plug back.
 - A refinery in a hangar makes one plug from 250 kg of radioactives in 10 seconds. It needs power.
 - Radioactives do not hurt anyone yet.
-- Reactors still burn ship fuel as well.
+- Reactors burn no ship fuel.
 
 ## Large reactor
 

@@ -288,9 +288,7 @@ fn engines_burn_fuel_until_dry() {
     assert!(s.mass < heavy, "burned fuel is lost mass");
     assert!(s.flight.velocity.z < 0.);
     for p in &mut s.ship.pods {
-        if p.system != System::Reactor {
-            p.fuel = 0.;
-        }
+        p.fuel = 0.;
     }
     step(&mut s, 3, ahead);
     let engine = pod(&s, System::Engine);
@@ -298,11 +296,8 @@ fn engines_burn_fuel_until_dry() {
     let v = s.flight.velocity;
     step(&mut s, 60, ahead);
     assert!(s.flight.velocity.distance(v) < 1e-4);
-    // Reactors keep their own supply, so the lights stay on.
-    assert!(s.ship.supply);
-    s.ship.pods[1].fuel = 0.;
-    step(&mut s, 3, Input::default());
-    assert!(!s.ship.supply);
+    // Reactors run on their plugs, so the lights stay on.
+    assert!(s.ship.supply && s.ship.pods[1].fault.is_none());
 }
 #[test]
 fn losing_a_tank_loses_its_fuel() {

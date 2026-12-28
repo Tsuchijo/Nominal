@@ -85,6 +85,13 @@ const TYPES: [(&str, f32, Metals); 6] = [
 ];
 /// Contracts for asteroids are numbered from here.
 const FIRST: u32 = 1 << 21;
+/// Owner of the small rocks that drift about anywhere. They belong to no place.
+pub const STRAY: usize = usize::MAX;
+/// The most of them in one place, and how small and large they are, in cells.
+const STRAYS: f32 = 4.;
+const PEBBLE: (f32, f32) = (12., 28.);
+/// Metres that they keep away from ships and from the ring at first.
+const BERTH: f32 = 30.;
 /// Where it floats, in metres from the ship.
 const POST: Vec3 = Vec3::new(7., -4., -90.);
 /// Seams that each metal is spread over, more or less.
@@ -304,6 +311,67 @@ impl Sim {
         self.visit(|s| s.fracture());
         self.appraise();
     }
+    /// Now and then a few small asteroids drift about where the crew has come to,
+    /// most of them with some metal. The same place always has the same ones.
+    pub fn strew(&mut self) {
+        let Some(job) = &self.job else { return };
+        let gate = job.gate;
+        let mut dice = Dice(job.seed.wrapping_mul(6151) ^ job.number.wrapping_mul(50_331_653));
+        // The crew's ship comes to rest in the middle, flying ahead.
+        let there = self.other.as_ref().map_or(POST, |o| o.flight.pos);
+        let count = (dice.roll() * (STRAYS + 1.)) as u32;
+        if count == 0 {
+            return;
+        }
+        let mut v = Volume::empty();
+        for _ in 0..count.min(STRAYS as u32) {
+            // Somewhere between the two ships and off to one side.
+            let mut spots = (0..20).map(|_| {
+                let along = there * (0.2 + 0.8 * dice.roll());
+                along + dice.way() * (30. + 45. * dice.roll())
+            });
+            let clear = |p: &Vec3| {
+                let others = self.debris.bodies.iter().filter(|b| b.owner == STRAY);
+                let near = |q: Vec3, far: f32| p.distance(q) < far;
+                let path = Vec3::Z * p.z.max(0.);
+                ![gate, there, path].into_iter().any(|q| near(q, BERTH))
+                    && !others.map(|b| b.pos).any(|s| near(s, 8.))
+            };
+            let Some(at) = spots.find(clear) else {
+                continue;
+            };
+            let radius = PEBBLE.0 + (PEBBLE.1 - PEBBLE.0) * dice.roll();
+            carve(&mut v, radius, &mut dice);
+            let tonnes = v.counts.iter().sum::<u32>() as f32 / DENSITY;
+            // What is worth less is found more often. Some are only rock.
+            let ore = match dice.roll() {
+                n if n < 0.2 => None,
+                n if n < 0.45 => Some(IRON),
+                n if n < 0.65 => Some(ALUMINUM),
+                n if n < 0.8 => Some(TUNGSTEN),
+                n if n < 0.9 => Some(RADIOACTIVE),
+                _ => Some(GOLD),
+            };
+            if let Some(k) = ore {
+                let share = tonnes * (0.04 + 0.1 * dice.roll());
+                enrich(&mut v, radius, ORES[k].material, share, &mut dice);
+            }
+            let n = self.debris.bodies.len();
+            self.debris.swallow(&mut v, &self.flight, STRAY);
+            // Without room for it the cells would end up in the next one.
+            if self.debris.bodies.len() == n {
+                break;
+            }
+            let b = self.debris.bodies.last_mut().expect("a rock");
+            b.pos = at;
+            b.velocity = dice.way() * 0.15 * dice.roll();
+            b.spin = dice.way() * 0.12 * dice.roll();
+            b.rotation = Quat::from_scaled_axis(dice.way() * 3. * dice.roll()).normalize();
+            // Crumbs beside it are none of it.
+            b.cracked = crate::sim::DT;
+        }
+        self.appraise();
+    }
     /// Whether the place the crew is at is an asteroid, or was.
     pub fn mining_here(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.rocks.contains(&1))
@@ -311,7 +379,8 @@ impl Sim {
     /// Whether a piece came off an asteroid.
     pub(crate) fn is_rock(&self, b: &crate::fracture::Body) -> bool {
         let job = self.job.as_ref();
-        b.owner != 0 && !b.drone && job.is_some_and(|j| j.rocks.contains(&b.owner))
+        let known = job.is_some_and(|j| j.rocks.contains(&b.owner));
+        !b.drone && (b.owner == STRAY || b.owner != 0 && known)
     }
     /// Which metal is under the crosshair.
     pub fn aimed_ore(&self) -> Option<usize> {

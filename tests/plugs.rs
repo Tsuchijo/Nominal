@@ -81,6 +81,19 @@ fn bigger_reactors_take_more_plugs() {
         assert_eq!(power(&mut s), rated, "{id} is new");
     }
 }
+/// Plugs are all they need.
+#[test]
+fn reactors_burn_no_fuel() {
+    for id in ALL {
+        let (mut s, i) = ship(id);
+        for p in &mut s.ship.pods {
+            p.fuel = 0.;
+        }
+        rest(&mut s, 0.5);
+        assert!(s.ship.supply && s.ship.pods[i].running(), "{id}");
+        assert_eq!(s.ship.pods[i].stats.get(Stat::Burn), 0., "{id}");
+    }
+}
 /// Every one of them can be reached, pulled out, and put back.
 #[test]
 fn plugs_come_out_and_go_in() {

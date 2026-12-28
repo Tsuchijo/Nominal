@@ -360,3 +360,63 @@ fn two_can_mine_together() {
     };
     assert_eq!(run(), run());
 }
+/// Small ones drift about near wrecks and in fights too, clear of the ships.
+#[test]
+fn small_asteroids_turn_up_elsewhere() {
+    use nominal::asteroid::STRAY;
+    let tug = ship("SALVAGE TUG", "");
+    let strays = |s: &Sim| -> Vec<usize> {
+        let all = 0..s.debris.bodies.len();
+        all.filter(|i| s.debris.bodies[*i].owner == STRAY).collect()
+    };
+    let (mut some, mut none, mut rich) = (0, 0, 0);
+    for seed in 0..12 {
+        let mut s = match seed % 2 {
+            0 => Sim::salvage(&tug, seed, 1, false),
+            _ => Sim::hunt(&tug, seed, 0, false),
+        };
+        assert!(strays(&s).is_empty());
+        s.strew();
+        rest(&mut s, 0.1);
+        let all = strays(&s);
+        assert!(all.len() <= 6);
+        *(if all.is_empty() { &mut none } else { &mut some }) += 1;
+        for i in all {
+            let b = &s.debris.bodies[i];
+            let w = b.worth.as_ref().expect("a price");
+            assert!(w.rock > w.metal() && w.scrap() < 1e-3 && w.parts.is_empty());
+            assert!(s.describe(b).contains("ROCK"));
+            rich += (w.metal() > 0.) as u32;
+            let other = s.other.as_ref().unwrap();
+            for f in [&s.flight, &other.flight] {
+                assert!(b.pos.distance(f.pos) > 25., "clear of the ships");
+            }
+        }
+        assert!(!s.mining_here(), "it is still a wreck or a fight");
+    }
+    assert!(some > 3 && none > 0 && rich > 3, "{some} {none} {rich}");
+}
+/// One can be brought home and sold from anywhere.
+#[test]
+fn a_small_asteroid_pays_for_its_metal() {
+    use nominal::asteroid::STRAY;
+    let run = |seed: u32| {
+        let mut s = Sim::salvage(&ship("SALVAGE TUG", ""), seed, 1, false);
+        s.strew();
+        s
+    };
+    let rich = |s: &Sim| {
+        let mut all = s.debris.bodies.iter();
+        all.position(|b| b.owner == STRAY && b.worth.as_ref().is_some_and(|w| w.metal() > 0.))
+    };
+    let seed = (0..20).find(|n| rich(&run(*n)).is_some()).expect("metal");
+    assert_eq!(run(seed).digest(), run(seed).digest());
+    let mut s = run(seed);
+    let i = rich(&s).unwrap();
+    let hold = s.ship.pods.iter().find_map(|p| p.hold).unwrap();
+    let middle = (hold.0 + hold.1).as_vec3() * 0.5;
+    s.debris.bodies[i].rest = Some((0, middle, Quat::IDENTITY));
+    let w = s.debris.bodies[i].worth.clone().unwrap();
+    assert!((s.takings().1 - value(&w.metals)).abs() < 1.);
+    assert!((s.metal_aboard() - w.metal()).abs() < 1e-3);
+}

@@ -60,7 +60,7 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | System | Uses |
 | --- | --- |
 | `helm` | `draw`, `gyro` |
-| `reactor` | `power`, `fuel` (its own supply), `burn`, `heat`, `plugs` (sockets for energy plugs, up to 8) |
+| `reactor` | `power`, `heat`, `plugs` (sockets for energy plugs, up to 8). With `burn` and `fuel` it needs ship fuel too |
 | `refinery` | None. Its `pile` is the tray that plugs come out on |
 | `solar` | `power`, in full sunlight |
 | `battery` | `battery`, `discharge`, `heat` |
