@@ -9,9 +9,9 @@ use nominal::{
     sensors::{Key, Model, Page, DOOR, LAST, LEAF, MORE, NAME, ORDERS, PAGES, TABS},
     sim::Sim,
 };
-pub fn tabs(h: &mut Hud, s: &Sim) {
+pub fn tabs(h: &mut Hud, open: Page) {
     for (k, (page, name)) in PAGES.iter().enumerate() {
-        let style = if s.nav.page == *page { 3 } else { 4 };
+        let style = if open == *page { 3 } else { 4 };
         let (col, wide) = TABS[k];
         h.cells(ID, 0, col, style, &format!(" {name:0$.0$}", wide - 1));
     }
@@ -40,21 +40,21 @@ fn life(s: &Sim, pod: usize) -> String {
         None => "LIFE: NO SCAN".into(),
     }
 }
-pub fn draw(h: &mut Hud, s: &Sim) {
-    if s.nav.page == Page::Scan {
+pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
+    if page == Page::Scan {
         return scan(h, s);
     }
     let Some(pod) = s.chosen() else {
         h.screen(ID, 9, 1, "     NO ROOMS TO SHOW");
         return;
     };
-    match s.nav.page {
+    match page {
         Page::Camera => camera(h, s, pod),
         _ => rooms(h, s, pod),
     }
 }
 fn camera(h: &mut Hud, s: &Sim, pod: usize) {
-    if s.nav_view().is_none() {
+    if s.room_view(pod).is_none() {
         h.screen(ID, 9, 2, "           NO SIGNAL");
     }
     let (air, bad) = air(s, pod);

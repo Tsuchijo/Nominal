@@ -510,6 +510,7 @@ impl Sim {
     fn working(&self, pod: usize, role: Role) -> bool {
         let p = &self.ship.pods[pod];
         match p.mount.nav {
+            _ if role == Role::Passenger => self.strapped(),
             Some(n) if role == Role::Nav => !matches!(self.hull.get(n.console), 0 | 14),
             _ => p.terminal,
         }
@@ -663,6 +664,12 @@ impl Sim {
                 self.click_drone();
                 return;
             }
+            Mode::Console(Role::Passenger) => {
+                if self.aimed_screen().is_some() {
+                    self.turn_channel(1);
+                }
+                return;
+            }
             Mode::Console(Role::Arm) => {
                 self.work_grip();
                 return;
@@ -700,6 +707,12 @@ impl Sim {
         }
         if let Some(pod) = self.aimed_switch() {
             return self.touch_switch(pod);
+        }
+        if let Some((pod, k)) = self.aimed_seat() {
+            return self.strap_in(pod, k);
+        }
+        if self.aimed_screen().is_some() {
+            return self.turn_channel(1);
         }
         let Some((m, p)) = self.point() else { return };
         // Large buttons, made for gloves.
@@ -1112,6 +1125,10 @@ impl Sim {
             Mode::Console(Role::Nav) => {
                 let nav = self.active().and_then(|p| self.ship.pods[p].mount.nav);
                 (nav.map_or(Quat::IDENTITY, |n| n.facing), true)
+            }
+            Mode::Console(Role::Passenger) => {
+                let room = self.active().map(|p| self.ship.pods[p].mount.facing);
+                (room.unwrap_or(Quat::IDENTITY), true)
             }
             _ => return,
         };

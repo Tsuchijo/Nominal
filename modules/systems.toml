@@ -226,6 +226,23 @@ fixtures = ["drone station"]
 pack = [-19, 19]
 stats = { mass = 3, battery = 24, discharge = 2 }
 
+# Two by two. Every wall without a door is a screen, and the front never has one.
+[[module]]
+id = "VIEWING_ROOM"
+name = "VIEWING ROOM"
+group = "SYSTEMS"
+note = "2 X 2 TILES. SIX SEATS, AND A SCREEN ON EVERY WALL WITHOUT A DOOR"
+system = "viewing"
+shape = "room"
+size = [2, 1, 2]
+ports = [
+  "port", "starboard@1,0,0",
+  "aft@0,0,1", "port@0,0,1", "aft@1,0,1", "starboard@1,0,1",
+]
+fixtures = ["viewing room"]
+price = 9000
+stats = { mass = 7 }
+
 # Guns with a room of their own, from before they moved outside. Only for ships
 # saved with them.
 [[module]]

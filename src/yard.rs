@@ -237,6 +237,7 @@ pub fn assemble(design: &Design) -> Built {
             | System::Camera
             | System::ArmStation
             | System::DroneStation
+            | System::Viewing
             | System::WeaponsStation
             | System::Solar
             | System::LifeSensor
@@ -270,6 +271,7 @@ pub fn assemble(design: &Design) -> Built {
             System::Battery => Role::Storage,
             System::ArmStation => Role::Arm,
             System::DroneStation => Role::Drone,
+            System::Viewing => Role::Passenger,
             System::WeaponsStation => Role::Weapons,
             // Weapons outside are worked from a station.
             s if s.weapon() && module.mount.is_none() => Role::Weapons,
@@ -385,6 +387,23 @@ pub fn assemble(design: &Design) -> Built {
             cut: (c + j.dir * 2 - side * 31, c + j.dir * 3 + side * 31),
         });
     }
+    // Walls without a door get a screen, now that it is known where those are.
+    let mut glass: Vec<(IVec3, IVec3)> = Vec::new();
+    for (i, part) in design.parts.iter().enumerate() {
+        if part.module.system != System::Viewing {
+            continue;
+        }
+        let doors: Vec<IVec3> = (joints.iter().filter(|j| j.open))
+            .filter(|j| j.parts.0 == i || j.parts.1 == i)
+            .map(|j| middle(j.tile) + j.dir * (TILE / 2))
+            .collect();
+        let (at, basis) = (middle(part.at + shift), Basis::of(part.rot));
+        for wall in 0..4 {
+            let mut pen = facing_wall(&mut v, at, basis, wall);
+            let found = wall_screens(&mut pen, &doors, &mut glass);
+            pods[i].mount.walls[wall] = found;
+        }
+    }
     // Copper and air last. They pass through every wall and collar on their way.
     for (i, part) in design.parts.iter().enumerate() {
         let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
@@ -471,6 +490,7 @@ pub fn assemble(design: &Design) -> Built {
             let c = s.pos.floor().as_ivec3();
             (c - h, c + h)
         })
+        .chain(glass.iter().copied())
         .collect();
     let rooms: Vec<(usize, Vec<IVec3>)> = (design.parts.iter().enumerate())
         .filter(|(_, p)| p.module.walkable)
@@ -574,7 +594,7 @@ pub fn assemble(design: &Design) -> Built {
             Some((i, p.host?, p.bounds?, trunk))
         })
         .collect();
-    let mut full: Vec<(IVec3, IVec3)> = Vec::new();
+    let mut full = glass;
     for (s, _) in &places {
         let (c, h) = (
             s.pos.floor().as_ivec3(),
@@ -1843,6 +1863,26 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             p.rect([-6, -12, -4], [6, -12, 4], 5);
             p.rect([-7, -12, 5], [7, 3, 7], 3);
         }
+        "viewing room" => {
+            // Two rows, with the one behind higher up to see over the first.
+            let rows = [(24, 0), (52, 9)];
+            for (r, (z, up)) in rows.into_iter().enumerate() {
+                for (k, x) in [12, 32, 52].into_iter().enumerate() {
+                    p.rect([x - 2, -23, z - 2], [x + 2, up - 15, z + 2], 4);
+                    p.rect([x - 7, up - 14, z - 5], [x + 7, up - 13, z + 8], 3);
+                    p.rect([x - 6, up - 12, z - 4], [x + 6, up - 12, z + 4], 5);
+                    p.rect([x - 7, up - 12, z + 6], [x + 7, up + 3, z + 8], 3);
+                    p.rect([x - 5, up - 10, z + 6], [x + 5, up + 1, z + 6], 5);
+                    let head = Vec3::new(x as f32 + 0.5, up as f32 + 2.5, z as f32 + 0.5);
+                    m.seats[3 * r + k] = Some(p.point(head));
+                }
+            }
+            // What feeds the screens, under the ones in front.
+            p.rect([20, -23, -23], [44, -18, -18], 3);
+            p.rect([22, -17, -22], [42, -17, -19], 4);
+            p.rect([24, -20, -17], [40, -20, -17], 11);
+            m.console = Some(p.cell(IVec3::new(32, -20, -21)));
+        }
         "reactor" => {
             p.rect([-26, -15, -22], [-18, 15, 22], 3);
             p.rect([-17, -14, -22], [-17, 14, 22], 4);
@@ -2095,6 +2135,53 @@ fn screen(p: &mut Pen, x: i32, y: i32, w: i32, h: i32) -> crate::camera::Monitor
         down: p.basis.vector(Vec3::NEG_Y),
         size: glam::Vec2::new(w as f32, h as f32),
     }
+}
+/// Someone in the middle of a room of two by two tiles who looks at its front wall
+/// or, for each step of `wall`, a quarter turn further to the right.
+fn facing_wall(v: &mut Volume, at: IVec3, basis: Basis, wall: usize) -> Pen<'_> {
+    let (right, back) = [
+        (IVec3::X, IVec3::Z),
+        (IVec3::Z, IVec3::NEG_X),
+        (IVec3::NEG_X, IVec3::NEG_Z),
+        (IVec3::NEG_Z, IVec3::X),
+    ][wall];
+    let half = TILE / 2;
+    let corner = IVec3::new(half, 0, half) - (right + back) * half;
+    Pen {
+        v,
+        at: at + basis.apply(corner),
+        basis: Basis([right, IVec3::Y, back].map(|d| basis.apply(d))),
+    }
+}
+/// Screens on the two halves of a wall, unless one of `doors` is there. If both are
+/// free there is no frame between them, so that they can show one picture.
+fn wall_screens(
+    p: &mut Pen,
+    doors: &[IVec3],
+    boxes: &mut Vec<(IVec3, IVec3)>,
+) -> [Option<crate::camera::Monitor>; 2] {
+    const LOW: i32 = -13;
+    const TALL: i32 = 30;
+    let free = [0, TILE].map(|x| !doors.contains(&p.cell(IVec3::new(x, 0, -TILE / 2))));
+    let ends = [(-18, 30), (34, 82)];
+    for (a, b) in match free {
+        [true, true] => vec![(-18, 82)],
+        _ => (0..2).filter(|k| free[*k]).map(|k| ends[k]).collect(),
+    } {
+        p.rect([a - 1, LOW - 1, -23], [b + 1, LOW + TALL, -23], 4);
+        p.rect(
+            [a, LOW, -23],
+            [b, LOW + TALL - 1, -23],
+            crate::camera::MATERIAL,
+        );
+        let lo = p.cell(IVec3::new(a - 2, LOW - 2, -24));
+        let hi = p.cell(IVec3::new(b + 2, LOW + TALL + 1, -21));
+        boxes.push((lo.min(hi), lo.max(hi)));
+    }
+    std::array::from_fn(|k| {
+        let (a, b) = ends[k];
+        free[k].then(|| screen(p, a, LOW, b - a + 1, TALL))
+    })
 }
 /// The gunner's screens. Smaller than the captain's, and closer.
 fn sights(p: &mut Pen) -> [crate::camera::Monitor; crate::camera::SCREENS] {

@@ -168,7 +168,7 @@ impl Sim {
     pub(crate) fn step_scan(&mut self) {
         let read = self.read();
         self.nav.named |= read;
-        if !read || !self.system_sensor() || self.nav.page != crate::sensors::Page::Scan {
+        if !read || !self.system_sensor() || !self.page_open(crate::sensors::Page::Scan) {
             (self.nav.look, self.nav.survey) = (0., None);
             return;
         }

@@ -7,12 +7,18 @@ use nominal::{
     sim::{Mode, Sim},
 };
 /// Font, visor text, six screens, labels, then the picture on the sensor station.
+/// If any of its pages are on the walls of a viewing room, all four follow.
 pub const WORDS: usize = RADAR + crate::radar::PICTURE;
+/// Words with a copy of each page, and one of those: text, then its picture.
+pub const MOST: usize = WORDS + 4 * PAGE;
+const PAGE: usize = 768 + crate::radar::PICTURE;
+/// Text on the sensor station.
+const GLASS: usize = 5856 + crate::radar::ID * 768;
 /// A line of text along the top of each screen at the helm.
 const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
 // The shader has the same number.
-const _: () = assert!(RADAR == 10744);
+const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064);
 const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
 pub struct Hud(Vec<u32>);
 impl Hud {
@@ -421,6 +427,25 @@ fn drone(h: &mut Hud, s: &Sim) {
     let far = s.drone_range(k);
     h.center(48, 4, &format!(" {far:.0} M FROM THE SHIP   /   G   DOCK "));
 }
+/// What can be done with the screen on the wall in the middle of the view.
+fn screen_keys(h: &mut Hud, s: &Sim, seated: bool) {
+    let Some(pod) = s.viewing() else { return };
+    let all = s.wall_screens(pod);
+    let Some(w) = s.aimed_screen().and_then(|k| all.get(k)) else {
+        return;
+    };
+    let pair = s.ship.pods[pod].mount.walls[w.wall]
+        .iter()
+        .all(|m| m.is_some());
+    let join = match (pair, w.joined) {
+        (false, _) => "",
+        (_, true) => "   R  SPLIT IN TWO",
+        _ => "   R  DOUBLE SCREEN",
+    };
+    let pick = if seated { "   1-6 PICK" } else { "" };
+    let text = format!(" CLICK  NEXT   RIGHT CLICK  BACK{pick}{join} ");
+    h.center(51, 3, &text);
+}
 pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, String)]) -> Vec<u32> {
     use nominal::sim::Tool;
     let mut h = Hud::new();
@@ -442,24 +467,33 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     );
     use nominal::camera::Desk;
     let desk = s.screen_room().1;
+    let aimed = s.aimed_screen();
     for k in 0..nominal::camera::SCREENS {
         let Some((n, feed)) = s.shown(k) else {
             let none = match desk {
                 Desk::Guns => " NO WEAPONS ",
                 Desk::Drones => " NO DRONES ",
+                Desk::Viewing if k > 0 => "",
                 _ => " NO CAMERA ",
             };
             h.label(k, 5, if k == 0 { none } else { "" });
             continue;
         };
-        let live = s.sees(feed).is_some();
+        let live = s.lit(feed);
         let name = s.feed_name(n, feed);
-        let style = match (live, k > 0 && n == s.camera) {
+        let picked = match desk {
+            Desk::Viewing => aimed == Some(k),
+            _ => k > 0 && n == s.camera,
+        };
+        let style = match (live, picked) {
             (false, _) => 5,
             (_, true) => 3,
             _ => 4,
         };
         let text = match (k, live) {
+            _ if desk == Desk::Viewing => {
+                format!(" {name}{} ", if live { "" } else { "   DEAD" })
+            }
             (0, _) if desk == Desk::Guns => {
                 let nominal::camera::Feed::Gun(g) = feed else {
                     continue;
@@ -631,7 +665,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     valves(&mut h, s);
     station(&mut h, s);
     if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
-        crate::radar::draw(&mut h, s);
+        for page in s.wall_pages() {
+            h.0.resize(MOST, 0);
+            crate::radar::draw(&mut h, s, page);
+            let at = WORDS + page as usize * PAGE;
+            for (from, to, n) in [(GLASS, at, 768), (RADAR, at + 768, PAGE - 768)] {
+                h.0.copy_within(from..from + n, to);
+                h.0[from..from + n].fill(0);
+            }
+        }
+        crate::radar::draw(&mut h, s, s.nav.page);
     }
     if let Some(e) = editor {
         yard(&mut h, s, e);
@@ -945,6 +988,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         " PUMP AIR OUT "
                     },
                 );
+            } else if s.aimed_seat().is_some() {
+                h.center(51, 3, " STRAP IN ");
+            } else if s.aimed_screen().is_some() && s.tool == Tool::Hands {
+                screen_keys(&mut h, s, false);
             } else if let Some((m, _)) = s.point() {
                 let deck = s.on_station_deck();
                 let label = match m {
@@ -1132,6 +1179,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             );
         }
         Mode::Console(Role::Drone) => drone(&mut h, s),
+        Mode::Console(Role::Passenger) => {
+            h.center(
+                53,
+                4,
+                " STRAPPED IN   /   LOOK AT A SCREEN TO CHANGE IT   /   F   GET UP ",
+            );
+            if s.aimed_screen().is_some() {
+                screen_keys(&mut h, s, true);
+            }
+        }
         Mode::Console(Role::Arm) => {
             h.center(
                 53,

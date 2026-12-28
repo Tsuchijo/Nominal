@@ -156,6 +156,16 @@ Built, in `src/drone.rs`. A drone bay (one tile) holds one, up to six bays to a 
 - **Open:** point defense ignores drones, and hostile ships do not fly any.
 - **Open:** pairing. Any drone desk flies any drone of the ship.
 
+## Viewing room
+
+Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each wall without a door.
+
+- There are eight walls, and one has to be a door, so there are at most seven screens. That is also how many the shader has room for.
+- Each screen picks its own picture. Two side by side can be one. What they show belongs to the ship, so everybody sees the same.
+- They also show the pages of the sensor station, each its own. Those are for looking at only.
+- **Open:** only the room you are in has its screens on. Through an open door they look dark, as those of the other stations do.
+- **Open:** it has no power ports, since the screens take up the walls.
+
 ## Large reactor
 
 Built. Two by two tiles and 45 MW, with the vessel in the middle, a walkway around it and doors on all four sides. The breaker panel is on a cabinet in front. Its heat of 28 MW takes about four radiator wings. The numbers are a first guess, in `modules/systems.toml`.

@@ -24,6 +24,8 @@ pub enum Role {
     Nav,
     /// Hallways and other parts without a station of their own.
     Link,
+    /// Strapped into a seat of the viewing room.
+    Passenger,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct PodSpec {
@@ -192,6 +194,10 @@ pub struct Mount {
     pub monitors: Option<[crate::camera::Monitor; crate::camera::SCREENS]>,
     /// Where a new crew starts, if not in the middle of the room.
     pub spawn: Option<Vec3>,
+    /// Those of a viewing room, two to a wall. None where a door is.
+    pub walls: [[Option<crate::camera::Monitor>; 2]; 4],
+    /// Heads of the people in its chairs, which face the same way as `seat`.
+    pub seats: [Option<Vec3>; crate::lounge::SEATS],
     pub seat: Vec3,
     /// Which way the seat faces.
     pub facing: Quat,
@@ -222,6 +228,8 @@ pub struct Pod {
     pub connected: bool,
     pub pack: bool,
     pub terminal: bool,
+    /// What the screens of a viewing room show.
+    pub walls: crate::lounge::Walls,
     pub net: f32,
     // The rest describes modules of yard-built ships.
     pub system: System,
@@ -308,7 +316,9 @@ impl PodSpec {
     pub fn console(self) -> IVec3 {
         match self.role {
             Role::Bridge => IVec3::new(96, 54, 33),
-            Role::Storage | Role::Nav | Role::Arm | Role::Drone | Role::Link => self.battery(),
+            Role::Storage | Role::Nav | Role::Arm | Role::Drone | Role::Link | Role::Passenger => {
+                self.battery()
+            }
             Role::Weapons => IVec3::new(232, 51, 150),
             Role::Distribution => IVec3::new(72, 64, self.socket),
             Role::Engine => IVec3::new(96, 64, 282),
@@ -367,7 +377,7 @@ impl PodSpec {
                 m.facing = Quat::from_rotation_y(-FRAC_PI_2);
                 m.plate = Some((IVec3::new(238, 47, 122), IVec3::new(244, 88, 178)));
             }
-            Role::Storage | Role::Nav | Role::Arm | Role::Drone | Role::Link => {
+            Role::Storage | Role::Nav | Role::Arm | Role::Drone | Role::Link | Role::Passenger => {
                 m.reach = Vec3::ZERO
             }
         }
@@ -431,6 +441,7 @@ impl Pod {
             connected: true,
             pack: true,
             terminal: true,
+            walls: Default::default(),
             net: 0.,
             system: System::None,
             stats: Stats::default(),
@@ -549,7 +560,12 @@ impl Ship {
                     add(Device::Boost, spec.id, "OVERDRIVE", 3., false)
                 }
                 Role::Distribution | Role::Storage => {}
-                Role::Weapons | Role::Nav | Role::Arm | Role::Drone | Role::Link => {
+                Role::Weapons
+                | Role::Nav
+                | Role::Arm
+                | Role::Drone
+                | Role::Link
+                | Role::Passenger => {
                     unreachable!("branch mounted")
                 }
             }
@@ -933,7 +949,9 @@ fn outfit(v: &mut Volume, s: PodSpec) {
     }
     let z = s.socket;
     match s.role {
-        Role::Weapons | Role::Nav | Role::Arm | Role::Drone | Role::Link => unreachable!(),
+        Role::Weapons | Role::Nav | Role::Arm | Role::Drone | Role::Link | Role::Passenger => {
+            unreachable!()
+        }
         Role::Storage => {
             v.rect([117, 43, z - 17], [130, 80, z + 17], 3);
             for y in [48, 56, 64, 72] {

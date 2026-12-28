@@ -504,12 +504,21 @@ impl Sim {
         let strap = |r: Role| {
             matches!(
                 r,
-                Role::Bridge | Role::Nav | Role::Arm | Role::Weapons | Role::Drone
+                Role::Bridge
+                    | Role::Nav
+                    | Role::Arm
+                    | Role::Weapons
+                    | Role::Drone
+                    | Role::Passenger
             )
         };
         let pods = ship.pods.iter().filter(|p| p.terminal);
         let chairs: usize = pods
             .map(|p| {
+                let more = p.mount.seats.iter().flatten().count();
+                if more > 0 {
+                    return more;
+                }
                 let seat = p.bounds.is_none() && strap(p.spec.role);
                 seat as usize + p.mount.nav.is_some() as usize
             })

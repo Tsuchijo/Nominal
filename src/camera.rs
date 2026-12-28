@@ -4,6 +4,7 @@
 use crate::{
     editor::LENS,
     modules::System,
+    sensors::{Page, PAGES},
     ship::Role,
     sim::{Mode, Sim},
 };
@@ -15,7 +16,7 @@ pub const MOST: usize = 6;
 /// The large screen, then the small ones down the left and the right.
 pub const SCREENS: usize = MOST + 1;
 /// One screen. `corner` is the top left as seen by the pilot, `size` in cells.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Monitor {
     pub corner: Vec3,
     pub across: Vec3,
@@ -46,6 +47,8 @@ pub enum Feed {
     Gun(usize),
     /// The one in the nose of a drone, by its place in the fleet.
     Drone(usize),
+    /// A page of the sensor station.
+    Page(Page),
 }
 /// A desk with screens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,6 +57,8 @@ pub enum Desk {
     Arm,
     Guns,
     Drones,
+    /// The walls of a viewing room.
+    Viewing,
 }
 impl Sim {
     /// Pods of the cameras at the helm, in the order of their number keys. Those
@@ -80,6 +85,15 @@ impl Sim {
             let n = self.fleet.all.len().min(MOST);
             return (0..n).map(Feed::Drone).collect();
         }
+        if desk == Desk::Viewing {
+            // Everything there is. Hull cameras come first, as at the helm.
+            let hull = self.cameras().into_iter().map(Feed::Hull);
+            let nav = self.ship.pods.iter().any(|p| p.mount.nav.is_some());
+            let pages = PAGES.iter().filter(|_| nav).map(|p| Feed::Page(p.0));
+            let all = hull.chain(pages).chain(self.first_feed());
+            let all = all.chain(self.feeds(Desk::Guns));
+            return all.chain(self.feeds(Desk::Drones)).collect();
+        }
         if desk == Desk::Helm {
             return self.cameras().into_iter().map(Feed::Hull).collect();
         }
@@ -98,13 +112,16 @@ impl Sim {
     pub fn screen_room(&self) -> (Option<usize>, Desk) {
         let here = match self.mode {
             Mode::Suit => self.bay(),
-            Mode::Console(Role::Arm | Role::Weapons | Role::Drone) => self.active(),
+            Mode::Console(Role::Arm | Role::Weapons | Role::Drone | Role::Passenger) => {
+                self.active()
+            }
             _ => None,
         };
         let system = here.map(|i| self.ship.pods[i].system);
         match (self.mode, system) {
             (_, Some(System::ArmStation)) => (here, Desk::Arm),
             (_, Some(System::DroneStation)) => (here, Desk::Drones),
+            (_, Some(System::Viewing)) => (here, Desk::Viewing),
             (Mode::Console(Role::Weapons), _) | (_, Some(System::WeaponsStation)) => {
                 (here, Desk::Guns)
             }
@@ -114,11 +131,15 @@ impl Sim {
             }
         }
     }
-    pub fn monitors(&self) -> Option<&[Monitor; SCREENS]> {
-        self.ship.pods[self.screen_room().0?]
-            .mount
-            .monitors
-            .as_ref()
+    pub fn monitors(&self) -> Option<[Monitor; SCREENS]> {
+        let (room, desk) = self.screen_room();
+        if desk == Desk::Viewing {
+            let all = self.wall_screens(room?);
+            return Some(std::array::from_fn(|k| {
+                all.get(k).map_or(Monitor::default(), |s| s.at)
+            }));
+        }
+        self.ship.pods[room?].mount.monitors
     }
     /// Whether a camera sends a picture. It takes a working helm to show it.
     pub fn on_air(&self, camera: usize) -> bool {
@@ -136,6 +157,9 @@ impl Sim {
                 self.wrist_view().filter(|_| lit)
             }
             Feed::Drone(k) => self.drone_view(k),
+            // Only one of the pages has a picture in it.
+            Feed::Page(Page::Camera) => self.room_view(self.chosen()?),
+            Feed::Page(_) => None,
             Feed::Gun(k) => {
                 let g = &self.guns[k];
                 let room = self.screen_room().0;
@@ -147,6 +171,13 @@ impl Sim {
             }
         }
     }
+    /// Whether a screen has something to show for it.
+    pub fn lit(&self, f: Feed) -> bool {
+        match f {
+            Feed::Page(_) => self.screen_room().0.is_some_and(|r| self.ship.picture(r)),
+            _ => self.sees(f).is_some(),
+        }
+    }
     /// Working by the screens rather than looking out over a console.
     pub fn on_screens(&self) -> bool {
         matches!(
@@ -156,8 +187,11 @@ impl Sim {
     }
     /// What each screen shows: the large one, and then the small ones.
     pub fn shown(&self, screen: usize) -> Option<(usize, Feed)> {
-        let n = if screen == 0 { self.camera } else { screen - 1 };
         let desk = self.screen_room().1;
+        if desk == Desk::Viewing {
+            return self.wall_feed(screen);
+        }
+        let n = if screen == 0 { self.camera } else { screen - 1 };
         self.feeds(desk).get(n).map(|f| (n, *f))
     }
     /// The hull camera on the large screen.
@@ -214,6 +248,10 @@ impl Sim {
             Feed::Wrist => format!("{} ARM", n + 1),
             Feed::Gun(k) => format!("{} {}", n + 1, self.guns[k].nick()),
             Feed::Drone(_) => format!("{} DRONE", n + 1),
+            Feed::Page(p) => {
+                let name = PAGES.iter().find(|q| q.0 == p).map_or("", |q| q.1);
+                format!("{} {}", n + 1, name.trim_start_matches(|c| c < 'A'))
+            }
         }
     }
     pub fn camera_name(&self, n: usize, pod: usize) -> String {

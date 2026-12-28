@@ -52,7 +52,7 @@ Click the desk in the station's SHIPYARD to see the plans of your ship and chang
 
 A hangar has places inside as well, marked by orange brackets on its walls and ceiling. TOOL RACKS, CARGO RACKS, OUTSIDE LOCKERS, FLOODLIGHTS and cameras fit there. Point through the open front, or press V to cut the decks above away and point at the wall.
 
-Press N to step through eight example ships. The CARRIER has drones. A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The ship is saved when you order it, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
+Press N to step through eight example ships. The CARRIER has drones and a viewing room. A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The ship is saved when you order it, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
 
 Every module has stats, shown on the right. Press G to give the ship and the whole parts list stats from a new production run. Each number shows how far it is from the factory value, green for better and orange for worse. F goes back to factory stats. The run is saved with the ship.
 
@@ -146,6 +146,18 @@ Ships saved with the older one-tile bridge still load and fly. They have no rada
 The helm shows up to six cameras, from the CAMERAS group in the yard. A CAMERA looks along the hull it stands on, and T turns it. A CAMERA DOME looks straight out. Those that face forward get the first number keys. They sit outside in armored housings, which take a couple of seconds of steady chain gun fire. After that the screen shows NO SIGNAL, and the others go on working. The repair tool can rebuild one. Put them where the ship does not block the view, and one on each side you want to fight from.
 
 Cameras inside a hangar come first at the arm station, right after the one on the arm. The helm shows them only if it has screens to spare. A ship can have ten cameras in all.
+
+### Viewing room
+
+A VIEWING ROOM takes two by two tiles. It has six seats in two rows, all facing the front, and a screen on every wall that has no door in it. The front never has a door, so there is always a large screen there. The CARRIER has one aft on the starboard side.
+
+- **Look at a seat and click** to strap in. The ship can then turn and accelerate as hard as it likes without throwing you around. The mouse looks around, the wheel zooms and **F** gets up. The seats count when everybody has to be strapped in for a trip.
+- **Look at a screen and click** for the next picture, or right click for the one before. This works from the seats and on foot with empty hands. Strapped in, **1 to 6** pick a hull camera directly. Screens can show every camera on the hull, the pages of the sensor station (RADAR, ROOMS, CAMERA and SCAN), the robot arm, the weapons and the drones.
+- **R** joins two screens side by side into a double one, with the picture you are looking at, and splits them again. A screen next to a door stays single.
+
+Each screen can have another page of the sensor station up, whichever one is open there. The pages follow what is chosen at the station, and are only for looking at: contacts, doors and vents are still worked from there.
+
+Everybody in the room sees the same screens. They run off the box below the front one, and go dark without it or without power.
 
 ### Drones
 
@@ -306,7 +318,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

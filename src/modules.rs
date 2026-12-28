@@ -131,6 +131,8 @@ pub enum System {
     /// Where drones are kept, and the desk they are flown from.
     DroneBay,
     DroneStation,
+    /// Screens on the walls, and seats to strap into.
+    Viewing,
     /// A power port on an inner wall, for tools and devices.
     Socket,
     /// What a scan of another ship can tell. See scan.rs.
@@ -530,7 +532,7 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 23] = [
+pub const FIXTURES: [&str; 24] = [
     "weapons station",
     "helm",
     "command deck",
@@ -549,6 +551,7 @@ pub const FIXTURES: [&str; 23] = [
     "arm station",
     "drone station",
     "drone cradle",
+    "viewing room",
     "bay lock",
     "concourse",
     "contract board",

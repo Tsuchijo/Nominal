@@ -184,9 +184,14 @@ impl Sim {
         let helm = self.mode == Mode::Console(Role::Bridge);
         let nav = self.mode == Mode::Console(Role::Nav);
         let drone = self.mode == Mode::Console(Role::Drone);
+        let seated = self.mode == Mode::Console(Role::Passenger);
+        let screen =
+            (seated || on_foot && self.tool == Tool::Hands) && self.aimed_screen().is_some();
         match a {
             Action::Primary => self.click(),
             Action::Secondary if self.guiding().is_some() => self.cut_link(),
+            Action::Secondary if screen => self.turn_channel(-1),
+            Action::Secondary if seated => {}
             Action::Secondary if on_foot => self.tool = Tool::Hands,
             Action::Secondary if drone => self.next_hold(),
             Action::Secondary => self.use_station(),
@@ -210,6 +215,8 @@ impl Sim {
                     "POINT TO STEER"
                 });
             }
+            Action::Spin if screen => self.join_screens(),
+            Action::Spin if seated => {}
             Action::Spin if drone => self.work_bay(),
             Action::Spin if on_foot && self.aimed_drone().is_some() => self.service_drone(),
             Action::Spin if on_foot && self.tool == Tool::Hands && self.back.is_some() => {
@@ -222,6 +229,7 @@ impl Sim {
             Action::Lock | Action::Follow => {}
             Action::Lamp => self.flash = !self.flash,
             Action::Snap => self.snap_zoom(),
+            Action::Draw(n) if seated && screen => self.set_channel(n.max(1) as usize - 1),
             Action::Draw(n) if nav => self.flip(n.max(1) as usize - 1),
             Action::Draw(n) if self.on_screens() => self.watch(n.max(1) as usize - 1),
             Action::Draw(n @ 2..=3) if on_foot => self.draw_tool(n as usize - 2),
@@ -275,6 +283,13 @@ impl Sim {
         add(&self.turned());
         for h in &self.hatches {
             add(&[h.locked as u8 as f32, h.closing as u8 as f32, h.idle]);
+        }
+        let other = self.other.iter().flat_map(|o| &o.ship.pods);
+        for p in self.ship.pods.iter().chain(other) {
+            if p.system == crate::modules::System::Viewing {
+                add(&p.walls.feed.map(f32::from));
+                add(&p.walls.joined.map(|j| j as u8 as f32));
+            }
         }
         for u in &self.units {
             add(&[u.port as f32, u.left]);

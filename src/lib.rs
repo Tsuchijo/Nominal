@@ -322,6 +322,7 @@ pub mod haul;
 pub mod items;
 pub mod life;
 pub mod locker;
+pub mod lounge;
 mod maths;
 pub mod modules;
 pub mod net;

@@ -174,14 +174,15 @@ fn gate(p: &mut Picture, s: &Sim, m: &Model, scale: f32, b: &Blip, hot: bool) {
         }
     }
 }
-pub fn draw(h: &mut Hud, s: &Sim) {
+/// One page of the sensor station, where its glass takes it from.
+pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
     if !s.nav_lit() {
         h.screen(4, 9, 2, "           NO POWER");
         return;
     }
-    crate::glass::tabs(h, s);
-    if s.nav.page != Page::Radar {
-        return crate::glass::draw(h, s);
+    crate::glass::tabs(h, page);
+    if page != Page::Radar {
+        return crate::glass::draw(h, s, page);
     }
     if !s.sensing() {
         h.screen(4, 9, 2, "        SENSORS OFFLINE");

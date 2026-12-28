@@ -615,14 +615,20 @@ impl Game {
             row[1] = m.across.extend(m.size.x).into();
             row[2] = m.down.extend(m.size.y).into();
             // Dark, unless there is a camera and it works.
-            row[0] = m.corner.extend(1.).into();
-            if let Some((eye, turn)) = s.shown(k).and_then(|f| s.sees(f.1)) {
+            let large = if s.viewing().is_some() { 4. } else { 0. };
+            row[0] = m.corner.extend(1. + large).into();
+            let feed = s.shown(k).map(|f| f.1);
+            if let Some(nominal::camera::Feed::Page(p)) = feed.filter(|f| s.lit(*f)) {
+                // Text and lines, drawn in hud.rs.
+                row[0][3] = 2. + large + 8. * (1 + p as u8) as f32;
+            }
+            if let Some((eye, turn)) = feed.and_then(|f| s.sees(f)) {
                 let zoom = if k == 0 && s.on_screens() {
                     s.power
                 } else {
                     1.
                 };
-                row[0][3] = 2.;
+                row[0][3] = row[0][3].max(2. + large);
                 row[3] = eye.extend(nominal::editor::LENS / zoom).into();
                 row[4] = turn.into();
             }
@@ -795,6 +801,52 @@ fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
     .insert_resource(gpu)
     .add_systems(Update, renderer::draw);
     app
+}
+/// The viewing room: from a seat, the walls around it, and the seats themselves.
+fn viewing_view(s: &mut Sim, view: &str) {
+    for _ in 0..5 {
+        s.step(nominal::flight::Input::default());
+    }
+    let mut pods = s.ship.pods.iter();
+    let room = pods.position(|p| p.mount.seats[0].is_some());
+    let room = room.expect("a viewing room");
+    let mount = s.ship.pods[room].mount;
+    let c = s.ship.pods[room].center;
+    s.pos = mount.seats[4].unwrap();
+    s.head = mount.facing;
+    s.station = room;
+    s.mode = Mode::Console(Role::Passenger);
+    let mut from = |s: &mut Sim, a: Vec3, b: Vec3| {
+        s.mode = Mode::Suit;
+        s.pos = c + mount.facing * a;
+        s.head = nominal::camera::level((c + mount.facing * b - s.pos).normalize());
+    };
+    match view {
+        "viewing-split" => {
+            s.ship.pods[room].walls.joined[0] = false;
+            s.pos -= mount.facing * Vec3::NEG_Z * -4.;
+        }
+        // Pages of the sensor station: one on the double screen, and two side by side.
+        "viewing-radar" | "viewing-pages" => {
+            use nominal::{camera::Feed, sensors::Page};
+            let list = s.feeds(nominal::camera::Desk::Viewing);
+            let find = |p| list.iter().position(|f| *f == Feed::Page(p));
+            let pair = match view {
+                "viewing-radar" => [Page::Radar, Page::Rooms],
+                _ => [Page::Rooms, Page::Camera],
+            };
+            let walls = &mut s.ship.pods[room].walls;
+            walls.joined[0] = view == "viewing-radar";
+            for (k, p) in pair.into_iter().enumerate() {
+                walls.feed[k] = find(p).expect("a sensor station") as u8;
+            }
+            from(s, Vec3::new(0., 8., -20.), Vec3::new(0., 2., -55.));
+        }
+        "viewing-side" => from(s, Vec3::new(-38., 12., 20.), Vec3::new(50., 0., -22.)),
+        "viewing-aft" => from(s, Vec3::new(20., 14., -44.), Vec3::new(-12., -2., 50.)),
+        "viewing-seats" => from(s, Vec3::new(-42., 16., 42.), Vec3::new(14., -10., -30.)),
+        _ => {}
+    }
 }
 /// The carrier's drones, as each of the `drone` views shows them.
 fn drone_view(s: &mut Sim, view: &str) {
@@ -1539,6 +1591,8 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
         // Drones: the bay, the desk, one at work outside, and one in for repairs.
+        "viewing" | "viewing-split" | "viewing-side" | "viewing-aft" | "viewing-seats"
+        | "viewing-radar" | "viewing-pages" => viewing_view(s, view),
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.

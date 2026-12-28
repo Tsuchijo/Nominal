@@ -219,8 +219,12 @@ fn panel(h:Hit)->vec3f{
         let deep=abs(dot(d,cross(across,down)));
         if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;break;}
     }
+    return glass(uv,5856u+select(h.m-15u,h.m-22u,h.m>=26u)*768u,select(0u,PICTURE,h.m==26u));
+}
+// Text, and a picture over it if there is one. Places are in letters, 32 by 24.
+fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
     let q=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*8.);
-    let cell=ui[5856u+select(h.m-15u,h.m-22u,h.m>=26u)*768u+q.x/8u+32u*(q.y/8u)];
+    let cell=ui[text+q.x/8u+32u*(q.y/8u)];
     let bits=ui[(cell&127u)*2u+(q.y%8u)/4u];
     let ink=((bits>>(8u*(q.y%4u)+q.x%8u))&1u)>0u;
     let style=cell/256u;
@@ -230,10 +234,10 @@ fn panel(h:Hit)->vec3f{
     if(style==3u){fg=vec3f(.008,.016,.02);fill=vec3f(.04,.82,.58);}
     if(style==4u){fill=vec3f(.014,.095,.105);fg=vec3f(.24,1.6,1.1);}
     if(style==5u){fill=vec3f(.093,.028,.016);fg=vec3f(1.45,.32,.065);}
-    if(h.m==26u){
+    if(picture>0u){
         // The picture over the text, with three pixels to one of its own.
         let f=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*24.);let k=f.y*768u+f.x;
-        let v=(ui[PICTURE+k/8u]>>(4u*(k%8u)))&15u;
+        let v=(ui[picture+k/8u]>>(4u*(k%8u)))&15u;
         if((v&7u)>0u){
             let light=f32(v&7u)/7.;
             let color=select(vec3f(.1,1.1,.75),vec3f(2.4,.5,.05),v>7u);
@@ -492,23 +496,44 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         let at=monitor(h.p,0u,7u);
         if(at.z<0.){return vec3f(.004);}
         let i=u32(at.z);
-        if(at.y<1.){
+        // The state of a screen that is seen from afar is four more, and its
+        // letters are twice as large.
+        let state=cam.monitors[5u*i].w;
+        let q=at.xy*select(1.,.5,state%8.>4.);
+        if(q.y<1.&&q.x<40.){
             // One line of text, a cell to the letter.
-            let word=ui[10464u+i*40u+u32(at.x)];
+            let word=ui[10464u+i*40u+u32(q.x)];
             if(word!=0u){
                 guide=600.;
-                let q=vec2u(fract(at.xy)*8.);
-                let ink=((ui[(word&127u)*2u+q.y/4u]>>(8u*(q.y%4u)+q.x))&1u)>0u;
+                let g=vec2u(fract(q)*8.);
+                let ink=((ui[(word&127u)*2u+g.y/4u]>>(8u*(g.y%4u)+g.x))&1u)>0u;
                 let style=word/256u;
                 if(style==3u){return select(vec3f(.04,.82,.58),vec3f(.008,.016,.02),ink);}
                 if(style==5u){return select(vec3f(.093,.028,.016),vec3f(1.45,.32,.065),ink);}
                 return select(vec3f(.014,.095,.105),vec3f(.24,1.6,1.1),ink);
             }
         }
-        if(cam.monitors[5u*i].w>1.5){
+        var way=through(at);
+        if(state>8.){
+            // A page of the sensor station, below the label and in the middle.
+            let page=u32(state)/8u-1u;
+            let wide=cam.monitors[5u*i+1u].w;let tall=cam.monitors[5u*i+2u].w-2.;
+            let p=vec2f(at.x-.5*(wide-tall*4./3.),at.y-2.)*24./tall;
+            if(any(p<vec2f(0))||p.x>=32.||p.y>=24.){return vec3f(.003,.011,.022);}
+            let lens=cam.monitors[5u*i+3u].w;
+            if(page!=2u||lens==0.||p.y<1.||p.y>=20.){
+                guide=600.;
+                let start=66040u+page*56064u;
+                return glass(p,start,start+768u);
+            }
+            // The camera of a room, where its text leaves space for it.
+            let v=vec2f(2.*p.x-32.,21.-2.*p.y)/19.*lens;
+            way=normalize(turn(cam.monitors[5u*i+4u],vec3f(v,-1.)));
+        }
+        if(state%4.>1.5){
             // Carry on from the camera instead.
             feed=raster(h,d);
-            d=through(at);o=cam.monitors[5u*i+3u].xyz;
+            d=way;o=cam.monitors[5u*i+3u].xyz;
             ray_o=o;ray_d=d;
             h=trace(o,d,1e5);
         }
