@@ -171,7 +171,7 @@ fixtures = ["drive"]
 pack = [-19, -19]
 price = 7000
 core = [-30, -30, 44, 30, 30, 92]
-stats = { mass = 6, thrust = 600, draw = 5, battery = 90, discharge = 8, heat = 4, fuel = 2, burn = 22.5 }
+stats = { mass = 6, thrust = 600, draw = 5, power = 6, battery = 90, discharge = 8, heat = 4, fuel = 2, burn = 22.5 }
 
 [[module]]
 id = "ENGINE_SPRINT"
@@ -179,7 +179,7 @@ like = "ENGINE"
 name = "SPRINT ENGINE"
 note = "TWICE THE PUSH, THREE TIMES THE FUEL"
 price = 9500
-stats = { mass = 9, thrust = 1100, draw = 7, heat = 9, burn = 67.5 }
+stats = { mass = 9, thrust = 1100, draw = 7, power = 9, heat = 9, burn = 67.5 }
 
 [[module]]
 id = "ENGINE_CRUISE"
@@ -187,7 +187,7 @@ like = "ENGINE"
 name = "CRUISE ENGINE"
 note = "WEAK BUT VERY EFFICIENT"
 price = 6000
-stats = { mass = 4, thrust = 360, draw = 4, heat = 2, burn = 7 }
+stats = { mass = 4, thrust = 360, draw = 4, power = 3, heat = 2, burn = 7 }
 
 [[module]]
 id = "BATTERY"

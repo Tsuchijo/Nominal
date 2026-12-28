@@ -548,6 +548,7 @@ impl Client {
                     K::Slash => e.typing = true,
                     K::ArrowLeft => e.orbit(-0.12, 0.),
                     K::ArrowRight => e.orbit(0.12, 0.),
+                    K::KeyI if !event.repeat => e.act(Act::Inspect),
                     K::KeyR => e.act(Act::Turn),
                     K::KeyT => e.act(Act::Tip),
                     K::KeyZ => e.act(Act::Undo),

@@ -307,3 +307,39 @@ fn nothing_lies_about_in_the_station() {
     let hall = s.other.as_ref().unwrap();
     assert!(hall.items.iter().all(|i| i.slot.is_some()));
 }
+/// The breaker of a reactor that stands in a plain room, whichever wall it is on.
+#[test]
+fn a_reactor_inside_has_a_main_breaker() {
+    use nominal::switches::Work;
+    for dir in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        let mut d = design("COMMAND_DECK 0 0 0 0\nHUB 0 -1 1 0\n");
+        let g = on("REACTOR_UNIT", [0, -1, 1], dir, 0, 0);
+        assert_eq!(d.fits_gear(g), Ok(()));
+        d.gear.push(g);
+        assert_eq!(d.title(1), "REACTOR ROOM");
+        let mut s = Sim::from_design(&d);
+        let all = s.switches().into_iter();
+        let w = all.filter(|w| w.work == Work::Breaker).last();
+        let w = w.expect("a breaker on the cabinet");
+        s.mode = Mode::Suit;
+        s.pos = w.plate.at + w.plate.out() * 18.;
+        s.head = glam::Quat::from_rotation_arc(Vec3::NEG_Z, -w.plate.out());
+        let aimed = s.aimed_handle().map(|a| (a.pod, a.work));
+        assert_eq!(aimed, Some((w.pod, Work::Breaker)), "{dir}");
+        s.click();
+        assert!(s.ship.tripped);
+        s.click();
+        assert!(!s.ship.tripped);
+    }
+}
+#[test]
+fn inspecting_closes_the_cutaway_that_building_opened() {
+    use nominal::editor::Act;
+    let mut e = Editor::new(design("COMMAND_DECK 0 0 0 0\nHUB 0 -1 1 0\n"));
+    e.show("REACTOR_UNIT");
+    assert_eq!(e.cut, 1);
+    e.act(Act::Inspect);
+    assert!(e.inspect && e.cut == 0);
+    e.act(Act::Inspect);
+    assert_eq!(e.cut, 1);
+}

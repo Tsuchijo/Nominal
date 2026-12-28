@@ -265,8 +265,7 @@ impl Cabin {
         }
         let mut locks = vec![None; pods];
         for (i, p) in design.parts.iter().enumerate() {
-            let has = |f: &str| p.module.fixtures.iter().any(|g| *g == f);
-            if holds[i] && (has("airlock") || has("cargo door") || has("bay lock")) {
+            if holds[i] && p.module.airlock() {
                 locks[i] = Some(Default::default());
             }
         }

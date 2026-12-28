@@ -28,6 +28,8 @@ struct Game {
     leak_vision: bool,
     /// Present while the shipyard is open. `sim` then holds the preview.
     yard: Option<Editor>,
+    /// How far each switch nearby is thrown, by ship, pod and number. Only for show.
+    thrown: std::collections::HashMap<(usize, usize, usize), f32>,
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
 }
@@ -42,6 +44,27 @@ const BODIES: usize = 25
         + 3 * (PLATES + 1));
 /// Most people to draw besides the one looking, and from how far, in cells.
 const PEOPLE: usize = 9;
+/// Switches drawn at once, the rows of their buffer, and how far off they show.
+const HANDLES: usize = 48;
+const HANDLE_ROWS: usize = 1 + 6 * HANDLES;
+const SEEN: f32 = 220.;
+/// Seconds that a switch takes to go over.
+const THROW: f32 = 0.16;
+/// The same for a heavy lever.
+const HEAVE: f32 = 0.34;
+/// Where a heavy lever is, part of the way up or down.
+fn heave(now: f32, up: bool) -> f32 {
+    let t = if up { now } else { 1. - now };
+    let far = match t {
+        t if t < 0.7 => (t / 0.7).powi(3),
+        t => 1. - 0.09 * (std::f32::consts::PI * (t - 0.7) / 0.3).sin(),
+    };
+    if up {
+        far
+    } else {
+        1. - far
+    }
+}
 /// Hull plates on other people's backs that are drawn at once. The whole uniform has
 /// to stay within 16 KiB.
 const PLATES: usize = 4;
@@ -234,6 +257,73 @@ impl Game {
         let roll = |k: u32| nominal::torpedo::noise(j.seed ^ (j.number * 97 + k));
         let turn = 0.8 + 4.6 * roll(1);
         glam::Quat::from_rotation_y(turn) * glam::Quat::from_rotation_z(0.8 * roll(2) - 0.4)
+    }
+    /// The nearest switches for trace.wgsl. Each eases over to where it was thrown in
+    /// `dt` seconds, or is there at once without.
+    fn handles(&mut self, dt: Option<f32>) -> Vec<[u32; 4]> {
+        let s = &self.sim;
+        let link = s.link();
+        let mut near: Vec<_> = s.switches().into_iter().map(|w| (s.slot, w)).collect();
+        if let Some(l) = link {
+            near.extend(s.far_switches().into_iter().map(|mut w| {
+                let p = &mut w.plate;
+                let back = l.turn.inverse();
+                (p.at, p.right, p.up) = (l.back(p.at), back * p.right, back * p.up);
+                (1 - s.slot, w)
+            }));
+        }
+        let far = |w: &nominal::switches::Switch| w.plate.at.distance(s.pos);
+        near.retain(|(_, w)| far(w) < SEEN);
+        near.sort_by(|a, b| far(&a.1).total_cmp(&far(&b.1)));
+        near.truncate(HANDLES);
+        let mut rows = vec![[0; 4]; HANDLE_ROWS];
+        rows[0][0] = (near.len() as f32).to_bits();
+        let mut thrown = std::collections::HashMap::new();
+        for (i, (slot, w)) in near.iter().enumerate() {
+            let key = (*slot, w.pod, w.number);
+            let goal = w.on as u8 as f32;
+            let was = self.thrown.get(&key).copied().unwrap_or(goal);
+            let lever = !matches!(w.work, nominal::switches::Work::Circuit(_));
+            let time = if lever { HEAVE } else { THROW };
+            let now = match dt {
+                Some(dt) => was + (goal - was).clamp(-dt / time, dt / time),
+                None => goal,
+            };
+            thrown.insert(key, now);
+            let kind = match w.work {
+                nominal::switches::Work::Circuit(_) => 0.,
+                nominal::switches::Work::Breaker => 1.,
+                nominal::switches::Work::Airlock => 2.,
+            };
+            let text = |t: &str, most: usize, first: usize, row: &mut [u32; 4]| {
+                for (k, c) in t.bytes().take(most).enumerate() {
+                    row[(first + k) / 4] |= (c as u32) << (8 * ((first + k) % 4));
+                }
+            };
+            let a = &mut rows[1 + 6 * i..7 + 6 * i];
+            let p = &w.plate;
+            // A toggle is slow at both ends. A lever is hard to get going, then slams
+            // over and bounces off the stop.
+            let eased = if lever {
+                heave(now, w.on)
+            } else {
+                now * now * (3. - 2. * now)
+            };
+            let label = w.label.len().min(16);
+            a[0] = p.at.extend(kind).to_array().map(f32::to_bits);
+            a[1] = p.right.extend(eased).to_array().map(f32::to_bits);
+            a[2] =
+                p.up.extend(w.lamp as u8 as f32)
+                    .to_array()
+                    .map(f32::to_bits);
+            a[3] = [w.half.x, w.half.y, label as f32, 0.].map(f32::to_bits);
+            text(w.label, 16, 0, &mut a[4]);
+            let [on, off] = w.words();
+            text(on, 8, 0, &mut a[5]);
+            text(off, 8, 8, &mut a[5]);
+        }
+        self.thrown = thrown;
+        rows
     }
     /// How far the ride throws people about, in cells.
     fn shake(&self) -> Vec3 {
@@ -812,6 +902,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
         overlay: true,
         leak_vision: true,
         yard: None,
+        thrown: Default::default(),
         notes: Vec::new(),
     })
     .insert_resource(gpu)
@@ -1313,11 +1404,9 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.crew.suited = true;
             let locks = s.ship.pods.iter().filter(|p| p.spec.name == "BAY LOCK");
             let b = locks.flat_map(|p| p.mount.buttons.into_iter().flatten());
-            let (a, b) = b.last().expect("a button");
-            let to = (a + b + 1).as_vec3() * 0.5;
-            let mut out = to - middle;
-            out = Vec3::Z * -out.z.signum();
-            look(s, to + out * 55. + Vec3::new(-14., 6., 0.), to);
+            let b = b.last().expect("a button");
+            let (to, out) = (b.at, b.out());
+            look(s, to + out * 30. + Vec3::new(-9., 4., 0.), to);
         }
         "bay-camera" => {
             let desk = s.ship.pods.iter().position(|p| p.spec.role == Role::Arm);
@@ -1600,6 +1689,28 @@ fn custom_view(
 ) {
     let s = &mut game.sim;
     match view {
+        // The ship with names on it, and a close look into one of the rooms.
+        "inspect" | "inspect-room" => {
+            let mut e = Editor::new(design);
+            if view == "inspect-room" {
+                let name = part.unwrap_or("HUB");
+                let is = |e: &Editor| {
+                    let on = e.hover.map(|h| (h.gear, e.design.parts[h.part].module.id));
+                    on == Some((None, name))
+                };
+                for n in 0..6400 {
+                    let (x, y) = (n % 80 - 40, n / 80 - 40);
+                    e.aim(Some([x as f32 / 40., y as f32 / 40.]));
+                    if is(&e) {
+                        break;
+                    }
+                }
+                e.place();
+            }
+            while e.glide() {}
+            game.yard = Some(e);
+            game.show_yard();
+        }
         "yard" | "cutaway" => {
             let mut e = Editor::new(design);
             if view == "cutaway" {
@@ -2239,8 +2350,8 @@ fn custom_view(
             let pods = &s.ship.pods;
             let p = pods.iter().find(|p| p.mount.switch.is_some());
             let p = p.expect("no airlock");
-            let (c, (lo, hi)) = (p.center + 0.5, p.mount.switch.unwrap());
-            let d = (lo + hi + 1).as_vec3() * 0.5 - c;
+            let (c, to) = (p.center + 0.5, p.mount.switch.unwrap().at);
+            let d = to - c;
             let aim = |s: &mut Sim| {
                 s.pos = c;
                 s.velocity = Vec3::ZERO;

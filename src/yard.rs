@@ -12,6 +12,7 @@ use crate::{
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
     press::{Pile, Tray},
     ship::{Circuit, Device, Lever, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
+    switches::Plate,
     Volume, BRICKS,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -759,31 +760,8 @@ pub fn assemble(design: &Design) -> Built {
 /// Plain rooms go by what is in them, so that lists of rooms can be told apart.
 fn christen(design: &Design, pods: &mut [Pod]) {
     for (i, part) in design.parts.iter().enumerate() {
-        if !part.module.roomy() || part.module.system != System::None {
-            continue;
-        }
-        let inside = |p: &&Pod| p.host == Some(i) && p.inside && p.system != System::Socket;
-        let rank = |p: &&Pod| match p.system {
-            System::Reactor => 0,
-            System::LifeSupport => 1,
-            System::WeaponsStation | System::ArmStation | System::DroneStation => 2,
-            System::Magazine => 3,
-            System::Battery => 4,
-            System::Tank => 5,
-            _ if p.mount.lockers[0].is_some() => 6,
-            _ => 7,
-        };
-        let main = pods.iter().filter(inside).min_by_key(rank);
-        let name = main.map(|p| match rank(&p) {
-            0 => "REACTOR ROOM",
-            4 => "BATTERY ROOM",
-            5 => "FUEL ROOM",
-            7 if p.system == System::None => "STORAGE",
-            7 => part.module.name,
-            _ => p.spec.name,
-        });
-        if let Some(name) = name {
-            pods[i].spec.name = name;
+        if part.module.roomy() && part.module.system == System::None {
+            pods[i].spec.name = design.title(i);
         }
     }
 }
@@ -831,9 +809,9 @@ fn buttons(
                 let face = from - out * (deep - 1);
                 let clear = patch().all(|(a, b)| {
                     let q = face + across(out, 0, a, b);
-                    // A step of one cell gets a filler.
+                    // The plate hides a step of one cell.
                     let back = (1..=2).map(|n| v.get(q - out * n)).find(|m| *m != 0);
-                    matches!(back, Some(1..=4)) && (0..8).all(|n| v.get(q + out * n) == 0)
+                    matches!(back, Some(1..=4)) && (0..14).all(|n| v.get(q + out * n) == 0)
                 });
                 let stored = places.iter().any(|(s, _)| {
                     let to = (s.pos.floor().as_ivec3() - face).abs();
@@ -860,25 +838,11 @@ fn buttons(
             let Some((face, out)) = beside.or_else(along) else {
                 continue;
             };
-            for (a, b) in patch() {
-                let rim = a.abs().max(b.abs()) == 2;
-                let m = if rim {
-                    4
-                } else if b > 0 || out.y != 0 && b == 0 {
-                    11
-                } else {
-                    5
-                };
-                let q = face + across(out, 0, a, b);
-                v.set(q, m);
-                if v.get(q - out) == 0 {
-                    v.set(q - out, 4);
-                }
-            }
-            let side = across(out, 0, 2, 2).abs();
             let mut free = pods[lock].mount.buttons.iter_mut();
             if let Some(b) = free.find(|b| b.is_none()) {
-                *b = Some((face - side, face + side));
+                let (out, up) = (out.as_vec3(), if out.y == 0 { Vec3::Y } else { Vec3::Z });
+                let at = face.as_vec3() + 0.5 - out * 0.5;
+                *b = Some(Plate::new(at, out, up));
             }
         }
     }
@@ -1724,6 +1688,11 @@ fn grip(p: &mut Pen, base: [i32; 3], out: IVec3, right: IVec3, material: u8, up:
     crate::ship::lever(p.v, l, up);
     l
 }
+/// A switch on a wall, facing `out`.
+fn plate(p: &Pen, at: [f32; 3], out: Vec3) -> Plate {
+    let turn = |v: Vec3| p.basis.vector(v).normalize();
+    Plate::new(p.point(at.into()), turn(out), turn(Vec3::Y))
+}
 /// A removable pack in one corner, clear of every doorway.
 fn pack(p: &mut Pen, x: i32, z: i32) -> Option<IVec3> {
     p.rect([x - 3, -11, z - 3], [x + 3, 11, z + 3], 5);
@@ -1779,14 +1748,7 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     let has = |f: &str| module.fixtures.iter().any(|g| g == f);
     if has("bay lock") {
         // Clear of the riser in the far corner.
-        let (a, b) = (
-            p.cell(IVec3::new(16, -1, -20)),
-            p.cell(IVec3::new(20, 9, -16)),
-        );
-        p.rect([16, -1, -20], [20, 9, -16], 4);
-        p.rect([16, 5, -20], [20, 7, -16], 11);
-        p.rect([16, 1, -20], [20, 3, -16], 5);
-        m.switch = Some((a.min(b), a.max(b)));
+        m.switch = Some(plate(p, [20.5, 4.5, -19.5], Vec3::new(-1., 0., 1.)));
     }
     let spots: &[(i32, i32)] = if has("helm") {
         &[(19, 19)]
@@ -1819,15 +1781,8 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
         .iter()
         .any(|g| *g == "airlock" || *g == "cargo door")
     {
-        // A box in the corner by the inner hatch, clear of every doorway.
-        let (a, b) = (
-            p.cell(IVec3::new(16, -1, 16)),
-            p.cell(IVec3::new(20, 9, 20)),
-        );
-        p.rect([16, -1, 16], [20, 9, 20], 4);
-        p.rect([16, 5, 16], [20, 7, 20], 11);
-        p.rect([16, 1, 16], [20, 3, 20], 5);
-        m.switch = Some((a.min(b), a.max(b)));
+        // Across the corner by the inner hatch, clear of every doorway.
+        m.switch = Some(plate(p, [20.5, 4.5, 20.5], Vec3::new(-1., 0., -1.)));
     }
     if let Some([x, z]) = module.pack {
         m.battery = pack(p, x, z);
@@ -1973,7 +1928,7 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.panel = display(p, 16, [-15., 12., 12.], Vec3::NEG_Z);
             m.console = Some(p.cell(IVec3::new(-20, 0, 0)));
             m.reach = turned(p, IVec3::new(16, 16, 24));
-            m.lever = Some(grip(p, [-16, 0, 17], IVec3::X, IVec3::Z, 20, true));
+            m.breaker = Some(plate(p, [-16., 0.5, 17.], Vec3::X));
             // The vessel hangs from the ceiling between the light strips.
             for z in -22i32..=22 {
                 for x in -7i32..=7 {
@@ -2041,7 +1996,7 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.panel = display(p, 16, [C as f32 + 16., 12., 9.], Vec3::NEG_X);
             m.console = Some(p.cell(IVec3::new(C, 0, 14)));
             m.reach = turned(p, IVec3::new(26, 18, 8));
-            m.lever = Some(grip(p, [C + 21, 0, 9], IVec3::NEG_Z, IVec3::X, 20, true));
+            m.breaker = Some(plate(p, [C as f32 + 20.5, 0.5, 10.], Vec3::NEG_Z));
             m.core = Some(p.cell(IVec3::new(C, 0, C)));
         }
         "scrubber" => {
@@ -2060,7 +2015,7 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
                 (16, false)
             };
             p.rect([-18, -23, -23], [18, 23, -18], 3);
-            p.rect([-18, -6, -17], [18, 22, -17], 4);
+            p.rect([-18, -5, -17], [18, 22, -17], 4);
             p.rect([-16, -4, -16], [15, 19, -16], id);
             p.rect([-18, 23, -17], [18, 23, -17], 11);
             m.panel = display(p, id, [-16., 20., -15.], Vec3::X);
@@ -2082,12 +2037,12 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
                         (false, _) if x % 6 == 0 && r > 8 => 11,
                         _ => 3,
                     };
-                    p.dot(x, y - 16, z - 18, c);
+                    p.dot(x, y - if pump { 16 } else { 18 }, z - 18, c);
                 }
             }
             if !pump {
-                m.core = Some(p.cell(IVec3::new(1, -16, -18)));
-                m.lever = Some(grip(p, [14, -9, -16], IVec3::Z, IVec3::X, 20, true));
+                m.core = Some(p.cell(IVec3::new(1, -18, -18)));
+                m.breaker = Some(plate(p, [13., -9.1, -17.], Vec3::Z));
             }
         }
         "suit lockers" => {

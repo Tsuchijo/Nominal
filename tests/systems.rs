@@ -311,7 +311,7 @@ fn engines_burn_fuel_until_dry() {
     let v = s.flight.velocity;
     step(&mut s, 60, ahead);
     assert!(s.flight.velocity.distance(v) < 1e-4);
-    // Reactors run on their plugs, so the lights stay on.
+    // Reactors need no fuel, so the lights stay on.
     assert!(s.ship.supply && s.ship.pods[1].fault.is_none());
 }
 #[test]

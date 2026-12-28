@@ -387,7 +387,7 @@ impl Sim {
             add(&f.omega.to_array());
             add(&f.attitude.to_array());
             for p in &ship.pods {
-                add(&[p.temp, p.charge, p.fuel, p.rounds]);
+                add(&[p.temp, p.charge, p.fuel, p.rounds, p.start, p.spin]);
             }
             for i in items.iter() {
                 add(&i.pos.to_array());

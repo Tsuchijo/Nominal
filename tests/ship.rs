@@ -202,10 +202,10 @@ fn actual_grips_and_touch() {
     s.click();
     assert!(!s.ship.live(Device::Propulsion));
     assert_eq!(s.mode, Mode::Suit);
-    look(&mut s, Vec3::new(81., 70., 167.));
+    look(&mut s, Vec3::new(76., 65., 167.5));
     s.click();
     assert!(s.ship.tripped);
-    look(&mut s, Vec3::new(81., 58., 167.));
+    look(&mut s, Vec3::new(76., 63., 167.5));
     s.click();
     assert!(!s.ship.tripped);
 }

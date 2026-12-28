@@ -431,6 +431,15 @@ impl Spec {
     pub fn fits_rooms(&self) -> bool {
         self.interior || self.indoors()
     }
+    /// Whether people go in, but there is never any air.
+    pub fn vacuum(&self) -> bool {
+        self.shape == Shape::Hangar
+    }
+    /// Whether it can be pumped out with its doors shut.
+    pub fn airlock(&self) -> bool {
+        let locks = ["airlock", "cargo door", "bay lock"];
+        self.fixtures.iter().any(|f| locks.contains(&f.as_str()))
+    }
     /// Equipment that is also of use on the inside of a hangar, or only there.
     pub fn indoors(&self) -> bool {
         let wide = self.bounds.0.abs().max(self.bounds.1.abs());

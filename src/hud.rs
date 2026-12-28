@@ -1,12 +1,15 @@
-use font8x8::{UnicodeFonts, BASIC_FONTS};
 use nominal::{
     editor::Editor,
     items::Offer,
     modules::{Stat, System, STATS},
     ship::{Device, Role},
     sim::{Mode, Sim},
+    switches::{COLUMNS, TOP},
 };
-/// Font, visor text, six screens, labels, then the picture on the sensor station.
+/// The letters, which come after all text: 128 of 32 x 32 bytes, with the distance to
+/// the outline. packaging/font.py makes them.
+pub const FONT: &[u8; 128 * 1024] = include_bytes!("font.bin");
+/// 256 words left free, visor text, six screens, labels, then the picture on the sensor station.
 /// If any of its pages are on the walls of a viewing room, all four follow.
 pub const WORDS: usize = RADAR + crate::radar::PICTURE;
 /// Words with a copy of each page, and one of those: text, then its picture.
@@ -18,20 +21,12 @@ const GLASS: usize = 5856 + crate::radar::ID * 768;
 const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
 // The shader has the same number.
-const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064);
+const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && MOST == 290296);
 const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
 pub struct Hud(Vec<u32>);
 impl Hud {
     fn new() -> Self {
-        let mut words = vec![0; WORDS];
-        for i in 0..128 {
-            if let Some(g) = BASIC_FONTS.get(i as u8 as char) {
-                for j in 0..2 {
-                    words[i * 2 + j] = u32::from_le_bytes(g[j * 4..j * 4 + 4].try_into().unwrap())
-                }
-            }
-        }
-        Self(words)
+        Self(vec![0; WORDS])
     }
     fn line(&mut self, x: usize, y: usize, color: u32, text: &str) {
         if y >= 56 || x >= 100 {
@@ -75,6 +70,22 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         editor::{self, Ghost, Line, PALETTE_ROWS, PALETTE_WIDTH, PALETTE_X, PALETTE_Y},
         modules::catalog,
     };
+    // Names on the rooms, as many as there is space for.
+    let mut used: Vec<(usize, usize, usize)> = Vec::new();
+    for ([x, y], name, marked) in e.tags() {
+        let text = format!(" {name} ");
+        let (x, y) = ((x * 9. / 16. + 1.) * 50., (y + 1.) * 28.);
+        let (x, y) = ((x - text.len() as f32 * 0.5).round(), y.floor());
+        if x < 27. || x + text.len() as f32 > 72. || !(4. ..49.).contains(&y) {
+            continue;
+        }
+        let (x, y, end) = (x as usize, y as usize, x as usize + text.len());
+        if used.iter().any(|u| u.2 == y && x < u.1 && u.0 < end) {
+            continue;
+        }
+        used.push((x, end, y));
+        h.line(x, y, if marked { 3 } else { 4 }, &text);
+    }
     h.line(2, 2, 3, " NOMINAL   /   SHIPYARD ");
     let w = PALETTE_WIDTH;
     let find = match (e.typing, e.search.is_empty()) {
@@ -104,9 +115,10 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
                     0 => String::new(),
                     n => format!("X{n}"),
                 };
-                let mark = if i == e.pick { '>' } else { ' ' };
+                let held = i == e.pick && !e.inspect;
+                let mark = if held { '>' } else { ' ' };
                 (
-                    if i == e.pick { 3 } else { 4 },
+                    if held { 3 } else { 4 },
                     format!("  {mark} {:16.16}{n:>3} ", m.name),
                 )
             }
@@ -244,43 +256,73 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         h.line(73, row, style, &format!("{text:25.25}"));
         row += 1;
     };
-    let m = e.module();
-    let (now, plain) = (m.stats(e.run), m.stats(0));
-    side(h, 1, format!(" {}", m.name));
-    side(
-        h,
-        1,
-        match (m.mount, e.run) {
-            _ if m.interior => " GOES INSIDE A ROOM".into(),
-            (Some(size), _) => format!(" {} HARDPOINT", size.name()),
-            (_, 0) => " FACTORY STATS".into(),
-            (_, n) => format!(" RUN {n}"),
-        },
-    );
-    for info in STATS {
-        let (v, base) = (now.get(info.stat), plain.get(info.stat));
-        if v == 0. || (info.stat == Stat::Toughness && v == 1.) {
-            continue;
-        }
-        let change = (v / base - 1.) * 100.;
-        let delta = if change.abs() < 0.5 {
-            String::new()
-        } else {
-            format!("{change:+.0}%")
+    let looked = e.target_module();
+    let shown = if e.inspect {
+        looked
+    } else {
+        Some((e.module(), e.run))
+    };
+    let (m, run) = shown.unwrap_or((e.module(), e.run));
+    let (now, plain) = (m.stats(run), m.stats(0));
+    if shown.is_none() {
+        side(h, 1, " POINT AT A ROOM".into());
+    } else {
+        let name = match e.target() {
+            Some((p, None)) => e.design.title(p),
+            _ => m.name,
         };
-        let style = if change.abs() < 0.5 {
-            4
-        } else if (change > 0.) == info.more {
-            3
-        } else {
-            2
-        };
-        let digits = if v < 100. { 1 } else { 0 };
+        side(h, 1, format!(" {name}"));
+    }
+    if shown.is_some() {
         side(
             h,
-            style,
-            format!(" {:9} {v:5.digits$} {:4}{delta:>4}", info.label, info.unit),
+            1,
+            match (m.mount, run) {
+                _ if m.interior => " GOES INSIDE A ROOM".into(),
+                (Some(size), _) => format!(" {} HARDPOINT", size.name()),
+                (_, 0) => " FACTORY STATS".into(),
+                (_, n) => format!(" RUN {n}"),
+            },
         );
+        for info in STATS {
+            let (v, base) = (now.get(info.stat), plain.get(info.stat));
+            if v == 0. || (info.stat == Stat::Toughness && v == 1.) {
+                continue;
+            }
+            let change = (v / base - 1.) * 100.;
+            let delta = if change.abs() < 0.5 {
+                String::new()
+            } else {
+                format!("{change:+.0}%")
+            };
+            let style = if change.abs() < 0.5 {
+                4
+            } else if (change > 0.) == info.more {
+                3
+            } else {
+                2
+            };
+            let digits = if v < 100. { 1 } else { 0 };
+            side(
+                h,
+                style,
+                format!(" {:9} {v:5.digits$} {:4}{delta:>4}", info.label, info.unit),
+            );
+        }
+    }
+    // Which of its doors lead somewhere.
+    if let Some((p, None)) = e.target() {
+        let all = e.design.parts[p].ports().count();
+        let joints = e.design.joints();
+        let used: Vec<_> = joints
+            .iter()
+            .filter(|j| j.parts.0 == p || j.parts.1 == p)
+            .collect();
+        side(h, 4, format!(" DOCKED    {} OF {all} PORTS", used.len()));
+        for j in &used {
+            let other = if j.parts.0 == p { j.parts.1 } else { j.parts.0 };
+            side(h, 4, format!("   {}", e.design.title(other)));
+        }
     }
     if let Some(p) = e.magazine() {
         side(h, 1, " KEYS CHANGE STOCK".into());
@@ -340,11 +382,16 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     for (x, y, label, act) in editor::BUTTONS {
         let style = match act {
             editor::Act::Launch if ready => 3,
+            editor::Act::Inspect if e.inspect => 3,
             _ => 4,
         };
         h.line(x, y, style, label);
     }
     let note = match e.ghost {
+        _ if shown.is_none() => (
+            4,
+            "INSPECTING. POINT AT A ROOM, OR PICK A PART TO ADD".into(),
+        ),
         Some(Err(why)) => (2, why.to_owned()),
         _ => (1, format!("{}   /   {}", m.name, m.note)),
     };
@@ -358,7 +405,11 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     h.center(
         53,
         4,
-        " CLICK PLACE    RIGHT CLICK REMOVE    DRAG ORBIT    WHEEL ZOOM    UP / DOWN PICK PART ",
+        match (e.inspect, e.close_up()) {
+            (true, true) => " CLICK STEP BACK    RIGHT CLICK REMOVE    DRAG ORBIT    WHEEL ZOOM    PICK A PART TO ADD ",
+            (true, _) => " CLICK LOOK INSIDE    RIGHT CLICK REMOVE    DRAG ORBIT    WHEEL ZOOM    PICK A PART TO ADD ",
+            _ => " CLICK PLACE    RIGHT CLICK REMOVE    DRAG ORBIT    UP / DOWN PICK PART    I INSPECT ",
+        },
     );
 }
 /// What somebody flying a drone needs to know.
@@ -553,6 +604,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             " DRIVE  {:8} {}",
             if !grid.live(Device::Propulsion) {
                 "OFF"
+            } else if grid.rows().iter().any(|r| r.starting) {
+                "STARTING"
             } else if grid.live(Device::Boost) {
                 "BOOST"
             } else {
@@ -596,24 +649,20 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     let mut j = 0;
     let pitch = grid.pitch();
     for (i, c) in grid.rows().iter().enumerate() {
-        let status = if c.live {
-            " ON"
-        } else if c.requested {
-            "ISO"
-        } else {
-            "OFF"
-        };
         // Yard ships have many small loads that would round to nothing.
-        let mw = if s.design.is_some() {
+        let mw = if c.gives >= 0.05 {
+            format!("{:+5.1}", c.gives)
+        } else if s.design.is_some() {
             format!("{:5.1}", c.mw)
         } else {
             format!(" {:2.0}", c.mw)
         };
-        let label = format!("  [{status}]  {:12}  {mw} MW", c.label);
+        // The switch covers the start of the line.
+        let label = format!("{:w$} {:12} {mw} MW", "", c.label, w = COLUMNS);
         let style = if c.live { 4 } else { 5 };
-        h.screen(1, 4 + i * pitch, style, &label);
+        h.screen(1, TOP + i * pitch, style, &label);
         if c.drive {
-            h.screen(2, 4 + j * pitch, style, &label);
+            h.screen(2, TOP + j * pitch, style, &label);
             j += 1;
         }
     }
@@ -627,7 +676,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if grid.tripped { "OPEN" } else { "SHUT" }
         ),
     );
-    h.screen(1, 23, 3, " TOUCH ROW TO SWITCH CIRCUIT");
+    h.screen(1, 23, 3, "  A SWITCH FOR EVERY CIRCUIT");
     let packs: Vec<_> = grid.pods.iter().filter(|p| p.spec.capacity > 0.).collect();
     let top = 5 + j * pitch;
     let gap = if top + packs.len() * 2 > 24 { 1 } else { 2 };
@@ -1041,6 +1090,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         " PUMP AIR OUT "
                     },
                 );
+            } else if let Some(w) = s.aimed_handle() {
+                let [on, off] = w.words();
+                let to = if w.on { off } else { on };
+                let text = match s.on_station_deck() {
+                    true => " STATION STAFF ONLY ".to_owned(),
+                    false => format!(" {}   /   TURN {to} ", w.label),
+                };
+                h.center(51, 3, &text);
             } else if s.aimed_seat().is_some() {
                 h.center(51, 3, " STRAP IN ");
             } else if s.aimed_screen().is_some() && s.tool == Tool::Hands {
@@ -1052,7 +1109,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     26 if deck => " BUY WHAT YOU TOUCH ",
                     15 if deck => " OPEN THE SHIPYARD'S PLANS ",
                     18 if deck => " SELL WHAT IS IN THE BAY ",
-                    16 | 20 | 27 if deck => " STATION STAFF ONLY ",
+                    16 | 27 if deck => " STATION STAFF ONLY ",
                     15 | 19 => " TAKE HELM ",
                     26 if s.radar_aim().is_some() => " LOCK ON ",
                     26 if s.nav_aim().is_some() => " TOUCH SCREEN ",

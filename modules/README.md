@@ -77,7 +77,7 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `crafter` | `draw` and `heat`, both only while it is at work. Its `pile` is the tray. `src/craft.rs` has the recipes, and the share of `draw` that each takes |
 | `solar` | `power`, in full sunlight |
 | `battery` | `battery`, `discharge`, `heat` |
-| `engine` | `thrust`, `burn`, `draw`, `heat` |
+| `engine` | `thrust`, `burn`, `draw` while it starts, `power` at full thrust, `heat` |
 | `rcs` | `rcs`, `burn`, `draw`, `heat` |
 | `tank` | `fuel` |
 | `radiator` | `cooling`, `draw` |

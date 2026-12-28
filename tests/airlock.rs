@@ -40,8 +40,7 @@ fn run(s: &mut Sim, seconds: f32) {
     }
 }
 fn press(s: &mut Sim, pod: usize) {
-    let (lo, hi) = s.ship.pods[pod].mount.switch.unwrap();
-    let to = (lo + hi + 1).as_vec3() * 0.5;
+    let to = s.ship.pods[pod].mount.switch.unwrap().at;
     s.head = Quat::from_rotation_arc(Vec3::NEG_Z, (to - s.pos).normalize());
     assert_eq!(s.aimed_switch(), Some(pod), "in reach");
     s.click();
@@ -189,12 +188,9 @@ fn buttons_outside_the_hatches() {
     let (mut s, pod) = scout();
     let c = s.ship.pods[pod].center;
     for b in s.ship.pods[pod].mount.buttons.into_iter().flatten() {
-        let to = (b.0 + b.1 + 1).as_vec3() * 0.5;
-        // Straight out from the thin side of it.
-        let flat = (b.1 - b.0).to_array().iter().position(|n| *n == 0).unwrap();
-        let mut out = Vec3::ZERO;
-        out[flat] = (to[flat] - c[flat]).signum();
-        s.pos = to + out * 20.;
+        let out = b.out();
+        assert!((b.at - c).dot(out) > 0., "faces away from the room");
+        s.pos = b.at + out * 20.;
         s.head = Quat::from_rotation_arc(Vec3::NEG_Z, -out);
         assert_eq!(s.aimed_switch(), Some(pod), "{b:?}");
         let was = phase(&s, pod);
@@ -250,21 +246,19 @@ fn a_lock_with_air_in_it_blows_out_at_once() {
     }
 }
 #[test]
-fn lamps_outside_show_the_pressure() {
-    use nominal::hatch::{AIR, VACUUM};
+fn lamps_show_the_pressure() {
+    use nominal::switches::Lamp;
     let (mut s, pod) = scout();
-    let shown = |s: &Sim, m: u8| {
-        s.ship.pods[pod]
-            .mount
-            .buttons
-            .into_iter()
-            .flatten()
-            .all(|(a, b)| s.hull.get((a + b) / 2) == m)
+    let shown = |s: &Sim, lamp: Lamp| {
+        let all = s.switches().into_iter();
+        let all: Vec<_> = all.filter(|w| w.pod == pod).map(|w| w.lamp).collect();
+        assert!(all.len() > 2);
+        all.iter().all(|l| *l == lamp)
     };
     run(&mut s, 0.1);
-    assert!(shown(&s, AIR));
+    assert!(shown(&s, Lamp::Amber));
     press(&mut s, pod);
     cycle(&mut s);
     run(&mut s, 0.1);
-    assert!(shown(&s, VACUUM));
+    assert!(shown(&s, Lamp::Green));
 }

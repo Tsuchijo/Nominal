@@ -168,6 +168,124 @@ fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     }
     return h;
 }
+// Switches on the walls near the eye, far smaller than cells. Rows of each: the middle
+// of its back and kind, right and how far it is thrown, up and lamp, half its size and
+// the length of its label, that text, and the words at both ends of its throw.
+struct Handle{at:vec4f,right:vec4f,up:vec4f,size:vec4f,label:vec4u,words:vec4u}
+struct Handles{info:vec4f,list:array<Handle,48>}
+@group(0) @binding(7) var<uniform> handles:Handles;
+// Nearest side of a box, and how far.
+fn slab(o:vec3f,inv:vec3f,lo:vec3f,hi:vec3f)->vec4f{
+    let a=(lo-o)*inv;let b=(hi-o)*inv;
+    let s=min(a,b);let e=max(a,b);
+    let t=max(s.x,max(s.y,s.z));
+    if(t<=0.||t>=min(e.x,min(e.y,e.z))){return vec4f(0.,0.,0.,1e9);}
+    return vec4f(-sign(inv)*axis(s,t),t);
+}
+// How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
+// distances to the outlines, after all of the text. `soft` is a pixel, in cells.
+const FONT=290296u;
+fn letter(c:u32,p:vec2f,soft:f32)->f32{
+    let q=clamp(p*32.-.5,vec2f(0),vec2f(30.999));
+    let i=vec2u(q);let f=fract(q);
+    var d=vec4f(0);
+    for(var n=0u;n<4u;n++){
+        let k=(c&127u)*1024u+(i.y+n/2u)*32u+i.x+n%2u;
+        d[n]=f32((ui[FONT+k/4u]>>(8u*(k%4u)))&255u);
+    }
+    let far=mix(mix(d.x,d.y,f.x),mix(d.z,d.w,f.x),f.y)/255.-.5;
+    return clamp(far*.25/max(soft,.01)+.5,0.,1.);
+}
+// The size of a pixel at the place that is being drawn, in cells.
+var<private> pixel:f32=.05;
+// Whether p is on the ink of a line of n letters around its middle, one unit each.
+fn engraved(p:vec2f,text:vec4u,first:u32,n:f32)->bool{
+    let x=p.x+.5*n;let y=.5-p.y;
+    if(x<0.||x>=n||y<0.||y>=1.){return false;}
+    let k=first+u32(x);
+    let c=(text[k/4u]>>(8u*(k%4u)))&127u;
+    return c>0u&&letter(c,fract(vec2f(x,y)),.02)>.5;
+}
+fn letters(text:vec4u,first:u32)->f32{
+    var n=0.;
+    for(var k=first;k<first+8u;k++){if(((text[k/4u]>>(8u*(k%4u)))&127u)>0u){n+=1.;}}
+    return n;
+}
+fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
+    var h=nearest;
+    for(var i=0u;i<u32(handles.info.x);i++){
+        let w=handles.list[i];
+        let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
+        let wide=length(w.size.xy)+2.6;
+        if(along<-wide||along-wide>h.t||dot(off,off)>wide*wide){continue;}
+        let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
+        let ray=transpose(basis)*d;let eye=-(transpose(basis)*to);
+        let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+        let half=w.size.xy;let thrown=w.right.w;
+        var best=slab(eye,inv,vec3f(-half,-1.2),vec3f(half,.3));
+        var m=90u;
+        if(best.w<h.t){
+            let p=(eye+ray*best.w).xy;
+            if(best.z>.5){
+                let edge=min(half.x-abs(p.x),half.y-abs(p.y));
+                let on=letters(w.words,0u);let away=letters(w.words,8u);
+                var lamp=vec2f(0.);var r=.24;
+                if(w.at.w<.5){
+                    // A row of the panel: lamp, OFF, the slot and ON.
+                    let s=min(.62,1.5*half.y);
+                    if(engraved((p-vec2f(-1.8,0.))/s,w.words,8u,away)||engraved((p-vec2f(2.55,0.))/s,w.words,0u,on)){m=91u;}
+                    if(all(abs(p-vec2f(.55,0.))<vec2f(1.3,.3))){m=92u;}
+                    lamp=vec2f(-3.12,0.);r=.2;
+                }else{
+                    // Upright: the label, one word, the slot, and the other word.
+                    let s=min(.62,(2.*half.x-.5)/w.size.z);
+                    if(engraved((p-vec2f(0.,half.y-.62))/s,w.label,0u,w.size.z)){m=91u;}
+                    let u=min(.6,(2.*half.x-.5)/max(on,away));
+                    if(engraved((p-vec2f(0.,half.y-1.5))/u,w.words,0u,on)||engraved((p-vec2f(0.,.55-half.y))/u,w.words,8u,away)){m=91u;}
+                    // The lamp is in the middle, between the arms.
+                    lamp=vec2f(0.,-.45);r=.16*half.x;
+                }
+                if(length(p-lamp)<r){m=95u+u32(w.up.w);}else if(length(p-lamp)<r+.1){m=92u;}
+                // The rim of an airlock's can be seen from afar.
+                if(edge<.1){m=94u;}
+                if(w.at.w>1.5&&edge<.2){m=95u+u32(w.up.w);}
+            }
+            h=Hit(o+d*best.w,basis*best.xyz,m,best.w);
+        }
+        if(w.at.w<.5){
+            // A toggle that slides.
+            let x=mix(-.2,1.3,thrown);let y=min(.27,.7*half.y);
+            best=slab(eye,inv,vec3f(x-.42,-y,.2),vec3f(x+.42,y,.95));
+            if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,93u,best.w);}
+        }else{
+            // A heavy lever: an arm on either side of the box, and a bar across.
+            let a=mix(-.8,.8,thrown);let c=cos(a);let s=sin(a);
+            let e=eye-vec3f(0.,-.45,.1);
+            // Along its arms is z.
+            let e2=vec3f(e.x,c*e.y-s*e.z,s*e.y+c*e.z);
+            let r2=vec3f(ray.x,c*ray.y-s*ray.z,s*ray.y+c*ray.z);
+            let i2=1./select(r2,vec3f(1e-7),abs(r2)<vec3f(1e-7));
+            let long=half.y*.48;let thick=.09*half.y;let side=half.x+.38;
+            for(var k=0;k<5;k++){
+                let x=select(-side,side,k%2==1);
+                if(k<2){
+                    // The hinges stay where they are.
+                    best=slab(eye,inv,vec3f(x-.36,-.45-2.*thick,-1.2),vec3f(x+.36,-.45+2.*thick,.6));
+                    if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,94u,best.w);}
+                    continue;
+                }
+                let bar=k==4;
+                best=slab(e2,i2,select(vec3f(x-.2,-thick,-.2),vec3f(-side-.45,-1.35*thick,long-1.2*thick),bar),
+                    select(vec3f(x+.2,thick,long),vec3f(side+.45,1.35*thick,long+1.2*thick),bar));
+                if(best.w<h.t){
+                    let n=vec3f(best.x,c*best.y+s*best.z,c*best.z-s*best.y);
+                    h=Hit(o+d*best.w,basis*n,select(94u,93u,bar),best.w);
+                }
+            }
+        }
+    }
+    return h;
+}
 // Compact rigid bodies share a byte atlas. Transform rays into each local
 // volume so spin does not resample or erode the surviving cell geometry.
 // Whether the last ray ended on the inside of the airbridge, which has lamps of its
@@ -228,10 +346,9 @@ fn panel(h:Hit)->vec3f{
 }
 // Text, and a picture over it if there is one. Places are in letters, 32 by 24.
 fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
-    let q=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*8.);
-    let cell=ui[text+q.x/8u+32u*(q.y/8u)];
-    let bits=ui[(cell&127u)*2u+(q.y%8u)/4u];
-    let ink=((bits>>(8u*(q.y%4u)+q.x%8u))&1u)>0u;
+    let q=clamp(uv,vec2f(0),vec2f(31.999,23.999));
+    let cell=ui[text+u32(q.x)+32u*u32(q.y)];
+    let ink=letter(cell,fract(q),pixel);
     let style=cell/256u;
     var fill=vec3f(.003,.011,.022);
     var fg=vec3f(.68,1.0,1.4);
@@ -246,10 +363,10 @@ fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
         if((v&7u)>0u){
             let light=f32(v&7u)/7.;
             let color=select(vec3f(.1,1.1,.75),vec3f(2.4,.5,.05),v>7u);
-            return mix(select(fill,fg,ink),color,light*light);
+            return mix(mix(fill,fg,ink),color,light*light);
         }
     }
-    return select(fill,fg,ink);
+    return mix(fill,fg,ink);
 }
 
 fn hash(k:u32)->u32{
@@ -273,6 +390,12 @@ fn albedo(h:Hit)->vec3f{
         return vec3f(.075,.062,.052)*(.6+.7*fleck);
     }
     if(h.m==255u){return vec3f(.78,.33,.018)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
+    if(h.m>=90u&&h.m<100u){
+        // Switches: plate, ink, slot, handle, metal, then lamps.
+        let tint=array<vec3f,9>(vec3f(.05,.056,.064),vec3f(.85),vec3f(.012),vec3f(.9,.2,.02),
+            vec3f(.42,.44,.46),vec3f(.05),vec3f(.02,.5,.2),vec3f(.6,.3,.02),vec3f(.6,.03,.02));
+        return tint[min(h.m-90u,8u)];
+    }
     if(h.m==247u||h.m==248u){return vec3f(.3);}
     if(h.m>=100u){return paint(h.m-100u)*(0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=32u){
@@ -335,6 +458,15 @@ fn alert(p:vec3f)->f32{
 fn emission(h:Hit)->vec3f{
     let m=h.m;
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
+    if(m>=90u&&m<100u){
+        // The words can be read in the dark.
+        if(m==91u){return vec3f(.34,.36,.36);}
+        if(m==93u){return vec3f(.1,.02,.002);}
+        if(m==96u){return vec3f(.1,2.2,.7);}
+        if(m==97u){return vec3f(3.,1.2,.06);}
+        if(m==98u){return vec3f(3.4,.12,.06);}
+        return vec3f(0.);
+    }
     // Lamps of airlocks: air inside, and none.
     if(m==247u){return vec3f(6.,.75,.06);}
     if(m==248u){return vec3f(.25,3.2,1.5);}
@@ -509,7 +641,9 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         if(d.y>=-.0001){return sky(d);}
         o+=d*((cam.cfg.w-eye.y)/d.y);
     }
-    var h=trace(o,d,1e5);
+    var h=switches(o,d,trace(o,d,1e5));
+    // Rows of screens in view are at most 720 or so, and a cell is about a letter.
+    pixel=clamp(h.t*.0014,.02,.4);
     var past=0.;
     if(h.m==28u&&picture(h.p-h.n*.01)){
         // Carry on from the far side of the armor, nine cells on. That is the
@@ -531,12 +665,11 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
             let word=ui[10464u+i*40u+u32(q.x)];
             if(word!=0u){
                 guide=600.;
-                let g=vec2u(fract(q)*8.);
-                let ink=((ui[(word&127u)*2u+g.y/4u]>>(8u*(g.y%4u)+g.x))&1u)>0u;
+                let ink=letter(word,fract(q),pixel);
                 let style=word/256u;
-                if(style==3u){return select(vec3f(.04,.82,.58),vec3f(.008,.016,.02),ink);}
-                if(style==5u){return select(vec3f(.093,.028,.016),vec3f(1.45,.32,.065),ink);}
-                return select(vec3f(.014,.095,.105),vec3f(.24,1.6,1.1),ink);
+                if(style==3u){return mix(vec3f(.04,.82,.58),vec3f(.008,.016,.02),ink);}
+                if(style==5u){return mix(vec3f(.093,.028,.016),vec3f(1.45,.32,.065),ink);}
+                return mix(vec3f(.014,.095,.105),vec3f(.24,1.6,1.1),ink);
             }
         }
         var way=through(at);
@@ -594,6 +727,8 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     }
     let base=albedo(h);
     guide=f32(select(min(h.m,27u),h.m-222u,h.m>=249u))*16.+dot(h.n,vec3f(1,2,3))+4.;
+    // Letters are too small to be smoothed over.
+    if(h.m>=90u&&h.m<100u){guide=1000.+f32(h.m);}
     var direct=vec3f(0);
     if(!lamps){direct=solar(h,-d,true);}
     if(direct.r>0.){guide+=256.;}

@@ -50,7 +50,6 @@ vessel! {
     foam: crate::foam::Foam,
     cabin: Option<crate::breach::Cabin>,
     damaged: bool,
-    breaker_up: bool,
     buffered: bool,
     hatches: Vec<crate::hatch::Hatch>,
     hull: Volume,

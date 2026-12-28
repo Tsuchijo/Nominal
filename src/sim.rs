@@ -159,7 +159,6 @@ pub struct Sim {
     /// Seconds until the torch bites again.
     /// Where the laser cut in the last tick.
     pub(crate) burn: Option<Burn>,
-    pub(crate) breaker_up: bool,
     pub buffered: bool,
     pub hatches: Vec<crate::hatch::Hatch>,
     pub hull: Volume,
@@ -231,7 +230,10 @@ impl Sim {
         s.design = Some(design.clone());
         s.message = "CLICK HELM GRIP TO FLY".into();
         s.tally_cells();
+        // Its engines are running when it leaves the yard.
+        s.ship.step_drives(|_| 0.);
         s.ship.generate(s.sun());
+        s.ship.solve(0.);
         s.survey();
         s.fit_arm();
         s
@@ -342,7 +344,6 @@ impl Sim {
             crew: Default::default(),
             beam: 0.,
             burn: None,
-            breaker_up: true,
             buffered: false,
             hatches,
             blueprint: hull.snapshot(),
@@ -645,7 +646,7 @@ impl Sim {
         }
         self.ship.solve(0.);
     }
-    // Material IDs 15..18 are display glass, 19..21 mechanical grips.
+    // Material IDs 15..18 are display glass, 19 and 21 mechanical grips.
     // Evaluate the exact intersection, rather than the center of the struck voxel.
     pub fn point(&self) -> Option<(u8, Vec3)> {
         let d = self.basis()[0];
@@ -729,8 +730,8 @@ impl Sim {
             };
             return;
         }
-        if let Some(pod) = self.aimed_switch() {
-            return self.touch_switch(pod);
+        if let Some(w) = self.aimed_handle() {
+            return self.throw(w);
         }
         if let Some((pod, k)) = self.aimed_seat() {
             return self.strap_in(pod, k);
@@ -740,10 +741,10 @@ impl Sim {
         }
         let Some((m, p)) = self.point() else { return };
         // Large buttons, made for gloves.
-        if self.on_station_deck() && (crate::ship::screen(m) || m == 20) {
+        if self.on_station_deck() && crate::ship::screen(m) {
             return self.touch_station(m, p);
         }
-        if (crate::ship::screen(m) || (19..=21).contains(&m)) && self.clumsy() {
+        if (crate::ship::screen(m) || matches!(m, 19 | 21)) && self.clumsy() {
             return;
         }
         match m {
@@ -753,15 +754,6 @@ impl Sim {
                 if !self.touch_radar() {
                     self.use_station()
                 }
-            }
-            20 => {
-                if self.ship.tripped {
-                    self.ship.reset()
-                } else {
-                    self.ship.tripped = true
-                }
-                self.ship.solve(0.);
-                self.sync_breaker();
             }
             27 => {
                 let row = self.panel_at(m, p).and_then(|q| q.locate(p));
@@ -816,16 +808,6 @@ impl Sim {
             self.press(k);
         }
         key.is_some()
-    }
-    fn sync_breaker(&mut self) {
-        if self.breaker_up == self.ship.tripped {
-            self.breaker_up = !self.ship.tripped;
-            for i in 0..self.ship.pods.len() {
-                if self.ship.pods[i].spec.role == Role::Distribution {
-                    self.grab(i, self.breaker_up);
-                }
-            }
-        }
     }
     pub fn fracture(&mut self) {
         let _t = crate::watch::time(crate::watch::Part::Breaks);
@@ -1216,6 +1198,8 @@ impl Sim {
         }
         let custom = self.design.is_some();
         if custom {
+            let rig = &self.rig;
+            self.ship.step_drives(|i| rig.work(i));
             self.ship.generate(self.sun());
         }
         let trip = self.ship.tripped;
@@ -1224,7 +1208,6 @@ impl Sim {
         if !trip && self.ship.tripped {
             self.announce("TRIPPED  /  RESET AT POWER")
         }
-        self.sync_breaker();
         self.all_aboard(|s| s.work_station(s.input));
         let mut stick = None;
         self.all_aboard(|s| {

@@ -12,7 +12,6 @@ winit = {version="0.30", default-features=false, features=["x11","rwh_06"]}
 pollster = "0.4"
 bytemuck = "1"
 png = "0.17"
-font8x8 = "0.3"
 serde = { version = "1.0.230", features = ["derive"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 libm = "0.2"

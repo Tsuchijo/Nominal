@@ -16,6 +16,10 @@ pub(crate) struct Gpu {
     group: w::BindGroup,
     params: w::Buffer,
     leaks: w::Buffer,
+    handles: w::Buffer,
+    /// Those last drawn, and when.
+    thrown: Vec<[u32; 4]>,
+    drawn: f32,
     start: std::time::Instant,
     /// One for each ship.
     cells: [w::Buffer; 2],
@@ -75,7 +79,11 @@ impl Gpu {
                 usage,
             })
         };
-        let hud = init(&vec![0; hud::MOST * 4], U::STORAGE | U::COPY_DST);
+        let hud = {
+            let mut all = vec![0; hud::MOST * 4];
+            all.extend(hud::FONT);
+            init(&all, U::STORAGE | U::COPY_DST)
+        };
         let pieces = device.create_buffer(&w::BufferDescriptor {
             label: Some("Fragments"),
             size: nominal::fracture::BUDGET as u64,
@@ -84,6 +92,7 @@ impl Gpu {
         });
         let params = init(&[0; ROWS * 16], U::UNIFORM | U::COPY_DST);
         let leaks = init(&[0; LEAK_ROWS * 16], U::UNIFORM | U::COPY_DST);
+        let handles = init(&[0; HANDLE_ROWS * 16], U::UNIFORM | U::COPY_DST);
         // Start out zeroed. Hulls arrive as changed bricks.
         let blank = |size: usize| {
             device.create_buffer(&w::BufferDescriptor {
@@ -125,7 +134,9 @@ impl Gpu {
         let group = bind(
             &device,
             &pipe.get_bind_group_layout(0),
-            &[&params, &cells[0], &counts, &hist, &hud, &pieces, &cells[1]],
+            &[
+                &params, &cells[0], &counts, &hist, &hud, &pieces, &cells[1], &handles,
+            ],
         );
         let module = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Resolve"),
@@ -174,6 +185,9 @@ impl Gpu {
             group,
             params,
             leaks,
+            handles,
+            thrown: Vec::new(),
+            drawn: 0.,
             start: std::time::Instant::now(),
             cells,
             counts,
@@ -305,6 +319,16 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     let leaks = game.leak_params(time);
     gpu.queue
         .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));
+    // Without a screen nothing is seen to move.
+    let dt = gpu.screen.is_some().then_some(time - gpu.drawn);
+    gpu.drawn = time;
+    let handles = game.handles(dt);
+    if gpu.thrown != handles {
+        gpu.frame = 0;
+        gpu.queue
+            .write_buffer(&gpu.handles, 0, bytemuck::cast_slice(&handles));
+        gpu.thrown = handles;
+    }
     let hud = hud::draw(&game.sim, game.overlay, game.yard.as_ref(), &game.notes);
     if gpu.screens != hud[5856..] {
         gpu.frame = 0;

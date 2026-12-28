@@ -355,6 +355,7 @@ pub mod salvage;
 pub mod shop;
 pub mod station;
 pub mod suit;
+pub mod switches;
 pub mod systems;
 pub mod thrust;
 pub mod torpedo;
