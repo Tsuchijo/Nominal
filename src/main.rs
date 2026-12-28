@@ -1641,6 +1641,20 @@ fn custom_view(
                 s.velocity = Vec3::ZERO;
             }
         }
+        // The large reactor, from the front and from a corner behind it.
+        "reactor" | "reactor-side" => {
+            let mut pods = s.ship.pods.iter();
+            let big = pods.find(|p| p.spec.name == "LARGE REACTOR");
+            let c = big.expect("a large reactor").center;
+            let (at, to) = match view {
+                "reactor" => (Vec3::new(20., 6., -50.), Vec3::new(2., -1., 0.)),
+                _ => (Vec3::new(46., 8., 46.), Vec3::new(0., -1., 0.)),
+            };
+            s.pos = c + at;
+            let d = (to - at).normalize();
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+        }
         // Cabin lights: as usual, while a gun draws its power, and in a flicker.
         "lights" | "lights-gun" | "lights-flicker" => {
             s.pos = s.ship.pods[1].center + Vec3::new(6., -6., 18.);

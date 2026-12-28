@@ -130,6 +130,29 @@ note = "18 MW. BRING PLENTY OF RADIATORS"
 price = 14000
 stats = { mass = 17, toughness = 1.8, power = 18, heat = 12, burn = 2, fuel = 1.6 }
 
+# Two by two, with the vessel in the middle and a walkway all around it.
+[[module]]
+id = "REACTOR_LARGE"
+inside = [
+  "small port 0 -4", "small starboard@1,0,0 0 -4",
+  "small port@0,0,1 0 -4", "small starboard@1,0,1 0 -4",
+]
+name = "LARGE REACTOR"
+group = "SYSTEMS"
+note = "2 X 2 TILES, 45 MW. WALK ALL THE WAY AROUND IT. VERY HOT"
+system = "reactor"
+shape = "room"
+size = [2, 1, 2]
+ports = [
+  "fore", "port", "fore@1,0,0", "starboard@1,0,0",
+  "aft@0,0,1", "port@0,0,1", "aft@1,0,1", "starboard@1,0,1",
+]
+fixtures = ["large reactor"]
+pack = [-19, -19]
+price = 30000
+core = [15, -23, 15, 49, 23, 49]
+stats = { mass = 36, toughness = 2, power = 45, battery = 140, discharge = 9, heat = 28, burn = 4.5, fuel = 4 }
+
 [[module]]
 id = "ENGINE"
 inside = ["small port 0 -4", "small starboard 0 -4"]

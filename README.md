@@ -30,7 +30,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | What it pays | |
 | --- | --- |
 | Scrap | 300 CR a tonne |
-| A working part, cut free | Its full price, up to 14 000 CR for a heavy reactor |
+| A working part, cut free | Its full price, up to 30 000 CR for a large reactor |
 | A working part still stuck in a lot of wreck | About a third of that |
 | A bounty | 9000 or 16 000 CR once her crew is beaten |
 | Dying | You are revived aboard for a 1500 CR fee |
@@ -87,7 +87,7 @@ These rules apply to ships from the yard. The stock ship flies as before.
 - **Heat** Reactors, engines, thrusters and guns heat up, and coolant carries heat to the radiators. Radiators glow and work better when hot. Anything above 120 °C shuts down until it cools to 95 °C. An evaporator burns fuel for extra cooling and starts switched off.
 - **Toughness** Tough modules take shallower and narrower cuts. Armor slabs protect the hull below.
 - **Power ports** A POWER PORT goes on the inner side wall of a room, one on each side where there is space and no door. Press V to cut the decks away and point at the wall. EMERGENCY LIFE SUPPORT runs off them. A thin copper wire runs from it to the trunk of the room. Cut that and the port is dead until the REPAIR TOOL mends it. Look at a port to see whether it is live.
-- **Power** Solar wings work only when they face the sun. Each kind of equipment has its own row on the breaker panel.
+- **Power** Reactors come in four sizes, from 6 to 45 MW. The LARGE REACTOR takes two by two tiles, with the vessel in the middle, a walkway around it and doors on every side. It needs a lot of radiators. Solar wings work only when they face the sun. Each kind of equipment has its own row on the breaker panel.
 
 ### Flying
 
@@ -265,7 +265,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

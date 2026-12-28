@@ -133,6 +133,10 @@ Built, in `src/backup.rs`.
 
 Built. Every pod people can enter has a red light with its own cell, so it works without power until it is shot away. It flashes for a fire, a tripped breaker, lost life support, or low air in that room.
 
+## Large reactor
+
+Built. Two by two tiles and 45 MW, with the vessel in the middle, a walkway around it and doors on all four sides. The breaker panel is on a cabinet in front. Its heat of 28 MW takes about four radiator wings. The numbers are a first guess, in `modules/systems.toml`.
+
 ## Cabin lights and load
 
 Built, in `src/brownout.rs`.

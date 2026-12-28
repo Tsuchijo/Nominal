@@ -1823,6 +1823,56 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             }
             m.core = Some(p.cell(IVec3::new(0, 21, 0)));
         }
+        "large reactor" => {
+            // An upright vessel where the four tiles meet. The crew can walk around
+            // it, and the trunk runs under the walkway.
+            const C: i32 = 32;
+            for x in -17i32..=17 {
+                for z in -17i32..=17 {
+                    let r = x * x + z * z;
+                    // Ribs between eight windows.
+                    let (a, b) = (x.abs(), z.abs());
+                    let window = a.min(b) <= 3 || (a - b).abs() <= 4;
+                    for y in -23i32..=23 {
+                        let h = y.abs();
+                        let m = match r {
+                            // The glowing core, held by a ring every so often.
+                            0..=36 if h <= 13 => {
+                                if r > 20 && (y + 13) % 9 == 4 {
+                                    3
+                                } else {
+                                    11
+                                }
+                            }
+                            37..=196 if h <= 11 && window => 10,
+                            0..=196 if h == 13 => 9,
+                            0..=196 => {
+                                if h > 13 {
+                                    3
+                                } else {
+                                    1
+                                }
+                            }
+                            // Flanges at both ends.
+                            197..=289 if h >= 19 => 4,
+                            197..=256 if h == 18 => 5,
+                            _ => continue,
+                        };
+                        p.dot(C + x, y, C + z, m);
+                    }
+                }
+            }
+            // The breaker panel, on a cabinet in front of it.
+            p.rect([C - 20, -23, 13], [C + 20, -16, 18], 4);
+            p.rect([C - 24, -15, 11], [C + 24, 15, 18], 3);
+            p.rect([C - 23, -14, 10], [C + 23, 14, 10], 4);
+            p.rect([C - 16, -12, 9], [C + 15, 11, 9], 16);
+            m.panel = display(p, 16, [C as f32 + 16., 12., 9.], Vec3::NEG_X);
+            m.console = Some(p.cell(IVec3::new(C, 0, 14)));
+            m.reach = turned(p, IVec3::new(26, 18, 8));
+            m.lever = Some(grip(p, [C + 21, 0, 9], IVec3::NEG_Z, IVec3::X, 20, true));
+            m.core = Some(p.cell(IVec3::new(C, 0, C)));
+        }
         "scrubber" => {
             p.rect([-26, -15, -22], [-18, 15, 22], 3);
             p.rect([-17, -14, -22], [-17, 14, 22], 4);
