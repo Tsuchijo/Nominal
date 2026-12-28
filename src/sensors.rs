@@ -468,10 +468,14 @@ impl Sim {
         };
         a.0.y < b.1.y && b.0.y < a.1.y
     }
-    /// Whether the model shows a door: those of the chosen room.
+    /// Whether the model shows a door: those of the chosen room, and all on its deck.
     pub fn door_shown(&self, hatch: usize) -> bool {
-        let room = self.chosen();
-        self.beside(hatch).into_iter().any(|p| Some(p) == room)
+        let Some(room) = self.chosen() else {
+            return false;
+        };
+        let flat = self.hatches[hatch].axis != 1;
+        let mut near = self.beside(hatch).into_iter();
+        near.any(|p| p == room || flat && self.level(p, room))
     }
     /// The door that the buttons are for.
     pub fn door(&self) -> Option<Way> {
@@ -482,17 +486,20 @@ impl Sim {
     /// What part of the model is at a place on the glass, in pixels.
     fn model_pick(&self, p: Vec2) -> Option<Key> {
         let m = self.model()?;
+        let room = self.chosen()?;
         let doors = (0..self.hatches.len()).filter(|i| self.door_shown(*i));
-        let doors = doors.map(|i| {
+        let doors = doors.filter_map(|i| {
             let at = (self.hatches[i].center.as_vec3() + 0.5) / TILE as f32;
-            (i, m.place(at).0.distance(p))
+            let off = m.place(at).0.distance(p);
+            // Those of the chosen room win where two are close together.
+            let own = self.beside(i).contains(&room);
+            (off < CLOSE.max(m.size * 0.16)).then_some((!own, off, i))
         });
-        let door = doors.min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((i, _)) = door.filter(|d| d.1 < CLOSE.max(m.size * 0.16)) {
+        let door = doors.min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        if let Some((.., i)) = door {
             return Some(Key::Pick(i));
         }
         // Rooms on the deck being looked at come first, since they stand out.
-        let room = self.chosen()?;
         let rooms = self.room_tiles().map(|(t, pod)| {
             let off = m.place(t.as_vec3() + 0.5).0.distance(p) / m.size;
             (

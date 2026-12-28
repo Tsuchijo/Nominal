@@ -30,7 +30,7 @@ impl Sim {
         self.keys == self.side()
     }
     /// The rooms on both sides of a door.
-    pub(crate) fn beside(&self, hatch: usize) -> Vec<usize> {
+    pub fn beside(&self, hatch: usize) -> Vec<usize> {
         let h = &self.hatches[hatch];
         let (c, d) = (h.center.as_vec3() + 0.5, IVec3::AXES[h.axis].as_vec3());
         let pods = [-16., 16.].map(|k: f32| self.ship.tile_pod(c + d * k));

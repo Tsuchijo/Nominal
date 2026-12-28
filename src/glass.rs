@@ -151,100 +151,137 @@ fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
     let Some(m) = s.model() else { return };
     let mut p = Picture(h.picture());
     let valves = s.valves();
-    let all = s.rooms();
-    for room in &all {
-        let Some(b) = s.room_box(*room) else { continue };
-        let hot = s.troubled(*room, &valves);
-        let gap = match (*room == pod, s.level(*room, pod)) {
-            (true, _) => 1,
-            (_, true) if wide => 1,
-            (_, true) => 2,
-            _ => 5,
+    for room in s.rooms() {
+        let Some(b) = s.room_box(room) else { continue };
+        let look = match (room == pod, s.level(room, pod)) {
+            (true, _) => Look::Chosen,
+            (_, true) => Look::Near,
+            _ => Look::Far,
         };
-        frame(&mut p, &m, b, hot, gap, *room == pod);
-        let share = s.valve_of(*room).map_or(0., |v| v.air / 0.2);
-        if *room == pod || s.dumping(*room) {
-            breath(&mut p, &m, b, share, s.dumping(*room).then_some(s.timer));
+        shape(&mut p, &m, b, s.troubled(room, &valves), look);
+        if room == pod || s.dumping(room) {
+            let share = s.valve_of(room).map_or(0., |v| v.air / 0.2);
+            breath(&mut p, &m, b, share, s.dumping(room).then_some(s.timer));
         }
     }
     let chosen = door.map(|w| w.hatch);
     for (i, h) in s.hatches.iter().enumerate() {
-        if !s.door_shown(i) {
+        let own = s.beside(i).contains(&pod);
+        if !own && !s.door_shown(i) {
             continue;
         }
         let c = (h.center.as_vec3() + 0.5) / 64.;
         let hot = h.locked || h.dead;
-        // A frame in the wall, filled in while it is shut.
+        // The outline of the opening, filled in while it is shut.
         let (a, b) = [(Vec3::Z, Vec3::Y), (Vec3::X, Vec3::Z), (Vec3::X, Vec3::Y)][h.axis];
-        let corner = |x: f32, y: f32| m.place(c + (a * x + b * y) * 0.2).0;
-        let round = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|k| corner(k.0, k.1));
-        for k in 0..4 {
-            p.line(round[k], round[(k + 1) % 4], hot, 1);
+        let round = |size: f32| {
+            [
+                (-1., -0.45),
+                (-0.45, -1.),
+                (0.45, -1.),
+                (1., -0.45),
+                (1., 0.45),
+                (0.45, 1.),
+                (-0.45, 1.),
+                (-1., 0.45),
+            ]
+            .map(|(x, y): (f32, f32)| m.place(c + (a * x + b * y) * size).0)
+        };
+        let edge = round(0.24);
+        let light = if own { 7. } else { 4. };
+        for k in 0..8 {
+            p.stroke(edge[k], edge[(k + 1) % 8], hot, light, 1.6, 0.);
         }
         if h.closing {
-            let n = (m.size * 0.1).max(2.) as i32;
-            for k in -n..=n {
-                let y = k as f32 / n as f32;
-                p.line(corner(-1., y), corner(1., y), hot, 1);
-            }
+            p.tint(&edge, hot, if own { 3. } else { 1. });
         }
         if Some(i) == chosen {
-            p.frame(m.place(c).0, (m.size * 0.3).max(6.), true);
+            let ring = round(0.32);
+            for k in 0..8 {
+                p.stroke(ring[k], ring[(k + 1) % 8], hot, 7., 3., 0.);
+            }
         }
     }
     if s.scanned().is_some() {
         for (_, at) in s.living() {
             if s.ship.tile_pod(at).is_some() {
-                p.block(m.place(at / 64.).0, 1, true);
+                p.spot(m.place(at / 64.).0, 2., true, 7.);
             }
         }
     }
     // Nothing of it goes over the text.
     p.keep(8 * NAME, 21 * 8);
 }
-/// The edges of a room, a little apart from its neighbors. Those at the back are
-/// fainter.
-fn frame(p: &mut Picture, m: &Model, b: (Vec3, Vec3), hot: bool, gap: usize, bold: bool) {
-    let (lo, hi) = (b.0 + 0.06, b.1 - 0.06);
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    Chosen,
+    /// On the same deck.
+    Near,
+    Far,
+}
+/// A room, a little apart from its neighbors. Its walls can be seen through.
+fn shape(p: &mut Picture, m: &Model, b: (Vec3, Vec3), hot: bool, look: Look) {
+    let (lo, hi) = (b.0 + 0.04, b.1 - 0.04);
     let corner = |k: usize| {
         let high = |n: usize| (k >> n & 1) as f32;
         lo + (hi - lo) * Vec3::new(high(0), high(1), high(2))
     };
-    let far = (0..8).min_by(|a, b| {
-        let d = |k: usize| m.place(corner(k)).1;
-        d(*a).total_cmp(&d(*b))
-    });
+    let deep = |k: usize| m.place(corner(k)).1;
+    let far = (0..8).min_by(|a, b| deep(*a).total_cmp(&deep(*b))).unwrap();
+    let tinted = look == Look::Chosen || hot && look == Look::Near;
+    // The three walls away from the viewer.
+    for n in (0..3).filter(|_| tinted) {
+        let (a, b) = (1 << ((n + 1) % 3), 1 << ((n + 2) % 3));
+        let wall = [far, far ^ a, far ^ a ^ b, far ^ b].map(|k| m.place(corner(k)).0);
+        p.tint(&wall, hot, if n == 1 { 2. } else { 1. });
+    }
+    let (light, wide) = match look {
+        Look::Chosen => (7., 3.),
+        Look::Near => (4., 1.6),
+        Look::Far => (2., 1.2),
+    };
     for k in 0..8usize {
         for n in (0..3).filter(|n| k >> n & 1 == 0) {
             let q = k | 1 << n;
-            let (a, b) = (m.place(corner(k)).0, m.place(corner(q)).0);
-            let back = Some(k) == far || Some(q) == far;
-            if back && !bold {
+            let back = k == far || q == far;
+            if back && look == Look::Far {
                 continue;
             }
-            p.line(a, b, hot, if back { gap + 3 } else { gap });
-            if bold && !back {
-                p.line(a + glam::Vec2::Y, b + glam::Vec2::Y, hot, 1);
-            }
+            let (light, wide) = if back {
+                (light * 0.4, 1.2)
+            } else {
+                (light, wide)
+            };
+            let (a, b) = (m.place(corner(k)).0, m.place(corner(q)).0);
+            p.stroke(a, b, hot, light, wide, 0.);
         }
     }
 }
 /// Specks for the air in a room. They stream out of the top while it is vented.
 fn breath(p: &mut Picture, m: &Model, b: (Vec3, Vec3), share: f32, vent: Option<f32>) {
     let size = b.1 - b.0;
-    let n = (size.element_product() * 70.).min(420.) as i32;
+    let n = (size.element_product() * 90.).min(500.) as i32;
     for k in 0..n {
         // Spread evenly, in no visible order.
         let q = (Vec3::new(0.7549, 0.5698, 0.4302) * k as f32).fract();
-        let at = b.0 + size * (q * 0.8 + 0.1);
-        if (k as f32 + 0.5) / (n as f32) < share {
-            p.dot(m.place(at).0, false);
+        let at = b.0 + size * (q * 0.84 + 0.08);
+        // No room for them in the distance.
+        if m.size > 30. && (k as f32 + 0.5) / (n as f32) < share {
+            p.spot(m.place(at).0, 0.4, false, 5.);
         }
-        if let Some(t) = vent.filter(|_| k % 3 == 0) {
+        if let Some(t) = vent.filter(|_| k % 2 == 0) {
             let up = (t * 0.7 + q.x).fract();
             let from = at.with_y(b.1.y);
             let trail = |y: f32| m.place(from + Vec3::Y * y).0;
-            p.line(trail(up * 0.8), trail(up * 0.8 + 0.12), true, 1);
+            let light = 7. * (1. - up);
+            p.stroke(
+                trail(up * 0.9),
+                trail(up * 0.9 + 0.14),
+                true,
+                light,
+                1.6,
+                0.,
+            );
         }
     }
 }

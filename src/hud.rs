@@ -6,12 +6,14 @@ use nominal::{
     ship::{Device, Role},
     sim::{Mode, Sim},
 };
-/// Font, visor text, six screens, then the radar picture.
-pub const WORDS: usize = LABELS + LABEL * nominal::camera::SCREENS;
+/// Font, visor text, six screens, labels, then the picture on the sensor station.
+pub const WORDS: usize = RADAR + crate::radar::PICTURE;
 /// A line of text along the top of each screen at the helm.
-const LABELS: usize = RADAR + 2 * crate::radar::PLANE;
+const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
-const RADAR: usize = 256 + 100 * 56 + 6 * 32 * 24;
+// The shader has the same number.
+const _: () = assert!(RADAR == 10744);
+const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
 pub struct Hud(Vec<u32>);
 impl Hud {
     fn new() -> Self {
@@ -37,7 +39,7 @@ impl Hud {
         self.line(100usize.saturating_sub(t.len()) / 2, y, c, t)
     }
     pub fn picture(&mut self) -> &mut [u32] {
-        &mut self.0[RADAR..LABELS]
+        &mut self.0[RADAR..]
     }
     fn label(&mut self, screen: usize, style: u32, text: &str) {
         for (k, c) in text.bytes().take(LABEL).enumerate() {

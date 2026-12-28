@@ -7,50 +7,125 @@ use nominal::{
     sim::{Mode, Sim},
     track::{Target, DISC, LIST, SCREEN},
 };
-/// Words in one plane of the radar picture, at a bit to the pixel. The second
-/// plane is drawn in orange.
-pub const PLANE: usize = SCREEN.0 * SCREEN.1 / 32;
+/// Pixels of the picture to one of the characters over it. Places are given in the
+/// latter.
+const FINE: usize = 3;
+const WIDE: usize = SCREEN.0 * FINE;
+const TALL: usize = SCREEN.1 * FINE;
+/// Words in the picture. Each pixel has four bits: 7 levels of light, and whether
+/// it is orange.
+pub const PICTURE: usize = WIDE * TALL / 8;
 /// The glass of the sensor station among the character surfaces.
 pub const ID: usize = 4;
 pub struct Picture<'a>(pub &'a mut [u32]);
 impl Picture<'_> {
-    pub fn dot(&mut self, p: Vec2, hot: bool) {
-        let (x, y) = (p.x.round() as i32, p.y.round() as i32);
-        if (0..SCREEN.0 as i32).contains(&x) && (0..SCREEN.1 as i32).contains(&y) {
-            let bit = y as usize * SCREEN.0 + x as usize;
-            self.0[hot as usize * PLANE + bit / 32] |= 1 << (bit % 32);
+    /// Light up a pixel. `add` puts it on top of what is there, for things that can
+    /// be seen through.
+    fn put(&mut self, x: i32, y: i32, hot: bool, light: f32, add: bool) {
+        if !(0..WIDE as i32).contains(&x) || !(0..TALL as i32).contains(&y) {
+            return;
+        }
+        let k = y as usize * WIDE + x as usize;
+        let shift = k % 8 * 4;
+        let old = self.0[k / 8] >> shift & 15;
+        let mut new = light.round() as u32;
+        if add && new > 0 {
+            new += old & 7;
+        }
+        let new = new.min(7);
+        if new > 0 && new >= old & 7 {
+            self.0[k / 8] &= !(15 << shift);
+            self.0[k / 8] |= (new | (hot as u32) << 3) << shift;
         }
     }
-    /// Wipe everything over the tabs, over the button below them from a column of
-    /// pixels on, and from a row on down.
-    pub fn keep(&mut self, bottom: usize, button: usize) {
-        for bit in 0..SCREEN.0 * SCREEN.1 {
-            let (x, y) = (bit % SCREEN.0, bit / SCREEN.0);
-            if y < 8 || y < 16 && x >= button || y >= bottom {
-                for plane in [0, PLANE] {
-                    self.0[plane + bit / 32] &= !(1 << (bit % 32));
+    /// A round spot.
+    pub fn spot(&mut self, p: Vec2, r: f32, hot: bool, light: f32) {
+        let (p, r) = (p * FINE as f32, r * FINE as f32);
+        let (lo, hi) = ((p - r - 1.).as_ivec2(), (p + r + 1.).as_ivec2());
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let off = p.distance(Vec2::new(x as f32, y as f32));
+                self.put(x, y, hot, light * (r + 0.5 - off).clamp(0., 1.), false);
+            }
+        }
+    }
+    /// A smooth line, `wide` pixels of the picture across. With `dash` it is broken
+    /// into pieces that long.
+    pub fn stroke(&mut self, a: Vec2, b: Vec2, hot: bool, light: f32, wide: f32, dash: f32) {
+        let (a, b) = (a * FINE as f32, b * FINE as f32);
+        let d = b - a;
+        let long = d.abs().max_element().ceil().max(1.);
+        let (steep, slope) = (d.y.abs() > d.x.abs(), d.length().max(1e-3) / long);
+        let reach = (wide * 0.5 * slope + 1.).ceil() as i32;
+        for k in 0..=long as i32 {
+            let share = k as f32 / long;
+            if dash > 0. && (share * d.length() / (dash * FINE as f32)) as i32 % 2 == 1 {
+                continue;
+            }
+            let p = a + d * share;
+            for n in -reach..=reach {
+                let (x, y) = if steep {
+                    (p.x.round() as i32 + n, p.y.round() as i32)
+                } else {
+                    (p.x.round() as i32, p.y.round() as i32 + n)
+                };
+                let off = Vec2::new(x as f32, y as f32) - a;
+                let off = off.perp_dot(d).abs() / d.length().max(1e-3);
+                let cover = (wide * 0.5 + 0.5 - off).clamp(0., 1.);
+                self.put(x, y, hot, light * cover, false);
+            }
+        }
+    }
+    /// A tint over a flat shape with its corners in order around it.
+    pub fn tint(&mut self, shape: &[Vec2], hot: bool, light: f32) {
+        let fine = |p: &Vec2| *p * FINE as f32;
+        let ys = || shape.iter().map(|p| fine(p).y);
+        let (lo, hi) = (ys().fold(1e9, f32::min), ys().fold(-1e9, f32::max));
+        for y in (lo.ceil().max(0.) as i32)..=(hi.floor().min(TALL as f32) as i32) {
+            let (mut from, mut to) = (f32::INFINITY, f32::NEG_INFINITY);
+            for k in 0..shape.len() {
+                let (a, b) = (fine(&shape[k]), fine(&shape[(k + 1) % shape.len()]));
+                let t = (y as f32 - a.y) / (b.y - a.y);
+                if (0. ..=1.).contains(&t) {
+                    let x = a.x + (b.x - a.x) * t;
+                    (from, to) = (from.min(x), to.max(x));
+                }
+            }
+            if from <= to {
+                for x in from.ceil().max(0.) as i32..=to.floor().min(WIDE as f32) as i32 {
+                    self.put(x, y, hot, light, true);
                 }
             }
         }
     }
-    pub fn line(&mut self, a: Vec2, b: Vec2, hot: bool, gap: usize) {
-        let n = (b - a).abs().max_element().ceil().max(1.) as usize;
-        for k in (0..=n).step_by(gap) {
-            self.dot(a.lerp(b, k as f32 / n as f32), hot);
+    /// Wipe everything over the tabs, over the button below them from a column on,
+    /// and from a row on down.
+    pub fn keep(&mut self, bottom: usize, button: usize) {
+        for y in 0..TALL {
+            let from = match y / FINE {
+                ..8 => 0,
+                8..16 => button * FINE,
+                r if r < bottom => continue,
+                _ => 0,
+            };
+            self.0[(y * WIDE + from) / 8..(y + 1) * WIDE / 8].fill(0);
         }
     }
+    pub fn line(&mut self, a: Vec2, b: Vec2, hot: bool, gap: usize) {
+        let dash = if gap > 1 { gap as f32 } else { 0. };
+        self.stroke(a, b, hot, if gap > 1 { 4. } else { 7. }, 2., dash);
+    }
     fn ring(&mut self, share: f32, gap: usize) {
-        for k in (0..900).step_by(gap) {
-            let (s, c) = (k as f32 / 900. * std::f32::consts::TAU).sin_cos();
-            self.dot(DISC.0 + Vec2::new(c, s) * DISC.1 * share, false);
+        let at = |k: usize| {
+            let (s, c) = (k as f32 / 180. * std::f32::consts::TAU).sin_cos();
+            DISC.0 + Vec2::new(c, s) * DISC.1 * share
+        };
+        for k in (0..180).filter(|k| gap == 1 || k % 2 == 0) {
+            self.line(at(k), at(k + 1), false, 1);
         }
     }
     pub fn block(&mut self, p: Vec2, r: i32, hot: bool) {
-        for y in -r..=r {
-            for x in -r..=r {
-                self.dot(p + Vec2::new(x as f32, y as f32), hot);
-            }
-        }
+        self.spot(p, r as f32 + 0.6, hot, 7.);
     }
     pub fn frame(&mut self, p: Vec2, r: f32, hot: bool) {
         for s in [
@@ -88,11 +163,8 @@ pub fn draw(h: &mut Hud, s: &Sim) {
     p.line(DISC.0 - x, DISC.0 + x, false, 6);
     p.line(DISC.0 - y, DISC.0 + y, false, 4);
     // This ship, nose up.
-    for k in 0..7 {
-        let w = k as f32 * 0.6;
-        let at = DISC.0 + Vec2::Y * (k as f32 - 4.);
-        p.line(at - Vec2::X * w, at + Vec2::X * w, false, 1);
-    }
+    let nose = [(0., -4.), (3.8, 2.5), (-3.8, 2.5)].map(|(x, y)| DISC.0 + Vec2::new(x, y));
+    p.tint(&nose, false, 7.);
     let reach = s.scanned();
     if let Some(m) = reach.filter(|m| s.scanning() && *m < scale) {
         for w in [0., 0.01] {

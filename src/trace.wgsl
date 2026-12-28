@@ -208,6 +208,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
     }
     return h;
 }
+const PICTURE=10744u;
 fn panel(h:Hit)->vec3f{
     if(deck==1u){return vec3f(.01,.05,.06);}
     var uv=vec2f(0);
@@ -230,9 +231,14 @@ fn panel(h:Hit)->vec3f{
     if(style==4u){fill=vec3f(.014,.095,.105);fg=vec3f(.24,1.6,1.1);}
     if(style==5u){fill=vec3f(.093,.028,.016);fg=vec3f(1.45,.32,.065);}
     if(h.m==26u){
-        let bit=q.y*256u+q.x;
-        if(((ui[12000u+bit/32u]>>(bit%32u))&1u)>0u){return vec3f(2.4,.5,.05);}
-        if(((ui[10464u+bit/32u]>>(bit%32u))&1u)>0u){return vec3f(.1,1.1,.75);}
+        // The picture over the text, with three pixels to one of its own.
+        let f=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*24.);let k=f.y*768u+f.x;
+        let v=(ui[PICTURE+k/8u]>>(4u*(k%8u)))&15u;
+        if((v&7u)>0u){
+            let light=f32(v&7u)/7.;
+            let color=select(vec3f(.1,1.1,.75),vec3f(2.4,.5,.05),v>7u);
+            return mix(select(fill,fg,ink),color,light*light);
+        }
     }
     return select(fill,fg,ink);
 }
@@ -488,7 +494,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         let i=u32(at.z);
         if(at.y<1.){
             // One line of text, a cell to the letter.
-            let word=ui[13536u+i*40u+u32(at.x)];
+            let word=ui[10464u+i*40u+u32(at.x)];
             if(word!=0u){
                 guide=600.;
                 let q=vec2u(fract(at.xy)*8.);
