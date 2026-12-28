@@ -208,7 +208,7 @@ Built, in `src/pack.rs`. Besides two tools and an object in hand, the crew carry
 
 Built, in `src/weld.rs`. Foam only keeps the air in. The repair tool rebuilds what was there.
 
-- The player holds the tool on the damage from within 2.5 m. It works inward from sound metal at 40 cells per second, so a hole from the default cutter takes about 30 seconds.
+- The player holds the tool on the damage from within 2.5 m. It works inward from sound metal at 60 cells per second, so a hole from the default cutter takes about 20 seconds.
 - It replaces foam as it goes, without letting air out, and clears the extra foam afterward.
 - It uses a hull plate worn on the back, one cell for each it rebuilds. A plate is 2,496 cells, about two such holes. The cells fly from the plate into the hull.
 - Progress stays when the player stops.

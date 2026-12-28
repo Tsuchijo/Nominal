@@ -10,8 +10,8 @@ use crate::{
     sim::{Mode, Sim, Tool, DT, RADIUS},
 };
 use glam::{IVec3, Vec3};
-/// Cells rebuilt per second. The same hole takes about half a minute.
-const RATE: f32 = 40.;
+/// Cells rebuilt per second. A hole 90 cm across takes about 20 seconds.
+const RATE: f32 = 60.;
 /// Seconds a cell is on its way.
 pub const FLIGHT: f32 = 0.4;
 /// And for the plate to come off the back.
@@ -22,7 +22,7 @@ pub const WIRE_USE: u32 = 0;
 /// Wire in a full tool, and cells of copper laid per second. A severed trunk is
 /// about 150 cells.
 pub const SPOOL: u32 = 600;
-const LAY: f32 = 20.;
+const LAY: f32 = 30.;
 /// Foam cells cleared off finished work per second.
 const CLEAN: f32 = 400.;
 /// How far from the crew member and from the aim it works, in cells.

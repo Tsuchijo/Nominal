@@ -59,7 +59,7 @@ const DOCKING: f32 = 10.;
 const REACH: f32 = 52.;
 /// Seconds between passes of the welder, and cells of hull and copper in each.
 const PASS: f32 = 0.1;
-const CELLS: (usize, usize) = (8, 4);
+const CELLS: (usize, usize) = (12, 6);
 /// How far around the aim it works, in cells.
 const WORK: i32 = 7;
 /// Seconds to get a bay ready before giving up.
