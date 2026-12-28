@@ -239,7 +239,7 @@ impl Sim {
         };
         let b = &mut self.debris.bodies[i];
         b.rest = None;
-        b.settling = 0.;
+        b.settling = [0.; 2];
         let drop = |g: &mut Option<Grab>| {
             if g.is_some_and(|g| g.id == id) {
                 *g = None;
@@ -415,7 +415,8 @@ impl Sim {
             .filter_map(|p| p.hold)
             .map(|(a, b)| (a.as_vec3(), b.as_vec3() + 1.))
             .collect();
-        if holds.is_empty() {
+        // Nothing powers those of a wreck.
+        if holds.is_empty() || self.derelict {
             return;
         }
         let mut busy = vec![self.grab.map(|g| g.id)];
@@ -436,18 +437,18 @@ impl Sim {
                 .iter()
                 .any(|h| center.cmpge(h.0).all() && center.cmple(h.1).all());
             if !inside || busy.contains(&Some(b.id)) {
-                b.settling = 0.;
+                b.settling[self.slot] = 0.;
                 continue;
             }
             let own = f.velocity + f.omega.cross(b.pos - f.pos);
             b.velocity += (own - b.velocity) * 2.5 * DT;
             b.spin += (f.omega - b.spin) * 2.5 * DT;
             if b.velocity.distance(own) > CATCH {
-                b.settling = 0.;
+                b.settling[self.slot] = 0.;
                 continue;
             }
-            b.settling += DT;
-            if b.settling >= SETTLE {
+            b.settling[self.slot] += DT;
+            if b.settling[self.slot] >= SETTLE {
                 b.rest = Some((self.slot, center, turn));
             }
         }

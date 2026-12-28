@@ -1013,3 +1013,49 @@ fn the_arm_turns_what_it_holds() {
     println!("KEY turned {turned:.2}");
     assert!(a.hold.is_some() && turned > 0.1, "{turned} {}", s.message);
 }
+/// Ships without a hangar bring a piece home in a cage on the outside.
+#[test]
+fn cages_bring_pieces_home() {
+    for (name, text) in PRESETS {
+        let d = Design::from_text(text).unwrap();
+        let bay = |p: &nominal::parts::Part| p.module.shape == nominal::modules::Shape::Hangar;
+        if d.parts.iter().any(bay) {
+            continue;
+        }
+        let mut s = supplied(Sim::salvage(&d, 7, 1, false));
+        let cage = s.ship.pods.iter().find(|p| p.spec.name == "SALVAGE CAGE");
+        let (a, b) = cage.expect(name).hold.unwrap();
+        let middle = (a + b + 1).as_vec3() * 0.5;
+        // A block out of the wreck.
+        let o = s.other.as_mut().unwrap();
+        let room = o.ship.pods.iter().rfind(|p| p.bounds.is_some());
+        let p = room.unwrap().center.as_ivec3() - IVec3::Y * 28;
+        for d in [-20, 20] {
+            for k in 0..3 {
+                let (mut lo, mut hi) = (p - 22, p + 22);
+                (lo[k], hi[k]) = (p[k] + d - 1, p[k] + d + 1);
+                o.hull.rect(lo.to_array(), hi.to_array(), 0);
+            }
+        }
+        s.visit(|s| s.fracture());
+        s.step(Input::default());
+        let small = s.debris.bodies.iter();
+        let small = small.filter(|b| !b.drone && b.size.max_element() <= 50);
+        let id = small.max_by_key(|b| b.cells).expect("a piece").id;
+        let size = s.debris.bodies[s.debris.find(id).unwrap()].size;
+        assert!(size.max_element() > 30, "{name}: a crumb of {size}");
+        let before = s.takings().1;
+        put(&mut s, id, middle);
+        rest(&mut s, 2.);
+        let held = |s: &Sim| s.debris.bodies[s.debris.find(id).unwrap()].rest;
+        assert_eq!(held(&s).map(|r| r.0), Some(0), "{name}: not held");
+        let at = held(&s).unwrap().1;
+        assert!(at.distance(middle) < 6., "{name}: something is in the way");
+        assert!(s.takings().1 > before, "{name}: worth nothing");
+        // It stays put when the ship moves.
+        s.flight.velocity += Vec3::X * 8.;
+        s.flight.omega = Vec3::Y * 0.5;
+        rest(&mut s, 2.);
+        assert_eq!(held(&s).unwrap().1, at, "{name}: it came off");
+    }
+}

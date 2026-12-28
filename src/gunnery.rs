@@ -624,7 +624,7 @@ impl Sim {
         // Anything but a slug stops in the first person.
         if let Some(&(id, part, t)) = met.first().filter(|_| !s.slug) {
             if t <= wall {
-                self.wound(id, part, harm, true, kill);
+                self.shot(id, part, harm, s.harm.is_some(), kill);
                 if s.gunner < crate::body::FOE && s.harm.is_some() {
                     self.tell(s.gunner, "HIT");
                 }
@@ -641,7 +641,7 @@ impl Sim {
             };
             for (id, part, t) in met {
                 if t <= end {
-                    self.wound(id, part, harm, true, kill);
+                    self.shot(id, part, harm, s.harm.is_some(), kill);
                 }
             }
         }

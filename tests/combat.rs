@@ -96,6 +96,53 @@ fn shots_hurt_whatever_they_hit() {
         assert!(s.crew.health.bleed > 0.);
     }
 }
+/// Hits in one place that it takes to kill somebody.
+fn hits_to_kill(suited: bool, p: Part, slug: bool, harm: Option<f32>) -> usize {
+    let mut s = calm();
+    on_deck(&mut s);
+    s.crew.suited = suited;
+    for n in 1..60 {
+        let f = Frame::new(s.pos, s.head, s.crew.posture);
+        let (_, a, b, _) = f.bones()[p as usize];
+        let way = f.trunk * Vec3::Z;
+        let from = s.global((a + b) * 0.5 - way * 9.);
+        let speed = s.flight.attitude * way * 200.;
+        s.ordnance.shots.push(Shot {
+            harm,
+            slug,
+            radius: 0.2,
+            gunner: FOE,
+            ..Shot::shell(from, speed, 1)
+        });
+        step(&mut s, 2);
+        if s.crew.lost {
+            return n;
+        }
+        assert!(part(&s, p) < 1., "missed");
+    }
+    panic!("they do not die")
+}
+/// A suit is good for a few more hits from what people carry, and for nothing
+/// against what ships do.
+#[test]
+fn suits_take_a_few_shots() {
+    use nominal::arms::{PISTOL, SHOTGUN};
+    for p in [Part::Head, Part::Torso] {
+        let hits = |suited, harm| hits_to_kill(suited, p, false, harm);
+        let gun = Some(PISTOL.harm);
+        let (bare, suit) = (hits(false, gun), hits(true, gun));
+        assert!(suit >= bare + 3, "{}: {bare}, {suit}", p.name());
+        assert!(suit <= PISTOL.clip as usize, "{}: {suit}", p.name());
+        // Not even a whole blast in the same place kills at once.
+        let (bare, suit) = (
+            hits(false, Some(SHOTGUN.harm)),
+            hits(true, Some(SHOTGUN.harm)),
+        );
+        assert!(bare <= 9 && suit > 9, "{}: {bare}, {suit}", p.name());
+        assert_eq!(hits(false, None), hits(true, None), "cannon fire");
+        assert_eq!(hits_to_kill(true, p, true, None), 1, "a slug");
+    }
+}
 #[test]
 fn head_and_torso_kill_and_limbs_cripple() {
     for p in PARTS {

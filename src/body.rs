@@ -60,6 +60,10 @@ const SEAR: f32 = 0.0006;
 /// Standing in a fire, and the share of heat and of blasts that a suit lets by.
 const FLAME: f32 = 0.16;
 const INSULATED: f32 = 0.3;
+/// Share of a bullet or a pellet that gets through a suit, and through its helmet.
+/// Heavier things go through as if it were not there.
+const ARMOR: f32 = 0.5;
+const HELMET: f32 = 0.3;
 /// Pull that a person can take for as long as they like, in g, and how quickly
 /// any more than that wears them down. At 1 they are out, and past the last
 /// number their heart gives up.
@@ -417,6 +421,23 @@ impl Sim {
         if who < FOE && lost && limb {
             self.tell(who, format!("{} OUT OF ACTION", part.name()));
         }
+    }
+    /// Hit by a round. A suit takes part of what personal weapons do.
+    pub(crate) fn shot(
+        &mut self,
+        who: usize,
+        part: Part,
+        harm: f32,
+        small: bool,
+        cause: &'static str,
+    ) {
+        let suited = self.body_of(who).is_some_and(|c| c.suited);
+        let share = match part {
+            _ if !small || !suited => 1.,
+            Part::Head => HELMET,
+            _ => ARMOR,
+        };
+        self.wound(who, part, harm * share, true, cause);
     }
     /// Knock somebody about without breaking the skin.
     pub(crate) fn stun(&mut self, who: usize, amount: f32) {

@@ -409,6 +409,29 @@ draw = [
   { box = [-26, 2, -28, -24, 14, -26], m = "orange", mirror = "xz" },
 ]
 
+# For ships without a hangar. One tile, open in front and on top. The bars keep
+# what the magnets hold from being knocked off.
+[[module]]
+id = "SALVAGE_CAGE"
+name = "SALVAGE CAGE"
+group = "STORAGE"
+note = "ONE TILE OUTSIDE. MAGNETS BRING HOME CHUNKS UP TO 2.5 M"
+mount = "large"
+hold = [-25, 4, -28, 25, 58, 25]
+stats = { mass = 0.8 }
+draw = [
+  { box = [-28, 0, -28, 28, 1, 28], m = "dark" },
+  { box = [-20, 2, -20, -12, 2, 20], m = "copper", mirror = "x" },
+  { box = [-7, 2, -20, 7, 2, 20], m = "black" },
+  { box = [-28, 2, -28, -27, 59, -27], m = "orange", mirror = "xz" },
+  { box = [-28, 20, -26, -27, 21, 26], m = "grey", mirror = "x", repeat = [2, 0, 19, 0] },
+  { box = [-26, 20, 27, 26, 21, 28], m = "grey", repeat = [2, 0, 19, 0] },
+  { box = [-28, 58, -26, -27, 59, 26], m = "orange", mirror = "x" },
+  { box = [-26, 58, 27, 26, 59, 28], m = "orange" },
+  { box = [-28, 2, -9, -27, 57, -8], m = "grey", mirror = "xz" },
+  { box = [-9, 2, 27, -8, 57, 28], m = "grey", mirror = "x" },
+]
+
 # Weapons. Worked from a weapons station, and loaded by hand at a port on the
 # inside of the wall they stand on. The barrels are drawn by carriage() in
 # src/trace.wgsl, since they move. The gimbal is 9 cells up, in the dome.

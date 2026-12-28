@@ -1135,6 +1135,42 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.step(Default::default());
         }
     };
+    if view.starts_with("cage") {
+        let c = s.ship.pods.iter().find(|p| p.spec.name == "SALVAGE CAGE");
+        let (c, up) = c.map(|p| (p.hold.unwrap(), p.normal)).expect("a cage");
+        let c = (c.0 + c.1).as_vec3() * 0.5;
+        if view == "cage-full" {
+            // A bit of the wreck, sawn out of it.
+            let o = s.other.as_mut().unwrap();
+            let room = o.ship.pods.iter().filter(|p| p.bounds.is_some()).nth(1);
+            let p = room.unwrap().center.as_ivec3() + glam::IVec3::Y * 24;
+            for d in [-24, 24] {
+                for a in 0..3 {
+                    let (mut lo, mut hi) = (p - 26, p + 26);
+                    (lo[a], hi[a]) = (p[a] + d - 1, p[a] + d + 1);
+                    o.hull.rect(lo.to_array(), hi.to_array(), 0);
+                }
+            }
+            s.visit(|s| s.fracture());
+            step(s, 1);
+            let b = s
+                .debris
+                .bodies
+                .iter()
+                .filter(|b| !b.drone && b.size.max_element() < 54);
+            let id = b.max_by_key(|b| b.cells).expect("a piece").id;
+            let (pos, turn) = (s.global(c), s.flight.attitude);
+            let i = s.debris.find(id).unwrap();
+            let b = &mut s.debris.bodies[i];
+            (b.pos, b.rotation) = (pos, turn);
+            (b.velocity, b.spin) = (s.flight.velocity, Vec3::ZERO);
+            step(s, 90);
+        }
+        let side = (c.x - s.ship.pods[0].center.x).signum();
+        let out = Vec3::new(side * 95., 0., -75.) + up.as_vec3() * 55.;
+        look(s, c + out, c);
+        return;
+    }
     let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
     let floor = bay.0.y as f32;
     let middle = (bay.0 + bay.1).as_vec3() * 0.5;
@@ -1735,9 +1771,8 @@ fn custom_view(
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
         "job" | "mate" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "bay-work"
-        | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes" | "button" => {
-            job_view(s, &design, view)
-        }
+        | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes" | "button" | "cage"
+        | "cage-full" => job_view(s, &design, view),
         // Small asteroids on the way to a hostile ship.
         "strays" => {
             let seed = (0..50).find(|n| {

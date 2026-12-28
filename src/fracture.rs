@@ -31,7 +31,7 @@ pub struct Body {
     /// Clamped to the ship in this slot, at a place and angle in its axes.
     pub rest: Option<(usize, Vec3, Quat)>,
     /// Seconds spent coming to rest in a hold.
-    pub(crate) settling: f32,
+    pub(crate) settling: [f32; 2],
     /// What it would fetch. Worked out again whenever it changes.
     pub worth: Option<crate::salvage::Worth>,
     /// Points on the surface, in cells from the middle.
@@ -509,7 +509,7 @@ impl Debris {
             owner,
             drone: false,
             rest: None,
-            settling: 0.,
+            settling: [0.; 2],
             worth: None,
             skin: skin(&local, size),
             cracked: 0.,
@@ -546,7 +546,7 @@ impl Debris {
             owner: rest.0,
             drone: true,
             rest: Some(rest),
-            settling: 0.,
+            settling: [0.; 2],
             worth: None,
             skin: Vec::new(),
             cracked: 0.,

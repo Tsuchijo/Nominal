@@ -387,6 +387,60 @@ fn the_load_comes_home_and_is_sold() {
     s.sell();
     assert!((s.job.as_ref().unwrap().bank - due).abs() < 1., "only once");
 }
+/// Without a hangar, a piece in the cage outside makes the trip and is sold.
+#[test]
+fn a_caged_piece_comes_home_and_is_sold() {
+    let mut s = supplied(Sim::station(&ship("SCOUT"), 5, false));
+    s.choose(0);
+    sit(&mut s, Role::Bridge);
+    travel(&mut s);
+    // A block out of the wreck, let go of in the cage.
+    let o = s.other.as_mut().unwrap();
+    let room = o.ship.pods.iter().rfind(|p| p.bounds.is_some());
+    let p = room.unwrap().center.as_ivec3() - glam::IVec3::Y * 28;
+    for d in [-20, 20] {
+        for k in 0..3 {
+            let (mut lo, mut hi) = (p - 22, p + 22);
+            (lo[k], hi[k]) = (p[k] + d - 1, p[k] + d + 1);
+            o.hull.rect(lo.to_array(), hi.to_array(), 0);
+        }
+    }
+    s.visit(|s| s.fracture());
+    rest(&mut s, 0.1);
+    let small = s.debris.bodies.iter();
+    let small = small.filter(|b| !b.drone && b.size.max_element() <= 50);
+    let id = small.max_by_key(|b| b.cells).unwrap().id;
+    let middle = |s: &Sim| {
+        let hold = s.ship.pods.iter().find_map(|p| p.hold).unwrap();
+        (hold.0 + hold.1).as_vec3() * 0.5
+    };
+    let put = |s: &mut Sim| {
+        let (pos, still) = (s.global(middle(s)), s.flight.velocity);
+        let i = s.debris.find(id).unwrap();
+        let b = &mut s.debris.bodies[i];
+        (b.rest, b.pos, b.velocity, b.spin) = (None, pos, still, Vec3::ZERO);
+    };
+    let held = |s: &Sim| s.debris.bodies[s.debris.find(id).unwrap()].rest;
+    put(&mut s);
+    rest(&mut s, 2.);
+    assert_eq!(held(&s).map(|r| r.0), Some(0));
+    travel(&mut s);
+    assert_eq!(place(&s), Place::Station);
+    assert_eq!(held(&s).map(|r| r.0), Some(0), "still in the cage");
+    assert_eq!(s.debris.bodies.len(), 1, "the rest stays behind");
+    // Carried over to the buyer.
+    s.board();
+    s.mode = Mode::Suit;
+    s.crew.suited = true;
+    s.pos = middle(&s);
+    s.sell();
+    assert_eq!(s.job.as_ref().unwrap().bank, 0., "not from out there");
+    put(&mut s);
+    rest(&mut s, 2.);
+    assert_eq!(held(&s).map(|r| r.0), Some(1), "in the buyer's bay");
+    s.sell();
+    assert!(s.job.as_ref().unwrap().bank > 0. && s.debris.bodies.is_empty());
+}
 #[test]
 fn the_clamps_let_go_and_take_hold() {
     let mut s = port(false);

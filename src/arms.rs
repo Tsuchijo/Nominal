@@ -22,7 +22,7 @@ pub struct Make {
     /// How far they stray, in radians.
     spread: f32,
     /// Share of a torso that one takes.
-    harm: f32,
+    pub harm: f32,
     /// Speed it gives whoever fires it, in cells per second.
     kick: f32,
 }
