@@ -128,6 +128,8 @@ pub struct Job {
     /// Wrecks left behind.
     pub round: u32,
     pub dock: Dock,
+    /// The way from the station into the ship.
+    pub bridge: crate::bridge::Bridge,
     /// Where the ship lies at the station.
     pub berth: (Vec3, Quat),
     /// Middle of the ring that leads away from here.
@@ -162,6 +164,7 @@ impl Job {
             chosen: None,
             round: 0,
             dock: Dock::Away,
+            bridge: Default::default(),
             berth: (Vec3::ZERO, Quat::IDENTITY),
             gate: Vec3::ZERO,
             trip: None,

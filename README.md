@@ -14,9 +14,9 @@ If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and l
 
 You start in the hall of a space station, with your ship in the berth outside. Pick a wreck, fly out to it, take it apart, bring home as much as you can and sell it. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
 
-1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with two wrecks, a bounty and an asteroid on the board. Click a wreck to begin with. See [Bounties](#bounties) and [Asteroids](#asteroids) for the other kinds. You can change your mind until you leave.
+1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with two wrecks, two bounties and an asteroid on the board. Click a wreck to begin with. See [Bounties](#bounties) and [Asteroids](#asteroids) for the other kinds. You can change your mind until you leave.
 2. **Choose a ship.** The SHIPYARD is across the hall, with a window on the berth. Click its desk to see the plans, and order another ship or rebuild yours. You can keep the salvage tug for now. See [Shipyard](#shipyard).
-3. **Go aboard.** Hatches start shut, so press G at each one. Put on a suit at a white locker by the AIRLOCK, pump the air out with the button there, open the outer hatch and cross over to your ship. Its airlock faces the station's.
+3. **Go aboard.** Hatches start shut, so press G at each one. An AIRBRIDGE full of air reaches from the station's AIRLOCK to that of your ship whenever it is in the berth, so you can float across without a suit. Push the ship away from the helm and the bridge comes in first, unless somebody is in it. It works with every ship that has an airlock or a LOADING BAY, on any side. If the one it would use is wrecked it takes another, and if none is left you have to put on a suit and cross over outside.
 4. **Fly to the exit.** Click the captain's chair to take the helm and push forward. The clamps let go. J locks onto the EXIT, a ring of light 150 m out. Fly into it, and once everybody is seated at a console, with one of you at the helm, a countdown starts. Then the ship burns for the wreck and brakes hard at the other end. Standing up during the countdown calls it off.
 5. **Come in close.** The bridge has no windows. You fly by six cameras on the hull: press 1 to 6 to put one on the large screen. Point with the mouse and the ship turns to face the mint ring, then stops. WASD, Space and C push it, and it keeps drifting until you push back. Center the wreck and press T to lock on. X then matches its speed and H keeps the nose on it. Stop about 20 m away. When you leave the helm the ship holds its position. See [Flying](#flying).
 6. **Slice.** The WEAPONS STATION is through the hatch in front of the bridge, and it aims the BEAM CUTTER on the bow. Hold the button and sweep across the wreck to cut off a chunk. The cut trails a fast sweep, so hold the button until it catches up. It reaches 30 m. Point at something to see its name and price if it is worth saving, and cut around it.
@@ -34,7 +34,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | A working part, cut free | Its full price, up to 30 000 CR for a large reactor |
 | A working part still stuck in a lot of wreck | About a third of that |
 | Metal from an asteroid | 500 to 12 000 CR a tonne. See [Asteroids](#asteroids). The rock around it pays nothing |
-| A bounty | 9000 or 16 000 CR once her crew is beaten |
+| A bounty | 9000 or 16 000 CR once her crew is beaten, 26 000 CR for the HEAVY RAIDER |
 | Dying | You are revived aboard for a 1500 CR fee |
 | Losing the ship | A tow home and a new ship for 4000 CR |
 
@@ -227,13 +227,15 @@ The bottom left of the visor shows your hands and both places on the belt. Tools
 
 ### Bounties
 
-One of the three contracts on the board is a hostile ship with a crew aboard. The salvage tug has no guns worth the name, so order a GUNSHIP in the shipyard first, or build something with guns of its own. The other ship starts 300 m off and holds its fire for a few seconds. Then it closes in, circles you and shoots.
+Two of the contracts on the board are hostile ships with a crew aboard. The first is a RAIDER or a GUNSHIP, the second always the HEAVY RAIDER, which is much harder. The salvage tug has no guns worth the name, so order a GUNSHIP in the shipyard first, or build something with guns of its own. The other ship starts 300 m off and holds its fire for a few seconds. Then it closes in, circles you and shoots.
 
 You win once everyone over there is dead or out of the fight, whichever way you do it. The top right shows how many are left. After that the ship is yours to scrap.
 
 - **Shoot them out.** Slugs and torpedoes hurt people as well as hulls. A hole throws splinters into the room behind it, and a blast stuns and hurts through a wall. Open the rooms to space and whoever has no suit is in trouble.
 - **Blow the ship up.** A module or a piece of equipment that loses too much to shots and blasts is destroyed. It bursts into its walls and whatever stood in it, and no repair tool brings it back. Laser and beam cutters never do that.
 - **Board.** Put on a suit, take a gun from the lockers and cross over. A BREACHING CHARGE makes a door where there is none: with one on your back, press 4 at a hull, and get well away within 5 seconds. Their doors are [locked](#locked-doors).
+
+The HEAVY RAIDER has four guns, a crew of nine and eighteen point defense turrets that cover every side. Torpedoes do not get through at first, even two at once. One hit puts a turret out, so clear a side with the railgun or the chain gun, keep that side toward you and then send torpedoes in. Turrets on one ship track together: the more of them work, the faster each one locks on. That goes for your own ship too.
 
 The enemy crew are people like you. A pilot and gunners sit at their consoles, an engineer puts out fires, patches holes and loads guns, and marines come after boarders.
 

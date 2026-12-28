@@ -110,7 +110,9 @@ fn the_crew_starts_on_a_station_that_runs() {
     let mut s = port(true);
     assert!(s.on_station_deck() && place(&s) == Place::Station);
     assert!(s.other.as_ref().unwrap().mine && !s.mine);
-    rest(&mut s, 0.1);
+    // The airbridge comes out and opens the airlock.
+    wait(&mut s, 15., |s| s.job.as_ref().unwrap().bridge.ready());
+    rest(&mut s, 3.);
     let (whole, air) = (solid(&s), s.pressure().unwrap());
     assert!(air > 0.1 && s.bay().is_some());
     rest(&mut s, 20.);
@@ -453,7 +455,8 @@ fn the_clamps_let_go_and_take_hold() {
         ..Default::default()
     };
     s.step(ahead);
-    assert_eq!(dock(&s), Dock::Free);
+    // Once the airbridge is out of the way.
+    wait(&mut s, 15., |s| dock(s) == Dock::Free);
     let end = s.timer + 120.;
     while dock(&s) != Dock::Away {
         s.step(ahead);

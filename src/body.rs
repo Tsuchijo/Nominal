@@ -493,7 +493,7 @@ impl Sim {
     /// What the person in front has around them. `load` is the push on them.
     pub(crate) fn around(&self, at: Vec3, load: f32) -> Around {
         let pressure = match &self.cabin {
-            Some(c) => c.at(at).map_or(0., |i| c.air.pressure(i)),
+            Some(c) => self.pressure_at(c, at),
             // The stock ship has no air model. Indoors is good enough.
             None if crate::sim::bay(&self.ship, self.design.is_some(), at).is_some() => 0.2,
             None => 0.,

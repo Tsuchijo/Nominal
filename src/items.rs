@@ -528,6 +528,7 @@ impl Sim {
             n += 1;
         });
         let crowd: Vec<Vec3> = self.crowd().collect();
+        let tube = self.tube();
         for i in 0..self.items.len() {
             let held = hands.iter().flatten().find(|h| h.0 == i);
             let item = &mut self.items[i];
@@ -575,7 +576,9 @@ impl Sim {
                     }
                     let mut p = item.pos;
                     p[axis] += step;
-                    if bump(&self.hull, p, half, axis, step > 0.) {
+                    let walled =
+                        tube.is_some_and(|t| t.blocks(p, half) && !t.blocks(item.pos, half));
+                    if walled || bump(&self.hull, p, half, axis, step > 0.) {
                         let hit = item.velocity[axis].abs();
                         item.velocity[axis] *= -0.35;
                         travel[axis] = 0.;

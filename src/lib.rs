@@ -322,6 +322,7 @@ pub mod beacon;
 pub mod body;
 pub mod bounty;
 pub mod breach;
+pub mod bridge;
 pub mod brownout;
 pub mod camera;
 pub mod coop;

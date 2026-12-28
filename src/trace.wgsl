@@ -170,8 +170,12 @@ fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
 }
 // Compact rigid bodies share a byte atlas. Transform rays into each local
 // volume so spin does not resample or erode the surviving cell geometry.
+// Whether the last ray ended on the inside of the airbridge, which has lamps of its
+// own and no sun.
+var<private> lined:bool=false;
 fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
     if(deck==1u){return mainHull(o,d,limit);}
+    lined=false;
     var h=loose(o,d,carriage(o,d,mainHull(o,d,limit)));
     for(var j=0u;j<u32(cam.gun.w);j++){
         let item=cam.parts[j];
@@ -200,6 +204,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
             let q=c.x+sz.x*(c.y+sz.y*c.z);
             let m=(pieces[u32(item.center.w)+q/4u]>>((q%4u)*8u))&255u;
             if(m!=0u && m!=10u){
+                lined=item.size.w>0.&&dot(n.yz,p.yz-item.size.yz*.5)<0.;
                 h=Hit(o+(t+skip)*d,rot*n,select(m,4u,m>=15u&&m<30u),t+skip);break;
             }
             let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
@@ -570,6 +575,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         let h2=mainHull(there,ray,h.t);
         if(h2.m!=0u){h=h2;o=there;d=ray;}else{deck=0u;}
     }
+    let lamps=lined&&deck==0u;
     depth=select(past+h.t,1e6,h.m==0u);
     // Material sliced by the cutaway reads as a flat plan.
     if(above&&h.m!=0u&&h.t<.01){guide=730.;return albedo(h)*1.1+vec3f(.05,.02,.01);}
@@ -582,9 +588,11 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     }
     let base=albedo(h);
     guide=f32(select(min(h.m,27u),h.m-222u,h.m>=249u))*16.+dot(h.n,vec3f(1,2,3))+4.;
-    let direct=solar(h,-d,true);
+    var direct=vec3f(0);
+    if(!lamps){direct=solar(h,-d,true);}
     if(direct.r>0.){guide+=256.;}
-    var color=direct+cabin(h,-d)+flood(h)+emission(h);
+    var color=direct+cabin(h,-d)+emission(h);
+    if(lamps){color+=base*vec3f(.5,.53,.5)*(.8+.2*h.n.y);}else{color+=flood(h);}
     if(cam.frame.w>0.&&feed==0.){
         let aim=max(0.,dot(way,cam.forward.xyz));
         color+=base*pow(aim,22.)*max(0.,dot(-d,h.n))*1100./(350.+h.t*h.t);

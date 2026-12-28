@@ -162,6 +162,10 @@ const SETTLE: f32 = 0.6;
 /// Seconds it has to follow each torpedo before it may fire. At this many, one
 /// launched from within about 50 m gets there first, and one from 60 m does not.
 const LOCK_ON: f32 = 1.4;
+/// Turrets on one ship follow torpedoes together. Each other one that works takes
+/// this much off, down to the least it can be.
+const SHARED: f32 = 0.07;
+const QUICKEST: f32 = 0.3;
 /// Seconds it takes to notice a change of course. Weaving stays ahead of it.
 const NOTICE: f32 = 0.6;
 /// How much wider it shoots, in radians, for each metre per second sideways by
@@ -371,8 +375,18 @@ impl Sim {
     }
     /// Point defense fires at torpedoes from other ships while its circuit is
     /// on. The turret has to come round and settle first, and it aims by a guess
-    /// at the course that lags behind the real one.
+    /// at the course that lags behind the real one. Turrets on the same ship share
+    /// the torpedoes out, and stay on the one they have.
     pub fn defend(&mut self) {
+        let mut taken: Vec<u32> = Vec::new();
+        let pods = self.ship.pods.iter();
+        let others = pods.filter(|p| {
+            p.system == System::PointDefense
+                && p.rounds >= 1.
+                && self.ship.live_at(Device::PointDefense, p.spec.id)
+        });
+        let others = others.count().saturating_sub(1);
+        let lock_on = (LOCK_ON - SHARED * others as f32).max(QUICKEST);
         for i in 0..self.ship.pods.len() {
             let p = &self.ship.pods[i];
             if p.system != System::PointDefense {
@@ -382,7 +396,7 @@ impl Sim {
             let target = (!self.ordnance.torpedoes.is_empty()
                 && p.rounds >= 1.
                 && self.ship.live_at(Device::PointDefense, id))
-            .then(|| self.threat(muzzle, normal))
+            .then(|| self.threat(muzzle, normal, p.mark.map(|m| m.0), &taken))
             .flatten();
             let swing = |aim: Vec3, to: Vec3| {
                 let d = to - aim;
@@ -400,13 +414,14 @@ impl Sim {
             let turn = self.flight.attitude;
             let t = &self.ordnance.torpedoes[j];
             let (serial, seen, to) = (t.id, t.velocity, t.pos - from);
+            taken.push(serial);
             let p = &mut self.ship.pods[i];
             let course = match p.mark {
                 Some((n, v)) if n == serial => v + (seen - v) * (DT / NOTICE),
                 _ => seen,
             };
             if p.mark.is_none_or(|m| m.0 != serial) {
-                p.lock = LOCK_ON;
+                p.lock = lock_on;
             }
             p.lock -= DT;
             p.mark = Some((serial, course));

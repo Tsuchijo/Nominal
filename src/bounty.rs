@@ -12,9 +12,15 @@ use crate::{
 use glam::{Quat, Vec3};
 /// Hostile ships in the order they come up, their crews and what they pay.
 const HUNTED: [(&str, usize, f32); 2] = [("RAIDER", 5, 9000.), ("GUNSHIP", 7, 16000.)];
+/// A harder one, always on the board. Nobody sells these. Its point defense looks
+/// every way, several turrets deep, so torpedoes only get through where some of it
+/// has been shot away.
+const FEARED: (&str, usize, f32) = ("HEAVY RAIDER", 9, 26000.);
+const HEAVY: &str = include_str!("../ships/heavy_raider.txt");
 /// Contracts for a fight are numbered from here, so as not to be taken for
-/// wrecks.
+/// wrecks, and those for a hard one from further on.
 const FIRST: u32 = 1 << 20;
+const HARD: u32 = FIRST + (1 << 19);
 /// Where it waits, in metres from the ship.
 const POST: Vec3 = Vec3::new(60., 14., -300.);
 /// What a tow costs, and the seconds until it comes.
@@ -35,15 +41,25 @@ pub struct Fight {
     quiet: f32,
 }
 fn plan(name: &str) -> Design {
-    let text = PRESETS.iter().find(|p| p.0 == name).expect("a ship").1;
+    let ours = PRESETS.iter().find(|p| p.0 == name);
+    let text = ours.map_or(HEAVY, |p| p.1);
     Design::from_text(text).expect("a ship")
 }
-/// A fight for the board.
-pub(crate) fn offer(round: u32) -> Contract {
-    let (name, _, bounty) = HUNTED[round as usize % HUNTED.len()];
+/// The ship behind a contract, its crew and what it pays.
+fn quarry(number: u32) -> (&'static str, usize, f32) {
+    if number >= HARD {
+        FEARED
+    } else {
+        HUNTED[(number - FIRST) as usize % HUNTED.len()]
+    }
+}
+/// A fight for the board, or a hard one.
+pub(crate) fn offer(round: u32, hard: bool) -> Contract {
+    let number = round + if hard { HARD } else { FIRST };
+    let (name, _, bounty) = quarry(number);
     let prices = plan(name).modules().map(|m| m.price).collect::<Vec<_>>();
     Contract {
-        number: FIRST + round,
+        number,
         name,
         parts: prices.iter().filter(|p| **p > 0.).count(),
         value: prices.iter().sum(),
@@ -66,9 +82,13 @@ impl Sim {
         });
         a
     }
+    /// The same with the harder one.
+    pub fn hunt_heavy(design: &Design, seed: u32, two: bool) -> Self {
+        Self::hunt(design, seed, HARD - FIRST, two)
+    }
     /// Swap whatever is nearby for a hostile ship.
     pub(crate) fn find_enemy(&mut self, number: u32) {
-        let (name, crew, bounty) = HUNTED[(number - FIRST) as usize % HUNTED.len()];
+        let (name, crew, bounty) = quarry(number);
         let mut b = Sim::from_design(&plan(name));
         b.name = name;
         b.mine = false;

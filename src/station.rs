@@ -2,14 +2,14 @@
 //! the second ship while the crew is there, as a wreck is on the job. The crew's
 //! own ship stays the same one throughout, with whatever is in it.
 use crate::{
+    bridge::Side,
     encounter::Vessel,
     flight::Flight,
-    hatch::Hatch,
     items::Item,
     modules::Stat,
     parts::{Basis, Design, PRESETS},
     salvage::{Job, Worth, WRECKS},
-    ship::{Role, Ship},
+    ship::Role,
     sim::{Mode, Sim, DT},
 };
 use glam::{IVec3, Quat, Vec3};
@@ -79,8 +79,8 @@ pub struct Trip {
 }
 /// How many contracts the board shows, the first row of the first, and how many
 /// rows each takes.
-pub const OFFERS: usize = 4;
-pub const BOARD: (usize, usize) = (2, 5);
+pub const OFFERS: usize = 5;
+pub const BOARD: (usize, usize) = (1, 4);
 /// How close to the middle of the exit ring counts as in it, and its radius.
 const REACH: f32 = 16.;
 pub const RING: f32 = 22.;
@@ -120,44 +120,30 @@ fn heading(way: Vec3) -> Quat {
     let up = right.cross(way);
     Quat::from_mat3(&glam::Mat3::from_cols(right, up, -way)).normalize()
 }
-/// The hatch that leads outside, and which way.
-fn door(hatches: &[Hatch], ship: &Ship) -> Option<(Vec3, IVec3)> {
-    let mut doors: Vec<(Vec3, IVec3)> = Vec::new();
-    for h in hatches.iter().filter(|h| h.outer) {
-        for out in [IVec3::AXES[h.axis], -IVec3::AXES[h.axis]] {
-            let c = h.center.as_vec3() + 0.5;
-            let pod = |k: f32| ship.tile_pod(c + out.as_vec3() * k);
-            if pod(-12.).is_some() && pod(12.).is_none() {
-                doors.push((c, out));
-            }
-        }
-    }
-    let level = doors.iter().find(|d| d.1.y == 0);
-    level.or(doors.first()).copied()
-}
-/// What finding a berth takes to know about a ship.
-struct Side<'a> {
-    shell: &'a [IVec3],
-    hatches: &'a [Hatch],
-    ship: &'a Ship,
-    pivot: Vec3,
-}
 /// Where a ship lies beside the station, with its airlock toward the station's
-/// if it has one on a side.
+/// if it has one.
 fn berth(port: Side, own: Side) -> (Vec3, Quat) {
-    let ours = door(port.hatches, port.ship).expect("an airlock").0;
+    let ours = port.door().expect("an airlock").at;
     let ours = (ours - port.pivot) * 0.05;
     let edge = port.shell.iter().map(|b| b.x + 8).max().unwrap_or(0) as f32;
     let edge = (edge - port.pivot.x) * 0.05;
-    let hatch = door(own.hatches, own.ship).filter(|d| d.1.y == 0);
-    let turn = (0..4)
-        .map(Basis::of)
-        .find(|b| hatch.is_some_and(|h| b.apply(h.1) == IVec3::NEG_X))
-        .map_or(Quat::IDENTITY, |b| b.quat());
+    let hatch = own.door();
+    let turn = match hatch.map(|h| h.out) {
+        // On its side, with the roof or the belly toward the station.
+        Some(out) if out.y != 0 => {
+            let half = std::f32::consts::FRAC_1_SQRT_2;
+            Quat::from_xyzw(0., 0., half * out.y as f32, half)
+        }
+        Some(out) => (0..4)
+            .map(Basis::of)
+            .find(|b| b.apply(out) == IVec3::NEG_X)
+            .map_or(Quat::IDENTITY, |b| b.quat()),
+        None => Quat::IDENTITY,
+    };
     let from = |p: Vec3| turn * (p - own.pivot) * 0.05;
     let near = |b: &IVec3| from(b.as_vec3() + 4.).x - 0.2;
     let side = own.shell.iter().map(near).fold(f32::INFINITY, f32::min);
-    let off = hatch.map_or(Vec3::ZERO, |h| from(h.0));
+    let off = hatch.map_or(Vec3::ZERO, |h| from(h.at));
     let pos = Vec3::new(edge + GAP - side, ours.y - off.y, ours.z - off.z);
     (pos, turn)
 }
@@ -195,9 +181,13 @@ fn offers(round: u32) -> Vec<Contract> {
             metals: Default::default(),
         }
     };
-    // And somebody who would rather not be found, and a rock with metal in it.
-    let wrecks = (0..OFFERS as u32 - 2).map(one);
-    let others = [crate::bounty::offer(round), crate::asteroid::offer(round)];
+    // And two who would rather not be found, the second far better armed, and a rock with metal in it.
+    let wrecks = (0..OFFERS as u32 - 3).map(one);
+    let others = [
+        crate::bounty::offer(round, false),
+        crate::bounty::offer(round, true),
+        crate::asteroid::offer(round),
+    ];
     wrecks.chain(others).collect()
 }
 impl Sim {
@@ -358,6 +348,7 @@ impl Sim {
         job.offers = offers(job.round);
         job.mounts.clear();
         job.dock = Dock::Held;
+        job.bridge = Default::default();
         self.meet(next);
         self.find_berth();
         self.visit(|s| s.service());
@@ -365,25 +356,11 @@ impl Sim {
         self.place_ship(pos, turn);
         self.service();
     }
-    fn find_berth(&mut self) {
-        let Some(o) = &self.other else { return };
-        let here = Side {
-            shell: &self.shell,
-            hatches: &self.hatches,
-            ship: &self.ship,
-            pivot: self.flight.pivot,
+    pub fn find_berth(&mut self) {
+        let Some((port, own)) = self.sides() else {
+            return;
         };
-        let there = Side {
-            shell: &o.shell,
-            hatches: &o.hatches,
-            ship: &o.ship,
-            pivot: o.flight.pivot,
-        };
-        let place = if self.slot == 0 {
-            berth(there, here)
-        } else {
-            berth(here, there)
-        };
+        let place = berth(port, own);
         let job = self.job.as_mut().expect("a job");
         job.berth = place;
         job.gate = place.0 + EXIT;
@@ -458,12 +435,23 @@ impl Sim {
                 pushed |= s.input.axes != Vec3::ZERO;
             }
         });
-        let job = self.job.as_ref().unwrap();
+        let clear = self.step_bridge();
+        let job = self.job.as_mut().unwrap();
         let (berth, dock) = (job.berth, job.dock);
+        if dock == Dock::Held && pushed && !clear && !job.bridge.leaving {
+            let taken = self.bridge_taken();
+            self.job.as_mut().unwrap().bridge.leaving = !taken;
+            let text = if taken {
+                "SOMEBODY IS IN THE AIRBRIDGE"
+            } else {
+                "AIRBRIDGE COMING IN   /   CLAMPS LET GO IN A MOMENT"
+            };
+            self.each_crew(|s| s.notify(text));
+        }
         let Some(f) = self.own_flight() else { return };
         let (pos, attitude, speed) = (f.pos, f.attitude, f.velocity.length());
         let next = match dock {
-            Dock::Held if pushed => {
+            Dock::Held if clear => {
                 self.each_crew(|s| s.notify("CLAMPS RELEASED   /   FLY OUT TO THE EXIT"));
                 Dock::Free
             }
@@ -823,6 +811,10 @@ impl Sim {
         if self.takings().0 > 0. {
             return Err("UNLOAD YOUR SCRAP FIRST");
         }
+        let inside = |p: Vec3| self.tube().is_some_and(|t| t.within(p, 12.));
+        if self.everyone().any(|c| inside(c.2)) {
+            return Err("SOMEBODY IS IN THE AIRBRIDGE");
+        }
         Ok(())
     }
     /// Trade the crew's ship for a new one, fuelled and stocked.
@@ -832,6 +824,7 @@ impl Sim {
         if self.other.is_none() {
             return Err("ONLY AT THE STATION");
         }
+        self.drop_bridge();
         self.visit(|s| s.replace_ship(design));
         // Pieces of the old one.
         let load = self.pieces_aboard();
@@ -881,6 +874,8 @@ impl Sim {
             "SELL YOUR SCRAP TO THE BUYER"
         } else if job.chosen.is_none() {
             "PICK A CONTRACT AT THE BOARD"
+        } else if self.slot == 1 && job.bridge.fits() {
+            "BOARD YOUR SHIP   /   THROUGH THE AIRBRIDGE AT THE AIRLOCK"
         } else if self.slot == 1 {
             "BOARD YOUR SHIP   /   SUIT UP AND GO OUT THE AIRLOCK"
         } else {

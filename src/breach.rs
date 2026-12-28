@@ -140,6 +140,8 @@ pub struct Cabin {
     pub(crate) backup: Vec<bool>,
     /// Why life support is down.
     pub(crate) alarm: Option<&'static str>,
+    /// The hatch that leads into the airbridge for now, and the pressure there.
+    pub(crate) bridge: Option<(usize, f32)>,
     /// Pods being vented into space, or kept empty that way.
     pub(crate) dump: Vec<bool>,
     /// Repairs that the holes have not been measured for. A welder lays a few cells
@@ -270,6 +272,7 @@ impl Cabin {
             fed: vec![false; pods],
             backup: vec![false; pods],
             dump: vec![false; pods],
+            bridge: None,
             alarm: None,
             mended: false,
             since: 0.,
@@ -497,7 +500,10 @@ impl Cabin {
         let mut sum: Vec3 = holes.map(|h| s.pull(h.area, here, h.at - p)).sum();
         for d in &self.doors {
             let next = match d.outer {
-                None if d.inner == pod => 0.,
+                None if d.inner == pod => match self.bridge {
+                    Some((h, air)) if h == d.hatch => air,
+                    _ => 0.,
+                },
                 Some(q) if d.inner == pod => self.air.pressure(q),
                 Some(q) if q == pod => self.air.pressure(d.inner),
                 _ => continue,
@@ -506,6 +512,20 @@ impl Cabin {
             sum += s.pull(d.area, (here - next).max(0.), to);
         }
         sum
+    }
+    /// Whether a door has nothing but space behind it.
+    fn exit(&self, d: &Door) -> bool {
+        d.outer.is_none() && self.bridge.is_none_or(|b| b.0 != d.hatch)
+    }
+    /// The room behind a hatch that leads outside.
+    pub(crate) fn behind(&self, hatch: usize) -> Option<usize> {
+        let mut doors = self.doors.iter();
+        doors.find(|d| d.hatch == hatch).map(|d| d.inner)
+    }
+    /// The same, if the hatch is open.
+    pub(crate) fn gap(&self, hatch: usize) -> Option<usize> {
+        let mut doors = self.doors.iter().filter(|d| d.area > 0);
+        doors.find(|d| d.hatch == hatch).map(|d| d.inner)
     }
     fn step(&mut self) -> Vec<crate::pressure::Burst> {
         let mut areas = vec![0; self.told.len()];
@@ -516,7 +536,8 @@ impl Cabin {
         for d in self.doors.iter().filter(|d| d.area > 0) {
             match d.outer {
                 Some(q) => links.push((d.inner, q, d.area)),
-                None => areas[d.inner] += d.area,
+                None if self.exit(d) => areas[d.inner] += d.area,
+                None => {}
             }
         }
         self.air.step(DT, &areas, &links)
@@ -526,7 +547,7 @@ impl Cabin {
         let mut open = (false, false);
         for d in self.doors.iter().filter(|d| d.area > 0) {
             match d.outer {
-                None => open.1 |= d.inner == pod,
+                None => open.1 |= d.inner == pod && self.exit(d),
                 Some(q) => open.0 |= d.inner == pod || q == pod,
             }
         }
@@ -585,7 +606,7 @@ impl Cabin {
                 .collect();
             for d in self.doors.iter().filter(|d| d.area > 0) {
                 match d.outer {
-                    None if d.inner == pod => exits.push((d.at, d.out, d.area)),
+                    None if d.inner == pod && self.exit(d) => exits.push((d.at, d.out, d.area)),
                     // Out through what used to be the next room.
                     Some(q) if d.inner == pod && self.open(q) => exits.push((d.at, d.out, d.area)),
                     Some(q) if q == pod && self.open(d.inner) => exits.push((d.at, -d.out, d.area)),
@@ -746,7 +767,7 @@ impl Sim {
     /// without air.
     pub fn pressure(&self) -> Option<f32> {
         let c = self.cabin.as_ref()?;
-        Some(c.at(self.pos).map_or(0., |i| c.air.pressure(i)))
+        Some(self.pressure_at(c, self.pos))
     }
     /// Holes for the visor to point out, nearest first. Missing sections are left
     /// out, since they are plain to see and have no edge to patch.

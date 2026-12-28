@@ -1,6 +1,6 @@
 //! Boarding, wounds, fire, wrecks and the crews that fight back. These check how
 //! things work, not how strong they are.
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use nominal::{
     arms::{Charge, Rounds},
     body::{Around, Frame, Health, Part, Posture, FOE, PARTS, STAND},
@@ -11,8 +11,9 @@ use nominal::{
     items::Offer,
     modules::{catalog, System},
     parts::{Design, PRESETS},
-    ship::Role,
+    ship::{Device, Role},
     sim::{Mode, Sim, Tool},
+    torpedo::{open, Torpedo, COVER, GUARD},
 };
 mod common;
 use common::supplied;
@@ -664,4 +665,91 @@ fn bodies_fit_where_they_are() {
     let straight = Frame::new(s.pos, s.head, Posture::default());
     assert!(straight.hips().y < s.pos.y);
     assert!(catalog().items.iter().any(|i| i.charge));
+}
+
+/// The hard contract: she comes in and shoots like the others, and her turrets look
+/// every way, so that no single one of them leaves a gap.
+#[test]
+fn the_heavy_raider_guards_every_side() {
+    let mut s = supplied(Sim::hunt_heavy(&design("GUNSHIP"), 7, false));
+    step(&mut s, 5);
+    assert!(s.fighting() && s.enemies() == s.foes.len());
+    s.visit(|s| {
+        let turrets: Vec<_> = s
+            .ship
+            .pods
+            .iter()
+            .filter(|p| p.system == System::PointDefense)
+            .collect();
+        for p in &turrets {
+            assert!(s.ship.live_at(Device::PointDefense, p.spec.id));
+        }
+        for k in 0..27 {
+            let way = glam::IVec3::new(k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1);
+            if way == glam::IVec3::ZERO {
+                continue;
+            }
+            let d = way.as_vec3().normalize();
+            let sees = turrets.iter().filter(|p| {
+                let far = GUARD * 20.;
+                p.normal.as_vec3().dot(d) > COVER && open(&s.hull, p.muzzle(), d) >= far
+            });
+            assert!(sees.count() > 1, "{way}");
+        }
+    });
+    let shot = |s: &Sim| s.ordnance.shots.iter().any(|x| x.owner == 1);
+    assert!(until(&mut s, Input::default(), 90, shot), "{}", s.message);
+}
+/// Turrets on one ship split up over what comes in, and are quicker together than one
+/// of them alone.
+#[test]
+fn turrets_work_together() {
+    let first = |alone: bool| {
+        let mut s = supplied(Sim::hunt_heavy(&design("GUNSHIP"), 7, false));
+        s.truce = 1e9;
+        s.flight.pos = Vec3::Z * 3000.;
+        step(&mut s, 60);
+        if alone {
+            s.visit(|s| {
+                let all = s.ship.pods.iter_mut();
+                let up = all.filter(|p| p.system == System::PointDefense);
+                let mut up: Vec<_> = up.collect();
+                let keep = up.iter().position(|p| p.normal.y > 0).unwrap();
+                for (k, p) in up.iter_mut().enumerate() {
+                    p.rounds *= (k == keep) as u8 as f32;
+                }
+            });
+        }
+        let o = s.other.as_ref().unwrap();
+        let up = o.flight.attitude * Vec3::Y;
+        let (at, turn) = (o.flight.pos, Quat::from_rotation_arc(Vec3::NEG_Z, -up));
+        for k in 0..2 {
+            s.ordnance.torpedoes.push(Torpedo {
+                id: 9000 + k,
+                pos: at + up * 120. + o.flight.attitude * Vec3::X * (k as f32 * 4. - 2.),
+                velocity: -up * 14.,
+                rotation: turn,
+                aim: turn,
+                age: 1.,
+                guided: false,
+                operator: 0,
+                owner: 0,
+                base: Vec3::ZERO,
+            });
+        }
+        let mut both = false;
+        for k in 0..600 {
+            step(&mut s, 1);
+            let pods = &s.other.as_ref().unwrap().ship.pods;
+            let on = |id| pods.iter().any(|p| p.mark.is_some_and(|m| m.0 == id));
+            both |= on(9000) && on(9001);
+            if s.ordnance.shots.iter().any(|x| x.owner == 1) {
+                return (k, both);
+            }
+        }
+        panic!("nobody fired");
+    };
+    let (many, both) = first(false);
+    assert!(both);
+    assert!(many < first(true).0);
 }

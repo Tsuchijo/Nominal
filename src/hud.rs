@@ -785,7 +785,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 if s.design.is_none() && s.pos.x >= 134. && s.pos.x < 184. && s.bay().is_some() {
                     "T LINK"
                 } else {
-                    s.bay().map_or("EVA", |i| grid.pods[i].spec.name)
+                    {
+                        let out = if s.on_bridge() { "AIRBRIDGE" } else { "EVA" };
+                        s.bay().map_or(out, |i| grid.pods[i].spec.name)
+                    }
                 };
             if s.other.is_some() {
                 h.line(2, 49, if s.mine { 4 } else { 2 }, &format!(" {} ", s.name));

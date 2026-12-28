@@ -272,6 +272,7 @@ impl Sim {
             add(&[j.number as f32, j.bank, j.fees, j.finds.len() as f32]);
             let chosen = j.chosen.map_or(-1., |k| k as f32);
             add(&[j.place as u8 as f32, chosen, j.hush]);
+            add(&[j.bridge.out, j.bridge.air, j.bridge.leaving as u8 as f32]);
             if let Some(t) = &j.trip {
                 add(&[t.leg as u8 as f32, t.t]);
             }

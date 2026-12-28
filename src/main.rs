@@ -32,7 +32,8 @@ struct Game {
     notes: Vec<(u32, String)>,
 }
 /// Wreckage, torpedoes from both ships, people in three parts each, the robot arm,
-/// and hull plates in three parts each.
+/// and hull plates in three parts each. The airbridge takes what torpedoes and foes
+/// leave free, since neither come to the station.
 const BODIES: usize = 25
     + 5 * (nominal::fracture::LIMIT
         + 2 * nominal::torpedo::SALVO
@@ -769,13 +770,18 @@ impl Game {
             near.then(|| show(frame.eye, head, frame.trunk, &m.weld, m.back))
         });
         let plates = own.chain(plates.take(PLATES).flatten());
+        // Last, so that it is what goes if there is no room.
         let all = bodies.chain(flying).chain(people).chain(limbs);
-        let all = all.chain(grips).chain(plates);
-        for (i, (center, rot, size, offset)) in all.enumerate() {
+        let tube = slab + nominal::pack::model().len();
+        let bridge = s.bridge_parts().into_iter().take(nominal::bridge::MOST);
+        let bridge = bridge.map(move |(p, q, size, at)| (p, q, size, tube + at));
+        let all = all.chain(grips).chain(plates).chain(bridge);
+        for (i, (center, rot, size, offset)) in all.take((BODIES - 25) / 5).enumerate() {
             a[23][3] = (i + 1) as f32;
             let j = 25 + 5 * i;
             a[j] = center.extend((offset / 4) as f32).into();
-            a[j + 1] = size.as_vec3().extend(0.).into();
+            let inside = (tube..tube + nominal::bridge::BYTES).contains(&offset);
+            a[j + 1] = size.as_vec3().extend(inside as u8 as f32).into();
             for (k, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
                 a[j + 2 + k] = (rot * axis).extend(0.).into()
             }
@@ -1317,7 +1323,10 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
 /// Offscreen poses in a fight: the hostile ship from the helm, its crew at work, a
 /// fight aboard, a fire on deck, and a module that blew apart.
 fn fight_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
-    *s = Sim::hunt(design, 7, 0, false);
+    *s = match view {
+        "heavy" => Sim::hunt_heavy(design, 7, false),
+        _ => Sim::hunt(design, 7, 0, false),
+    };
     s.hull.refresh();
     s.other.as_mut().unwrap().hull.refresh();
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
@@ -1331,6 +1340,13 @@ fn fight_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         }
     };
     match view {
+        "heavy" => {
+            let o = s.other.as_mut().unwrap();
+            o.flight.pos = Vec3::new(0., -4., -42.);
+            s.crew.suited = true;
+            s.pos = s.local(Vec3::new(0., 6., -18.));
+            s.head = nominal::camera::level(Vec3::new(0., -0.4, -1.));
+        }
         "enemy" => {
             s.pos = s.ship.pods[0].mount.seat;
             s.mode = Mode::Console(Role::Bridge);
@@ -1455,6 +1471,18 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
                 _ => Vec3::new(560., 160., 640.),
             };
             look(s, c + from, c + Vec3::new(170., -20., 0.));
+        }
+        "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" => {
+            step(s, if view == "bridge-out" { 50 } else { 400 });
+            let c = room(s, "AIRLOCK");
+            match view {
+                "bridge-inside" => look(s, c + Vec3::new(38., 2., 0.), c + Vec3::X * 300.),
+                "bridge-door" => look(s, c + Vec3::new(-20., 6., 4.), c + Vec3::X * 300.),
+                _ => {
+                    s.crew.suited = true;
+                    look(s, c + Vec3::new(70., 90., 170.), c + Vec3::new(60., 0., 0.));
+                }
+            }
         }
         "outside" => {
             s.crew.suited = true;
@@ -1803,8 +1831,9 @@ fn custom_view(
             asteroid_view(s, view)
         }
         "hall" | "board" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft" | "outside"
-        | "exit" | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
-        "enemy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),
+        | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit" | "spool" | "burn"
+        | "transit" | "brake" => station_view(s, &design, view),
+        "enemy" | "heavy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),
         // The shipyard while a friend is connected.
         "lobby" => {
             game.notes = vec![

@@ -80,6 +80,8 @@ impl Sim {
             h.show(lit, &mut self.hull, &mut self.blueprint);
             let c = h.center.as_vec3() + 0.5;
             let near = crowd.iter().any(|p| p.distance(c) < NEAR);
+            let joined = self.cabin.as_ref().and_then(|c| c.bridge);
+            let near = near || joined.is_some_and(|b| b.0 == i);
             if !lit || h.closing || near || h.outer && bays.contains(&i) {
                 h.idle = 0.;
                 continue;

@@ -462,8 +462,20 @@ impl Sim {
         frags.append(&mut self.ordnance.frags);
         self.ordnance.frags = frags;
     }
-    /// Which torpedo point defense on this ship would go for.
-    pub(crate) fn threat(&self, muzzle: Vec3, normal: Vec3) -> Option<usize> {
+    /// Which torpedo point defense on this ship would go for: one that the
+    /// fewest others have taken, of those the one it is on, or else the closest.
+    pub(crate) fn threat(
+        &self,
+        muzzle: Vec3,
+        normal: Vec3,
+        now: Option<u32>,
+        taken: &[u32],
+    ) -> Option<usize> {
+        let rank = |i: usize| {
+            let id = self.ordnance.torpedoes[i].id;
+            let others = taken.iter().filter(|t| **t == id).count();
+            2 * others + (now != Some(id)) as usize
+        };
         self.ordnance
             .torpedoes
             .iter()
@@ -474,7 +486,10 @@ impl Sim {
                 let (far, d) = (to.length(), to.normalize_or_zero());
                 far < GUARD * 20. && d.dot(normal) > COVER && open(&self.hull, muzzle, d) >= far
             })
-            .min_by(|a, b| a.1.length().total_cmp(&b.1.length()))
+            .min_by(|a, b| {
+                let near = a.1.length().total_cmp(&b.1.length());
+                rank(a.0).cmp(&rank(b.0)).then(near)
+            })
             .map(|(i, _)| i)
     }
 }

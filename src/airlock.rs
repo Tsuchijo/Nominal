@@ -37,6 +37,13 @@ impl Cabin {
     pub(crate) fn held(&self, pod: usize) -> bool {
         self.dump[pod] || self.locks[pod].is_some_and(|l| l.phase != Phase::Normal)
     }
+    /// Hand the room behind a hatch back to life support.
+    pub(crate) fn free_lock(&mut self, hatch: usize) {
+        let pod = self.behind(hatch);
+        if let Some(lock) = pod.and_then(|p| self.locks[p].as_mut()) {
+            lock.phase = Phase::Normal;
+        }
+    }
     /// Seconds until a change of pressure is done.
     fn wait(&self, pod: usize) -> f32 {
         let s = &self.air.settings;
