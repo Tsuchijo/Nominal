@@ -848,7 +848,7 @@ fn drone_view(s: &mut Sim, view: &str) {
         s.mode = Mode::Console(Role::Drone);
         s.camera = 0;
     };
-    let from = home + Vec3::new(58., 14., 44.);
+    let from = home + Vec3::new(-15., 25., 17.);
     match view {
         "drone-desk" => {
             sit(s);
@@ -859,7 +859,7 @@ fn drone_view(s: &mut Sim, view: &str) {
         }
         "drone-tools" => {
             let to = home + Vec3::new(8.5, -2.5, -15.5);
-            look(s, home + Vec3::new(16., 13., -36.), to);
+            look(s, home + Vec3::new(-3., 22., -17.), to);
             s.belt[0] = None;
         }
         "drone-repair" => {
@@ -877,14 +877,14 @@ fn drone_view(s: &mut Sim, view: &str) {
             s.back = Some(Pack::plate());
             let to = home + Vec3::new(11., 1., 10.);
             for _ in 0..60 {
-                look(s, home + Vec3::new(26., 24., 14.), to);
+                look(s, home + Vec3::new(3., 26., 2.), to);
                 step(s, 1, still, true);
             }
             return;
         }
         "drone-bay" => {
             s.back = None;
-            look(s, from, home + Vec3::new(16., -4., 0.));
+            look(s, from, home + Vec3::new(3., 2., -12.));
         }
         _ => {
             sit(s);
@@ -893,7 +893,7 @@ fn drone_view(s: &mut Sim, view: &str) {
             step(s, 60 * 16, still, false);
             if view == "drone-open" {
                 s.crew.suited = true;
-                look(s, from, home + Vec3::new(16., -4., 0.));
+                look(s, from, home + Vec3::new(3., 2., -12.));
                 step(s, 1, still, false);
                 return;
             }

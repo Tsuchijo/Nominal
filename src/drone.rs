@@ -356,11 +356,8 @@ impl Sim {
     /// is turned, in cells.
     pub fn cradles(&self) -> Vec<(usize, Vec3, Quat)> {
         let pods = self.ship.pods.iter().enumerate();
-        pods.flat_map(|(i, p)| {
-            let own = p.mount.cradles.into_iter().flatten();
-            own.map(move |(at, turn)| (i, at, turn))
-        })
-        .collect()
+        pods.filter_map(|(i, p)| p.mount.cradle.map(|(at, turn)| (i, at, turn)))
+            .collect()
     }
     /// Put a new drone in every cradle without one, and make the others whole.
     pub(crate) fn fit_drones(&mut self) {

@@ -149,7 +149,7 @@ Cameras inside a hangar come first at the arm station, right after the one on th
 
 ### Drones
 
-A DRONE BAY holds two drones, and a DRONE CONTROL room flies them. Both are in the yard, and the CARRIER comes with them. The whole bay is an airlock.
+A DRONE BAY holds one drone, and a DRONE CONTROL room flies them all. Each takes one tile. The CARRIER has two bays. The whole bay is an airlock, and you get past the drone above it.
 
 | At the drone desk | |
 | --- | --- |

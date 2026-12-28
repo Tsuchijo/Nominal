@@ -71,7 +71,7 @@ impl Sim {
         let bays: Vec<usize> = (0..self.hatches.len())
             .filter(|h| {
                 let mut near = self.beside(*h).into_iter();
-                near.any(|p| self.ship.pods[p].mount.cradles[0].is_some())
+                near.any(|p| self.ship.pods[p].mount.cradle.is_some())
             })
             .collect();
         for i in 0..self.hatches.len() {

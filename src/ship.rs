@@ -179,8 +179,8 @@ pub struct Mount {
     pub oxygen: Option<(IVec3, IVec3)>,
     /// Box of cells where the air pipe reaches it.
     pub hose: Option<(IVec3, IVec3)>,
-    /// Middle of a drone in each cradle, and which way that is turned.
-    pub cradles: [Option<(Vec3, Quat)>; 2],
+    /// Middle of a drone in its cradle, and which way that is turned.
+    pub cradle: Option<(Vec3, Quat)>,
     /// Corner cells of the compactor.
     pub hopper: Option<(IVec3, IVec3)>,
     /// Corner cells of the hatch inside the wall that a weapon is loaded at.

@@ -1717,19 +1717,13 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
         .any(|g| *g == "airlock" || *g == "cargo door")
     {
         // A box in the corner by the inner hatch, clear of every doorway.
-        // In a larger room that is the middle, so there it is beside the door.
-        let [x, z] = if module.size.x > 1 {
-            [28, -23]
-        } else {
-            [16, 16]
-        };
         let (a, b) = (
-            p.cell(IVec3::new(x, -1, z)),
-            p.cell(IVec3::new(x + 4, 9, z + 4)),
+            p.cell(IVec3::new(16, -1, 16)),
+            p.cell(IVec3::new(20, 9, 20)),
         );
-        p.rect([x, -1, z], [x + 4, 9, z + 4], 4);
-        p.rect([x, 5, z], [x + 4, 7, z + 4], 11);
-        p.rect([x, 1, z], [x + 4, 3, z + 4], 5);
+        p.rect([16, -1, 16], [20, 9, 20], 4);
+        p.rect([16, 5, 16], [20, 7, 20], 11);
+        p.rect([16, 1, 16], [20, 3, 20], 5);
         m.switch = Some((a.min(b), a.max(b)));
     }
     if let Some([x, z]) = module.pack {
@@ -2037,20 +2031,18 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             }
             p.rect([-9, -23, -14], [9, -17, -7], 5);
         }
-        "drone cradles" => {
-            // One right behind the door, and one beside it. Two posts reach up
-            // between the thrusters of each drone.
-            for (k, x) in [0, 60].into_iter().enumerate() {
-                p.rect([x - 9, -23, 22], [x + 9, -22, 50], 3);
-                p.rect([x - 9, -21, 22], [x - 8, -21, 50], 11);
-                p.rect([x + 8, -21, 22], [x + 9, -21, 50], 11);
-                for z in [30, 42] {
-                    p.rect([x - 3, -21, z], [x + 3, -16, z + 4], 4);
-                    p.rect([x - 5, -15, z], [x + 5, -15, z + 4], 5);
-                }
-                let at = p.point(Vec3::new(x as f32 + 0.5, -5.5, 36.5));
-                m.cradles[k] = Some((at, p.basis.quat()));
+        "drone cradle" => {
+            // Low down behind the door, so that people get past above it. Two
+            // posts reach up between the thrusters.
+            p.rect([-9, -23, -14], [9, -22, 14], 3);
+            p.rect([-9, -21, -14], [-8, -21, 14], 11);
+            p.rect([8, -21, -14], [9, -21, 14], 11);
+            for z in [-6, 6] {
+                p.rect([-3, -21, z], [3, -20, z + 4], 4);
+                p.rect([-5, -19, z], [5, -19, z + 4], 5);
             }
+            let at = p.point(Vec3::new(0.5, -9.5, 0.5));
+            m.cradle = Some((at, p.basis.quat()));
         }
         "cargo door" => {
             for x in -27i32..=27 {

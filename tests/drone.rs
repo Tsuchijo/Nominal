@@ -408,8 +408,7 @@ fn beside_the_hull(tool: Tool) -> Sim {
     s.act(Action::Hatch);
     s.act(Action::Secondary);
     s.act(Action::Secondary);
-    // Up to the shut door of the bay.
-    hold(&mut s, Vec3::NEG_Z, 25);
+    // The shut door of the bay is right ahead.
     step(&mut s, 30);
     s
 }
@@ -427,7 +426,7 @@ fn it_welds_and_sprays_the_hull() {
     let plate = s.fleet.all[0].kit.back.unwrap().left;
     let whole: u32 = s.hull.counts.iter().sum();
     let hit = s
-        .strike(spot(&s, 0) - Vec3::Z * 22., Vec3::NEG_Z, 60.)
+        .strike(spot(&s, 0) - Vec3::Z * 13., Vec3::NEG_Z, 60.)
         .unwrap();
     // Beside the leaf of the door, which is not part of the plan as it moves.
     s.hull.cut(hit.at, hit.at - Vec3::Z * 2., 2.5);
@@ -486,4 +485,31 @@ fn sit_quietly(s: &mut Sim) {
     s.station = desk.unwrap();
     s.pos = s.ship.pods[s.station].mount.seat;
     s.mode = Mode::Console(Role::Drone);
+}
+/// The bay is small, but people get in past the drone and along above it.
+#[test]
+fn people_get_around_the_drone() {
+    let mut s = carrier();
+    for (pod, at, _) in s.cradles() {
+        let (_, inner) = s.bay_doors(pod);
+        assert!(!inner.is_empty());
+        for h in &inner {
+            s.hatches[*h].closing = false;
+        }
+        step(&mut s, 120);
+        let room = s.ship.pods[pod].center.with_y(at.y + 15.);
+        let nose = room - Vec3::Z * 16.;
+        for h in inner {
+            // From the middle of the doorway, over the drone, to its nose.
+            let door = s.hatches[h].center.as_vec3() + 0.5;
+            let door = door.with_y(room.y);
+            for (a, b) in [(door, room), (room, nose)] {
+                for n in 0..=40 {
+                    let p = a.lerp(b, n as f32 / 40.);
+                    assert!(!s.hull.solid_at(p, 5.2), "{}", p - room);
+                    assert!(!s.debris.blocks(&s.flight, p, 5.2), "{}", p - room);
+                }
+            }
+        }
+    }
 }

@@ -147,7 +147,7 @@ Built, in `src/sensors.rs`. The radar beside the helm now has four pages: radar 
 
 ## Drones
 
-Built, in `src/drone.rs`. A drone bay (2 by 2 tiles) holds two, and a drone control room flies them one at a time by the camera in the nose. Others hold their position.
+Built, in `src/drone.rs`. A drone bay (one tile) holds one, up to six bays to a ship. A drone control room flies them one at a time by the camera in the nose. Others hold their position.
 
 - The whole bay is the airlock. The desk shuts its inner doors, pumps it out and opens it, and the switch by the door still works by hand.
 - Two mounts take the same tools and weapons as the crew's belt, or a breaching charge each. The manipulator is always there. The tools run the same code as in a person's hands.

@@ -151,7 +151,8 @@ impl System {
         match self {
             System::Helm | System::Arm | System::ArmStation => 1,
             System::WeaponsStation | System::DroneStation => 2,
-            System::DroneBay => 3,
+            // As many as the desk has screens for.
+            System::DroneBay => crate::camera::MOST,
             System::Reactor => 3,
             System::Engine => 8,
             System::Railgun | System::Floodlight => 4,
@@ -547,7 +548,7 @@ pub const FIXTURES: [&str; 23] = [
     "lockers",
     "arm station",
     "drone station",
-    "drone cradles",
+    "drone cradle",
     "bay lock",
     "concourse",
     "contract board",
