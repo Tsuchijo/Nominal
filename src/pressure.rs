@@ -58,15 +58,15 @@ impl Default for Settings {
         };
         Self {
             full: 0.2,
-            small: leak(1, 180., 30.),
-            medium: leak(17, 45., 90.),
-            large: leak(81, 15., 400.),
+            small: leak(1, 180., 15.),
+            medium: leak(17, 45., 45.),
+            large: leak(81, 15., 200.),
             // An open doorway is up to 1509 cells and should count as large.
-            wall: leak(1600, 0., 600.),
+            wall: leak(1600, 0., 300.),
             mixing: 0.5,
             reach: 30.,
-            gust: 150.,
-            thrust: 1.,
+            gust: 75.,
+            thrust: 0.5,
             refill: 20.,
             pump: 1.5,
             dump: 8.,

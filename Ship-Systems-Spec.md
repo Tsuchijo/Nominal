@@ -75,12 +75,12 @@ All times, size limits and push strengths live together in one settings block, s
 Airflow:
 
 - Air pushes the player toward the hole. The push grows with breach size and pressure, and weakens with distance.
-- A missing wall leaves no air to keep pushing, so it gives one gust instead, about 7.5 m/s beside the hole and weaker farther away.
+- A missing wall leaves no air to keep pushing, so it gives one gust instead, about 3.8 m/s beside the hole and weaker farther away.
 - The suit is about 52 cm across, so small and medium holes pull and pin but cannot eject. A large one can.
 - **Proposed:** a player holding a station stays put. Letting go exposes them to the flow.
 - Loose objects get the same push. Secured ones stay put.
 - The ship is pushed the opposite way, from where the hole is, so a leak away from the center of mass also starts a spin. An open airlock does the same.
-- That push is realistic for the amount of air lost. Emptying one room moves a Scout about 2 cm/s and turns it about 0.5 degrees per second. It grows with cabin pressure, so 1 atm would give five times as much. `thrust` in the settings block scales it.
+- That push is half of what is realistic for the amount of air lost, which felt like too much. Emptying one room moves a Scout about 1 cm/s and turns it about 0.25 degrees per second. It grows with cabin pressure, so 1 atm would give five times as much. `thrust` in the settings block scales it, and 1 is realistic.
 
 ## Life support
 
