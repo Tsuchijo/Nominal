@@ -468,7 +468,7 @@ impl Sim {
     pub(crate) fn step_station(&mut self) {
         let on = self.sensing();
         // The better sensors do not let go of what they found.
-        let keep = self.life_sensor() || self.system_sensor();
+        let keep = self.life_sensor() || self.system_sensor() || self.defense_sensor();
         let n = &mut self.nav;
         n.scan = n.scan.map(|t| t + DT);
         n.scan = n.scan.filter(|t| on && (keep || *t < SWEEP + KEEP));

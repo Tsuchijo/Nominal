@@ -1200,7 +1200,8 @@ fn custom_view(
         }
         // A gunner looking at a hostile ship with a life sensor aboard, and what the
         // scan itself shows with every sensor.
-        "outlines" | "outlines-helm" | "outlines-room" | "nav-scan" => {
+        "cover" | "cover-inside" | "cover-firing" | "outlines" | "outlines-helm"
+        | "outlines-room" | "nav-scan" => {
             let text = nominal::parts::PRESETS.iter().find(|p| p.0 == "GUNSHIP");
             let text = format!("{}{}", text.unwrap().1, nominal::scan::EXAMPLE);
             let design = nominal::parts::Design::from_text(&text).expect("room for sensors");
@@ -1218,9 +1219,18 @@ fn custom_view(
             s.press(Key::Page(Page::Scan));
             let hold = |s: &mut Sim, n: usize| {
                 for _ in 0..n {
-                    let way = s.flight.attitude * Vec3::new(-0.1, 0.25, -1.) * 45.;
+                    let far = match view {
+                        "cover" | "cover-firing" => 230.,
+                        _ => 45.,
+                    };
+                    let way = s.flight.attitude * Vec3::new(-0.1, 0.25, -1.) * far;
                     let at = s.flight.pos + way;
                     let o = s.other.as_mut().unwrap();
+                    if view.starts_with("cover") {
+                        // Leaning over, to see the cone from the side and above.
+                        let lean = glam::Quat::from_rotation_z(-0.5);
+                        o.flight.attitude = s.flight.attitude * lean;
+                    }
                     o.flight.pos = at;
                     o.flight.velocity = Vec3::ZERO;
                     s.step(Default::default());
@@ -1235,10 +1245,14 @@ fn custom_view(
                 s.mode = Mode::Console(role);
                 s.zoom = 1.;
             };
-            if view == "outlines" {
+            if view == "outlines" || view.starts_with("cover") {
                 desk(s, Role::Weapons);
                 hold(s, 2);
-                s.zoom = 5.;
+                if view == "outlines" {
+                    s.zoom = 5.;
+                } else {
+                    s.watch(3);
+                }
                 hold(s, 90);
                 let to = s.other.as_ref().unwrap().flight.pos;
                 for k in 0..s.guns.len() {
@@ -1246,6 +1260,32 @@ fn custom_view(
                     let d = s.guns[k].base.inverse() * way.normalize();
                     s.guns[k].yaw = (-d.x).atan2(-d.z);
                     s.guns[k].pitch = d.y.asin();
+                }
+                if view == "cover-firing" {
+                    let o = s.other.as_ref().unwrap();
+                    let up = o.flight.attitude * Vec3::Y;
+                    s.ordnance.torpedoes.push(nominal::torpedo::Torpedo {
+                        id: 9999,
+                        pos: o.flight.pos + up * 60.,
+                        velocity: Vec3::ZERO,
+                        rotation: glam::Quat::IDENTITY,
+                        aim: glam::Quat::IDENTITY,
+                        age: 0.,
+                        guided: false,
+                        operator: 0,
+                        owner: 0,
+                        base: Vec3::ZERO,
+                    });
+                    let locked =
+                        |s: &Sim| s.guards().iter().any(|g| g.mark.is_some() && g.lock <= 0.);
+                    for _ in 0..300 {
+                        if locked(s) {
+                            break;
+                        }
+                        let at = s.other.as_ref().unwrap().flight.pos + up * 60.;
+                        s.ordnance.torpedoes[0].pos = at;
+                        hold(s, 1);
+                    }
                 }
                 hold(s, 1);
             } else if view == "outlines-helm" {

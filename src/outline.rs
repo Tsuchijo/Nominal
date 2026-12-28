@@ -1,5 +1,5 @@
-//! Outlines of people that the life sensor sees through walls, over the picture of
-//! whichever camera is being looked through.
+//! What the sensors add to the picture of whichever camera is being looked through:
+//! outlines of people through walls, and what point defense covers.
 use crate::radar::{frame, project};
 use glam::{Quat, Vec2, Vec3};
 use nominal::{
@@ -7,11 +7,23 @@ use nominal::{
     sensors::VIDEO,
     ship::Role,
     sim::{Mode, Sim},
+    torpedo::{open, COVER, GUARD},
 };
+use std::f32::consts::TAU;
 /// Rounded bars that can be drawn at once, six to a person.
 pub const BONES: usize = 60;
-/// Rows of the buffer: a count, the corners of the picture and two for each bar.
-pub const ROWS: usize = 3 + 2 * BONES;
+/// Lines that can be drawn at once, for four turrets.
+pub const LINES: usize = 4 * TURRET;
+/// Lines to a turret: around the edge, out to it, and over the top.
+const TURRET: usize = AROUND + SPOKES + OVER * STEPS;
+const AROUND: usize = 24;
+const SPOKES: usize = 8;
+const OVER: usize = 4;
+const STEPS: usize = 6;
+/// Rows of the buffer: counts, the corners of the picture, two for each bar, one for
+/// each line and one for how bright every four of those are.
+pub const ROWS: usize = LINES_AT + LINES + LINES / 4;
+const LINES_AT: usize = 3 + 2 * BONES;
 /// Nobody is ever thinner than this, as a share of half the view.
 const LEAST: f32 = 0.0022;
 /// Everything resolve.wgsl needs, or nothing to draw.
@@ -76,5 +88,97 @@ fn draw(
         }
     }
     out[0][0] = n as f32;
-    (n > 0).then_some(out)
+    let mut m = 0;
+    if s.mode == Mode::Console(Role::Weapons) {
+        for (a, b, light) in cover(s) {
+            let [a, b] = [a, b].map(|p| turn.inverse() * (p - eye));
+            let Some((a, b)) = trim(a, b, lens, wide) else {
+                continue;
+            };
+            if let (Some(a), Some(b), true) = (place(a), place(b), m < LINES) {
+                out[LINES_AT + m] = [a.x, a.y, b.x, b.y];
+                out[LINES_AT + LINES + m / 4][m % 4] = light;
+                m += 1;
+            }
+        }
+    }
+    out[0][1] = m as f32;
+    (n + m > 0).then_some(out)
+}
+/// The part of a line in camera axes that is in the picture, on the picture.
+fn trim(a: Vec3, b: Vec3, lens: f32, wide: f32) -> Option<(Vec2, Vec2)> {
+    const NEAR: f32 = -2.;
+    let cut = |a: Vec3, b: Vec3| match a.z > NEAR {
+        true => a + (b - a) * ((NEAR - a.z) / (b.z - a.z)),
+        false => a,
+    };
+    if a.z > NEAR && b.z > NEAR {
+        return None;
+    }
+    let [a, b] = [cut(a, b), cut(b, a)].map(|v| Vec2::new(v.x, -v.y) / (-v.z * lens));
+    let (d, edge) = (b - a, Vec2::new(wide, 1.));
+    let (mut from, mut to) = (0f32, 1f32);
+    for (d, a, e) in [(d.x, a.x, edge.x), (d.y, a.y, edge.y)] {
+        if d.abs() < 1e-6 {
+            if a.abs() > e {
+                return None;
+            }
+            continue;
+        }
+        let (p, q) = ((-e - a) / d, (e - a) / d);
+        from = from.max(p.min(q));
+        to = to.min(p.max(q));
+    }
+    (from < to).then_some((a + d * from, a + d * to))
+}
+/// Lines around everything that working point defense on the other ship can hit, in
+/// cells of this one, and how bright. Over 1 once it has a lock on a torpedo. There are
+/// none where its own hull is in the way.
+fn cover(s: &Sim) -> Vec<(Vec3, Vec3, f32)> {
+    let (Some(o), Some(link)) = (&s.other, s.link()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let far = GUARD * 20.;
+    for p in s.guards() {
+        let (from, up) = (p.muzzle(), p.normal.as_vec3());
+        let (side, front) = up.any_orthonormal_pair();
+        let locked = p.mark.is_some() && p.lock <= 0.;
+        let tracking = p.mark.is_some() && !locked;
+        // A turn around the turret, and an angle away from straight up.
+        let edge = COVER.acos();
+        let way = |turn: f32, tilt: f32| {
+            let (s, c) = (turn * TAU).sin_cos();
+            (side * c + front * s) * tilt.sin() + up * tilt.cos()
+        };
+        let reach = |way: Vec3| from + way * open(&o.hull, from, way);
+        let mut line = |a: Vec3, b: Vec3, light: f32| {
+            let light = match (locked, tracking) {
+                (true, _) => 1. + light,
+                (_, true) => 1.,
+                _ => light * 0.8,
+            };
+            out.push((link.back(a), link.back(b), light));
+        };
+        let whole = |a: Vec3| a.distance(from) > far - 1.;
+        let mut arc = |ways: Vec<Vec3>, light| {
+            let ends: Vec<Vec3> = ways.into_iter().map(|w| reach(w)).collect();
+            for e in ends.windows(2).filter(|e| whole(e[0]) && whole(e[1])) {
+                line(e[0], e[1], light);
+            }
+        };
+        let around = 0..=AROUND;
+        let around = around.map(|k| way(k as f32 / AROUND as f32, edge));
+        arc(around.collect(), 1.);
+        for k in 0..OVER {
+            let steps = 0..=STEPS;
+            let turn = k as f32 / OVER as f32;
+            let over = steps.map(|i| way(turn, edge * i as f32 / STEPS as f32));
+            arc(over.collect(), 0.4);
+        }
+        for k in 0..SPOKES {
+            line(from, reach(way(k as f32 / SPOKES as f32, edge)), 0.7);
+        }
+    }
+    out
 }

@@ -133,6 +133,7 @@ pub enum System {
     /// What a scan of another ship can tell. See scan.rs.
     LifeSensor,
     SystemSensor,
+    DefenseSensor,
 }
 impl System {
     /// Something a gunner aims.

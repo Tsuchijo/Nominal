@@ -230,6 +230,24 @@ draw = [
 ]
 
 [[module]]
+id = "DEFENSE_SENSOR"
+name = "DEFENSE SENSOR"
+group = "SENSORS"
+note = "SCANS SHOW GUNNERS WHAT POINT DEFENSE COVERS"
+system = "defensesensor"
+mount = "small"
+price = 5000
+stats = { mass = 0.5 }
+draw = [
+  { box = [-6, 0, -6, 6, 1, 6], m = "dark" },
+  { drum = [0, 2, 0, 3], axis = "y", r = [5, 4], m = "white" },
+  { box = [-6, 5, -1, 6, 10, 1], m = "white" },
+  { box = [-5, 6, -2, 5, 9, -2], m = "black" },
+  { box = [-5, 6, -2, -5, 9, -2], m = "orange", repeat = [3, 5, 0, 0] },
+  { box = [-1, 11, 0, 1, 12, 0], m = "mint" },
+]
+
+[[module]]
 id = "FLOODLIGHT"
 name = "FLOODLIGHT"
 group = "UTILITY"

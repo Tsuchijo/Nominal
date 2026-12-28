@@ -17,7 +17,9 @@ struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, unused and lac
     marks:vec4f, mark:array<vec4f,8>, arc:vec4f, // count; place, kind, size or angle; welding arc
     // People seen through walls: how many bars, corners of the picture they are in,
     // then both ends of each bar, its radii, whose it is, and whether they are hostile.
-    seen:vec4f, clip:array<vec4f,2>, bone:array<vec4f,120> }
+    // Next to the first count is one of lines around what point defense covers. Those
+    // have two ends each, and how bright they are. Over 1 is a turret with a lock.
+    seen:vec4f, clip:array<vec4f,2>, bone:array<vec4f,120>, line:array<vec4f,224>, light:array<vec4f,56> }
 @group(0) @binding(4) var<uniform> leaks:Leaks;
 fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
 // Leak vision. A bright rim around each hole, with rings and streaks running into
@@ -150,10 +152,11 @@ fn flight_marks(p:vec2u,rgb:vec3f)->vec3f{
     }
     return col;
 }
-// The outline of everybody that the life sensor sees.
+// What point defense covers, and the outline of everybody that the life sensor sees.
 fn people(p:vec2u,rgb:vec3f)->vec3f{
     let n=u32(leaks.seen.x);
-    if(n==0u){return rgb;}
+    let lines=u32(leaks.seen.y);
+    if(n+lines==0u){return rgb;}
     let uv=(2.*(vec2f(p)+.5)-cam.frame.xy)/cam.frame.y;
     // Only on the glass.
     let corners=array<vec2f,4>(leaks.clip[0].xy,leaks.clip[0].zw,leaks.clip[1].xy,leaks.clip[1].zw);
@@ -163,6 +166,15 @@ fn people(p:vec2u,rgb:vec3f)->vec3f{
     }
     let w=max(.0022,1./cam.frame.y);
     var col=rgb;
+    var calm=0.;var firing=0.;
+    for(var i=0u;i<lines;i++){
+        let ends=leaks.line[i];
+        let light=leaks.light[i/4u][i%4u];
+        let ink=stroke(segment(uv,ends.xy,ends.zw+vec2f(1e-5,0.)),w*.7);
+        if(light>1.){firing=max(firing,ink*(light-1.));}else{calm=max(calm,ink*light);}
+    }
+    col=mix(col,vec3f(1.,.78,.2),calm);
+    col=mix(col,vec3f(1.,.2,.12),firing);
     var d=1e3;
     for(var i=0u;i<n;i++){
         let ends=leaks.bone[2u*i];let look=leaks.bone[2u*i+1u];

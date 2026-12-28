@@ -6,8 +6,9 @@ use nominal::{
     parts::{Design, PRESETS},
     scan::EXAMPLE,
     sensors::{Key, Page},
-    ship::Role,
+    ship::{Device, Role},
     sim::{Mode, Sim},
+    torpedo::Torpedo,
     track::{Target, RANGE},
 };
 fn step(s: &mut Sim, n: usize) {
@@ -124,4 +125,62 @@ fn the_ring_is_on_the_radar_from_anywhere() {
     s.set_lock(Some(Target::Gate));
     step(&mut s, 5);
     assert_eq!(s.lock, Some(Target::Gate), "and it stays locked");
+}
+/// The picture has to agree with what the turret goes for.
+#[test]
+fn a_defense_sensor_shows_what_point_defense_can_hit() {
+    let mut s = seated(EXAMPLE);
+    assert!(s.guards().is_empty(), "scan first");
+    s.press(Key::Scan);
+    step(&mut s, 60 * 5);
+    assert_eq!(s.guards().len(), 1);
+    let (mut hit, mut safe) = (0, 0);
+    for k in 0..200 {
+        // All around the turret, evenly.
+        let y = 1. - (k as f32 + 0.5) / 100.;
+        let turn = k as f32 * 2.4;
+        let flat = (1. - y * y).sqrt();
+        let way = Vec3::new(flat * turn.cos(), y, flat * turn.sin());
+        let link = s.link().unwrap();
+        let place = |s: &Sim, m: f32| link.back(s.guards()[0].muzzle() + way * m * 20.);
+        let seen = s.guarded_from(place(&s, 60.));
+        assert_eq!(seen, s.guarded_from(place(&s, 85.)).max(seen));
+        let pos = s.global(place(&s, 60.));
+        s.ordnance.torpedoes.push(Torpedo {
+            id: 5000 + k,
+            pos,
+            velocity: s.flight.velocity,
+            rotation: Default::default(),
+            aim: Default::default(),
+            age: 0.,
+            guided: false,
+            operator: 0,
+            owner: 0,
+            base: s.flight.velocity,
+        });
+        step(&mut s, 1);
+        let aimed = s.guards()[0].mark.is_some();
+        assert_eq!(aimed, seen == 1, "{way}");
+        hit += aimed as usize;
+        safe += !aimed as usize;
+        s.ordnance.torpedoes.clear();
+        step(&mut s, 1);
+    }
+    assert!(hit > 30 && safe > 30, "{hit} {safe}");
+    // An empty turret covers nothing, and neither does one that is switched off.
+    let guard = |s: &mut Sim, rounds: f32| {
+        let pods = s.other.as_mut().unwrap().ship.pods.iter_mut();
+        for p in pods.filter(|p| p.system == System::PointDefense) {
+            p.rounds = rounds;
+        }
+    };
+    guard(&mut s, 0.);
+    assert!(s.guards().is_empty());
+    guard(&mut s, 50.);
+    assert_eq!(s.guards().len(), 1);
+    for c in &mut s.other.as_mut().unwrap().ship.circuits {
+        c.requested &= c.device != Device::PointDefense;
+    }
+    step(&mut s, 5);
+    assert!(s.guards().is_empty());
 }

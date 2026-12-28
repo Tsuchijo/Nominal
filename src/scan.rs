@@ -1,14 +1,17 @@
 //! What a scan finds out about the ship nearby. Any helm can tell its name and how
 //! many people are aboard. A life sensor on the hull also shows where they are,
-//! and a system sensor what the ship is fitted with and what that would fetch.
+//! a system sensor what the ship is fitted with and what that would fetch, and a
+//! defense sensor what its point defense covers.
 use crate::{
     body::{Frame, FOE},
     modules::System,
     salvage::SCRAP,
     sensors::{boxed, tiles_of, Model},
+    ship::{Device, Pod},
     sim::{Sim, DT},
     station::Place,
     systems::DENSITY,
+    torpedo::{open, COVER, GUARD},
     track::Target,
 };
 use glam::{IVec3, Vec3};
@@ -18,8 +21,8 @@ const INTACT: f32 = 0.9;
 const LOOK: f32 = 1.;
 /// Text rows of the list on the glass: the first, and how many.
 pub const ROWS: (usize, usize) = (14, 8);
-/// Both sensors on the hull of the gunship, for tests and pictures.
-pub const EXAMPLE: &str = "\n@LIFE_SENSOR 2 0 3 down 0 0 0\n@SYSTEM_SENSOR -1 0 3 up 0 0 0\n";
+/// Every sensor on the hull of the gunship, for tests and pictures.
+pub const EXAMPLE: &str = "\n@LIFE_SENSOR 2 0 3 down 0 0 0\n@SYSTEM_SENSOR -1 0 3 up 0 0 0\n@DEFENSE_SENSOR 1 0 3 up 0 0 0\n";
 /// Parts of one kind.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -55,6 +58,40 @@ impl Sim {
     }
     pub fn system_sensor(&self) -> bool {
         self.fitted(System::SystemSensor)
+    }
+    pub fn defense_sensor(&self) -> bool {
+        self.fitted(System::DefenseSensor)
+    }
+    /// Point defense on the ship nearby that is switched on and loaded. Takes a
+    /// defense sensor.
+    pub fn guards(&self) -> Vec<&Pod> {
+        let Some(o) = self
+            .other
+            .as_ref()
+            .filter(|_| self.defense_sensor() && self.read())
+        else {
+            return Vec::new();
+        };
+        let all = o.ship.pods.iter().filter(|p| {
+            p.system == System::PointDefense
+                && p.rounds >= 1.
+                && o.ship.live_at(Device::PointDefense, p.spec.id)
+        });
+        all.collect()
+    }
+    /// How many of those a torpedo has to get past if it comes from a place given
+    /// in cells of this ship.
+    pub fn guarded_from(&self, p: Vec3) -> usize {
+        let (Some(o), Some(link)) = (&self.other, self.link()) else {
+            return 0;
+        };
+        let at = link.point(p);
+        let facing = |g: &&Pod| {
+            let to = at - g.muzzle();
+            let (far, way) = (to.length().min(GUARD * 20.), to.normalize_or_zero());
+            way.dot(g.normal.as_vec3()) > COVER && open(&o.hull, g.muzzle(), way) >= far
+        };
+        self.guards().iter().filter(|g| facing(g)).count()
     }
     /// Whether a scan has reached the ship nearby.
     pub fn read(&self) -> bool {

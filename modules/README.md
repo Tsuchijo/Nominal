@@ -79,6 +79,7 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `camera` | Feeds a screen at the helm. It looks out along its normal if it is a `CAMERA_DOME`, or else along the hull |
 | `lifesupport` | `draw`, `heat`, `fuel` |
 | `lifesensor` | Shows where people are after a scan |
+| `defensesensor` | Shows gunners what the point defense of a scanned ship covers |
 | `systemsensor` | Lists what a scanned ship is fitted with |
 
 An engine pushes toward its own front, -z. An `rcs` cluster pushes both ways along the face it is mounted on.

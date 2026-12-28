@@ -1562,6 +1562,23 @@ fn track(h: &mut Hud, s: &Sim) {
             h.line(x, y, if up { 2 } else { 3 }, &text);
             x += text.len() + 1;
         }
+        let guards = s.guards().len();
+        if s.on_screens() && s.defense_sensor() && s.read() {
+            // Seen from the camera, which is close enough to where torpedoes start.
+            let from = s.sight().map_or(s.pos, |v| v.0);
+            let (style, text) = match (guards, s.guarded_from(from)) {
+                (0, _) => (4, " NO POINT DEFENSE ACTIVE ".to_owned()),
+                (n, 0) => (
+                    4,
+                    format!(" POINT DEFENSE {n} ACTIVE   BLIND TO THIS SIDE "),
+                ),
+                (n, k) => (
+                    2,
+                    format!(" POINT DEFENSE {n} ACTIVE   {k} COVERING THIS SIDE "),
+                ),
+            };
+            h.center(48, style, &text);
+        }
     }
 }
 /// Name a ship on the view, with its range unless that is shown elsewhere. False
