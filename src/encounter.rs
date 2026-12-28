@@ -69,6 +69,8 @@ vessel! {
     fires: Vec<crate::fire::Fire>,
     nav: crate::sensors::Station,
     keys: crate::auth::Side,
+    /// The drones, if the ship has a bay for them.
+    fleet: crate::drone::Fleet,
 }
 macro_rules! crew {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {

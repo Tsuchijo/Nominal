@@ -213,6 +213,19 @@ fixtures = ["weapons station"]
 pack = [-19, 19]
 stats = { mass = 4, toughness = 1.2, battery = 90, discharge = 8 }
 
+[[module]]
+id = "DRONE_CONTROL"
+inside = ["small port 0 -4", "small starboard 0 -4"]
+name = "DRONE CONTROL"
+group = "SYSTEMS"
+note = "FLIES DRONES BY THE CAMERA IN THE NOSE, AND WORKS THE DOOR OF THEIR BAY"
+system = "dronestation"
+shape = "room"
+ports = ["aft", "port", "starboard"]
+fixtures = ["drone station"]
+pack = [-19, 19]
+stats = { mass = 3, battery = 24, discharge = 2 }
+
 # Guns with a room of their own, from before they moved outside. Only for ships
 # saved with them.
 [[module]]

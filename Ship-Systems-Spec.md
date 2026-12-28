@@ -145,6 +145,17 @@ Built, in `src/sensors.rs`. The radar beside the helm now has four pages: radar 
 - **Open:** the three sensors draw no power of their own yet, and their prices are a first guess.
 - **Open:** enemy crews never leave their own ship, so nothing tests the locks on yours yet.
 
+## Drones
+
+Built, in `src/drone.rs`. A drone bay (2 by 2 tiles) holds two, and a drone control room flies them one at a time by the camera in the nose. Others hold their position.
+
+- The whole bay is the airlock. The desk shuts its inner doors, pumps it out and opens it, and the switch by the door still works by hand.
+- Two mounts take the same tools and weapons as the crew's belt, or a breaching charge each. The manipulator is always there. The tools run the same code as in a person's hands.
+- A drone is a loose piece with a plan. It is cut, shot and hit cell by cell, and its parts work for as long as 60 % of them is left. The repair tool rebuilds it from the plan.
+- Battery, range, speed and prices are a first guess, at the top of the file and in `modules/storage.toml`.
+- **Open:** point defense ignores drones, and hostile ships do not fly any.
+- **Open:** pairing. Any drone desk flies any drone of the ship.
+
 ## Large reactor
 
 Built. Two by two tiles and 45 MW, with the vessel in the middle, a walkway around it and doors on all four sides. The breaker panel is on a cabinet in front. Its heat of 28 MW takes about four radiator wings. The numbers are a first guess, in `modules/systems.toml`.

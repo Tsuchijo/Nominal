@@ -309,6 +309,7 @@ pub mod breach;
 pub mod brownout;
 pub mod camera;
 pub mod coop;
+pub mod drone;
 pub mod editor;
 pub mod encounter;
 pub mod fire;

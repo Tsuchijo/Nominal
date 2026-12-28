@@ -314,7 +314,7 @@ impl Sim {
             }
             let mut w = Worth::default();
             // Nobody pays for bits of their own ship.
-            if b.owner != 0 {
+            if b.owner != 0 && !b.drone {
                 w.tonnes = b.mass();
                 let end = b.origin + b.size - 1;
                 let mut inside = 0;
@@ -356,6 +356,9 @@ impl Sim {
         format!("{what}   {:.1} T   {:.0} CR", w.tonnes, self.price(w))
     }
     pub fn describe(&self, b: &Body) -> String {
+        if b.drone {
+            return self.drone_name(b.id);
+        }
         match &b.worth {
             Some(w) if b.owner != 0 && self.job.is_some() => self.price_tag(w),
             _ => format!("LOOSE PIECE   {:.1} T", b.mass()),

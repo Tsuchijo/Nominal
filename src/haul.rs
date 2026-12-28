@@ -281,7 +281,12 @@ impl Sim {
         let Some(i) = self.aimed_piece() else {
             return false;
         };
-        let id = self.debris.bodies[i].id;
+        let b = &self.debris.bodies[i];
+        if b.drone && b.rest.is_some() {
+            self.notify("CLAMPED IN ITS CRADLE");
+            return true;
+        }
+        let id = b.id;
         self.free_piece(id);
         let b = &self.debris.bodies[i];
         let (center, turn) = b.relative(&self.flight);
@@ -317,6 +322,9 @@ impl Sim {
             .find(id)
             .map(|i| &self.debris.bodies[i])
             .ok_or("NOTHING IN HAND")?;
+        if b.drone {
+            return Err("THE COMPACTOR DOES NOT TAKE DRONES");
+        }
         if b.size.max_element() > MOUTH {
             return Err("TOO BIG FOR THE COMPACTOR   /   CUT IT DOWN TO 2.8 M");
         }
@@ -336,7 +344,7 @@ impl Sim {
         self.crush(worth);
     }
     /// Pull the piece in a crew member's hands along.
-    fn step_grab(&mut self) {
+    pub(crate) fn step_grab(&mut self) {
         let Some(g) = self.grab else { return };
         let Some(i) = self.debris.find(g.id) else {
             self.grab = None;
@@ -421,7 +429,8 @@ impl Sim {
             _ => None,
         }));
         let f = &self.flight;
-        for b in self.debris.bodies.iter_mut().filter(|b| b.rest.is_none()) {
+        let loose = |b: &&mut Body| b.rest.is_none() && !b.drone;
+        for b in self.debris.bodies.iter_mut().filter(loose) {
             let (center, turn) = b.relative(f);
             let inside = holds
                 .iter()

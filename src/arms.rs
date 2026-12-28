@@ -131,6 +131,10 @@ impl Arms {
             self.bottle = left.unwrap_or(100) as f32 * 0.01 * BOTTLE;
         }
     }
+    /// Fill one up.
+    pub fn take_full(&mut self, t: Tool) {
+        self.take(t, None);
+    }
     pub(crate) fn empty(&mut self, t: Tool) {
         self.hold(t).clip = 0;
     }

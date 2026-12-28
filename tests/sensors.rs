@@ -236,7 +236,9 @@ fn every_room_has_a_camera_that_can_be_shot_out() {
             assert!(hit.distance(eye) > 8., "{name} {what}");
         }
         s.fracture();
-        assert!(s.debris.bodies.is_empty(), "{name}: they hold on");
+        // Drones in their cradles are not part of the hull.
+        let loose = s.debris.bodies.iter().filter(|b| !b.drone).count();
+        assert_eq!(loose, 0, "{name}: they hold on");
         let r = s.rooms()[0];
         let cell = s.ship.eyes.iter().find(|e| e.pod == r).unwrap().cell;
         s.hull.cut(cell.as_vec3() + 0.5, cell.as_vec3() + 0.6, 3.);

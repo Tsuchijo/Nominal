@@ -280,7 +280,9 @@ impl Sim {
                 let within = |(a, z): &(IVec3, IVec3)| {
                     c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all()
                 };
-                gripped == Some(b.id) || holds.iter().any(within)
+                gripped == Some(b.id)
+                    || holds.iter().any(within)
+                    || b.drone && ship.tile_pod(c).is_some()
             }
         });
         all.map(|b| b.id).collect()
@@ -368,6 +370,8 @@ impl Sim {
     }
     /// Fuel, charge and cooling from the station.
     fn service(&mut self) {
+        // New drones for old.
+        self.fleet.fitted = false;
         for p in &mut self.ship.pods {
             p.fuel = p.stats.get(Stat::Fuel);
             p.charge = p.spec.capacity;
@@ -497,7 +501,12 @@ impl Sim {
             return Err("SOMEBODY HAS TO BE AT THE HELM");
         }
         // Small ships may not have a chair for everyone.
-        let strap = |r: Role| matches!(r, Role::Bridge | Role::Nav | Role::Arm | Role::Weapons);
+        let strap = |r: Role| {
+            matches!(
+                r,
+                Role::Bridge | Role::Nav | Role::Arm | Role::Weapons | Role::Drone
+            )
+        };
         let pods = ship.pods.iter().filter(|p| p.terminal);
         let chairs: usize = pods
             .map(|p| {

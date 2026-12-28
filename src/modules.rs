@@ -128,6 +128,9 @@ pub enum System {
     ArmStation,
     /// The desk that works the guns outside.
     WeaponsStation,
+    /// Where drones are kept, and the desk they are flown from.
+    DroneBay,
+    DroneStation,
     /// A power port on an inner wall, for tools and devices.
     Socket,
     /// What a scan of another ship can tell. See scan.rs.
@@ -147,7 +150,8 @@ impl System {
     pub fn limit(self) -> usize {
         match self {
             System::Helm | System::Arm | System::ArmStation => 1,
-            System::WeaponsStation => 2,
+            System::WeaponsStation | System::DroneStation => 2,
+            System::DroneBay => 3,
             System::Reactor => 3,
             System::Engine => 8,
             System::Railgun | System::Floodlight => 4,
@@ -525,7 +529,7 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 21] = [
+pub const FIXTURES: [&str; 23] = [
     "weapons station",
     "helm",
     "command deck",
@@ -542,6 +546,8 @@ pub const FIXTURES: [&str; 21] = [
     "scrubber",
     "lockers",
     "arm station",
+    "drone station",
+    "drone cradles",
     "bay lock",
     "concourse",
     "contract board",

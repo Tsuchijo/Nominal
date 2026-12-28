@@ -129,6 +129,19 @@ impl Sim {
                 .is_some_and(|c| c.air.pressure(pod) < LOW),
         }
     }
+    /// Pump a room out or fill it again, from a desk. False without power.
+    pub(crate) fn pump(&mut self, pod: usize, out: bool) -> bool {
+        let power = self.pump_power();
+        let lock = self.cabin.as_mut().and_then(|c| c.locks[pod].as_mut());
+        let Some(lock) = lock else { return true };
+        match (out, lock.phase) {
+            (true, _) if !power => return false,
+            (true, Phase::Normal | Phase::Filling) => lock.phase = Phase::Emptying,
+            (false, Phase::Emptying | Phase::Empty) => lock.phase = Phase::Filling,
+            _ => {}
+        }
+        true
+    }
     pub(crate) fn touch_switch(&mut self, pod: usize) {
         let fills = self.switch_fills(pod);
         let power = self.pump_power();

@@ -183,13 +183,16 @@ impl Sim {
         let on_foot = self.mode == Mode::Suit;
         let helm = self.mode == Mode::Console(Role::Bridge);
         let nav = self.mode == Mode::Console(Role::Nav);
+        let drone = self.mode == Mode::Console(Role::Drone);
         match a {
             Action::Primary => self.click(),
             Action::Secondary if self.guiding().is_some() => self.cut_link(),
             Action::Secondary if on_foot => self.tool = Tool::Hands,
+            Action::Secondary if drone => self.next_hold(),
             Action::Secondary => self.use_station(),
             Action::Interact if on_foot => self.click(),
             Action::Interact => self.use_station(),
+            Action::Hatch if drone => self.dock(),
             Action::Hatch => self.hatch(),
             Action::Assist if helm => {
                 self.flight.damp = !self.flight.damp;
@@ -207,6 +210,8 @@ impl Sim {
                     "POINT TO STEER"
                 });
             }
+            Action::Spin if drone => self.work_bay(),
+            Action::Spin if on_foot && self.aimed_drone().is_some() => self.service_drone(),
             Action::Spin if on_foot && self.tool == Tool::Hands && self.back.is_some() => {
                 self.unload()
             }
@@ -322,6 +327,13 @@ impl Sim {
                 .as_ref()
                 .map(|o| ((&o.flight, &o.hull, &o.ship, &o.items, &o.arm), &o.press)),
         ];
+        let fleets = [Some(&self.fleet), self.other.as_ref().map(|o| &o.fleet)];
+        for x in fleets.into_iter().flatten() {
+            for d in &x.all {
+                add(&d.digest());
+            }
+            add(&[x.orders.len() as f32]);
+        }
         for ((f, hull, ship, items, arm), press) in ships.into_iter().flatten() {
             add(&[press.tonnes()]);
             if let Some(a) = arm {

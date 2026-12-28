@@ -796,6 +796,136 @@ fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
     .add_systems(Update, renderer::draw);
     app
 }
+/// The carrier's drones, as each of the `drone` views shows them.
+fn drone_view(s: &mut Sim, view: &str) {
+    use nominal::{coop::Action, pack::Pack, sim::Tool};
+    let text = nominal::parts::PRESETS.iter().find(|p| p.0 == "CARRIER");
+    let design = nominal::parts::Design::from_text(text.unwrap().1).expect("a carrier");
+    *s = Sim::from_design(&design);
+    s.hull.refresh();
+    let step = |s: &mut Sim, n: usize, axes: Vec3, trigger: bool| {
+        for _ in 0..n {
+            s.step(nominal::flight::Input {
+                axes,
+                trigger,
+                ..Default::default()
+            });
+        }
+    };
+    let look = |s: &mut Sim, at: Vec3, to: Vec3| {
+        s.mode = Mode::Suit;
+        s.pos = at;
+        s.velocity = Vec3::ZERO;
+        s.head = nominal::camera::level((to - at).normalize());
+    };
+    let still = Vec3::ZERO;
+    step(s, 3, still, false);
+    let home = s.cradles()[0].1;
+    // Left and right mounts of the first one, by hand.
+    let mount = |s: &mut Sim, side: f32, tool: Tool| {
+        let to = home + Vec3::new(8.5 * side, -2.5, -15.5);
+        look(s, home + Vec3::new(10. * side, 18., -16.), to);
+        s.belt[0] = Some(tool);
+        s.arms.take_full(tool);
+        s.tool = tool;
+        s.act(Action::Spin);
+    };
+    mount(s, 1., Tool::Pistol);
+    if view == "drone-out" {
+        s.back = Some(Pack {
+            kind: nominal::modules::item("CHARGE").unwrap(),
+            left: 0,
+        });
+        s.act(Action::Spin);
+    } else {
+        mount(s, -1., Tool::Foam);
+    }
+    let sit = |s: &mut Sim| {
+        let desk = s.ship.pods.iter().position(|p| p.spec.role == Role::Drone);
+        s.station = desk.expect("a desk");
+        s.pos = s.ship.pods[s.station].mount.seat;
+        s.head = s.ship.pods[s.station].mount.facing;
+        s.mode = Mode::Console(Role::Drone);
+        s.camera = 0;
+    };
+    let from = home + Vec3::new(58., 14., 44.);
+    match view {
+        "drone-desk" => {
+            sit(s);
+            let seat = s.pos;
+            look(s, seat + Vec3::new(8., 6., 16.), seat - Vec3::Z * 30.);
+            step(s, 2, still, false);
+            return;
+        }
+        "drone-tools" => {
+            let to = home + Vec3::new(8.5, -2.5, -15.5);
+            look(s, home + Vec3::new(16., 13., -36.), to);
+            s.belt[0] = None;
+        }
+        "drone-repair" => {
+            let i = s.debris.find(s.fleet.all[0].id).unwrap();
+            for (a, r) in [
+                (Vec3::new(27., 7., 30.), 6.),
+                (Vec3::new(24., 9., 16.), 4.),
+                (Vec3::new(15., 11., 27.), 3.5),
+            ] {
+                s.debris.cut(i, a - Vec3::Z * 5., a + Vec3::Z * 4., r);
+            }
+            step(s, 20, still, false);
+            s.belt[0] = Some(Tool::Weld);
+            s.tool = Tool::Weld;
+            s.back = Some(Pack::plate());
+            let to = home + Vec3::new(11., 1., 10.);
+            for _ in 0..60 {
+                look(s, home + Vec3::new(26., 24., 14.), to);
+                step(s, 1, still, true);
+            }
+            return;
+        }
+        "drone-bay" => {
+            s.back = None;
+            look(s, from, home + Vec3::new(16., -4., 0.));
+        }
+        _ => {
+            sit(s);
+            step(s, 1, still, false);
+            s.act(Action::Spin);
+            step(s, 60 * 16, still, false);
+            if view == "drone-open" {
+                s.crew.suited = true;
+                look(s, from, home + Vec3::new(16., -4., 0.));
+                step(s, 1, still, false);
+                return;
+            }
+            s.act(Action::Hatch);
+            step(s, 60 * 5, Vec3::NEG_Z, false);
+            if view == "drone-out" {
+                s.crew.suited = true;
+                step(s, 60, still, false);
+                let b = s.drone_body(0).unwrap();
+                let at = b.relative(&s.flight).0;
+                look(s, at + Vec3::new(-46., 26., -58.), at + Vec3::Z * 8.);
+                step(s, 1, still, false);
+                return;
+            }
+            // Around to look back at the ship.
+            for _ in 0..60 {
+                s.step(nominal::flight::Input {
+                    axes: Vec3::new(-1., 0.4, 0.),
+                    ..Default::default()
+                });
+            }
+            for n in 0..150 {
+                let turn = [if n < 130 { -0.0205 } else { 0. }, 0.];
+                s.step(nominal::flight::Input {
+                    turn,
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    step(s, 1, still, false);
+}
 /// Offscreen poses on a salvage job: the start, a friend on the deck, the arm at
 /// work with its desk, the hangar empty and in use, a piece in hand, and the ship
 /// from outside.
@@ -1408,6 +1538,9 @@ fn custom_view(
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
+        // Drones: the bay, the desk, one at work outside, and one in for repairs.
+        "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
+        | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
         "job" | "mate" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "bay-work"
         | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes" | "button" => {

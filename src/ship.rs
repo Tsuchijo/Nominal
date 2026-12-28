@@ -18,6 +18,8 @@ pub enum Role {
     Weapons,
     /// The desk the robot arm is worked from.
     Arm,
+    /// The desk drones are flown from.
+    Drone,
     /// The radar beside the helm. A second station in the helm's pod.
     Nav,
     /// Hallways and other parts without a station of their own.
@@ -106,6 +108,8 @@ pub enum Device {
     Floodlight,
     LifeSupport,
     Arm,
+    /// Chargers and clamps of a drone bay.
+    Drones,
 }
 pub struct Circuit {
     pub device: Device,
@@ -175,6 +179,8 @@ pub struct Mount {
     pub oxygen: Option<(IVec3, IVec3)>,
     /// Box of cells where the air pipe reaches it.
     pub hose: Option<(IVec3, IVec3)>,
+    /// Middle of a drone in each cradle, and which way that is turned.
+    pub cradles: [Option<(Vec3, Quat)>; 2],
     /// Corner cells of the compactor.
     pub hopper: Option<(IVec3, IVec3)>,
     /// Corner cells of the hatch inside the wall that a weapon is loaded at.
@@ -302,7 +308,7 @@ impl PodSpec {
     pub fn console(self) -> IVec3 {
         match self.role {
             Role::Bridge => IVec3::new(96, 54, 33),
-            Role::Storage | Role::Nav | Role::Arm | Role::Link => self.battery(),
+            Role::Storage | Role::Nav | Role::Arm | Role::Drone | Role::Link => self.battery(),
             Role::Weapons => IVec3::new(232, 51, 150),
             Role::Distribution => IVec3::new(72, 64, self.socket),
             Role::Engine => IVec3::new(96, 64, 282),
@@ -361,7 +367,9 @@ impl PodSpec {
                 m.facing = Quat::from_rotation_y(-FRAC_PI_2);
                 m.plate = Some((IVec3::new(238, 47, 122), IVec3::new(244, 88, 178)));
             }
-            Role::Storage | Role::Nav | Role::Arm | Role::Link => m.reach = Vec3::ZERO,
+            Role::Storage | Role::Nav | Role::Arm | Role::Drone | Role::Link => {
+                m.reach = Vec3::ZERO
+            }
         }
         m
     }
@@ -541,7 +549,7 @@ impl Ship {
                     add(Device::Boost, spec.id, "OVERDRIVE", 3., false)
                 }
                 Role::Distribution | Role::Storage => {}
-                Role::Weapons | Role::Nav | Role::Arm | Role::Link => {
+                Role::Weapons | Role::Nav | Role::Arm | Role::Drone | Role::Link => {
                     unreachable!("branch mounted")
                 }
             }
@@ -925,7 +933,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
     }
     let z = s.socket;
     match s.role {
-        Role::Weapons | Role::Nav | Role::Arm | Role::Link => unreachable!(),
+        Role::Weapons | Role::Nav | Role::Arm | Role::Drone | Role::Link => unreachable!(),
         Role::Storage => {
             v.rect([117, 43, z - 17], [130, 80, z + 17], 3);
             for y in [48, 56, 64, 72] {

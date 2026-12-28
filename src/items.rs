@@ -86,6 +86,8 @@ pub enum Offer {
     /// Emergency life support onto a power port, and a new tank for one.
     Fit(usize),
     Swap(usize),
+    /// Into the drone ahead.
+    Drone(usize),
     Rewire,
     /// Rounds for a hand weapon.
     Rearm,
@@ -261,6 +263,9 @@ impl Sim {
         if let Some(u) = self.aimed_unit().filter(|_| item.spec().tank) {
             return Some(Offer::Swap(u));
         }
+        if let Some(k) = self.drone_wants(item.spec()) {
+            return Some(Offer::Drone(k));
+        }
         // Racks may hang right over a pen. The view has to pass through a slot for
         // it to come first.
         let slot = self.free_slot(item.spec().size);
@@ -390,6 +395,10 @@ impl Sim {
                 }
             }
             Offer::Swap(u) => self.swap_tank(u, i),
+            Offer::Drone(k) => {
+                let item = self.remove_item(i);
+                self.supply_drone(k, item.spec());
+            }
             Offer::Rewire => {
                 self.remove_item(i);
                 self.weld.wire = crate::weld::SPOOL;

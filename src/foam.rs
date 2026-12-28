@@ -148,7 +148,7 @@ impl Sim {
         }
         None
     }
-    fn spray(&mut self, i: Input) {
+    pub(crate) fn spray(&mut self, i: Input) {
         if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Foam || self.foam.wait > 0. {
             return;
         }

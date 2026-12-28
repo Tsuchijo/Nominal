@@ -220,6 +220,10 @@ pub fn assemble(design: &Design) -> Built {
                 add(Device::Arm, "ROBOT ARM", 4, draw, true);
                 circuits.last_mut().unwrap().row += 6;
             }
+            System::DroneBay => {
+                add(Device::Drones, "DRONE BAY", 9, draw, true);
+                circuits.last_mut().unwrap().row += 1;
+            }
             System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
             System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
             System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
@@ -232,6 +236,7 @@ pub fn assemble(design: &Design) -> Built {
             | System::Tank
             | System::Camera
             | System::ArmStation
+            | System::DroneStation
             | System::WeaponsStation
             | System::Solar
             | System::LifeSensor
@@ -264,6 +269,7 @@ pub fn assemble(design: &Design) -> Built {
             System::Engine => Role::Engine,
             System::Battery => Role::Storage,
             System::ArmStation => Role::Arm,
+            System::DroneStation => Role::Drone,
             System::WeaponsStation => Role::Weapons,
             // Weapons outside are worked from a station.
             s if s.weapon() && module.mount.is_none() => Role::Weapons,
@@ -1711,13 +1717,19 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
         .any(|g| *g == "airlock" || *g == "cargo door")
     {
         // A box in the corner by the inner hatch, clear of every doorway.
+        // In a larger room that is the middle, so there it is beside the door.
+        let [x, z] = if module.size.x > 1 {
+            [28, -23]
+        } else {
+            [16, 16]
+        };
         let (a, b) = (
-            p.cell(IVec3::new(16, -1, 16)),
-            p.cell(IVec3::new(20, 9, 20)),
+            p.cell(IVec3::new(x, -1, z)),
+            p.cell(IVec3::new(x + 4, 9, z + 4)),
         );
-        p.rect([16, -1, 16], [20, 9, 20], 4);
-        p.rect([16, 5, 16], [20, 7, 20], 11);
-        p.rect([16, 1, 16], [20, 3, 20], 5);
+        p.rect([x, -1, z], [x + 4, 9, z + 4], 4);
+        p.rect([x, 5, z], [x + 4, 7, z + 4], 11);
+        p.rect([x, 1, z], [x + 4, 3, z + 4], 5);
         m.switch = Some((a.min(b), a.max(b)));
     }
     if let Some([x, z]) = module.pack {
@@ -1821,8 +1833,9 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             p.rect([-6, -12, 1], [6, -12, 11], 5);
             p.rect([-7, -12, 12], [7, 3, 14], 3);
         }
-        "weapons station" => {
-            // The view of one gun, with those of all six around it.
+        "weapons station" | "drone station" => {
+            // The view of one gun, with those of all six around it. Drones are
+            // flown from the same desk.
             m.monitors = Some(sights(p));
             p.rect([-22, -23, -23], [22, -13, -18], 3);
             p.rect([-22, -12, -23], [22, -12, -18], 4);
@@ -2023,6 +2036,21 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
                 }
             }
             p.rect([-9, -23, -14], [9, -17, -7], 5);
+        }
+        "drone cradles" => {
+            // One right behind the door, and one beside it. Two posts reach up
+            // between the thrusters of each drone.
+            for (k, x) in [0, 60].into_iter().enumerate() {
+                p.rect([x - 9, -23, 22], [x + 9, -22, 50], 3);
+                p.rect([x - 9, -21, 22], [x - 8, -21, 50], 11);
+                p.rect([x + 8, -21, 22], [x + 9, -21, 50], 11);
+                for z in [30, 42] {
+                    p.rect([x - 3, -21, z], [x + 3, -16, z + 4], 4);
+                    p.rect([x - 5, -15, z], [x + 5, -15, z + 4], 5);
+                }
+                let at = p.point(Vec3::new(x as f32 + 0.5, -5.5, 36.5));
+                m.cradles[k] = Some((at, p.basis.quat()));
+            }
         }
         "cargo door" => {
             for x in -27i32..=27 {

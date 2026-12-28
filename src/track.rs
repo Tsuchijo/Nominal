@@ -122,8 +122,12 @@ impl Sim {
             add(Target::Torpedo(t.id), "TORPEDO", t.pos, t.velocity, 1.);
         }
         for b in &self.debris.bodies {
+            if b.drone && b.rest.is_some() {
+                continue;
+            }
             let size = b.size.as_vec3().length() * 0.025;
-            add(Target::Wreck(b.id), "WRECKAGE", b.pos, b.velocity, size);
+            let name = if b.drone { "DRONE" } else { "WRECKAGE" };
+            add(Target::Wreck(b.id), name, b.pos, b.velocity, size);
         }
         for &(id, p) in &living {
             if self.ship.tile_pod(p).is_some() || theirs(p).is_some() {

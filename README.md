@@ -52,7 +52,7 @@ Click the desk in the station's SHIPYARD to see the plans of your ship and chang
 
 A hangar has places inside as well, marked by orange brackets on its walls and ceiling. TOOL RACKS, CARGO RACKS, OUTSIDE LOCKERS, FLOODLIGHTS and cameras fit there. Point through the open front, or press V to cut the decks above away and point at the wall.
 
-Press N to step through seven example ships. A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The ship is saved when you order it, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
+Press N to step through eight example ships. The CARRIER has drones. A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION to work it from. Those and the scrap racks are in the parts list. The ship is saved when you order it, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
 
 Every module has stats, shown on the right. Press G to give the ship and the whole parts list stats from a new production run. Each number shows how far it is from the factory value, green for better and orange for worse. F goes back to factory stats. The run is saved with the ship.
 
@@ -146,6 +146,23 @@ Ships saved with the older one-tile bridge still load and fly. They have no rada
 The helm shows up to six cameras, from the CAMERAS group in the yard. A CAMERA looks along the hull it stands on, and T turns it. A CAMERA DOME looks straight out. Those that face forward get the first number keys. They sit outside in armored housings, which take a couple of seconds of steady chain gun fire. After that the screen shows NO SIGNAL, and the others go on working. The repair tool can rebuild one. Put them where the ship does not block the view, and one on each side you want to fight from.
 
 Cameras inside a hangar come first at the arm station, right after the one on the arm. The helm shows them only if it has screens to spare. A ship can have ten cameras in all.
+
+### Drones
+
+A DRONE BAY holds two drones, and a DRONE CONTROL room flies them. Both are in the yard, and the CARRIER comes with them. The whole bay is an airlock.
+
+| At the drone desk | |
+| --- | --- |
+| **R** | Shuts the doors of the bay, pumps it out and opens it to space. Again to shut it and let the air back in. It refuses while someone is in there without a suit |
+| **G** | Lets the drone go, and docks it again from within 3 m of a free cradle |
+| **WASD, Space, C, mouse, Q, E** | Fly. It keeps up with the nearer ship by itself, so letting go of everything stops it beside that. **X** stops it too |
+| **Right click** | Next tool: left mount, right mount, manipulator |
+| **Click** | Use it. The manipulator grabs loose pieces and lets go of them |
+| **1 to 6** | Another drone. The one you leave holds its position |
+
+A drone has two mounts, for anything you could carry on your belt or for a breaching charge, and a manipulator in between. In the bay, look at a mount and press **R** to fit the tool in your hand or the charge on your back. With empty hands R takes off what is there. Hold a rounds box or a foam canister up to a drone to load it, and give one with a repair tool a hull plate from your back.
+
+The battery lasts 6 minutes, and charges in one in the cradle while the bay has power. Drones reach 2 km from the ship. They take damage cell by cell, like a ship. Each thruster, the camera, the battery, the mounts, the manipulator and the copper brain in the middle fail when too much of them is gone. The repair tool and a hull plate put everything back. The station replaces lost drones when you dock.
 
 ### Spin
 
@@ -289,7 +306,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

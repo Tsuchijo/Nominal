@@ -346,6 +346,81 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         " CLICK PLACE    RIGHT CLICK REMOVE    DRAG ORBIT    WHEEL ZOOM    UP / DOWN PICK PART ",
     );
 }
+/// What somebody flying a drone needs to know.
+fn drone(h: &mut Hud, s: &Sim) {
+    h.center(
+        53,
+        4,
+        " WASD SPACE C  FLY   MOUSE, Q E  TURN   X STOP   RIGHT CLICK  NEXT TOOL   1-6 DRONE   F LEAVE ",
+    );
+    if let Some(pod) = s.my_bay() {
+        let air = s.cabin.as_ref().map_or(0., |c| c.air.pressure(pod));
+        let open = s.bay_open(pod);
+        let busy = s.fleet.orders.iter().find(|o| o.pod == pod);
+        let (state, act) = match (busy.map(|o| o.open), open) {
+            (Some(true), _) => ("PUMPING OUT", "STOP AND FILL IT"),
+            (Some(false), _) => ("CLOSING", "OPEN IT"),
+            (_, true) => ("OPEN TO SPACE", "CLOSE AND FILL IT"),
+            _ => ("CLOSED", "EMPTY AND OPEN IT"),
+        };
+        h.line(2, 51, 4, &format!(" BAY {state}   {air:.2} ATM "));
+        h.line(2, 49, 3, &format!(" R   {act} "));
+    }
+    let Some(k) = s.my_drone() else {
+        h.center(50, 2, " NO DRONES   /   THEY COME WITH A DRONE BAY ");
+        return;
+    };
+    let d = &s.fleet.all[k];
+    let low = d.percent() < 25;
+    let line = format!(
+        " BATTERY {} %   {:.0} % WHOLE ",
+        d.percent(),
+        d.state.whole * 100.
+    );
+    h.line(70, 51, if low { 2 } else { 4 }, &line);
+    let hold = |f: Option<nominal::drone::Fit>| f.map_or("EMPTY", |f| f.name());
+    h.line(
+        70,
+        49,
+        4,
+        &format!(" {} + {} ", hold(d.mounts[0]), hold(d.mounts[1])),
+    );
+    if s.flying().is_none() {
+        let why = if !d.state.brain {
+            "ITS BRAIN IS GONE"
+        } else if !d.state.battery {
+            "ITS BATTERY IS GONE"
+        } else if d.charge <= 0. {
+            "ITS BATTERY IS FLAT"
+        } else if s.drone_range(k) >= nominal::drone::RANGE {
+            "OUT OF RANGE"
+        } else {
+            "CHECK FEED AND BREAKER"
+        };
+        h.center(50, 2, &format!(" NO SIGNAL   /   {why} "));
+        return;
+    }
+    if s.docked(k) {
+        h.center(50, 3, " IN ITS CRADLE   /   G   LET IT GO ");
+        return;
+    }
+    if d.docking() {
+        h.center(50, 3, " DOCKING   /   G   CALL IT OFF ");
+        return;
+    }
+    let (left, name) = (d.supply(), d.hold_name());
+    let text = match s
+        .drone_grasp()
+        .filter(|_| d.hold == nominal::drone::Hold::Hand)
+    {
+        Some((true, what)) => format!(" HOLDING   {what}   /   CLICK   LET GO "),
+        Some((false, what)) => format!(" CLICK   GRAB   {what} "),
+        None => format!(" {name}   {left} "),
+    };
+    h.center(50, 3, &text);
+    let far = s.drone_range(k);
+    h.center(48, 4, &format!(" {far:.0} M FROM THE SHIP   /   G   DOCK "));
+}
 pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, String)]) -> Vec<u32> {
     use nominal::sim::Tool;
     let mut h = Hud::new();
@@ -369,10 +444,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     let desk = s.screen_room().1;
     for k in 0..nominal::camera::SCREENS {
         let Some((n, feed)) = s.shown(k) else {
-            let none = if desk == Desk::Guns {
-                " NO WEAPONS "
-            } else {
-                " NO CAMERA "
+            let none = match desk {
+                Desk::Guns => " NO WEAPONS ",
+                Desk::Drones => " NO DRONES ",
+                _ => " NO CAMERA ",
             };
             h.label(k, 5, if k == 0 { none } else { "" });
             continue;
@@ -396,6 +471,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     _ => "",
                 };
                 format!(" {}{state} ", gun.spec.name)
+            }
+            (0, _) if desk == Desk::Drones => {
+                let state = if live { "" } else { "   NO SIGNAL" };
+                format!(" DRONE {}{state} ", n + 1)
             }
             (0, true) => format!(" CAMERA {name} "),
             (0, false) => format!(" CAMERA {name}   /   NO SIGNAL "),
@@ -761,6 +840,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Wear => " PUT IT ON YOUR BACK ".to_owned(),
                         Offer::Fit(_) => " FIT IT TO THE PORT ".to_owned(),
                         Offer::Swap(_) => " REPLACE THE TANK ".to_owned(),
+                        Offer::Drone(k) => format!(" LOAD DRONE {} ", k + 1),
                         Offer::Rewire => " RESTOCK WIRE ".to_owned(),
                         Offer::Rearm => " TAKE THE ROUNDS ".to_owned(),
                         Offer::Heal if s.patient() == Some(s.id) => {
@@ -820,7 +900,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 if let Some(w) = &s.piles[pile].cubes[i] {
                     h.center(51, 3, &format!(" TAKE   {} ", s.item_tag(&w.item)));
                 }
-            } else if let Some(i) = s.aimed_piece() {
+            } else if let Some(i) = s
+                .aimed_piece()
+                .filter(|i| s.debris.bodies[*i].rest.is_none() || !s.debris.bodies[*i].drone)
+            {
                 let text = s.describe(&s.debris.bodies[i]);
                 h.center(51, 3, &format!(" GRAB   {text} "));
             } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
@@ -875,6 +958,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     16 | 17 => " TOUCH CIRCUIT ",
                     27 => " TOUCH VALVE ",
                     18 | 21 if s.focus() == Some(Role::Arm) => " TAKE ARM ",
+                    18 | 21 if s.focus() == Some(Role::Drone) => " TAKE DRONES ",
                     18 | 21 if s.on_station() => " TAKE WEAPONS ",
                     18 | 21 => " TAKE GUN ",
                     20 => {
@@ -888,11 +972,18 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Some(Role::Bridge) => " TAKE HELM ",
                         Some(Role::Nav) => " TAKE SENSORS ",
                         Some(Role::Arm) => " TAKE ARM ",
+                        Some(Role::Drone) => " TAKE DRONES ",
                         Some(Role::Weapons) => " TAKE WEAPONS ",
                         _ => "",
                     },
                 };
                 h.center(51, 3, label);
+            }
+            if let Some((state, act)) = s.service_text() {
+                h.center(46, 4, &format!(" {state} "));
+                if let Some(act) = act {
+                    h.center(44, 3, &format!(" R   {act} "));
+                }
             }
             if let Some(p) = s.pressure().filter(|_| s.bay().is_some()) {
                 let low = p < 0.15;
@@ -1040,6 +1131,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 },
             );
         }
+        Mode::Console(Role::Drone) => drone(&mut h, s),
         Mode::Console(Role::Arm) => {
             h.center(
                 53,
@@ -1124,7 +1216,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     }
     if s.zoom > 1. || s.power > 1.02 {
         h.line(88, 4, 3, &format!(" {:4.1}X ", s.power));
-    } else if matches!(s.mode, Mode::Console(Role::Bridge | Role::Weapons)) {
+    } else if matches!(
+        s.mode,
+        Mode::Console(Role::Bridge | Role::Weapons | Role::Drone)
+    ) {
         h.line(77, 4, 4, " WHEEL, SHIFT  ZOOM ");
     }
     if s.mode == Mode::Console(Role::Weapons) && s.on_screens() {

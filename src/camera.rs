@@ -44,6 +44,8 @@ pub enum Feed {
     /// The one on a weapon, by its place in `Sim::guns`. While a torpedo is
     /// being steered, its launcher shows the picture from that.
     Gun(usize),
+    /// The one in the nose of a drone, by its place in the fleet.
+    Drone(usize),
 }
 /// A desk with screens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -51,6 +53,7 @@ pub enum Desk {
     Helm,
     Arm,
     Guns,
+    Drones,
 }
 impl Sim {
     /// Pods of the cameras at the helm, in the order of their number keys. Those
@@ -73,6 +76,10 @@ impl Sim {
         if desk == Desk::Guns {
             return self.armament().take(MOST).map(Feed::Gun).collect();
         }
+        if desk == Desk::Drones {
+            let n = self.fleet.all.len().min(MOST);
+            return (0..n).map(Feed::Drone).collect();
+        }
         if desk == Desk::Helm {
             return self.cameras().into_iter().map(Feed::Hull).collect();
         }
@@ -91,12 +98,13 @@ impl Sim {
     pub fn screen_room(&self) -> (Option<usize>, Desk) {
         let here = match self.mode {
             Mode::Suit => self.bay(),
-            Mode::Console(Role::Arm | Role::Weapons) => self.active(),
+            Mode::Console(Role::Arm | Role::Weapons | Role::Drone) => self.active(),
             _ => None,
         };
         let system = here.map(|i| self.ship.pods[i].system);
         match (self.mode, system) {
             (_, Some(System::ArmStation)) => (here, Desk::Arm),
+            (_, Some(System::DroneStation)) => (here, Desk::Drones),
             (Mode::Console(Role::Weapons), _) | (_, Some(System::WeaponsStation)) => {
                 (here, Desk::Guns)
             }
@@ -127,6 +135,7 @@ impl Sim {
                 let lit = self.arm_live() && room.is_some_and(|h| self.ship.picture(h));
                 self.wrist_view().filter(|_| lit)
             }
+            Feed::Drone(k) => self.drone_view(k),
             Feed::Gun(k) => {
                 let g = &self.guns[k];
                 let room = self.screen_room().0;
@@ -142,7 +151,7 @@ impl Sim {
     pub fn on_screens(&self) -> bool {
         matches!(
             self.mode,
-            Mode::Console(Role::Bridge | Role::Arm | Role::Weapons)
+            Mode::Console(Role::Bridge | Role::Arm | Role::Weapons | Role::Drone)
         ) && self.monitors().is_some()
     }
     /// What each screen shows: the large one, and then the small ones.
@@ -178,7 +187,9 @@ impl Sim {
             self.notify("NO SUCH CAMERA");
             return;
         };
-        if matches!(f, Feed::Gun(k) if self.manned(k)) {
+        if matches!(f, Feed::Gun(k) if self.manned(k))
+            || matches!(f, Feed::Drone(k) if self.flown(k))
+        {
             self.notify("SOMEONE IS USING THAT ONE");
             return;
         }
@@ -202,6 +213,7 @@ impl Sim {
             Feed::Hull(i) => self.camera_name(n, i),
             Feed::Wrist => format!("{} ARM", n + 1),
             Feed::Gun(k) => format!("{} {}", n + 1, self.guns[k].nick()),
+            Feed::Drone(_) => format!("{} DRONE", n + 1),
         }
     }
     pub fn camera_name(&self, n: usize, pod: usize) -> String {

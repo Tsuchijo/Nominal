@@ -608,7 +608,7 @@ pub fn tray(center: IVec3, size: crate::modules::Size) -> Bounds {
     )
 }
 /// Example ships for the yard.
-pub const PRESETS: [(&str, &str); 7] = [
+pub const PRESETS: [(&str, &str); 8] = [
     ("SCOUT", include_str!("../ships/scout.txt")),
     ("RING RUNNER", include_str!("../ships/ring_runner.txt")),
     ("GUNSHIP", include_str!("../ships/gunship.txt")),
@@ -616,4 +616,5 @@ pub const PRESETS: [(&str, &str); 7] = [
     ("COMPASS", include_str!("../ships/compass.txt")),
     ("RAIDER", include_str!("../ships/raider.txt")),
     ("SALVAGE TUG", include_str!("../ships/tug.txt")),
+    ("CARRIER", include_str!("../ships/carrier.txt")),
 ];

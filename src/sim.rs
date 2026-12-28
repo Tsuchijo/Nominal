@@ -136,6 +136,8 @@ pub struct Sim {
     pub nav: crate::sensors::Station,
     /// Whose crew the doors know.
     pub keys: crate::auth::Side,
+    /// The drones, if the ship has a bay for them.
+    pub fleet: crate::drone::Fleet,
     pub slots: Vec<crate::items::Slot>,
     /// Item in the player's hands.
     pub carry: Option<usize>,
@@ -293,6 +295,7 @@ impl Sim {
             units: Vec::new(),
             nav: Default::default(),
             keys: Default::default(),
+            fleet: Default::default(),
             slots: Vec::new(),
             carry: None,
             cabin: None,
@@ -513,14 +516,14 @@ impl Sim {
     }
     pub fn use_station(&mut self) {
         if let Mode::Console(r) = self.mode {
-            if matches!(r, Role::Bridge | Role::Weapons | Role::Arm) {
+            if matches!(r, Role::Bridge | Role::Weapons | Role::Arm | Role::Drone) {
                 if let Some(i) = self.active() {
                     self.grab(i, false);
                 }
             }
             self.mode = Mode::Suit;
             self.glance = [0.; 2];
-            if matches!(r, Role::Arm | Role::Weapons) {
+            if matches!(r, Role::Arm | Role::Weapons | Role::Drone) {
                 self.camera = 0;
             }
             // On the job the ship keeps its place beside the lock while nobody
@@ -562,7 +565,10 @@ impl Sim {
             self.notify("SOMEONE IS SITTING THERE");
             return;
         }
-        if matches!(r, Role::Bridge | Role::Weapons | Role::Nav | Role::Arm) {
+        if matches!(
+            r,
+            Role::Bridge | Role::Weapons | Role::Nav | Role::Arm | Role::Drone
+        ) {
             if self.hull.solid_at(seat, RADIUS) {
                 self.notify("SEAT BLOCKED");
                 return;
@@ -580,6 +586,10 @@ impl Sim {
             }
             if r == Role::Arm {
                 self.camera = 0;
+            }
+            if r == Role::Drone {
+                let free = (0..self.fleet.all.len()).find(|k| !self.flown(*k));
+                self.camera = free.unwrap_or(0);
             }
             if r == Role::Weapons {
                 let free = self.armament().position(|k| !self.manned(k));
@@ -647,6 +657,10 @@ impl Sim {
             }
             Mode::Console(Role::Nav) => {
                 self.touch_radar();
+                return;
+            }
+            Mode::Console(Role::Drone) => {
+                self.click_drone();
                 return;
             }
             Mode::Console(Role::Arm) => {
@@ -743,7 +757,7 @@ impl Sim {
             }
             _ if matches!(
                 self.focus(),
-                Some(Role::Bridge | Role::Nav | Role::Arm | Role::Weapons)
+                Some(Role::Bridge | Role::Nav | Role::Arm | Role::Weapons | Role::Drone)
             ) =>
             {
                 self.use_station()
@@ -799,7 +813,7 @@ impl Sim {
     }
     /// Hold the laser on scrap. It burns deep at once, and joins this tick's line
     /// to the last, so that a sweep leaves one clean cut.
-    fn step_torch(&mut self, i: Input) {
+    pub(crate) fn step_torch(&mut self, i: Input) {
         let last = self.burn.take();
         if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Laser {
             return;
@@ -853,7 +867,7 @@ impl Sim {
         self.sparkle(self.pos + self.basis()[0] * (hit.range - 1.), 0.1);
     }
     /// A tool at work on something.
-    fn sparkle(&mut self, at: Vec3, size: f32) {
+    pub(crate) fn sparkle(&mut self, at: Vec3, size: f32) {
         self.beam = 0.1;
         let at = self.global(at);
         self.ordnance.flashes.push(crate::torpedo::Flash {
@@ -874,7 +888,9 @@ impl Sim {
         } else {
             self.derelict
         };
-        (hit.body.is_some() || wreck).then_some(hit)
+        let own = |id: u32| self.fleet.all.iter().any(|d| d.id == id);
+        let piece = hit.body.is_some_and(|id| !own(id));
+        (piece || wreck).then_some(hit)
     }
     /// Equipment on the outside of the wreck, or of a piece of it, that the saw
     /// would free: what was hit and which mount.
@@ -901,7 +917,7 @@ impl Sim {
         self.sawing / SAWING
     }
     /// Hold the saw on something mounted outside to take it off in one piece.
-    fn step_saw(&mut self, i: Input) {
+    pub(crate) fn step_saw(&mut self, i: Input) {
         let ready = i.trigger && self.mode == Mode::Suit && self.tool == Tool::Saw;
         let Some((hit, k)) = ready.then(|| self.aimed_mount()).flatten() else {
             self.sawing = 0.;
@@ -1017,10 +1033,12 @@ impl Sim {
         self.all_aboard(|s| s.look_about(s.input));
         let motion = self.step_vessel();
         self.all_aboard(|s| {
-            s.step_weld(s.input);
+            let i = s.weld_drone(s.input);
+            s.step_weld(i);
             s.step_torch(s.input);
             s.step_saw(s.input);
             s.step_arms(s.input);
+            s.work_drone();
             s.step_crew(&motion);
             s.sense();
             if s.mode == Mode::Suit {
@@ -1028,6 +1046,7 @@ impl Sim {
             }
             s.settle_body();
         });
+        self.idle_drones();
         self.step_foes(&motion);
         self.report();
     }
@@ -1215,6 +1234,7 @@ impl Sim {
             (self.flight.velocity, self.flight.omega) = (before.1, before.2);
         }
         self.carry_pieces();
+        self.step_drones();
         self.step_arm();
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);

@@ -26,6 +26,8 @@ pub struct Body {
     pub cells: usize,
     /// Slot of the ship it came from.
     pub owner: usize,
+    /// A drone, or most of one. Its cells are counted from its own corner.
+    pub drone: bool,
     /// Clamped to the ship in this slot, at a place and angle in its axes.
     pub rest: Option<(usize, Vec3, Quat)>,
     /// Seconds spent coming to rest in a hold.
@@ -244,7 +246,9 @@ impl Debris {
     fn make_room(&mut self, cells: usize, need: usize) -> bool {
         while self.bodies.len() >= LIMIT || self.packed.len() + need > BUDGET {
             // Never something worth keeping, or already stowed.
-            let kept = |b: &Body| b.rest.is_some() || b.worth.as_ref().is_some_and(|w| w.finds());
+            let kept = |b: &Body| {
+                b.drone || b.rest.is_some() || b.worth.as_ref().is_some_and(|w| w.finds())
+            };
             let small = (0..self.bodies.len())
                 .filter(|i| !kept(&self.bodies[*i]))
                 .min_by_key(|i| self.bodies[*i].cells);
@@ -437,6 +441,7 @@ impl Debris {
                 if let Some(id) = id.take() {
                     let b = self.bodies.last_mut().unwrap();
                     b.id = id;
+                    b.drone = old.drone;
                     // The rest of it stays where it was clamped.
                     b.rest = old.rest.map(|(slot, at, turn)| {
                         let by = b.origin.as_vec3() + b.size.as_vec3() * 0.5 - old.middle();
@@ -484,6 +489,7 @@ impl Debris {
             offset,
             cells: g.len(),
             owner,
+            drone: false,
             rest: None,
             settling: 0.,
             worth: None,
@@ -492,6 +498,86 @@ impl Debris {
         });
         self.dirty = true;
         true
+    }
+    /// Put together something new that is clamped to a ship: its cells within a
+    /// box, where its middle is in space, and its place on the ship. Returns its
+    /// number, or nothing if there is no room.
+    pub(crate) fn build(
+        &mut self,
+        cells: &[(IVec3, u8)],
+        size: IVec3,
+        (pos, rotation): (Vec3, Quat),
+        rest: (usize, Vec3, Quat),
+    ) -> Option<u32> {
+        if !self.make_room(cells.len(), bytes(size)) {
+            return None;
+        }
+        let id = crate::track::serial();
+        let offset = self.packed.len();
+        self.packed.resize(offset + bytes(size), 0);
+        self.bodies.push(Body {
+            id,
+            pos,
+            velocity: Vec3::ZERO,
+            rotation,
+            spin: Vec3::ZERO,
+            origin: IVec3::ZERO,
+            size,
+            offset,
+            cells: 0,
+            owner: rest.0,
+            drone: true,
+            rest: Some(rest),
+            settling: 0.,
+            worth: None,
+            skin: Vec::new(),
+            cracked: 0.,
+        });
+        self.mend(id, size, cells);
+        Some(id)
+    }
+    /// Change some cells of something that `build` made. It gets back the box it
+    /// was built in, however little of it was left.
+    pub(crate) fn mend(&mut self, id: u32, size: IVec3, cells: &[(IVec3, u8)]) {
+        let Some(mut i) = self.find(id) else { return };
+        let b = &self.bodies[i];
+        if (b.origin, b.size) != (IVec3::ZERO, size) {
+            let left = within(b.origin, b.origin + b.size - 1, |p| self.cell(b, p));
+            let old = self.remove(i);
+            let offset = self.packed.len();
+            self.packed.resize(offset + bytes(size), 0);
+            for (p, m) in left {
+                self.packed[offset + (p.x + size.x * (p.y + size.y * p.z)) as usize] = m;
+            }
+            let by = size.as_vec3() * 0.5 - old.middle();
+            let pos = old.point(size.as_vec3() * 0.5);
+            self.bodies.push(Body {
+                pos,
+                velocity: old.drift(pos),
+                rest: old
+                    .rest
+                    .map(|(slot, at, turn)| (slot, at + turn * by, turn)),
+                origin: IVec3::ZERO,
+                size,
+                offset,
+                ..old
+            });
+            i = self.bodies.len() - 1;
+        }
+        let b = &mut self.bodies[i];
+        for (p, m) in cells {
+            let k = b.offset + (p.x + size.x * (p.y + size.y * p.z)) as usize;
+            b.cells -= (self.packed[k] != 0) as usize;
+            b.cells += (*m != 0) as usize;
+            self.packed[k] = *m;
+        }
+        let b = &self.bodies[i];
+        let all = within(IVec3::ZERO, size - 1, |p| self.cell(b, p));
+        let all: Vec<IVec3> = all.into_iter().map(|c| c.0).collect();
+        let b = &mut self.bodies[i];
+        b.skin = skin(&all, size);
+        b.worth = None;
+        self.dirty = true;
     }
     /// Whether another piece of any likely size would fit.
     pub(crate) fn has_room(&self) -> bool {
@@ -586,7 +672,7 @@ impl Debris {
     // Reuse surviving material only, leaving all cut paths absent.
     pub fn tack(&mut self, v: &mut Volume, f: &Flight, foam: &[IVec3], owner: usize) {
         self.bodies.retain(|b| {
-            if b.owner != owner {
+            if b.owner != owner || b.drone {
                 return true;
             }
             let (center, q) = b.relative(f);

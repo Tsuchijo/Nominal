@@ -211,6 +211,15 @@ impl Shot {
             seen: Vec::new(),
         }
     }
+    /// The hole it makes in something as light as a drone: how deep and how wide.
+    fn bite(&self) -> (f32, f32) {
+        match self.harm {
+            Some(h) if h > 0.2 => (6., 1.),
+            Some(_) => (4., 0.8),
+            None if self.slug => (60., 4.),
+            None => (10., 3.),
+        }
+    }
     pub fn shell(pos: Vec3, velocity: Vec3, owner: usize) -> Self {
         Self {
             life: 2.5,
@@ -552,6 +561,10 @@ impl Sim {
                 if !s.slug {
                     return false;
                 }
+            }
+            // Point defense shells burst before they do any harm.
+            if !s.quiet && self.hit_drone(from, s.pos, s.bite()) && !s.slug {
+                return false;
             }
             self.speed_on(s, from);
             s.punch > 0. && s.life > 0.

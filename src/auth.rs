@@ -67,13 +67,20 @@ impl Sim {
     }
     /// Locked doors shut by themselves, and the strip on each shows its lock.
     pub(crate) fn step_doors(&mut self, crowd: &[Vec3]) {
+        // Drones have to find the way back open.
+        let bays: Vec<usize> = (0..self.hatches.len())
+            .filter(|h| {
+                let mut near = self.beside(*h).into_iter();
+                near.any(|p| self.ship.pods[p].mount.cradles[0].is_some())
+            })
+            .collect();
         for i in 0..self.hatches.len() {
             let lit = self.hatches[i].locked && self.energized(i);
             let h = &mut self.hatches[i];
             h.show(lit, &mut self.hull, &mut self.blueprint);
             let c = h.center.as_vec3() + 0.5;
             let near = crowd.iter().any(|p| p.distance(c) < NEAR);
-            if !lit || h.closing || near {
+            if !lit || h.closing || near || h.outer && bays.contains(&i) {
                 h.idle = 0.;
                 continue;
             }
