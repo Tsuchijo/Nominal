@@ -1,6 +1,8 @@
-//! The crafter in a hangar turns metal and ice into something of use. Metal goes in
+//! The crafter, in a hangar or on the wall of a room, turns metal and ice into something of use. Metal goes in
 //! as it is, and ice melts into water. What it makes is up to the crew: empty hands
-//! on the crafter switch it to the next thing on its list.
+//! on the crafter switch it to the next thing on its list. All crafters of a ship share
+//! what was put in, and the one that was touched last is at work. Repair bots order
+//! what is short on the shelves, which comes before anything else.
 use crate::{
     asteroid::{ICE, METAL},
     items::Item,
@@ -90,29 +92,56 @@ impl Sim {
         let on = |p: &Pod| p.system == System::Crafter && p.terminal && p.bounds.is_some_and(on);
         self.ship.pods.iter().position(on)
     }
-    /// The first crafter that is whole and on the trunk.
-    fn crafter(&self) -> Option<usize> {
+    /// The crafters that are whole and on the trunk, with the pile in front of each.
+    pub(crate) fn crafters(&self) -> Vec<(usize, usize)> {
         let on = |p: &Pod| p.system == System::Crafter && p.connected && p.running();
-        self.ship.pods.iter().position(on)
+        let all = self.ship.pods.iter().enumerate().filter(|(_, p)| on(p));
+        all.filter_map(|(i, _)| Some((i, self.tray_of(i)?))).collect()
     }
-    /// What it is set to.
+    /// The pile in front of a crafter.
+    fn tray_of(&self, pod: usize) -> Option<usize> {
+        let far = |k: usize| {
+            let (lo, hi) = self.piles[k].place(0);
+            ((lo + hi).as_vec3() * 0.5).distance(self.ship.pods[pod].center)
+        };
+        let all = (0..self.piles.len()).filter(|k| self.piles[*k].tray == Tray::Made);
+        all.min_by(|a, b| far(*a).total_cmp(&far(*b)))
+    }
+    /// The one that is at work.
+    fn crafter(&self) -> Option<(usize, usize)> {
+        let all = self.crafters();
+        let spot = self.press.order.map_or(self.press.spot, |o| o.1);
+        let known = all.iter().find(|c| c.1 == spot);
+        known.or(all.first()).copied()
+    }
+    /// What it makes at the moment.
     pub fn recipe(&self) -> &'static Recipe {
-        &RECIPES[self.press.product % RECIPES.len()]
+        &RECIPES[self.press.order.map_or(self.press.product, |o| o.0) % RECIPES.len()]
+    }
+    /// Whether that is for the shelves.
+    pub fn ordered(&self) -> bool {
+        self.press.order.is_some()
+    }
+    /// Whoever works at a crafter wants what they make to come out there.
+    fn use_crafter(&mut self) {
+        if let Some(k) = self.aimed_crafter().and_then(|p| self.tray_of(p)) {
+            self.press.spot = k;
+        }
     }
     /// Whether it holds enough for one piece of something.
-    fn stocked(&self, r: &Recipe) -> bool {
+    pub(crate) fn stocked(&self, r: &Recipe) -> bool {
         self.press.stock[r.ore] >= r.need - 1e-4
     }
     /// Whether there is somewhere to put the next piece.
     fn room_for(&self, r: &Recipe) -> bool {
         match r.item {
-            Some(_) => self.free_tray(Tray::Made).is_some(),
+            Some(_) => self.crafter().is_some_and(|c| self.free_tray(Tray::Made, Some(c.1)).is_some()),
             None => self.ship.tankage() - self.ship.fuel() >= r.need,
         }
     }
     pub fn craft_state(&self) -> State {
         let r = self.recipe();
-        let live = |p: usize| {
+        let live = |(p, _): (usize, usize)| {
             self.ship
                 .live_at(Device::Crafter, self.ship.pods[p].spec.id)
         };
@@ -131,8 +160,9 @@ impl Sim {
         if self.aimed_crafter().is_none() {
             return false;
         }
+        self.use_crafter();
         self.set_product((self.press.product + 1) % RECIPES.len());
-        let r = self.recipe();
+        let r = &RECIPES[self.press.product];
         let kilos = r.need * 1000.;
         let text = format!("{}   /   {kilos:.0} KG OF {} EACH", r.name, stuff(r.ore));
         self.notify(text);
@@ -141,7 +171,9 @@ impl Sim {
     pub fn set_product(&mut self, k: usize) {
         if self.press.product != k {
             self.press.product = k;
-            self.press.work = 0.;
+            if !self.ordered() {
+                self.press.work = 0.;
+            }
         }
     }
     /// What the crafter ahead would take out of the thing in hand, if it has room.
@@ -154,14 +186,15 @@ impl Sim {
     }
     pub(crate) fn feed(&mut self, i: usize, ore: usize) {
         let item = self.remove_item(i);
+        self.use_crafter();
         self.press.stock[ore] += item.worth.map_or(0., |w| w.metals[ore]);
-        let r = self.recipe();
+        let r = &RECIPES[self.press.product % RECIPES.len()];
         if r.ore != ore && !self.stocked(r) {
             // It has nothing better to do.
             let k = RECIPES.iter().position(|r| r.ore == ore);
             self.set_product(k.expect("a use for it"));
         }
-        let (held, r) = (self.press.stock[ore], self.recipe());
+        let (held, r) = (self.press.stock[ore], &RECIPES[self.press.product % RECIPES.len()]);
         let stuff = stuff(ore);
         self.notify(format!(
             "{held:.1} T OF {stuff} IN THE CRAFTER   /   MAKING {}",
@@ -170,6 +203,16 @@ impl Sim {
     }
     /// One tick of the crafter.
     pub(crate) fn step_craft(&mut self) {
+        // An order waits for the piece that is being made.
+        if self.press.work == 0. && self.press.order.is_none() {
+            self.press.order = self.press.want.take();
+        }
+        let gone = |o: (usize, usize)| {
+            !self.stocked(&RECIPES[o.0]) || self.crafters().iter().all(|c| c.1 != o.1)
+        };
+        if self.press.order.is_some_and(gone) {
+            (self.press.order, self.press.work) = (None, 0.);
+        }
         let (state, at) = (self.craft_state(), self.crafter());
         let r = self.recipe();
         // It only draws power while it is at work.
@@ -177,7 +220,7 @@ impl Sim {
         for i in 0..self.ship.pods.len() {
             let p = &self.ship.pods[i];
             if p.system == System::Crafter {
-                let on = at == Some(i) && !idle;
+                let on = at.is_some_and(|a| a.0 == i) && !idle;
                 let effort = if on { r.effort } else { 0. };
                 let (id, mw) = (p.spec.id, effort * p.stats.get(Stat::Draw));
                 self.ship.set_load(Device::Crafter, id, mw);
@@ -194,16 +237,19 @@ impl Sim {
             None if !self.ship.pour(r.need) => return,
             None => {}
             Some(id) => {
-                let (tray, kind) = (self.free_tray(Tray::Made), modules::item(id));
+                let tray = at.and_then(|a| self.free_tray(Tray::Made, Some(a.1)));
+                let kind = modules::item(id);
                 let (Some((pile, i)), Some(kind)) = (tray, kind) else {
                     return;
                 };
                 self.place_item(pile, i, Item::new(kind, Vec3::ZERO));
-                self.announce(format!("{} READY", r.name));
+                if !self.ordered() {
+                    self.announce(format!("{} READY", r.name));
+                }
             }
         }
         let held = &mut self.press.stock[r.ore];
         *held = (*held - r.need).max(0.);
-        self.press.work = 0.;
+        (self.press.work, self.press.order) = (0., None);
     }
 }

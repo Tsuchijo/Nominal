@@ -1291,7 +1291,7 @@ impl Game {
             }
             // A canister hangs where a plate would.
             let docked = b.task == nominal::bots::Task::Docked;
-            if let Some(l) = b.load.filter(|l| l.spec().foam && !docked) {
+            if let Some(l) = b.load.filter(|l| !l.spec().plate && !docked) {
                 let (at, turn) = b.slung();
                 let (at, turn) = match link(slot) {
                     Some(l) => (l.back(at), l.turn.inverse() * turn),
@@ -2127,6 +2127,23 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
                 (i.slot, i.pos) = (None, to);
             }
             look(s, to + Vec3::new(-14., 7., 22.), to);
+        }
+        // A crafter in a room, with a bot that fetches what it made.
+        "crafter-room" => {
+            use nominal::bots::Task;
+            s.items.retain(|i| !i.spec().plate && !i.spec().foam);
+            s.press.stock = [3.; nominal::asteroid::ORES.len()];
+            s.pos = s.ship.pods[0].center + 0.5;
+            s.crew.suited = true;
+            let p = s.ship.pods.iter().find(|p| p.system == System::Crafter && p.inside).expect("a crafter");
+            let (c, out) = (p.center, p.normal.as_vec3());
+            for _ in 0..6000 {
+                s.step(Default::default());
+                if s.bots.all.iter().any(|b| matches!(b.task, Task::Take(..)) && b.pos.distance(c) < 34.) {
+                    break;
+                }
+            }
+            look(s, c + out * 24. + Vec3::new(-16., 13., 0.), c + Vec3::new(0., -2., 0.));
         }
         // Every tool in one's own hands or a friend's, with a suit after "eva-".
         _ if view.starts_with("hold-") || view.starts_with("mate-hold-") => {
@@ -3225,6 +3242,7 @@ fn custom_view(
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
+        "crafter-room" => job_view(s, &design, view),
         _ if view.starts_with("hold-") || view.starts_with("mate-hold-") => job_view(s, &design, view),
         "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"

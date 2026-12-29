@@ -661,6 +661,14 @@ impl Cabin {
         let area = holes.map(|h| h.area).sum();
         self.air.settings.classify(area) == Some(Breach::Wall)
     }
+    /// Whether a room is no place for the ship's own machines: it never has any air, a
+    /// door out of it is open, or somebody empties it on purpose.
+    pub(crate) fn shunned(&self, pod: usize) -> bool {
+        // A lock without air that has no leak was used a moment ago.
+        let whole = || self.holes.iter().all(|h| h.pod != pod);
+        let dry = self.locks[pod].is_some() && self.air.pressure(pod) < crate::life::LOW && whole();
+        !self.air.holds(pod) || self.held(pod) || self.ajar(pod).1 || dry
+    }
     /// Kicks on the ship from the air that left in the last step: where, in cells,
     /// and how hard, in tonne metres per second.
     fn recoil(&self) -> Vec<(Vec3, Vec3)> {

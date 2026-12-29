@@ -187,7 +187,7 @@ impl System {
         match self {
             System::Helm | System::Arm | System::ArmStation => 1,
             System::WeaponsStation => 4,
-            System::DroneStation | System::RepairStation => 2,
+            System::DroneStation | System::RepairStation | System::Crafter => 2,
             // As many as the desk has screens for.
             System::DroneBay => crate::camera::MOST,
             System::Reactor => 3,

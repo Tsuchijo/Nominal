@@ -34,6 +34,12 @@ pub struct Press {
     pub stock: Metals,
     pub product: usize,
     pub work: f32,
+    /// The pile in front of the crafter that is used, if there are several.
+    pub spot: usize,
+    /// What the repair bots are waiting for, which comes before what the crew chose:
+    /// a recipe, and the pile it is to come out on. It begins with the next piece.
+    pub want: Option<(usize, usize)>,
+    pub order: Option<(usize, usize)>,
     /// Seconds since something was fed in.
     idle: f32,
     /// Working parts, each to be packed in a crate of its own.
@@ -258,12 +264,12 @@ impl Sim {
         self.survey();
     }
     /// The next free place on the tray of a machine.
-    pub(crate) fn free_tray(&self, tray: Tray) -> Option<(usize, usize)> {
+    pub(crate) fn free_tray(&self, tray: Tray, only: Option<usize>) -> Option<(usize, usize)> {
         let trays = self
             .piles
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.tray == tray);
+            .filter(|(k, p)| p.tray == tray && only.is_none_or(|o| o == *k));
         trays
             .flat_map(|(k, p)| (0..p.cubes.len()).map(move |i| (k, p, i)))
             .find(|(_, p, i)| p.next(*i) == Some(*i) && self.vacant(p.place(*i)))
@@ -285,7 +291,7 @@ impl Sim {
         if !ready || self.press.wait > 0. {
             return;
         }
-        let Some((pile, i)) = self.free_tray(Tray::Cubes) else {
+        let Some((pile, i)) = self.free_tray(Tray::Cubes, None) else {
             return;
         };
         let w = if !self.press.crates.is_empty() {

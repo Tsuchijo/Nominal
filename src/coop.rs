@@ -429,7 +429,10 @@ impl Sim {
                 add(&[color, tank]);
             }
             add(&press.stock);
-            add(&[press.work, press.product as f32]);
+            add(&[press.work, press.product as f32, press.spot as f32]);
+            for (a, b) in [press.want, press.order].into_iter().flatten() {
+                add(&[a as f32, b as f32]);
+            }
             add(&press.metals);
             if let Some(a) = arm {
                 add(&a.at.to_array());

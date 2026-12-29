@@ -1233,11 +1233,12 @@ impl Sim {
     /// Places to pass on the way from one part of the ship to another. Empty if
     /// there is no way.
     pub fn route(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
-        self.way(from, to, (RADIUS + 0.2, 2), |i| !self.barred(i))
+        self.way(from, to, (RADIUS + 0.2, 2), |i| !self.barred(i), |_| true)
     }
     /// The same for something of another size, which looks this many steps around either
-    /// end for a place to be, and gets through the doors that `opens` says.
-    pub(crate) fn way(&self, from: Vec3, to: Vec3, (girth, n): (f32, i32), opens: impl Fn(usize) -> bool) -> Vec<Vec3> {
+    /// end for a place to be, and gets through the doors that `opens` says and the rooms
+    /// that `enters` does.
+    pub(crate) fn way(&self, from: Vec3, to: Vec3, (girth, n): (f32, i32), opens: impl Fn(usize) -> bool, enters: impl Fn(usize) -> bool) -> Vec<Vec3> {
         let _t = crate::watch::time(crate::watch::Part::Routes);
         let spot = |c: IVec3| (c * STEP + STEP / 2).as_vec3();
         let node = |p: Vec3| (p / STEP as f32).floor().as_ivec3();
@@ -1248,7 +1249,7 @@ impl Sim {
             .collect();
         let open = |c: IVec3| {
             let p = spot(c);
-            if self.ship.tile_pod(p).is_none() {
+            if !self.ship.tile_pod(p).is_some_and(&enters) {
                 return false;
             }
             // They open hatches as they come to them.

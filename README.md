@@ -237,7 +237,7 @@ The battery lasts 15 minutes, and charges in one in the cradle while the bay has
 
 REPAIR BOTS is a station that goes on a wall of a plain room, under INSIDE in the yard. Three small bots live in it. They come out by themselves when the ship is damaged. Leaks come first: a bot takes a foam canister off a shelf and seals them. Then they weld with hull plates, wiring before the rest, and take away foam that is no longer needed. What is left goes back on a shelf. They open doors on their way and shut them again.
 
-Touch a row of the screen to change a setting: whether they come out by themselves, seal leaks, weld, do wires first and go into rooms without air, and how many canisters and plates they leave on the shelves for you. The yellow row calls them back or sends them out by hand. Below that is what each one is doing and what is left in store. They stay inside the ship, so what is outside and away from a wall is up to you, and so is a room that is gone altogether. Without power at the station they stop where they are.
+Touch a row of the screen to change a setting: whether they come out by themselves, seal leaks, weld, do wires first and go into rooms without air, and how many canisters and plates they leave on the shelves for you. RESTOCK is how many foam canisters, hull plates and door seals they keep on the shelves, 4 of each unless you change it. They have a crafter in a room make what is missing and carry it over, as long as there is metal and ice in it and room on the shelves. They cannot get to the one in a hangar. The yellow row calls them back or sends them out by hand. Below that is what each one is doing and what is left in store. They never open a door between air and open space, and stay out of hangars and of airlocks that are pumped out or open. They stay inside the ship, so what is outside and away from a wall is up to you, and so is a room that is gone altogether. Without power at the station they stop where they are.
 
 ### Spin
 
@@ -346,7 +346,7 @@ If your own ship loses every bridge, engine or trunk hub for good, the run is ov
 
 ### The crafter
 
-Every hangar has a CRAFTER, in the corner beside the doors. Click it with a cube of metal or ice in hand to put that in. Ice melts into water. With empty hands, click it to choose what it makes. The next piece comes out on the tray in front.
+Every hangar has a CRAFTER, in the corner beside the doors. Another one, under INSIDE in the yard, goes on the wall of any room. They share the metal and water that you put in, and the one you clicked last does the work. Click it with a cube of metal or ice in hand to put that in. Ice melts into water. With empty hands, click it to choose what it makes. The next piece comes out on the tray in front.
 
 | Makes | Out of | Time | Power |
 | --- | --- | --- | --- |
@@ -361,8 +361,9 @@ Every hangar has a CRAFTER, in the corner beside the doors. Click it with a cube
 
 - It goes on with the same thing until it runs out. It holds up to 4 t of each. If it is set to something it has nothing for, a cube of the other kind switches it over.
 - Fuel runs straight into the tanks, through the ship's own lines, and waits when they are full.
-- The tray holds 3 pieces. When it is full the crafter waits, unless it makes fuel.
+- The tray holds 3 pieces, or 2 on the one for rooms. When it is full the crafter waits, unless it makes fuel.
 - It draws nothing while it waits. Rolling slugs dims the cabin lights and makes heat, and if the reactors and batteries cannot keep up, the breaker trips.
+- With a [REPAIR BOTS](#repair-bots) station aboard, a crafter in a room also makes what is short on your shelves. That comes first, after the piece it is at.
 - It has a row of its own on the breaker panel, so you can stop it there. It carries on where it left off.
 
 ### Asteroids
@@ -488,7 +489,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, map, map-galaxy, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, bots, bots-haul, bots-foam, bots-weld, hold- or mate-hold- and then laser, foam, saw, weld, pistol, shotgun or extinguisher, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, map, map-galaxy, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, bots, bots-haul, bots-foam, bots-weld, crafter-room, hold- or mate-hold- and then laser, foam, saw, weld, pistol, shotgun or extinguisher, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

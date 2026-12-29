@@ -65,6 +65,35 @@ keep = [[-10, 11, -16, 10, 21, 6]]
 price = 6000
 stats = { mass = 2.5, draw = 0.2, heat = 0.1, battery = 24, discharge = 1 }
 
+# Stands on the wall of any room. The tray holds two pieces. It shares what is in the
+# hoppers with the crafter of a hangar. See src/craft.rs.
+[[module]]
+id = "CRAFTER_UNIT"
+name = "CRAFTER"
+group = "INSIDE"
+note = "MAKES PLATES, SEALS, AMMO, FUEL AND FOAM OUT OF METAL AND ICE. REPAIR BOTS FILL YOUR SHELVES FROM IT"
+system = "crafter"
+mount = "large"
+interior = true
+upright = true
+price = 5000
+stats = { mass = 4, draw = 14, heat = 4 }
+pile = [[-14, 11, 1, 2, 1, 1]]
+draw = [
+  { box = [-18, 0, -22, 18, 10, 22], m = "orange" },
+  { box = [-18, 0, -22, 18, 1, 22], m = "dark" },
+  { box = [-16, 10, -20, 16, 10, -2], m = "black" },
+  { box = [-18, 10, 0, 18, 10, 16], m = "dark" },
+  { box = [-15, 4, -16, 7, 10, -4], m = "none" },
+  { box = [-15, 4, -16, 7, 4, -4], m = "dark" },
+  { drum = [-15, 7, -13, 23], axis = "x", r = [2.5, 2.5], m = "grey" },
+  { drum = [-15, 7, -7, 23], axis = "x", r = [2.5, 2.5], m = "grey" },
+  { box = [-15, 6, -10, 7, 8, -10], m = "copper" },
+  { box = [10, 8, -16, 15, 10, -4], m = "none" },
+  { box = [10, 8, -16, 15, 8, -4], m = "mint" },
+  { box = [-18, 11, -1, 18, 11, -1], m = "white" },
+]
+
 # One desk for every weapon on the hull. See src/gunnery.rs.
 [[module]]
 id = "WEAPONS_CONSOLE"

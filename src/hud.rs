@@ -1304,12 +1304,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         ),
                     ),
                 };
-                h.center(51, style, &format!(" {}   /   {text} ", r.name));
+                let whose = if s.ordered() { " FOR THE SHELVES" } else { "" };
+                h.center(51, style, &format!(" {}{whose}   /   {text} ", r.name));
                 let held = |k: usize| format!("{:.1} T {}", s.press.stock[k], stuff(k));
                 let (metal, water) = (held(nominal::asteroid::METAL), held(nominal::asteroid::ICE));
                 h.center(48, 1, &format!(" CRAFTER   {metal}   {water} "));
                 if s.tool == Tool::Hands {
-                    h.center(47, 4, " CLICK TO MAKE SOMETHING ELSE ");
+                    h.center(45, 4, " CLICK TO MAKE SOMETHING ELSE ");
                 }
             } else if let Some(pod) = s.aimed_socket() {
                 if s.back.is_some_and(|p| p.spec().breather) && s.free_socket().is_some() {
@@ -2225,7 +2226,10 @@ fn bots(h: &mut Hud, s: &Sim) {
     let (all, far) = b.damage();
     let (style, text) = match () {
         _ if !live(b.all[0].home) => (5, " NO POWER".into()),
-        _ if all == 0 => (1, " NO DAMAGE".into()),
+        _ if all == 0 => match b.lack {
+            Some(why) => (1, format!(" {why}")),
+            None => (1, " NO DAMAGE".into()),
+        },
         _ if far == all => (5, format!(" {far} SPOTS OUT OF REACH")),
         _ => (5, format!(" DAMAGE IN {all} SPOTS")),
     };
@@ -2238,23 +2242,26 @@ fn bots(h: &mut Hud, s: &Sim) {
         ("WIRES FIRST", on(o.wires).into(), o.wires),
         ("AIRLESS ROOMS", on(o.vacuum).into(), o.vacuum),
         ("KEEP ON SHELVES", format!("{} OF EACH", o.keep), o.keep > 0),
+        ("RESTOCK", if o.stock > 0 { format!("TO {} EACH", o.stock) } else { "OFF".into() }, o.stock > 0),
     ];
     for (row, (name, text, lit)) in ROWS.into_iter().zip(rows) {
         line(row, if lit { 4 } else { 1 }, &format!(" {name:19}{text:>10}"));
     }
     let call = if o.auto || b.sent { " CALL THEM BACK" } else { " SEND THEM OUT" };
-    line(ROWS[6], 3, call);
+    line(ROWS[7], 3, call);
     for (k, bot) in b.all.iter().take(3).enumerate() {
         let load = match (bot.load, bot.percent()) {
-            (Some(l), Some(n)) => format!("{} {n:3} %", if l.spec().foam { "FOAM" } else { "PLATE" }),
+            (Some(l), Some(n)) if l.spec().foam => format!("FOAM {n:3} %"),
+            (Some(l), Some(n)) if l.spec().plate => format!("PLATE {n:3} %"),
+            (Some(l), _) => l.spec().name.clone(),
             _ => String::new(),
         };
         let style = if matches!(bot.task, Task::Docked) { 1 } else { 4 };
-        line(18 + k, style, &format!(" {}  {:13}{load:>13}", k + 1, bot.doing()));
+        line(20 + k, style, &format!(" {}  {:13}{load:>13}", k + 1, bot.doing()));
     }
-    let stock = [false, true].map(|f| s.bot_stock(f));
+    let stock = ["PLATES", "FOAM", "DOOR_SEAL"].map(|id| s.on_shelves(id));
     let style = if stock.contains(&0) { 5 } else { 1 };
-    line(22, style, &format!(" STORES  {} PLATES  {} FOAM", stock[0], stock[1]));
+    line(23, style, &format!(" {} PLATES  {} FOAM  {} SEALS", stock[0], stock[1], stock[2]));
 }
 /// The valve panel.
 fn valves(h: &mut Hud, s: &Sim) {
