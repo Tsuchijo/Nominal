@@ -129,7 +129,7 @@ draw = [
 
 [[module]]
 id = "SUIT_LOCKERS"
-name = "SUIT LOCKERS"
+name = "SUIT RACKS"
 group = "INSIDE"
 note = "TWO SUITS. PUT THEM BY AN AIRLOCK"
 mount = "large"

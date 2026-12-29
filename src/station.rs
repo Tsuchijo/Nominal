@@ -401,6 +401,7 @@ impl Sim {
             p.charge = p.spec.capacity;
             p.temp = 20.;
         }
+        self.restock_suits();
         self.coolant = 20.;
         self.fires.clear();
         for i in &mut self.items {

@@ -1,11 +1,11 @@
-//! Putting on a suit, and what happens without one when the air is gone. Gloves
+//! Suits on their racks, putting one on, and what happens without one when the air is gone. Gloves
 //! are too clumsy for the ship's controls, so nobody can wear one all the time.
 //! Tools work either way.
 use crate::{
     ship::Mount,
     sim::{Mode, Sim, DT},
 };
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Quat, Vec3};
 /// Seconds to put a suit on or take it off.
 pub const CHANGE: f32 = 5.;
 /// Seconds without air before the crew member blacks out for good.
@@ -23,14 +23,42 @@ pub const RESERVE: f32 = 60.;
 pub const THIN: f32 = 0.1;
 /// Getting your breath back is this much quicker than losing it.
 const RECOVER: f32 = 3.;
-/// Farthest from the locker while changing, in cells.
+/// Farthest from the rack while changing, in cells.
 const REACH: f32 = 50.;
+/// A place for one suit.
+#[derive(Clone, Copy, Debug)]
+pub struct Rack {
+    /// A cell of its back. The rack is gone when that is.
+    pub root: IVec3,
+    /// Where the eyes of the suit are, and which way it looks.
+    pub eye: Vec3,
+    pub turn: Quat,
+}
+impl Rack {
+    /// The middle of the suit.
+    pub fn middle(&self) -> Vec3 {
+        self.eye - Vec3::Y * 8.
+    }
+}
+/// One that nobody wears.
+#[derive(Clone, Copy, Debug)]
+pub struct Suit {
+    /// Its color, counted as in wardrobe.rs.
+    pub color: u8,
+    /// Seconds of oxygen in it.
+    pub tank: f32,
+}
+impl Default for Suit {
+    fn default() -> Self {
+        Self { color: 0, tank: TANK }
+    }
+}
 #[derive(Clone)]
 pub struct Crew {
     pub suited: bool,
     /// Seconds of oxygen left in the suit.
     pub tank: f32,
-    /// Seconds spent changing, and the locker being used.
+    /// Seconds spent changing, and the middle of the rack being used.
     pub changing: Option<(f32, Vec3)>,
     /// Seconds without air.
     pub gasping: f32,
@@ -83,10 +111,96 @@ impl Sim {
         pods.flat_map(|(i, p)| parts(&p.mount).into_iter().flatten().map(move |b| (i, b)))
             .find(|(_, (lo, hi))| c.cmpge(*lo).all() && c.cmple(*hi).all())
     }
-    /// Middle of the suit locker under the crosshair, within reach.
-    pub fn aimed_locker(&self) -> Option<Vec3> {
-        let (_, (lo, hi)) = self.aimed_box(|m| m.lockers)?;
-        Some((lo + hi + 1).as_vec3() * 0.5)
+    /// Every rack that is still there: its pod, its number in that, and itself.
+    pub fn racks(&self) -> impl Iterator<Item = (usize, usize, Rack)> + '_ {
+        let pods = self.ship.pods.iter().enumerate();
+        let all = pods.flat_map(|(i, p)| {
+            p.mount.racks.into_iter().enumerate().filter_map(move |(k, r)| Some((i, k, r?)))
+        });
+        all.filter(|(_, _, r)| !matches!(self.hull.get(r.root), 0 | 14))
+    }
+    /// The rack under the crosshair, within reach, with or without a suit.
+    pub fn aimed_rack(&self) -> Option<(usize, usize, Rack)> {
+        let d = self.basis()[0];
+        let wall = self.hull.pick(self.pos, d).map_or(44., |p| p.distance(self.pos).min(44.));
+        let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
+        let near = |r: &Rack| {
+            let to = r.middle() - self.pos;
+            let half = Vec3::new(5.6, 18., 5.6);
+            let (a, b) = ((to - half) * inv, (to + half) * inv);
+            let (from, end) = (a.min(b).max_element(), a.max(b).min_element());
+            (from < end && end > 0. && from < wall).then_some(from.max(0.))
+        };
+        let all = self.racks().filter_map(|r| Some((near(&r.2)?, r)));
+        all.min_by(|a, b| a.0.total_cmp(&b.0)).map(|r| r.1)
+    }
+    /// Whether a rack is of use now, or else why not. A suit goes on an empty one. When
+    /// there is none left aboard, a full one takes it as well, so that nobody has to stay
+    /// in theirs.
+    pub fn rack_ready(&self, pod: usize, k: usize) -> Result<(), &'static str> {
+        let full = self.ship.pods[pod].suits[k].is_some();
+        match (self.crew.suited, full) {
+            (false, false) => Err("NO SUIT ON THIS RACK"),
+            (true, true) if self.racks().any(|(i, k, _)| self.ship.pods[i].suits[k].is_none()) => {
+                Err("ONE SUIT TO A RACK   /   USE AN EMPTY ONE")
+            }
+            _ => Ok(()),
+        }
+    }
+    /// Start changing at the rack in view, or stop. False if there is none.
+    pub(crate) fn use_rack(&mut self) -> bool {
+        let Some((pod, k, rack)) = self.aimed_rack() else { return false };
+        if self.crew.changing.take().is_some() {
+            return true;
+        }
+        match self.rack_ready(pod, k) {
+            Ok(()) => self.crew.changing = Some((0., rack.middle())),
+            Err(why) => self.notify(why),
+        }
+        true
+    }
+    /// The suit goes from the rack at `at` onto them, or back. Those who bring their own,
+    /// as raiders do, change where they are.
+    fn swap_suit(&mut self, at: Vec3) {
+        let rack = self.racks().find(|r| r.2.middle() == at);
+        if let Some((pod, k, _)) = rack {
+            // Somebody else may have been quicker.
+            if let Err(why) = self.rack_ready(pod, k) {
+                return self.notify(why);
+            }
+            let color = self.look.map_or(self.id as u8 % 2, |l| l.suit);
+            let place = &mut self.ship.pods[pod].suits[k];
+            if self.crew.suited {
+                *place = Some(Suit { color, tank: self.crew.tank });
+            } else if let Some(suit) = place.take() {
+                self.crew.tank = suit.tank;
+            }
+        }
+        self.crew.suited = !self.crew.suited;
+        self.notify(if self.crew.suited { "SUIT ON" } else { "SUIT OFF" });
+    }
+    /// Somebody else fetched them one, from the first rack that has any.
+    pub(crate) fn spend_suit(&mut self) {
+        let full = |r: &(usize, usize, Rack)| self.ship.pods[r.0].suits[r.1].is_some();
+        let first = self.racks().find(full);
+        if let Some((pod, k, _)) = first {
+            self.ship.pods[pod].suits[k] = None;
+        }
+    }
+    /// New suits for those that were lost, but none for those that somebody wears.
+    pub(crate) fn restock_suits(&mut self) {
+        let mut worn = self.crew.suited as usize;
+        worn += self.mate.as_ref().is_some_and(|m| m.crew.suited) as usize;
+        for p in &mut self.ship.pods {
+            for (rack, suit) in p.mount.racks.iter().zip(&mut p.suits) {
+                match suit {
+                    Some(s) => s.tank = TANK,
+                    None if rack.is_none() => {}
+                    None if worn > 0 => worn -= 1,
+                    None => *suit = Some(Suit::default()),
+                }
+            }
+        }
     }
     /// Whether somebody without a suit could breathe here.
     pub fn breathable(&self) -> bool {
@@ -146,17 +260,12 @@ impl Sim {
         if let Some((t, at)) = self.crew.changing {
             if self.mode != Mode::Suit || self.pos.distance(at) > REACH {
                 self.crew.changing = None;
-                self.notify("TOO FAR FROM THE LOCKER");
+                self.notify("TOO FAR FROM THE RACK");
             } else if t + DT < CHANGE {
                 self.crew.changing = Some((t + DT, at));
             } else {
                 self.crew.changing = None;
-                self.crew.suited = !self.crew.suited;
-                self.notify(if self.crew.suited {
-                    "SUIT ON"
-                } else {
-                    "SUIT OFF"
-                });
+                self.swap_suit(at);
             }
         }
         if self.crew.lost {

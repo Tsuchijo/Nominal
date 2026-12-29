@@ -420,6 +420,10 @@ impl Sim {
         }
         for ((f, hull, ship, items, arm), press, ..) in ships {
             add(&[press.tonnes()]);
+            for suit in ship.pods.iter().flat_map(|p| p.suits) {
+                let (color, tank) = suit.map_or((-1., 0.), |s| (s.color as f32, s.tank));
+                add(&[color, tank]);
+            }
             add(&press.stock);
             add(&[press.work, press.product as f32]);
             add(&press.metals);

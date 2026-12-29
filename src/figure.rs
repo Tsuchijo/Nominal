@@ -76,9 +76,11 @@ pub enum Piece {
     Hock,
     Foot,
 }
-const PIECES: [Piece; 9 + HAIRS as usize] = {
+/// Nobody's head at all, for a suit on its rack.
+pub const EMPTY: u8 = HAIRS as u8;
+const PIECES: [Piece; 10 + HAIRS as usize] = {
     use Piece::*;
-    [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Torso, Tail, Upper, Fore, ForeLeft, Thigh, Shin, Hock, Foot]
+    [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Head(EMPTY), Torso, Tail, Upper, Fore, ForeLeft, Thigh, Shin, Hock, Foot]
 };
 /// Pieces that somebody is drawn with.
 pub const COUNT: usize = 15;
@@ -137,6 +139,7 @@ impl Piece {
     fn look(self, p: Vec3, suited: bool, grain: i32) -> u8 {
         let a = Vec3::new(p.x.abs(), p.y, p.z);
         match self {
+            Piece::Head(EMPTY) => helmet(p).filter(|_| suited).unwrap_or(0),
             Piece::Head(h) if suited => helmet(p).or_else(|| face(a, p, true, grain, h)).unwrap_or(0),
             Piece::Head(h) => face(a, p, false, grain, h).unwrap_or(0),
             Piece::Torso if suited => pack(a, p),

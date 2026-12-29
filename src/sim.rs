@@ -746,11 +746,7 @@ impl Sim {
         if self.work_piece() {
             return;
         }
-        if let Some(at) = self.aimed_locker() {
-            self.crew.changing = match self.crew.changing {
-                Some(_) => None,
-                None => Some((0., at)),
-            };
+        if self.use_rack() {
             return;
         }
         if self.aimed_bunk() {

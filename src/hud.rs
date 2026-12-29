@@ -1197,9 +1197,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.center(51, 3, &format!(" GRAB   {text}{keys} "));
             } else if s.aimed_bunk() {
                 h.center(51, 4, " F   CHANGE YOUR LOOK ");
-            } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
-                let act = if s.crew.suited { "TAKE OFF" } else { "PUT ON" };
-                h.center(51, 3, &format!(" {act} SUIT "));
+            } else if let Some((pod, k, _)) = s.aimed_rack().filter(|_| s.crew.changing.is_none()) {
+                match (s.rack_ready(pod, k), s.crew.suited) {
+                    (Err(why), _) => h.center(51, 4, &format!(" {why} ")),
+                    (_, true) => h.center(51, 3, " HANG UP YOUR SUIT "),
+                    _ => h.center(51, 3, " PUT ON SUIT "),
+                }
             } else if let Some(u) = s.aimed_unit() {
                 let u = &s.units[u];
                 let t = (u.left / u.rooms.max(1) as f32) as u32;

@@ -628,6 +628,9 @@ impl Sim {
             self.board();
         }
         let cause = self.crew.health.cause;
+        if !self.crew.suited {
+            self.spend_suit();
+        }
         self.crew = crate::locker::Crew {
             suited: true,
             ..Default::default()

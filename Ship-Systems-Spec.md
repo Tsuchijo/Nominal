@@ -210,9 +210,9 @@ Built, in airlocks and loading bays.
 
 ## Suits
 
-Built. The crew start without a suit, and lockers are on the command deck, in airlocks and in the locker room. The locker room is a one-tile room with four suit lockers and slots for foam and hull plates, meant to go between a ship and its airlock.
+Built. The crew start without a suit, and suit racks are on the command deck, in airlocks and in the locker room. Each holds one suit, with its own color and oxygen. The locker room is a one-tile room with three racks and slots for foam and hull plates, meant to go between a ship and its airlock.
 
-- Changing takes 5 seconds, next to the locker.
+- Changing takes 5 seconds, next to the rack. Suits go back on an empty one, or on any if none is free.
 - Ship controls do not work in a suit, so wearing one all the time is not an option. Hatches and tools work either way.
 - A suit holds 4 minutes of oxygen. It fills up again where there is air, and faster beside an oxygen station.
 - Below 0.1 atm without a suit, the player has 30 seconds. This is generous for testing.

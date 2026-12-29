@@ -536,7 +536,9 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
         if(ahead<-ball.w||ahead-ball.w>h.t||dot(to,to)-ahead*ahead>ball.w*ball.w){continue;}
         let info=handles.people[i].info;
         let turned=handles.people[i].parts[1u];
-        let eye=eyeballs(i,in_head(i,o),turn(vec4f(-turned.xyz,turned.w),d),h.t);
+        // Nobody looks out of an empty suit.
+        var eye=vec4f(0.,0.,0.,1e9);
+        if(handles.people[i].gaze.w<.5){eye=eyeballs(i,in_head(i,o),turn(vec4f(-turned.xyz,turned.w),d),h.t);}
         if(eye.w<h.t){
             let n=turn(turned,eye.xyz);
             h=Hit(o+eye.w*d+n*.02,n,select(clad(i),gaze(i),eye_seen==3u||eye_seen==12u)+eye_seen+select(0u,32u,info.z>.5),eye.w);

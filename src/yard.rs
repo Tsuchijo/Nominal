@@ -1785,6 +1785,30 @@ fn controllers(p: &mut Pen, x: [Option<i32>; 2], [desk, back]: [i32; 2], eye: f3
         Some(Plate::new(p.point(at), turn(Vec3::Y), turn(Vec3::NEG_Z)))
     })
 }
+/// A suit on a rack that is bolted on at `root`, with its eyes over `at` and facing `out`.
+fn hang(p: &Pen, root: [i32; 3], at: [f32; 2], out: Vec3) -> crate::locker::Rack {
+    let turn = Quat::from_rotation_y((-out.x).atan2(-out.z));
+    crate::locker::Rack {
+        root: p.cell(root.into()),
+        eye: p.point(Vec3::new(at[0], 3.6, at[1])),
+        turn: (p.basis.quat() * turn).normalize(),
+    }
+}
+/// A post in one corner of a room, with a suit that faces the middle.
+fn corner_rack(p: &mut Pen, x: i32, z: i32) -> crate::locker::Rack {
+    let mut rect = |a: [i32; 3], b: [i32; 3], m| {
+        p.rect([a[0] * x, a[1], a[2] * z], [b[0] * x, b[1], b[2] * z], m);
+    };
+    rect([20, -13, 20], [23, 10, 23], 3);
+    rect([19, -13, 23], [19, 10, 23], 1);
+    rect([23, -13, 19], [23, 10, 19], 1);
+    rect([12, 11, 12], [23, 11, 23], 1);
+    rect([12, 11, 12], [12, 11, 23], 4);
+    rect([12, 11, 12], [23, 11, 12], 4);
+    rect([14, 11, 14], [19, 11, 19], 11);
+    let at = [x as f32 * 16.2 + 0.5, z as f32 * 16.2 + 0.5];
+    hang(p, [22 * x, 0, 22 * z], at, Vec3::new(-x as f32, 0., -z as f32))
+}
 /// A raised metal board for a column of switches, one cell thick, in a frame.
 fn board(p: &mut Pen, lo: [i32; 3], hi: [i32; 3]) {
     p.rect(lo, hi, 2);
@@ -1857,28 +1881,30 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     let spots: &[(i32, i32)] = if has("helm") {
         &[(19, 19)]
     } else if has("command deck") {
-        &[(-19, 91)]
+        &[(-19, 90)]
     } else if has("airlock") {
         &[(-19, 19)]
     } else if has("bay lock") {
         &[(-19, 19), (-19, -19)]
     } else if has("lockers") {
-        &[(-19, -15), (-19, -5), (-19, 5), (-19, 15)]
+        &[(-19, -15), (-19, 0), (-19, 15)]
     } else {
         &[]
     };
-    for (locker, &(x, z)) in m.lockers.iter_mut().zip(spots) {
-        // Away from the corners it has to reach the flat of the wall.
-        let back = if z.abs() == 19 { x - 3 } else { -23 };
-        let (a, b) = (
-            p.cell(IVec3::new(back, -13, z - 3)),
-            p.cell(IVec3::new(x + 3, 11, z + 3)),
-        );
-        p.rect([back, -13, z - 3], [x + 3, 11, z + 3], 1);
-        p.rect([back, -13, z - 3], [x + 3, -13, z + 3], 4);
-        p.rect([back, -5, z - 3], [x + 3, -4, z + 3], 11);
-        p.rect([back, 0, z - 3], [x + 3, 6, z + 3], 8);
-        *locker = Some((a.min(b), a.max(b)));
+    for (rack, &(x, z)) in m.racks.iter_mut().zip(spots) {
+        *rack = Some(match z.abs() == 19 {
+            true => corner_rack(p, x.signum(), z.signum()),
+            false => {
+                p.rect([-23, -13, z - 5], [-22, 10, z + 5], 3);
+                for z in [z - 5, z + 5] {
+                    p.rect([-23, -13, z], [-21, 10, z], 1);
+                }
+                p.rect([-23, 11, z - 5], [-10, 11, z + 5], 1);
+                p.rect([-10, 11, z - 5], [-10, 11, z + 5], 4);
+                p.rect([-19, 11, z - 3], [-13, 11, z + 3], 11);
+                hang(p, [-23, 0, z], [-14.5, z as f32 + 0.5], Vec3::X)
+            }
+        });
     }
     if module
         .fixtures
@@ -2180,16 +2206,17 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             }
         }
         "suit lockers" => {
-            for (k, x) in [-6, 6].into_iter().enumerate() {
-                let (a, b) = (
-                    p.cell(IVec3::new(x - 4, -13, -23)),
-                    p.cell(IVec3::new(x + 4, 11, -16)),
-                );
-                p.rect([x - 4, -13, -23], [x + 4, 11, -16], 1);
-                p.rect([x - 4, -13, -23], [x + 4, -13, -16], 4);
-                p.rect([x - 4, -5, -23], [x + 4, -4, -16], 11);
-                p.rect([x - 3, 0, -16], [x + 3, 6, -16], 8);
-                m.lockers[k] = Some((a.min(b), a.max(b)));
+            for (k, x) in [-6, 5].into_iter().enumerate() {
+                let (l, r) = if k == 0 { (-10, -1) } else { (1, 10) };
+                p.rect([l, -13, -23], [r, 10, -22], 3);
+                p.rect([l, 11, -23], [r, 11, -16], 1);
+                p.rect([l, 11, -16], [r, 11, -16], 4);
+                // One a little in front of the other, since helmets are wide.
+                let z = -14.5 + 4. * k as f32;
+                m.racks[k] = Some(hang(p, [x, 0, -23], [x as f32 + 0.5, z], Vec3::Z));
+            }
+            for x in [-10, 0, 10] {
+                p.rect([x, -13, -23], [x, 10, -21], 1);
             }
         }
         "drive" => {

@@ -69,7 +69,9 @@ const PEOPLE: usize = 9;
 /// Switches drawn at once, the rows of their buffer, and how far off they show.
 const HANDLES: usize = 48;
 const FOLK_AT: usize = 1 + 6 * HANDLES;
-const HANDLE_ROWS: usize = FOLK_AT + PEOPLE * FOLK_ROWS;
+/// People and empty suits together. More would not fit into the 16 KiB of a uniform.
+const FOLK: usize = 14;
+const HANDLE_ROWS: usize = FOLK_AT + FOLK * FOLK_ROWS;
 /// Rows for each of the people, who come after the switches.
 const FOLK_ROWS: usize = 7 + 3 * figure::COUNT;
 /// How far somebody in a seat turns their head at most, in radians.
@@ -377,6 +379,12 @@ impl Game {
         // The nearest, if there are too many of them.
         all.sort_by(|a, b| far(a).total_cmp(&far(b)));
         all.truncate(PEOPLE);
+        if self.lineup.is_empty() {
+            let mut suits = self.hung();
+            suits.sort_by(|a, b| far(a).total_cmp(&far(b)));
+            suits.truncate(FOLK - all.len());
+            all.extend(suits);
+        }
         rows[0][1] = (all.len() as f32).to_bits();
         for (p, a) in all.iter().zip(rows[FOLK_AT..].chunks_mut(FOLK_ROWS)) {
             let mut put = |i: usize, v: glam::Vec4| a[i] = v.to_array().map(f32::to_bits);
@@ -409,11 +417,43 @@ impl Game {
             // No face or badge goes with arms alone, so those are put out of sight.
             let face = p.frame.eye + Vec3::Y * if p.arms { 1e4 } else { 0. };
             put(4, face.extend(p.name.len().min(16) as f32));
-            put(6, p.act.gaze.extend(0.));
+            put(6, p.act.gaze.extend((p.act.hair == figure::EMPTY) as u8 as f32));
             for (k, b) in p.name.bytes().take(16).enumerate() {
                 a[5][k / 4] |= (b.to_ascii_uppercase() as u32) << (8 * (k % 4));
             }
         }
+    }
+    /// Suits that nobody wears, on their racks nearby.
+    fn hung(&self) -> Vec<Posed> {
+        let s = &self.sim;
+        let act = Act { suited: true, limp: true, hair: figure::EMPTY, floor: Some(25.4), ..Default::default() };
+        let one = |link: Option<Link>, rack: &nominal::locker::Rack, suit: &nominal::locker::Suit| {
+            let own = nominal::body::Frame::new(rack.eye, rack.turn, Default::default());
+            let own = nominal::body::Frame { trunk: rack.turn, legs: rack.turn, ..own };
+            let frame = link.map_or(own, |l| own.moved(l, true));
+            let livery = Livery::Crew(suit.color);
+            Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, name: "" }
+        };
+        let mut out = Vec::new();
+        let ships = std::iter::once((None, &s.ship, &s.hull));
+        let links = s.links();
+        let others = s.others().filter_map(|o| {
+            let link = links.iter().find(|l| l.0 == o.slot)?.1;
+            Some((Some(link), &o.ship, &o.hull))
+        });
+        for (link, ship, hull) in ships.chain(others) {
+            for p in &ship.pods {
+                for (rack, suit) in p.mount.racks.iter().zip(&p.suits) {
+                    let (Some(rack), Some(suit)) = (rack, suit) else { continue };
+                    if matches!(hull.get(rack.root), 0 | 14) {
+                        continue;
+                    }
+                    out.push(one(link, rack, suit));
+                }
+            }
+        }
+        out.retain(|p| p.frame.eye.distance(s.pos) < 400.);
+        out
     }
     /// Where everybody is and what they are doing.
     fn gather(&mut self, dt: Option<f32>) -> Vec<Posed> {
@@ -3215,7 +3255,7 @@ fn custom_view(
                 _ => System::None,
             };
             let fits = |p: &&nominal::ship::Pod| {
-                let locker = kind != System::None || p.mount.lockers[0].is_some();
+                let locker = kind != System::None || p.mount.racks[0].is_some();
                 p.system == kind && p.inside && locker
             };
             let p = s.ship.pods.iter().find(fits).expect("equipment like that");
@@ -3419,17 +3459,56 @@ fn custom_view(
         }
         "locker-room" => {
             let pods = &s.ship.pods;
-            let p = pods.iter().find(|p| p.mount.lockers[1].is_some());
+            let p = pods.iter().find(|p| p.mount.racks[1].is_some());
             let p = p.expect("no locker room");
-            let mid = |b: Option<(glam::IVec3, glam::IVec3)>| {
-                let (lo, hi) = b.unwrap();
-                (lo + hi + 1).as_vec3() * 0.5
-            };
-            let (a, b) = (mid(p.mount.lockers[0]), mid(p.mount.lockers[3]));
+            let (a, b) = (p.mount.racks[0].unwrap().middle(), p.mount.racks[1].unwrap().middle());
             let along = (b - a).normalize();
             s.pos = p.center + 0.5 - along * 26. + (p.center - a).with_y(0.).normalize() * 4.;
             let d = (b - along * 6. - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z));
+        }
+        // In front of the nth rack of the ship. The last ones show somebody else's suit
+        // there, and none.
+        _ if view.starts_with("rack-") => {
+            let n: usize = view.split('-').nth(1).and_then(|n| n.parse().ok()).expect("a number");
+            let (pod, k, rack) = s.racks().nth(n).expect("a rack");
+            s.pos = rack.eye + rack.turn * Vec3::new(5., 0., -25.);
+            s.head = nominal::camera::level((rack.middle() - s.pos).normalize());
+            if view.ends_with("own") {
+                s.act(nominal::coop::Action::Wear([4, 2, 1, 0]));
+                s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100. });
+            }
+            if view.ends_with("use") {
+                let log = |s: &Sim, what| eprintln!("{what}: suited {} rack {:?} message {}", s.crew.suited, s.ship.pods[pod].suits[k], s.message);
+                let click = |s: &mut Sim| {
+                    s.act(nominal::coop::Action::Primary);
+                    for _ in 0..330 {
+                        let at = s.pos;
+                        s.step(nominal::flight::Input { brake: true, ..Default::default() });
+                        (s.pos, s.velocity) = (at, Vec3::ZERO);
+                    }
+                };
+                s.act(nominal::coop::Action::Wear([4, 2, 2, 0]));
+                click(s);
+                log(s, "on");
+                click(s);
+                log(s, "off");
+                click(s);
+                log(s, "on again");
+                let (other, n, _) = s.racks().find(|r| (r.0, r.1) != (pod, k)).unwrap();
+                s.ship.pods[pod].suits[k] = Some(Default::default());
+                s.ship.pods[other].suits[n] = None;
+                click(s);
+                log(s, "full, another free");
+                for p in &mut s.ship.pods {
+                    p.suits = p.mount.racks.map(|r| r.map(|_| Default::default()));
+                }
+                click(s);
+                log(s, "full, none free");
+                s.ship.pods[pod].suits[k] = None;
+                click(s);
+                log(s, "empty, nothing on");
+            }
         }
         // Facing the suit locker on a bridge that has lost its air.
         "locker" => {
@@ -3439,8 +3518,7 @@ fn custom_view(
             let c = s.ship.pods[0].center + 0.5;
             s.hull.cut(c + Vec3::X * 10., c + Vec3::X * 34., 5.);
             s.fracture();
-            let (lo, hi) = s.ship.pods[0].mount.lockers[0].unwrap();
-            let to = (lo + hi + 1).as_vec3() * 0.5;
+            let to = s.ship.pods[0].mount.racks[0].unwrap().middle();
             for _ in 0..1500 {
                 s.pos = to + Vec3::new(24., 2., -6.);
                 s.velocity = Vec3::ZERO;

@@ -183,8 +183,8 @@ pub struct Mount {
     pub board: Option<crate::switches::Board>,
     /// The main breaker, on a wall next to the panel.
     pub breaker: Option<Plate>,
-    /// Corner cells of each suit locker.
-    pub lockers: [Option<(IVec3, IVec3)>; 4],
+    /// Where suits hang.
+    pub racks: [Option<crate::locker::Rack>; 4],
     /// Corner cells of the bunks on either side.
     pub beds: [Option<(IVec3, IVec3)>; 2],
     /// The pressure switch.
@@ -236,6 +236,8 @@ pub struct Seam {
 #[derive(Debug)]
 pub struct Pod {
     pub mount: Mount,
+    /// The suits on its racks.
+    pub suits: [Option<crate::locker::Suit>; 4],
     pub spec: PodSpec,
     pub charge: f32,
     /// Generator core intact. True for everything without one.
@@ -321,8 +323,8 @@ pub struct Ship {
     /// Share of the power that guns are drawing, smoothed for the lights.
     pub sag: f32,
 }
-/// Suit locker of the stock bridge.
-const LOCKER: (IVec3, IVec3) = (IVec3::new(62, 53, 60), IVec3::new(69, 77, 70));
+/// Back of the suit rack on the stock bridge, against the port wall.
+const RACK: (IVec3, IVec3) = (IVec3::new(62, 53, 60), IVec3::new(63, 75, 70));
 pub const BUS_X: i32 = 67;
 pub const BUS_Y: i32 = 49;
 impl PodSpec {
@@ -368,7 +370,11 @@ impl PodSpec {
                 m.panel = panel(15, Vec3::new(80., 56., 38.), Vec3::X);
                 let at = |x| Some(Plate::new(Vec3::new(x, 57., 30.5), Vec3::Y, Vec3::NEG_Z));
                 m.sticks = [at(76.5), at(116.5)];
-                m.lockers[0] = Some(LOCKER);
+                m.racks[0] = Some(crate::locker::Rack {
+                    root: (RACK.0 + RACK.1) / 2,
+                    eye: Vec3::new(71.5, 68., 65.5),
+                    turn: Quat::from_rotation_y(-FRAC_PI_2),
+                });
                 m.plate = Some((IVec3::new(66, 43, 16), IVec3::new(127, 86, 24)));
                 m.seat = Vec3::new(96., 66., 54.);
             }
@@ -453,6 +459,7 @@ impl Pod {
     pub fn new(spec: PodSpec, mount: Mount) -> Self {
         Self {
             mount,
+            suits: mount.racks.map(|r| r.map(|_| Default::default())),
             spec,
             charge: spec.capacity,
             online: true,
@@ -1007,15 +1014,16 @@ fn collar(v: &mut Volume, z: i32) {
         }
     }
 }
-/// A white cabinet with a window and a mint stripe.
-fn locker(v: &mut Volume, (lo, hi): (IVec3, IVec3)) {
-    v.rect(lo.into(), hi.into(), 1);
-    let mut band = |a: i32, b: i32, m| {
-        v.rect(lo.with_y(lo.y + a).into(), hi.with_y(lo.y + b).into(), m);
-    };
-    band(8, 9, 11);
-    band(13, 19, 8);
-    band(0, 0, 4);
+/// A dark board with rails, and an arm over the suit that hangs there.
+fn rack(v: &mut Volume, (lo, hi): (IVec3, IVec3)) {
+    v.rect(lo.into(), hi.into(), 3);
+    for z in [lo.z, hi.z] {
+        v.rect([lo.x, lo.y, z], [hi.x + 1, hi.y, z], 1);
+    }
+    let z = (lo.z + hi.z) / 2;
+    v.rect([lo.x, hi.y + 1, lo.z], [lo.x + 13, hi.y + 1, hi.z], 1);
+    v.rect([lo.x + 13, hi.y + 1, lo.z], [lo.x + 13, hi.y + 1, hi.z], 4);
+    v.rect([lo.x + 4, hi.y + 1, z - 3], [lo.x + 10, hi.y + 1, z + 3], 11);
 }
 fn outfit(v: &mut Volume, s: PodSpec) {
     let z = s.battery().z;
@@ -1051,7 +1059,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
             for x in [75, 115] {
                 v.rect([x, 56, 29], [x + 2, 56, 31], 3);
             }
-            locker(v, LOCKER);
+            rack(v, RACK);
         }
         Role::Distribution => {
             v.rect([61, 50, z - 23], [73, 78, z + 23], 3);
