@@ -78,7 +78,7 @@ pub const BALL: (Vec3, f32, f32) = (Vec3::new(0., 0.2, 0.7), 6.6, 6.1);
 /// have lids of their own, so trace.wgsl draws them. The head has sockets for them.
 pub const EYE: (Vec3, Vec3) = (Vec3::new(2.05, 0.1, -1.95), Vec3::new(1.65, 1.85, 0.95));
 /// How much larger the lids are than the eye below them.
-pub const LID: f32 = 1.12;
+pub const LID: f32 = 1.08;
 /// How far the opening of the helmet reaches around, as a cosine, and how far down it
 /// is tipped, so that there is room for a snout.
 pub const OPEN: f32 = 0.42;
@@ -421,8 +421,10 @@ fn face(a: Vec3, p: Vec3, suited: bool, grain: i32) -> Option<u8> {
         }
     }
     // Room for the eyes, with a brow over them.
-    let q = (a - EYE.0) / (EYE.1 * LID);
-    if q.length() < 0.97 && p.z < EYE.0.z + 0.6 {
+    // There is more of it above, for the lid and its lashes.
+    let q = (a - EYE.0) / EYE.1;
+    let room = if q.y > 0. { 1.09 } else { 0.98 };
+    if q.length() < room && p.z < EYE.0.z + 0.6 {
         return None;
     }
     if round(a, [2., 1.95, -1.5], [2., 0.75, 1.5], 2.3) {

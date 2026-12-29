@@ -373,19 +373,14 @@ fn into_ball(e:vec3f,r:vec3f,size:f32)->f32{
     if(c<=0.){return -1.;}
     return (-b-sqrt(c))/a;
 }
-// How far a place on an eye is below the upper lid and above the lower one, whether it is
-// between the corners, and how high the corners are there. The opening is nearly round, and
-// a little higher outside.
-fn opening(u:vec3f,shut:f32,mood:f32)->vec4f{
-    let across=1.-u.x*u.x/.88;
-    let c=sqrt(max(0.,across));let tilt=.1*u.x;
+// How far a place on an eye is below the upper lid and above the lower one, and how high
+// the edge of the upper one is there. The lower one only comes up to close the eye.
+fn opening(u:vec3f,shut:f32,mood:f32)->vec3f{
+    let c=sqrt(max(0.,1.-u.x*u.x/1.3));let tilt=.1*u.x;
     // Shut, both meet in a curve that hangs down.
-    let up=mix(.62-.08*abs(mood),-.42,shut)*c+tilt;
-    let low=mix(-.8,-.42,shut)*c+tilt;
-    // Away from the lids and not straight down, so that lines stay as thick at the corners.
-    let steep=max(.35,c);
-    let front=select(-1.,1.,u.z>0.);
-    return vec4f(select(-1.,(up-u.y)*steep,front>0.),select(-1.,(u.y-low)*steep,front>0.),min(across,front),tilt);
+    let up=mix(.62-.08*abs(mood),-.45,shut)*c+tilt;
+    let low=mix(-1.4,-.45,shut*shut)*c+tilt;
+    return vec3f((up-u.y)*max(.5,c),(u.y-low)*max(.5,c),up);
 }
 // Round eyes, and lids that roll over them. `o` and `d` are in the head. Gives the side
 // that was hit and how far it is, and leaves what is there in `eye_seen`.
@@ -451,16 +446,16 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
             m=3u;
             // Large round pupils.
             let q=(u.xy+vec2f(0.,.04))/vec2f(.47,.58);
-            if(dot(q,q)<1.){m=4u;}
-            else if(dot(u.xy,u.xy)>.62||gap.x<.12){m=12u;}
+            if(u.z<.12){m=1u;}
+            else if(dot(q,q)<1.){m=4u;}
+            else if(dot(u.xy,u.xy)>.72||gap.x<.12){m=12u;}
             // Below the edge of a lid.
-            if(gap.x<0.||gap.y<0.){m=4u;}
-        }else if(u.z>0.){
-            // Lashes that get thicker to the outside and end in a flick, and a fine line below.
+            if(u.z>=.12&&(gap.x<0.||gap.y<0.)){m=4u;}
+        }else if(u.z>0.&&gap.x<=0.){
+            // Lashes that get thicker to the outside and end in a flick.
             let long_=lash*(1.+.5*u.x);
-            if(gap.x<=0.&&gap.x>-long_&&gap.z>0.){m=4u;}
-            else if(gap.y<=0.&&gap.y>-.05&&gap.z>0.){m=4u;}
-            else if(u.x>.78&&u.x<1.05&&abs(u.y-gap.w-.1-.8*(u.x-.78))<(.06+.8*lash)*(1.05-u.x)/.27){m=4u;}
+            if(gap.x>-long_){m=4u;}
+            else if(u.x>.72&&u.x<1.03&&abs(u.y-gap.z-.1-.9*(u.x-.72))<(.06+.8*lash)*(1.03-u.x)/.31){m=4u;}
         }
         let n=normalize(u/EYE_SIZE);
         eye_seen=m;
