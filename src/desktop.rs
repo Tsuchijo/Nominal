@@ -963,6 +963,7 @@ impl ApplicationHandler for Client {
                                     K::KeyH => Action::Follow,
                                     K::KeyL => Action::Lamp,
                                     K::KeyV => Action::Reload,
+                                    K::KeyN => Action::Path,
                                     K::KeyJ => Action::Exit,
                                     K::F9 => Action::Refill,
                                     K::Digit1 => Action::Draw(1),

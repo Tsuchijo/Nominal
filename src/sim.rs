@@ -85,6 +85,8 @@ pub struct Sim {
     /// What the ship is locked onto, and whether its nose follows that.
     pub lock: Option<crate::track::Target>,
     pub follow: bool,
+    /// The flight path is shown at the helm.
+    pub path: bool,
     /// How far a seated crew member has turned to look, left and up.
     pub glance: [f32; 2],
     /// Which camera is on the large screen at the helm.
@@ -331,6 +333,7 @@ impl Sim {
             back: None,
             lock: None,
             follow: false,
+            path: false,
             glance: [0.; 2],
             camera: 0,
             zoom: 1.,

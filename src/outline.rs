@@ -89,8 +89,13 @@ fn draw(
     }
     out[0][0] = n as f32;
     let mut m = 0;
-    if s.mode == Mode::Console(Role::Weapons) {
-        for (a, b, light) in cover(s) {
+    let lines = match s.mode {
+        Mode::Console(Role::Weapons) => cover(s),
+        Mode::Console(Role::Bridge) => hoops(s).0,
+        _ => Vec::new(),
+    };
+    {
+        for (a, b, light) in lines {
             let [a, b] = [a, b].map(|p| turn.inverse() * (p - eye));
             let Some((a, b)) = trim(a, b, lens, wide) else {
                 continue;
@@ -104,6 +109,50 @@ fn draw(
     }
     out[0][1] = m as f32;
     (n + m > 0).then_some(out)
+}
+/// How far ahead the hoops are, in metres, and whether that is written on them.
+const HOOPS: [(f32, bool); 6] = [(10., true), (20., true), (40., true), (70., false), (110., true), (170., false)];
+/// Frames as large as the ship where it is about to be, if it goes on drifting the way
+/// it does, or straight ahead of the camera while it lies still. Blue, which is what
+/// brightness below 0 stands for. Then the places of labels, and what those say.
+pub fn hoops(s: &Sim) -> (Vec<(Vec3, Vec3, f32)>, Vec<(Vec3, String)>) {
+    let (mut lines, mut labels) = (Vec::new(), Vec::new());
+    if !s.path || s.mode != Mode::Console(Role::Bridge) || !s.on_screens() || s.trip().is_some() {
+        return (lines, labels);
+    }
+    let view = s.outlook();
+    let (ahead, drift) = (view * Vec3::NEG_Z, s.slip());
+    let speed = drift.length();
+    // Swings over to the drift as that builds up.
+    let way = (drift + ahead * (0.4 - speed).max(0.)).normalize_or(ahead);
+    let flat = |v: Vec3| v - way * v.dot(way);
+    let up = match flat(view * Vec3::Y) {
+        v if v.length() > 0.2 => v,
+        _ => flat(ahead),
+    };
+    let up = up.normalize_or(way.any_orthonormal_vector());
+    let side = way.cross(up);
+    let (middle, half) = s.extent();
+    let reach = |d: Vec3| d.abs().dot(half);
+    let (x, y) = (side * reach(side), up * reach(up));
+    let sure = (speed / 0.4).clamp(0.5, 1.);
+    for (k, (far, named)) in HOOPS.into_iter().enumerate() {
+        let c = middle + way * (reach(way) + far * 20.);
+        let light = -sure * (1. - 0.11 * k as f32);
+        for (a, b) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] {
+            let corner = c + x * a + y * b;
+            lines.push((corner, corner - x * a * 0.45, light));
+            lines.push((corner, corner - y * b * 0.45, light));
+        }
+        if named {
+            let text = match far / speed {
+                t if speed > 0.4 && t < 600. => format!("{far:.0} M  {t:.0} S"),
+                _ => format!("{far:.0} M"),
+            };
+            labels.push((c + x + y, text));
+        }
+    }
+    (lines, labels)
 }
 /// The part of a line in camera axes that is in the picture, on the picture.
 fn trim(a: Vec3, b: Vec3, lens: f32, wide: f32) -> Option<(Vec2, Vec2)> {
@@ -181,4 +230,32 @@ fn cover(s: &Sim) -> Vec<(Vec3, Vec3, f32)> {
         }
     }
     out
+}
+
+#[test]
+fn hoops_go_where_the_ship_drifts() {
+    let text = include_str!("../ships/tug.txt");
+    let mut s = Sim::from_design(&nominal::parts::Design::from_text(text).unwrap());
+    s.pos = s.ship.pods[0].mount.seat;
+    s.mode = Mode::Console(Role::Bridge);
+    s.path = true;
+    let (middle, half) = s.extent();
+    // The middle of the first one is where its corners cancel out.
+    let first = |s: &Sim| {
+        let (lines, labels) = hoops(s);
+        assert_eq!(lines.len(), 8 * HOOPS.len());
+        let c = lines[..8].iter().map(|l| l.0).sum::<Vec3>() / 8.;
+        (c - middle, labels[0].1.clone())
+    };
+    // Straight ahead at rest, ten metres from the bow.
+    let (to, text) = first(&s);
+    assert!(to.distance(Vec3::NEG_Z * (half.z + 200.)) < 0.1, "{to}");
+    assert_eq!(text, "10 M");
+    // Then sideways, and in how long.
+    s.flight.velocity = s.flight.attitude * Vec3::X * 2.;
+    let (to, text) = first(&s);
+    assert!(to.distance(Vec3::X * (half.x + 200.)) < 0.1, "{to}");
+    assert_eq!(text, "10 M  5 S");
+    s.path = false;
+    assert!(hoops(&s).0.is_empty());
 }

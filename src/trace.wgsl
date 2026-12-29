@@ -253,7 +253,7 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 if(w.at.w<.5){
                     // A row of the panel: lamp, OFF, the slot and ON.
                     if(all(abs(p-vec2f(.55,0.))<vec2f(1.3,.3))){m=92u;}
-                    lamp=vec2f(-3.12,0.);r=.2;
+                    lamp=vec2f(.38-half.x,0.);r=.2;
                 }else{
                     // Upright: the slot is between the words.
                     // The lamp is in the middle, between the arms.

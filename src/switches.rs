@@ -82,14 +82,16 @@ pub enum Knob {
     Damp,
     Spin,
     Stop,
+    Path,
 }
 /// In the order they stand in, with the key for each.
-pub const KNOBS: [(Knob, &str); 5] = [
+pub const KNOBS: [(Knob, &str); 6] = [
     (Knob::Lock, "T LOCK ON"),
     (Knob::Face, "H FACE TARGET"),
     (Knob::Damp, "Z DAMPING"),
     (Knob::Spin, "R FREE SPIN"),
     (Knob::Stop, "X FULL STOP"),
+    (Knob::Path, "N FLIGHT PATH"),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lamp {
@@ -140,7 +142,7 @@ impl Switch {
     }
 }
 /// Every switch on a ship that still has a wall behind it.
-pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool; 5]) -> Vec<Switch> {
+pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool; 6]) -> Vec<Switch> {
     let mut out = Vec::new();
     let rows = ship.rows();
     let pitch = ship.pitch();
@@ -276,14 +278,14 @@ impl Sim {
     }
     pub fn switches(&self) -> Vec<Switch> {
         let f = &self.flight;
-        let helm = [self.lock.is_some(), self.follow, f.damp, f.free, self.autopilot];
+        let helm = [self.lock.is_some(), self.follow, f.damp, f.free, self.autopilot, self.path];
         all(&self.ship, &self.hull, self.cabin.as_ref(), helm)
     }
     /// Those of the other ship, in its own cells.
     pub fn far_switches(&self) -> Vec<Switch> {
         let far = self.other.as_ref();
         far.map_or(Vec::new(), |o| {
-            let helm = [o.lock.is_some(), o.follow, o.flight.damp, o.flight.free, o.autopilot];
+            let helm = [o.lock.is_some(), o.follow, o.flight.damp, o.flight.free, o.autopilot, o.path];
             all(&o.ship, &o.hull, o.cabin.as_ref(), helm)
         })
     }
@@ -335,6 +337,7 @@ impl Sim {
             Knob::Face => self.toggle_follow(),
             Knob::Damp => self.toggle_damping(),
             Knob::Spin => self.toggle_spin(),
+            Knob::Path => self.toggle_path(),
             Knob::Stop => {
                 self.autopilot = !self.autopilot;
                 self.notify(match self.autopilot {

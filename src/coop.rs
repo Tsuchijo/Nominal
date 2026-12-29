@@ -39,6 +39,8 @@ pub enum Action {
     Order,
     /// V: a fresh magazine.
     Reload,
+    /// N: the flight path on the large screen.
+    Path,
 }
 /// Marks the action that carries raw bytes.
 const PAPER: u8 = 16;
@@ -85,6 +87,7 @@ impl Frame {
                 Action::Exit => (14, 0.),
                 Action::Order => (15, 0.),
                 Action::Reload => (17, 0.),
+                Action::Path => (18, 0.),
                 Action::Paper(_) => unreachable!(),
             };
             out.push(tag);
@@ -152,6 +155,7 @@ impl Frame {
                 14 => Action::Exit,
                 15 => Action::Order,
                 17 => Action::Reload,
+                18 => Action::Path,
                 _ => return None,
             })
         });
@@ -218,6 +222,8 @@ impl Sim {
             Action::Assist if helm => self.toggle_damping(),
             Action::Assist => self.assist = !self.assist,
             Action::Spin if helm => self.toggle_spin(),
+            Action::Path if helm => self.toggle_path(),
+            Action::Path => {}
             Action::Spin if screen => self.join_screens(),
             Action::Spin if seated => {}
             Action::Spin if drone => self.work_bay(),

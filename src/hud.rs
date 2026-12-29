@@ -28,6 +28,8 @@ pub enum Kind {
     Room,
     /// Over something out there.
     Pointer,
+    /// On a hoop of the flight path.
+    Hoop,
 }
 /// A name on something in view. It moves along smoothly, so it is not on the grid, but
 /// its middle is still given in letters.
@@ -1412,6 +1414,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 (_, Some(_)) => "UNLOCK",
                 _ => "LOCK ON",
             };
+            for (at, text) in crate::outline::hoops(s).1 {
+                if let Some((p, _)) = crate::radar::spot(s, at) {
+                    let at = glam::Vec2::new((p.x * 9. / 16. + 1.) * 50., (p.y + 1.) * 28.);
+                    h.tags.push(Tag { at, style: 1, text, kind: Kind::Hoop });
+                }
+            }
             if s.looking() {
                 let text = if let Some(w) = s.aimed_handle() {
                     let [on, off] = w.words();
@@ -1430,7 +1438,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.center(
                     53,
                     4,
-                    &format!(" 1-6 CAMERA   X {x}   T {t}   H FACE TARGET   Z DAMPING   R FREE SPIN   ALT LOOK   F LEAVE "),
+                    &format!(" 1-6 CAMERA   X {x}   T {t}   H FACE   Z DAMPING   R FREE SPIN   N PATH   ALT LOOK   F LEAVE "),
                 );
             }
             let modes = [

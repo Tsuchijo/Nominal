@@ -1805,7 +1805,7 @@ fn custom_view(
             s.mode = Mode::Console(Role::Bridge);
         }
         // Looking up at the switches, or at a ship on the screen.
-        "switches" | "pick" => {
+        "switches" | "pick" | "path" | "path-still" => {
             let mut next = Sim::from_design(&design).with_raider();
             std::mem::swap(s, &mut next);
             s.hull.refresh();
@@ -1813,9 +1813,17 @@ fn custom_view(
             s.other.as_mut().unwrap().flight.pos = Vec3::new(6., 3., -60.);
             s.pos = s.ship.pods[0].mount.seat;
             s.mode = Mode::Console(Role::Bridge);
-            let turn = if view == "pick" { [0.075, 0.] } else { [-0.03, -0.5] };
+            let turn = match view {
+                "pick" => [0.075, 0.],
+                "switches" => [-0.03, -0.5],
+                _ => [0.; 2],
+            };
+            s.path = view.starts_with("path");
+            if view == "path" {
+                s.flight.velocity = s.flight.attitude * Vec3::new(0.7, 0.25, -5.);
+            }
             s.step(nominal::flight::Input {
-                look: true,
+                look: turn != [0.; 2],
                 turn,
                 ..Default::default()
             });

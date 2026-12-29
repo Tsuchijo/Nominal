@@ -253,6 +253,12 @@ impl Sim {
         let on = if self.flight.damp { "ON" } else { "OFF" };
         self.notify(format!("DRIFT DAMPING   /   {on}"));
     }
+    /// Hoops along the way the ship drifts, on the large screen.
+    pub(crate) fn toggle_path(&mut self) {
+        self.path = !self.path;
+        let on = if self.path { "ON" } else { "OFF" };
+        self.notify(format!("FLIGHT PATH   /   {on}"));
+    }
     pub(crate) fn toggle_spin(&mut self) {
         let free = !self.flight.free;
         self.flight.set_free(free);

@@ -1920,11 +1920,11 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.console = Some(p.cell(IVec3::new(C, -13, -18)));
             // Far enough back to take in the chair.
             m.reach = turned(p, IVec3::new(18, 22, 30));
-            p.rect([C - 19, 15, -23], [C + 19, 19, -22], 3);
+            p.rect([C - 20, 15, -23], [C + 20, 19, -22], 3);
             let top = plate(p, [C as f32 + 0.5, 18.7, -21.], Vec3::Z);
-            m.knobs = Some(Board { top, wide: 37., tall: 3., columns: 5 });
+            m.knobs = Some(Board { top, wide: 39., tall: 3., columns: 6 });
             // Either side of the panel, where the captain can see them.
-            m.sticks = Some([-25, 23].map(|x| {
+            m.sticks = Some([-17, 15].map(|x| {
                 p.rect([C + x, -11, -19], [C + x + 2, -9, -17], 3);
                 let turn = |v: Vec3| p.basis.vector(v).normalize();
                 let at = Vec3::new((C + x) as f32 + 1.5, -8., -17.5);

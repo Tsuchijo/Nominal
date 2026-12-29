@@ -58,6 +58,7 @@ vessel! {
     flight: Flight,
     lock: Option<crate::track::Target>,
     follow: bool,
+    path: bool,
     /// The robot arm, if the ship has one.
     arm: Option<crate::arm::Arm>,
     /// The compactor, and the stacks of cubes.

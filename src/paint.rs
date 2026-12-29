@@ -549,6 +549,10 @@ impl Painter {
             match t.kind {
                 Kind::Room => self.plate(c, &r, x, y, Align::Middle, u),
                 Kind::Pointer => self.tag(c, &r, x, y, u),
+                Kind::Hoop => {
+                    let ink = rgb(0x8FD8FF, 1.);
+                    c.text(&mut self.fonts, Face::Text, &r.text, 17. * u, x + 8. * u, y + 6. * u, Align::Left, ink);
+                }
             }
         }
         c.loose = false;

@@ -204,6 +204,16 @@ impl Sim {
         self.bulk = bulk;
         self.muster();
     }
+    /// Middle of the hull and half its size, to a few cells.
+    pub fn extent(&self) -> (Vec3, Vec3) {
+        let all = (0..crate::BRICKS).filter(|b| self.hull.counts[*b] > 0);
+        let ends = all.map(crate::brick_origin).fold(None, |e, at| {
+            let (lo, hi) = e.unwrap_or((at, at));
+            Some((at.min(lo), at.max(hi)))
+        });
+        let (lo, hi) = ends.map_or((Vec3::ZERO, Vec3::ZERO), |(a, b)| (a.as_vec3(), b.as_vec3() + 8.));
+        ((lo + hi) * 0.5, (hi - lo) * 0.5)
+    }
     /// Find the center of mass and everything able to push around it.
     pub fn muster(&mut self) {
         let mut bulk = self.bulk;

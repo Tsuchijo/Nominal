@@ -197,7 +197,7 @@ fn glance(s: &mut Sim, at: Vec3) {
 fn the_captain_can_throw_what_the_keys_do() {
     let mut s = captain();
     let knob = |s: &Sim, k| find(s, |w| w.work == Work::Helm(k));
-    for k in [Knob::Spin, Knob::Damp, Knob::Stop, Knob::Lock] {
+    for k in [Knob::Path, Knob::Spin, Knob::Damp, Knob::Stop, Knob::Lock] {
         let w = knob(&s, k);
         glance(&mut s, w.plate.at);
         assert_eq!(s.aimed_handle().map(|a| a.work), Some(w.work), "{k:?}");
