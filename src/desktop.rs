@@ -1085,17 +1085,11 @@ impl ApplicationHandler for Client {
                                 game.replace(self.open.sim(&design.unwrap_or_else(last)));
                             }
                             K::KeyP => {
+                                let shift = [K::ShiftLeft, K::ShiftRight];
+                                let bare = shift.iter().any(|k| self.keys.contains(k));
                                 drop(game);
-                                #[cfg(target_os = "macos")]
-                                let capture = std::path::PathBuf::from(
-                                    std::env::var_os("HOME").unwrap_or_default(),
-                                )
-                                .join("Nominal-capture.png");
-                                #[cfg(not(target_os = "macos"))]
-                                let capture = std::path::PathBuf::from("capture.png");
-                                app.world()
-                                    .resource::<Gpu>()
-                                    .save(&capture.to_string_lossy());
+                                let mut gpu = app.world_mut().resource_mut::<Gpu>();
+                                gpu.snapshots.take(bare);
                                 return;
                             }
                             K::Tab => game.overlay = !game.overlay,

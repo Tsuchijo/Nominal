@@ -442,7 +442,8 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | F | Use equipped action or release station |
 | G / L | Toggle nearby inline hatch / suit lamp |
 | V | Reload the gun in hand. With none in hand, toggle leak vision, on by default |
-| Tab / P | Toggle visor / save a capture to ~/Nominal-capture.png on Mac or capture.png elsewhere |
+| Tab | Toggle visor |
+| P | Save a picture of the game to the Nominal folder in your Pictures, without pausing. With Shift, leave out the visor |
 | Esc, F1 or Enter | Pause or resume |
 | B | On the station: open the shipyard |
 | F2 twice | Start over at the station, or end the shift with a friend |

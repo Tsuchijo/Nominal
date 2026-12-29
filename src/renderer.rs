@@ -42,6 +42,7 @@ pub(crate) struct Gpu {
     window: w::Buffer,
     /// Stands in for the window when there is none.
     sheet: Option<w::Texture>,
+    pub(crate) snapshots: crate::snapshot::Snapshots,
 }
 /// Bricks that there is room for, for all ships together: 128 MB. A large ship has some
 /// 15,000, and one built into rock 40,000.
@@ -345,6 +346,7 @@ impl Gpu {
             display,
             window,
             sheet,
+            snapshots: Default::default(),
         }
     }
     /// The last picture that was drawn without a window.
@@ -508,7 +510,7 @@ impl Gpu {
         [((w - a) * 0.5).max(0.), ((h - b) * 0.5).max(0.), a, b]
     }
     /// The last pass, onto the window or its stand-in.
-    fn show(&self, enc: &mut w::CommandEncoder, view: &w::TextureView) {
+    fn show(&self, enc: &mut w::CommandEncoder, view: &w::TextureView, bare: bool) {
         let mut p = enc.begin_render_pass(&w::RenderPassDescriptor {
             color_attachments: &[Some(w::RenderPassColorAttachment {
                 view,
@@ -525,7 +527,27 @@ impl Gpu {
         p.set_pipeline(&self.display.0);
         p.set_bind_group(0, &self.display.1, &[]);
         p.draw(0..3, 0..1);
-        self.ui.over(&mut p);
+        if !bare {
+            self.ui.over(&mut p);
+        }
+    }
+    /// Draw this frame once more for a file, if somebody asked for that. Black bars
+    /// beside the picture are left out.
+    fn snapshot(&mut self, enc: &mut w::CommandEncoder) -> Option<(snapshot::Shot, snapshot::Crop)> {
+        let bare = self.snapshots.wanted()?;
+        let (format, size) = match (&self.screen, &self.sheet) {
+            (Some(s), _) => (s.config.format, [s.config.width, s.config.height]),
+            (_, Some(s)) => (s.format(), [s.width(), s.height()]),
+            _ => return None,
+        };
+        let shot = snapshot::Shot::new(&self.device, format, size);
+        self.show(enc, &shot.texture.create_view(&Default::default()), bare);
+        shot.copy(enc);
+        let [x, y, wide, tall] = self.frame();
+        let at = [x.ceil() as u32, y.ceil() as u32];
+        let end = [(x + wide).floor() as u32, (y + tall).floor() as u32];
+        let size = [0, 1].map(|k| end[k].min(size[k]).saturating_sub(at[k]).max(1));
+        Some((shot, snapshot::Crop { at, size }))
     }
 }
 pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
@@ -656,17 +678,35 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.waited = asked.elapsed().as_secs_f32() * 1e3;
         if let Ok(frame) = frame {
             let view = frame.texture.create_view(&Default::default());
-            gpu.show(&mut enc, &view);
+            gpu.show(&mut enc, &view, false);
             present = Some(frame)
         } else {
             s.surface.configure(&gpu.device, &s.config)
         }
     } else if let Some(s) = &gpu.sheet {
-        gpu.show(&mut enc, &s.create_view(&Default::default()));
+        gpu.show(&mut enc, &s.create_view(&Default::default()), false);
     }
+    let shot = gpu.snapshot(&mut enc);
     gpu.queue.submit([enc.finish()]);
     if let Some(f) = present {
         f.present()
+    }
+    if let Some((shot, crop)) = shot {
+        gpu.snapshots.save(shot, crop);
+    }
+    if gpu.snapshots.busy() {
+        gpu.device.poll(w::Maintain::Poll);
+    }
+    match gpu.snapshots.finished() {
+        Some(Ok(path)) => {
+            diagnostics::note(&format!("Saved a picture to {}", path.display()));
+            lab.sim.notify("PICTURE SAVED   /   PICTURES, NOMINAL");
+        }
+        Some(Err(why)) => {
+            diagnostics::note(&format!("Could not save a picture: {why}"));
+            lab.sim.notify("COULD NOT SAVE THE PICTURE");
+        }
+        None => {}
     }
 }
 fn display(device: &w::Device, format: w::TextureFormat) -> w::RenderPipeline {

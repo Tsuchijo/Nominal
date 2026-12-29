@@ -23,6 +23,7 @@ mod radar;
 mod record;
 mod renderer;
 mod replay;
+mod snapshot;
 mod styles;
 mod workshop;
 use renderer::Gpu;
