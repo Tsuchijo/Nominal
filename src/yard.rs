@@ -1771,14 +1771,17 @@ fn display(p: &Pen, material: u8, corner: [f32; 3], across: Vec3) -> Option<Pane
         tall: 24.,
     })
 }
-/// Hand controllers on blocks that stand on a desk, `tall` cells high from `y` up. The
-/// left one is for pushing and the right one for turning.
-fn controllers(p: &mut Pen, x: [Option<i32>; 2], [y, z]: [i32; 2], tall: i32) -> [Option<Plate>; 2] {
+/// Hand controllers on arms that come out of the desk toward a seat with its eyes at
+/// `eye`, just below the view of the screen and where hands get to them. `desk` is the
+/// top of the desk and how far back it goes.
+fn controllers(p: &mut Pen, x: [Option<i32>; 2], [desk, back]: [i32; 2], eye: f32) -> [Option<Plate>; 2] {
+    let z = (eye - 9.).floor() as i32;
     x.map(|x| {
         let x = x?;
-        p.rect([x - 1, y, z - 1], [x + 1, y + tall - 1, z + 1], 3);
+        p.rect([x - 1, desk, back - 2], [x + 1, -7, back], 3);
+        p.rect([x - 1, -8, back], [x + 1, -7, z + 1], 3);
         let turn = |v: Vec3| p.basis.vector(v).normalize();
-        let at = Vec3::new(x as f32 + 0.5, (y + tall) as f32, z as f32 + 0.5);
+        let at = Vec3::new(x as f32 + 0.5, -6., z as f32 + 0.5);
         Some(Plate::new(p.point(at), turn(Vec3::Y), turn(Vec3::NEG_Z)))
     })
 }
@@ -1905,8 +1908,8 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.panel = display(p, id, [-16., -8., -12.], Vec3::X);
             m.console = Some(p.cell(IVec3::new(0, -13, -18)));
             m.reach = turned(p, IVec3::new(24, 13, 14));
-            let left = (!gun).then_some(-16);
-            m.sticks = controllers(p, [left, Some(16)], [-9, -18], 1);
+            let left = (!gun).then_some(-6);
+            m.sticks = controllers(p, [left, Some(6)], [-9, -14], if gun { 0.5 } else { 4.5 });
             m.seat = p.point(Vec3::new(0.5, 2.5, if gun { 0.5 } else { 4.5 }));
             if name == "railgun" {
                 // Barbette plates around the armor.
@@ -1936,8 +1939,8 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             p.rect([C - 20, 15, -23], [C + 20, 19, -22], 3);
             let top = plate(p, [C as f32 + 0.5, 18.7, -21.], Vec3::Z);
             m.knobs = Some(Board { top, wide: 39., tall: 3., columns: 6 });
-            // Either side of the panel, where the captain can see them.
-            m.sticks = controllers(p, [Some(C - 16), Some(C + 16)], [-11, -18], 3);
+            // Below the screen, where the captain can see and reach them.
+            m.sticks = controllers(p, [Some(C - 6), Some(C + 6)], [-9, -14], 2.5);
             m.seat = p.point(Vec3::new(C as f32 + 0.5, 2.5, 2.5));
             m.spawn = Some(p.point(Vec3::new(30.5, 2.5, 24.5)));
             // Captain's chair.
@@ -1987,7 +1990,7 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             p.rect([-10, -11, -18], [10, -11, -15], 11);
             m.console = Some(p.cell(IVec3::new(0, -13, -19)));
             m.reach = turned(p, IVec3::new(24, 32, 14));
-            m.sticks = controllers(p, [Some(-16), Some(16)], [-11, -18], 3);
+            m.sticks = controllers(p, [Some(-6), Some(6)], [-11, -15], 2.5);
             m.seat = p.point(Vec3::new(0.5, 2.5, 2.5));
             p.rect([-2, -23, 4], [2, -15, 8], 4);
             p.rect([-7, -14, 0], [7, -13, 12], 3);
@@ -2004,8 +2007,8 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.console = Some(p.cell(IVec3::new(0, -13, -21)));
             m.reach = turned(p, IVec3::new(24, 32, 20));
             // Guns only turn.
-            let left = (name == "drone station").then_some(-8);
-            m.sticks = controllers(p, [left, Some(8)], [-11, -19], 5);
+            let left = (name == "drone station").then_some(-6);
+            m.sticks = controllers(p, [left, Some(6)], [-11, -18], -6.5);
             m.seat = p.point(Vec3::new(0.5, 2.5, -6.5));
             p.rect([-2, -23, -2], [2, -15, 2], 4);
             p.rect([-7, -14, -5], [7, -13, 5], 3);

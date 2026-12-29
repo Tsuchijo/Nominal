@@ -167,10 +167,26 @@ struct Gait {
     /// What they are saying, and for how long they have.
     says: Option<nominal::talk::Chat>,
     since: f32,
+    /// The fastest they fell since they left the floor, then how far they go down on
+    /// landing, and for how long they have been back.
+    fall: f32,
+    sink: f32,
+    landed: f32,
+    /// The way their feet point, and how much they step to turn those.
+    feet: Vec3,
+    turning: bool,
+    shuffle: f32,
+    /// Places on a wall that each hand holds or goes for, where the hand is, both in
+    /// cells of their ship, and how much of the arm follows.
+    wall: [Option<Vec3>; 2],
+    palm: [Vec3; 2],
+    grasp: [f32; 2],
 }
 /// Somebody as they are drawn: their body, head, what they do, clothes and voxels.
 #[derive(Clone, Copy)]
 struct Posed {
+    /// Nothing but the arms, for the one who looks out from between them.
+    arms: bool,
     frame: nominal::body::Frame,
     head: glam::Quat,
     act: Act,
@@ -355,12 +371,14 @@ impl Game {
         for (p, a) in all.iter().zip(rows[FOLK_AT..].chunks_mut(FOLK_ROWS)) {
             let mut put = |i: usize, v: glam::Vec4| a[i] = v.to_array().map(f32::to_bits);
             let parts = figure::pose(&p.frame, p.head, &p.act, p.grain);
+            // Arms are the last four.
+            let parts = &parts[if p.arms { parts.len() - 4 } else { 0 }..];
             let first = figure::first(p.grain);
             let smooth = p.grain == figure::SMOOTH;
             let fine = if smooth { figure::FINE } else { p.grain } as f32;
             let middle = p.frame.eye + p.frame.trunk * Vec3::NEG_Y * 10.;
             let mut round: f32 = 0.;
-            for (k, (at, turn, size, offset)) in parts.into_iter().enumerate() {
+            for (k, &(at, turn, size, offset)) in parts.iter().enumerate() {
                 let half = size.as_vec3().length() * 0.5 / fine;
                 round = round.max(at.distance(middle) + half);
                 put(6 + 3 * k, at.extend(((first + offset) / 4) as f32));
@@ -368,7 +386,8 @@ impl Game {
                 put(8 + 3 * k, size.as_vec3().extend(smooth as u8 as f32));
             }
             // The part after the point is how far the mouth is open.
-            let visor = p.act.suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
+            let suited = p.act.suited && !p.arms;
+            let visor = suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
             let count = parts.len() as f32 + 0.9 * p.act.shut;
@@ -377,7 +396,9 @@ impl Game {
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
             put(3, ahead.extend(p.act.mood));
-            put(4, p.frame.eye.extend(p.name.len().min(16) as f32));
+            // No face or badge goes with arms alone, so those are put out of sight.
+            let face = p.frame.eye + Vec3::Y * if p.arms { 1e4 } else { 0. };
+            put(4, face.extend(p.name.len().min(16) as f32));
             for (k, b) in p.name.bytes().take(16).enumerate() {
                 a[5][k / 4] |= (b.to_ascii_uppercase() as u32) << (8 * (k % 4));
             }
@@ -398,6 +419,9 @@ impl Game {
             m.crew.suited |= s.mirror.is_some_and(|m| m.suit);
             m
         });
+        // At a desk one sees the own hands.
+        let seat = matches!(s.mode, Mode::Console(_)) && self.yard.is_none();
+        let own = own.or_else(|| seat.then(|| nominal::encounter::Crew::from(s)));
         let mates = s.mate.as_deref().into_iter().chain(&own).map(|m| {
             let suit = m.look.map_or(m.id as u8 % 2, |l| l.suit);
             (Livery::Crew(suit), m, None)
@@ -412,8 +436,17 @@ impl Game {
             if m.slot != s.slot && link.is_none() {
                 continue;
             }
-            let own = nominal::body::Frame::new(m.pos, m.head, m.crew.posture);
-            let frame = link.map_or(own, |l| own.moved(l, true));
+            let ship = if link.is_none() { Some(&s.ship) } else { s.vessel(m.slot).map(|o| &o.ship) };
+            // Not everybody took their seat by walking up to it.
+            let fits = |p: &nominal::ship::Pod| m.mode == Mode::Console(p.spec.role);
+            let post = ship.and_then(|s| {
+                let here = s.pods.get(m.station).filter(|p| fits(p)).map(|_| m.station);
+                Some((here.or_else(|| s.pods.iter().position(fits))?, s))
+            });
+            // Only the head turns away from a desk.
+            let ahead = post.map_or(m.head, |(at, s)| s.pods[at].mount.facing);
+            let own = nominal::body::Frame::new(m.pos, ahead, m.crew.posture);
+            let mut frame = link.map_or(own, |l| own.moved(l, true));
             let back = link.map_or(glam::Quat::IDENTITY, |l| l.turn.inverse());
             let head = (back * m.head).normalize();
             let near = |p: Vec3| frame.eye.distance(p) < NEAR;
@@ -432,6 +465,15 @@ impl Game {
                 open: 0.,
                 says,
                 since: 0.,
+                fall: 0.,
+                sink: 0.,
+                landed: 9.,
+                feet: Vec3::ZERO,
+                turning: false,
+                shuffle: 0.,
+                wall: [None; 2],
+                palm: [Vec3::ZERO; 2],
+                grasp: [0.; 2],
                 speed: m.velocity,
                 stride: 0.,
                 floor: None,
@@ -500,10 +542,50 @@ impl Game {
             if g.floor.is_none() {
                 g.lift = 1.;
             }
-            gaits.insert(m.id, g);
+            // Knees give way for a moment after a fall.
+            let sinking = m.velocity.dot(down);
+            if floor.is_none() {
+                g.fall = g.fall.max(sinking);
+            } else if g.fall > 0. {
+                (g.sink, g.landed) = ((g.fall / 22.).clamp(0., 3.4), 0.);
+                g.fall = 0.;
+            }
+            g.landed = (g.landed + step).min(9.);
+            let bent = g.landed / 0.09;
+            let mut dip = g.sink * bent * (1. - bent).exp();
+            // Whoever has a bad leg goes down on it with every step.
+            let bad = |p: nominal::body::Part| {
+                let least = nominal::tune::PEOPLE_CRIPPLED.get();
+                ((least + 0.25 - m.crew.health.part(p)) / 0.35).clamp(0., 1.)
+            };
+            use nominal::body::Part::{LeftArm, LeftLeg, RightArm, RightLeg};
+            let hurt = [RightArm, LeftArm, RightLeg, LeftLeg].map(bad);
+            for k in 0..2 {
+                let down = -((g.stride + 0.5 * k as f32) * std::f32::consts::TAU).sin();
+                dip += 1.4 * hurt[2 + k] * down.max(0.) * (pace / 3.).min(1.);
+            }
+            if g.floor.is_none() {
+                dip = 0.;
+            }
+            frame.eye += frame.trunk * Vec3::NEG_Y * dip;
+            // Feet stay where they are until the body has turned too far.
+            let up = -down;
+            let front = own.trunk * Vec3::NEG_Z;
+            let feet = g.feet.reject_from_normalized(up).normalize_or(front);
+            let mut twist = up.dot(front.cross(feet)).atan2(front.dot(feet)).clamp(-1.1, 1.1);
+            let walking = across.length() > 3. || floor.is_none() || dt.is_none();
+            g.turning = !walking && (twist.abs() > 0.6 || g.turning && twist != 0.);
+            if walking {
+                twist *= if dt.is_none() { 0. } else { (-12. * step).exp() };
+            } else if g.turning {
+                twist -= twist.clamp(-5. * step, 5. * step);
+                g.stride = (g.stride + 1.7 * step).fract();
+            }
+            g.shuffle += (g.turning as u8 as f32 - g.shuffle).clamp(-8. * step, 8. * step);
+            g.feet = glam::Quat::from_axis_angle(up, twist) * front;
             // With a pull on them they jump and fall. Without any they float.
             let pulled = m.footing.down.is_some() && m.assist && !seated && !limp;
-            let climbing = m.input.brake;
+            let climbing = m.input.brake && !seated && !limp && floor.is_none();
             let rise = (pulled && !climbing).then(|| -g.speed.dot(down));
             let sit = seated.then(|| {
                 let way = |turns| {
@@ -513,7 +595,6 @@ impl Game {
                 let (push, turn) = (way(false), way(true));
                 [push[0], push[1], turn[0], turn[1]]
             });
-            let ship = if link.is_none() { Some(&s.ship) } else { s.vessel(m.slot).map(|o| &o.ship) };
             let desk = ship.and_then(|s| s.pods.get(m.station));
             let desk = desk.is_some_and(|p| p.mount.sticks[0].is_some());
             let armed = !seated && !limp;
@@ -534,12 +615,73 @@ impl Game {
                 (_, Some(f)) => figure::hair_of(seed ^ f.uid.wrapping_mul(7919), m.id as u32),
                 _ => m.look.map_or(0, |l| l.hair),
             };
+            let mut grip = [None; 2];
+            // Hands on the controllers, as long as those are within reach.
+            if let Some((at, ship)) = post.filter(|_| seated && !limp) {
+                for (k, turns) in [(0, true), (1, false)] {
+                    let way = self.leaning.iter().find(|(k, _)| **k == (m.slot, at, turns));
+                    let way = way.map_or([0.; 4], |w| *w.1);
+                    let plate = ship.pods[at].mount.sticks[turns as usize];
+                    let to = plate.map(|p| nominal::switches::grip(&p, way));
+                    let to = to.map(|p| link.map_or(p, |l| l.back(p)));
+                    let from = figure::shoulder(&frame, 1. - 2. * k as f32);
+                    grip[k] = to.filter(|p| p.distance(from) < figure::SPAN + 1.).map(|p| (p, 1.));
+                }
+            }
+            // Or on what they carry.
+            let load = m.carry.filter(|_| armed && link.is_none()).and_then(|i| s.items.get(i));
+            if let Some(i) = load {
+                grip = figure::cargo(&frame, i.half()).1.map(|p| Some((p, 1.)));
+            }
+            // Or on a wall, one after the other.
+            for k in 0..2 {
+                let free = climbing && hold[k].is_none() && grip[k].is_none();
+                let side = 1. - 2. * k as f32;
+                let from = figure::shoulder(&own, side);
+                let far = |p: Vec3| p.distance(from) > figure::SPAN + 0.6 || p.distance(from) < 2.5;
+                if !free {
+                    g.wall[k] = None;
+                } else if g.wall[k].is_none_or(far) && (g.wall[1 - k].is_none() || g.grasp[1 - k] > 0.95) {
+                    // Whatever is closest, a little ahead of where they are going.
+                    let ways = [
+                        [0., 0., -1.], [0.3, 0.7, -1.], [0.4, -0.7, -1.], [1., 0.2, -0.6], [1., 0., 0.2],
+                        [0.4, 1., 0.], [0.6, -1., -0.3], [-0.4, 0., -1.],
+                    ];
+                    let from = from + g.speed * 0.1;
+                    let hits = ways.iter().filter_map(|w| {
+                        let way = own.trunk * Vec3::new(w[0] * side, w[1], w[2]);
+                        hull.pick_within(from, way, figure::SPAN)
+                    });
+                    let hits = hits.filter(|p| !far(*p));
+                    let next = hits.min_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
+                    if g.grasp[k] <= 0. {
+                        g.palm[k] = next.unwrap_or(from);
+                    }
+                    g.wall[k] = next;
+                }
+                let goal = g.wall[k].is_some() as u8 as f32;
+                let ease = if dt.is_none() { 1. } else { 6. * step };
+                g.grasp[k] += (goal - g.grasp[k]).clamp(-ease, ease);
+                if let Some(to) = g.wall[k] {
+                    let most = if dt.is_none() { f32::MAX } else { 70. * step };
+                    g.palm[k] += (to - g.palm[k]).clamp_length_max(most);
+                }
+                if g.grasp[k] > 0. && grip[k].is_none() && hold[k].is_none() {
+                    let at = link.map_or(g.palm[k], |l| l.back(g.palm[k]));
+                    grip[k] = Some((at, g.grasp[k]));
+                }
+            }
+            gaits.insert(m.id, g);
             let act = Act {
+                grip,
+                twist,
+                shuffle: g.shuffle,
+                hurt,
                 hair,
                 time: g.time,
                 stride: g.stride,
                 speed: back * g.speed,
-                floor: g.floor,
+                floor: g.floor.map(|f| f - dip),
                 lift: g.lift,
                 rise,
                 kick: g.kick,
@@ -564,7 +706,13 @@ impl Game {
                 Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
                 _ => "",
             };
-            out.push(Posed { frame, head, act, livery, grain: figure::grain(), fur, eyes, name });
+            let arms = seated && m.slot == s.slot && m.id == s.id;
+            if arms && grip == [None; 2] {
+                continue;
+            }
+            // Nor does a picture with nothing else in it have to begin again for a blink.
+            let act = if arms { Act { shut: 0., open: 0., ..act } } else { act };
+            out.push(Posed { arms, frame, head, act, livery, grain: figure::grain(), fur, eyes, name });
         }
         self.gaits = gaits;
         out
@@ -910,6 +1058,15 @@ impl Game {
                     i.half(),
                 )
             }));
+        }
+        // Friends hold what they carry in both hands, and not out in front of their eyes.
+        for m in s.mate.iter().filter(|m| m.slot == s.slot) {
+            let Some(i) = m.carry.and_then(|i| s.items.get(i)) else { continue };
+            let frame = nominal::body::Frame::new(m.pos, m.head, m.crew.posture);
+            let (at, _) = figure::cargo(&frame, i.half());
+            if let Some(n) = near.iter_mut().find(|n| n.0 == i.pos) {
+                (n.0, n.1) = (at, frame.trunk);
+            }
         }
         // Tools in hand: a body and a dark nozzle, low on the right.
         let mut held = |pos: Vec3, head: glam::Quat, tool| {
@@ -1588,7 +1745,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         design,
         7,
         1,
-        matches!(view, "mate" | "mate-seat" | "mate-eva" | "backs" | "backs-charge")
+        matches!(view, "mate" | "mate-seat" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
             || view.starts_with("mate-jump-"),
     );
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
@@ -1716,6 +1873,34 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             let (z, y) = (-to.normalize(), -down);
             let x = y.cross(z).normalize();
             s.head = glam::Quat::from_mat3(&glam::Mat3::from_cols(x, z.cross(x), z));
+        }
+        // A friend with a crate, one who holds on to a wall, and one who got hurt.
+        "mate-carry" | "mate-climb" | "mate-hurt" => {
+            let deck = s.ship.pods[0].center;
+            let wall = s.hull.pick(deck + Vec3::Y * 6., Vec3::X).expect("a wall");
+            let crate_ = s.items.iter().position(|i| i.half() > 3.).expect("a crate");
+            let m = s.mate.as_mut().unwrap();
+            m.pos = deck + Vec3::new(4., 6., -4.);
+            m.head = glam::Quat::from_rotation_y(2.4);
+            match view {
+                "mate-carry" => m.carry = Some(crate_),
+                "mate-climb" => {
+                    m.pos = wall - Vec3::X * 9.;
+                    m.head = glam::Quat::from_rotation_y(-1.2);
+                    m.input.brake = true;
+                }
+                _ => {
+                    let h = &mut m.crew.health.parts;
+                    h[nominal::body::Part::LeftArm as usize] = 0.2;
+                    h[nominal::body::Part::RightLeg as usize] = 0.2;
+                }
+            }
+            let to = m.pos - Vec3::Y * 7.;
+            if view == "mate-carry" {
+                let i = &mut s.items[crate_];
+                (i.slot, i.pos) = (None, to);
+            }
+            look(s, to + Vec3::new(-14., 7., 22.), to);
         }
         // A friend with a hull plate on their back, or a charge.
         "backs" | "backs-charge" => {
@@ -1895,7 +2080,7 @@ fn figures_view(game: &mut Game, view: &str) {
         let act = Act { floor: act.sit.is_none().then_some(26.), ..act };
         let frame = Frame::new(eye, head, Posture::default());
         let name = if livery == Livery::Staff { "OYELARAN" } else { "" };
-        Posed { frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, name }
+        Posed { arms: false, frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, name }
     };
     let plain = Act { time: 1., ..Default::default() };
     let suited = Act { suited: true, ..plain };
@@ -2039,6 +2224,27 @@ fn figures_view(game: &mut Game, view: &str) {
                 out.push(p);
             }
             (at, to) = (Vec3::new(32., -4., 88.), Vec3::new(32., -7., 48.));
+        }
+        // Turning on the spot, a landing, and bad legs, standing and walking.
+        "figures-steps" => {
+            let hurt = [0., 0., 1., 0.];
+            let walk = Act { speed: Vec3::NEG_X * 30., stride: 0.6, ..plain };
+            let all = [
+                (0., Act { twist: 0.6, ..plain }),
+                (0., Act { twist: 0.4, shuffle: 1., stride: 0.25, ..plain }),
+                (3.4, plain),
+                (0., Act { hurt, ..plain }),
+                (1., Act { hurt, ..walk }),
+                (0., Act { hurt: [1., 0., 0., 0.], ..walk }),
+            ];
+            for (k, (dip, act)) in all.into_iter().enumerate() {
+                let turn = if k < 2 { 2.75 } else { 1.9 };
+                let mut p = stand(-3. + 14. * k as f32, 48., turn, act, Livery::Crew(k as u8), figure::GRAIN);
+                p.frame.eye.y -= dip;
+                p.act.floor = Some(26. - dip);
+                out.push(p);
+            }
+            (at, to) = (Vec3::new(32., -6., 88.), Vec3::new(32., -10., 48.));
         }
         // Everybody's clothes, walking, afloat and seated.
         _ => {
@@ -2727,7 +2933,7 @@ fn custom_view(
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
-        "job" | "mate" | "mate-seat" | "mate-eva" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
+        "job" | "mate" | "mate-seat" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"
         | "button" | "cage" | "cage-full" => job_view(s, &design, view),
         // Small asteroids on the way to a hostile ship.

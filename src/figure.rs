@@ -716,6 +716,13 @@ pub struct Act {
     pub open: f32,
     /// Where the right hand holds something, and the left one.
     pub hold: [Option<Vec3>; 2],
+    /// What the palms are on, and how far they are there already, 0 to 1.
+    pub grip: [Option<(Vec3, f32)>; 2],
+    /// Turn of the feet from the way the trunk faces, and how much they step in place.
+    pub twist: f32,
+    pub shuffle: f32,
+    /// How badly hurt the right and left arm are, and both legs, 0 to 1.
+    pub hurt: [f32; 4],
     pub limp: bool,
     pub suited: bool,
     pub hair: u8,
@@ -736,6 +743,10 @@ impl Default for Act {
             mood: 0.,
             open: 0.,
             hold: [None; 2],
+            grip: [None; 2],
+            twist: 0.,
+            shuffle: 0.,
+            hurt: [0.; 4],
             limp: false,
             suited: false,
             hair: 0,
@@ -772,6 +783,20 @@ fn reach(from: Vec3, to: Vec3, (upper, lower): (f32, f32), bend: Vec3) -> (Vec3,
     let side = bend.reject_from_normalized(way);
     let side = side.normalize_or(way.any_orthonormal_vector());
     (from + way * along + side * out, from + way * far)
+}
+/// The joint of the right arm, for side 1, or the left one, for -1.
+pub fn shoulder(f: &Frame, side: f32) -> Vec3 {
+    f.eye + f.trunk * Vec3::new(SHOULDER.x * side, SHOULDER.y, SHOULDER.z)
+}
+/// From the wrist to the palm, and how far from the shoulder that gets.
+const PALM: f32 = 1.9;
+pub const SPAN: f32 = ARM.0 + ARM.1 + PALM;
+/// Where somebody carries a thing so large, and where their hands are on it.
+pub fn cargo(f: &Frame, half: f32) -> (Vec3, [Vec3; 2]) {
+    let at = |x: f32, z: f32| f.eye + f.trunk * Vec3::new(x, -10.8, -z);
+    let wide = (half + 0.4).min(5.8);
+    let deep = 4.4 + half.min(3.2);
+    (at(0., half + 4.4), [at(wide, deep), at(-wide, deep)])
 }
 /// A piece in place: the middle of its voxels, its turn, its size in voxels and where
 /// its model begins.
@@ -842,16 +867,19 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
         // Then on it, and anywhere in between.
         if let Some(floor) = act.floor.filter(|_| act.sit.is_none()) {
             let turn = (act.stride + half) * TAU;
-            let step = pace(speed.with_y(0.).length());
+            // A hurt leg takes short steps, and only its toes are put down.
+            let hurt = act.hurt[2 + k];
+            let step = pace(speed.with_y(0.).length()) * (1. - 0.55 * hurt);
             let way = speed.with_y(0.).normalize_or_zero();
-            let rise = turn.sin().max(0.) * step * 0.45;
-            let toes = own(Vec3::new(1.9, SOLE - floor + rise, -0.7)) - way * turn.cos() * step;
+            let rise = turn.sin().max(0.) * (step * 0.45 + act.shuffle * 1.3);
+            let round = Quat::from_rotation_y(act.twist);
+            let toes = round * own(Vec3::new(1.9, SOLE - floor + rise, -0.7)) - way * turn.cos() * step;
             // On the way forward the heel comes up and the toes hang.
-            let lift = turn.sin().max(0.) * (step / 5.);
-            let hock = Quat::from_rotation_x(LEAN + 0.55 * lift);
+            let lift = turn.sin().max(0.) * (step / 5. + act.shuffle * 0.5) + 0.7 * hurt;
+            let hock = round * Quat::from_rotation_x(LEAN + 0.55 * lift);
             let ankle = world(toes + hock * Vec3::Y * HOCK);
-            let sole = t * Quat::from_rotation_x(-0.6 * lift);
-            leg.0 = leg.0.lerp(t * own(Vec3::new(0.12, 0., -1.)), weight);
+            let sole = t * round * Quat::from_rotation_x(-0.6 * lift);
+            leg.0 = leg.0.lerp(t * Quat::from_rotation_y(act.twist * 0.7) * own(Vec3::new(0.12, 0., -1.)), weight);
             leg.1 = leg.1.lerp(ankle, weight);
             // The ankle may not get all the way there.
             let (_, end) = reach(hip, leg.1, LEG, leg.0);
@@ -869,7 +897,7 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
         let shoulder = world(own(SHOULDER));
         // Elbows go down, back and out.
         let bend = t * own(Vec3::new(0.7, -1., 0.8));
-        let (elbow, wrist) = if let Some(at) = act.hold[k] {
+        let (mut elbow, mut wrist) = if let Some(at) = act.hold[k] {
             reach(shoulder, at, ARM, bend)
         } else if let Some(way) = act.sit {
             // On the ends of the armrests, moving with the controllers.
@@ -898,6 +926,15 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
             let fore = upper * Quat::from_rotation_x(elbow);
             (elbow_at, elbow_at + fore * Vec3::NEG_Y * ARM.1)
         };
+        // Hands on something, or an arm that hurts and is kept close.
+        let hurt = if act.hold[k].is_some() { 0. } else { act.hurt[k] };
+        let close = (hurt > 0.).then(|| (world(own(Vec3::new(-0.6, -10.2, -4.4))), hurt));
+        let palm = act.grip[k].map(|(at, share)| (at - (at - shoulder).normalize_or_zero() * PALM, share));
+        if let Some((to, share)) = palm.or(close) {
+            let share = share * share * (3. - 2. * share);
+            let side = (elbow - shoulder).normalize_or_zero().lerp(bend.normalize(), share);
+            (elbow, wrist) = reach(shoulder, wrist.lerp(to, share), ARM, side);
+        }
         out[11 + k] = put(Piece::Upper, shoulder, along(elbow - shoulder, t));
         let fore = if k == 0 { Piece::Fore } else { Piece::ForeLeft };
         out[13 + k] = put(fore, elbow, along(wrist - elbow, t));

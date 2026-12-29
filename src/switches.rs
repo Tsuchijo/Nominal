@@ -239,6 +239,13 @@ pub struct Stick {
     /// Leaning right and forward, twisted to the right, and pulled up.
     pub way: [f32; 4],
 }
+/// Where a hand holds a controller that leans this way. controller() in trace.wgsl
+/// draws them.
+pub fn grip(plate: &Plate, way: [f32; 4]) -> Vec3 {
+    let [a, b] = [way[0], way[1]].map(|v| crate::maths::sin(v * 0.38));
+    let p = (Vec3::new(a, b, 1.).normalize() * 2.9 + Vec3::Z * (0.7 + way[3] * 0.45)) * 0.72;
+    plate.at + plate.right * p.x + plate.up * p.y + plate.out() * p.z
+}
 /// Mouse movement in one tick that puts the stick all the way over, in radians.
 const FULL: f32 = 0.03;
 /// Somebody at a console: what they work there, where, and how.
