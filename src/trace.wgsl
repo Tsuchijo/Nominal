@@ -7,7 +7,7 @@ struct View {
     ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
     fleet:vec4f, // number of other ships, slot of this one
-    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,103>, // dimensions, history length, lamps
+    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,92>, // dimensions, history length, lamps
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
@@ -324,10 +324,111 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
 // Whether the last ray ended on the inside of the airbridge, which has lamps of its
 // own and no sun.
 var<private> lined:bool=false;
+// People, in voxels that are finer than cells. See figure.rs.
+fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
+    var h=nearest;
+    for(var i=0u;i<u32(handles.info.y);i++){
+        let ball=handles.people[i].ball;
+        let to=ball.xyz-o;let ahead=dot(to,d);
+        if(ahead<-ball.w||ahead-ball.w>h.t||dot(to,to)-ahead*ahead>ball.w*ball.w){continue;}
+        let info=handles.people[i].info;
+        for(var j=0u;j<u32(info.x);j++){
+            let at=handles.people[i].parts[3u*j];let q=handles.people[i].parts[3u*j+1u];
+            let size=handles.people[i].parts[3u*j+2u].xyz;
+            let back=vec4f(-q.xyz,q.w);
+            // The ray in voxels, with distances still in cells.
+            let ray=turn(back,d)*info.w;
+            let dir=select(ray,vec3f(1e-6),abs(ray)<vec3f(1e-6));
+            let from_=turn(back,o-at.xyz)*info.w+size*.5;
+            let inv=1./dir;
+            let a=-from_*inv;let b=(size-from_)*inv;
+            let lo=min(a,b);let hi=max(a,b);
+            let near=max(lo.x,max(lo.y,lo.z));
+            let far=min(h.t,min(hi.x,min(hi.y,hi.z)));
+            let start=max(0.,near);
+            if(start>=far){continue;}
+            // Start close by, where numbers are small enough to be exact.
+            let local=from_+dir*start;let sz=vec3i(size);
+            var c=clamp(vec3i(floor(local+sign(dir)*.0005)),vec3i(0),sz-1);
+            let step_=vec3i(sign(dir));
+            var next=(vec3f(c)+step(vec3f(0),dir)-local)*inv;
+            var t=0.;var n=-sign(dir)*axis(lo,near);
+            for(var k=0;k<120;k++){
+                let v=u32(c.x+sz.x*(c.y+sz.y*c.z));
+                let m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
+                if(m!=0u){
+                    // The helmet has a lamp for the face in it.
+                    let lamp=select(0u,128u,j==0u&&info.z>.5&&m<8u);
+                    h=Hit(o+(start+t)*d,turn(q,n),2000u+32u*u32(info.y)+m+lamp,start+t);break;
+                }
+                t=min(next.x,min(next.y,next.z));
+                if(start+t>=far){break;}
+                let side=axis(next,t);
+                n=-sign(dir)*side;
+                c+=step_*vec3i(side);
+                if(any(c<vec3i(0))||any(c>=sz)){break;}
+                next+=side*abs(inv);
+            }
+        }
+    }
+    return h;
+}
+// What people and their clothes are colored.
+fn coat(m:u32)->vec3f{
+    let k=m%32u;let who=(m/32u)%4u;
+    // Accents, suits, and bands on those, of both players, raiders and station staff.
+    let trims=array<vec3f,4>(vec3f(.95,.3,.02),vec3f(.02,.5,.72),vec3f(.5,.03,.02),vec3f(.03,.42,.27));
+    let suits=array<vec3f,4>(vec3f(.92,.27,.015),vec3f(.02,.4,.68),vec3f(.06,.058,.06),vec3f(.03,.45,.3));
+    switch k{
+        case 1u:{return vec3f(.52,.32,.17);}
+        case 2u:{return vec3f(.8,.64,.47);}
+        case 3u:{return vec3f(.95,.16,.36);}
+        case 4u:{return vec3f(.018,.013,.015);}
+        case 5u:{return vec3f(.92,.9,.9);}
+        case 6u:{return vec3f(.82,.36,.37);}
+        case 7u:{return vec3f(.17,.085,.045);}
+        case 8u:{return select(vec3f(.84,.84,.81),vec3f(.09,.088,.09),who==2u);}
+        case 9u:{return vec3f(.4,.41,.43);}
+        case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
+        case 17u:{return trims[who];}
+        case 18u:{return select(select(vec3f(.85,.85,.8),vec3f(.5,.03,.02),who==2u),vec3f(.95,.6,.07),who==3u);}
+        case 19u:{return suits[who];}
+        case 20u:{return select(vec3f(.84,.84,.8),vec3f(.45,.03,.02),who==2u);}
+        default:{return vec3f(1.,0.,1.);}
+    }
+}
+// Helmets have round glass in front, which only the eye notices.
+fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
+    var c=seen;
+    for(var i=0u;i<u32(handles.info.y);i++){
+        let info=handles.people[i].info;
+        if(info.z<.5){continue;}
+        let ball=handles.people[i].visor;let way=handles.people[i].ahead;
+        let to=o-ball.xyz;let b=dot(to,d);
+        let inside=b*b-dot(to,to)+ball.w*ball.w;
+        if(inside<=0.){continue;}
+        let t=-b-sqrt(inside);
+        if(t<=0.||t>depth){continue;}
+        let p=o+t*d;let n=(p-ball.xyz)/ball.w;
+        if(dot(n,way.xyz)<way.w){continue;}
+        let r=reflect(d,n);
+        let f=.05+.7*pow(1.-max(0.,-dot(n,d)),4.);
+        // The room in it: a dark deck, a light overhead, and brighter walls between.
+        let room=min(1.,zone(p).y);
+        var mirror=vec3f(.5,.53,.55)*(.25+.75*smoothstep(-.4,.7,r.y))*room;
+        let lamp=smoothstep(.6,.66,r.y)*(1.-smoothstep(.86,.92,r.y))*(1.-smoothstep(.3,.36,abs(r.x)));
+        mirror+=vec3f(4.)*lamp*room;
+        let sun=pow(max(0.,dot(r,cam.sun.xyz)),400.);
+        if(sun>.01&&room<=0.){if(trace(p+n*.6,cam.sun.xyz,600.).m==0u){mirror+=vec3f(60.)*sun;}}
+        let tint=select(vec3f(.84,.92,.95),vec3f(.5,.24,.07),info.y==2.);
+        c=c*tint+mirror*f;
+    }
+    return c;
+}
 fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
     if(deck>0u){return mainHull(o,d,limit);}
     lined=false;
-    var h=loose(o,d,carriage(o,d,mainHull(o,d,limit)));
+    var h=folk(o,d,loose(o,d,carriage(o,d,mainHull(o,d,limit))));
     for(var j=0u;j<u32(cam.gun.w);j++){
         let item=cam.parts[j];
         let rot=mat3x3f(item.x.xyz,item.y.xyz,item.z.xyz);
@@ -419,6 +520,7 @@ fn hemisphere(n:vec3f)->vec3f{
 }
 fn albedo(h:Hit)->vec3f{
     let c=vec3u(h.p-h.n*0.01);
+    if(h.m>=2000u){return coat(h.m-2000u);}
     // The rock, the metal and the ice of asteroids.
     if(h.m==250u){return vec3f(.5,.54,.6)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m==249u){return vec3f(.3,.58,.74)*(.8+.3*f32(hash(c.x/2u+(c.y/2u)*192u+(c.z/2u)*24576u)&255u)/255.);}
@@ -496,6 +598,7 @@ fn alert(p:vec3f)->f32{
 }
 fn emission(h:Hit)->vec3f{
     let m=h.m;
+    if(m>=2128u){return coat(m-2000u)*vec3f(.5,.47,.42);}
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
     if(m>=90u&&m<100u){
         // The words can be read in the dark.
@@ -769,6 +872,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     guide=f32(select(min(h.m,27u),h.m-222u,h.m>=249u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     // Letters are too small to be smoothed over.
     if(h.m>=90u&&h.m<100u){guide=1000.+f32(h.m);}
+    if(h.m>=2000u){guide=f32(h.m)*8.+dot(h.n,vec3f(1,2,3));}
     var direct=vec3f(0);
     if(!lamps){direct=solar(h,-d,true);}
     if(direct.r>0.){guide+=256.;}
@@ -823,6 +927,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     ray_o=cam.eye.xyz;ray_d=d;
     var sample_color=render(cam.eye.xyz,d);
     deck=0u;
+    sample_color=visors(sample_color,ray_o,ray_d);
     // Fire and tracers are drawn as soft lines in front of whatever is behind.
     for(var k=0u;k<u32(cam.glow.x);k++){
         let a=cam.sparks[2u*k];let b=cam.sparks[2u*k+1u];

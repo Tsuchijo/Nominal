@@ -89,7 +89,7 @@ pub struct Debris {
     pub touched: Option<(usize, usize)>,
 }
 /// Bytes at the start of the atlas that hold the models of moving things: a
-/// torpedo, three kinds of people, the arm, and what people hold.
+/// torpedo, the arm, and what people hold.
 pub fn models() -> usize {
     Debris::default().packed.len()
 }
@@ -101,9 +101,6 @@ impl Default for Debris {
             bodies: Vec::new(),
             packed: [
                 crate::torpedo::model(),
-                crate::body::figure(crate::body::LIVERY[0]),
-                crate::body::figure(crate::body::LIVERY[1]),
-                crate::body::figure(crate::body::LIVERY[2]),
                 crate::arm::boom(),
                 crate::arm::hand(),
                 crate::arms::props(),

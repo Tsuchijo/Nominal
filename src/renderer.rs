@@ -186,12 +186,15 @@ impl Gpu {
             all.extend(hud::FONT);
             init(&all, U::STORAGE | U::COPY_DST)
         };
+        // People never change, and come after all that does.
+        let people = [1, nominal::figure::GRAIN].map(nominal::figure::models).concat();
         let pieces = device.create_buffer(&w::BufferDescriptor {
             label: Some("Fragments"),
-            size: nominal::fracture::BUDGET as u64,
+            size: (nominal::fracture::BUDGET + people.len()) as u64,
             usage: U::STORAGE | U::COPY_DST,
             mapped_at_creation: false,
         });
+        queue.write_buffer(&pieces, nominal::fracture::BUDGET as u64, &people);
         let params = init(&[0; ROWS * 16], U::UNIFORM | U::COPY_DST);
         let leaks = init(&[0; LEAK_ROWS * 16], U::UNIFORM | U::COPY_DST);
         let handles = init(&[0; HANDLE_ROWS * 16], U::UNIFORM | U::COPY_DST);
@@ -398,7 +401,9 @@ fn tracer_source(compact: bool) -> String {
         .collect();
     let shader = format!(
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
-        include_str!("trace.wgsl").replace("GUN_ROWS", &(3 * GUNS).to_string())
+        include_str!("trace.wgsl")
+            .replace("GUN_ROWS", &(3 * GUNS).to_string())
+            .replace("FOLK_BASE", &format!("{}u", nominal::fracture::BUDGET / 4))
     );
     if styles::styled() {
         return styles::trace(shader, compact);
