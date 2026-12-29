@@ -184,10 +184,9 @@ impl Bridge {
     }
 }
 impl Sim {
-    /// Both ships as seen from outside: the station, and the crew's own.
-    pub(crate) fn sides(&self) -> Option<(Side<'_>, Side<'_>)> {
-        let o = self.other.as_ref()?;
-        let here = Side {
+    /// The ship in front as seen from outside.
+    pub(crate) fn own_side(&self) -> Side<'_> {
+        Side {
             shell: &self.shell,
             hatches: &self.hatches,
             ship: &self.ship,
@@ -195,7 +194,12 @@ impl Sim {
             plan: &self.blueprint,
             cabin: self.cabin.as_ref(),
             pivot: self.flight.pivot,
-        };
+        }
+    }
+    /// Both ships as seen from outside: the station, and the crew's own.
+    pub(crate) fn sides(&self) -> Option<(Side<'_>, Side<'_>)> {
+        let o = self.other.as_ref()?;
+        let here = self.own_side();
         let there = Side {
             shell: &o.shell,
             hatches: &o.hatches,
@@ -253,7 +257,7 @@ impl Sim {
         taken
     }
     fn on_slot<R>(&mut self, slot: usize, f: impl FnOnce(&mut Self) -> R) -> R {
-        self.aboard(self.slot != slot, f)
+        self.aboard(slot, f)
     }
     /// Find the airlock on the ship that lines up with the station's.
     fn line_up(&self) -> Option<Bridge> {

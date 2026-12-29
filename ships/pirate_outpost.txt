@@ -1,0 +1,10 @@
+# Dug into rock, see rock = true in scenarios/pirate_outpost.toml. No engine needed.
+COMMAND_DECK 0 0 0 0
+HUB 0 0 -1 0
+HUB 0 0 3 0
+HUB 1 0 3 0
+AIRLOCK 2 0 3 3
+LIFE_SUPPORT -1 0 1 1
+REACTOR_HEAVY -1 0 3 1
+HUB 1 0 -1 0
+STORAGE_MEDIUM 2 0 -1 0

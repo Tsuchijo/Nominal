@@ -514,6 +514,11 @@ impl Sim {
         if let Some(m) = self.mate_aboard() {
             fix(&mut m.carry);
         }
+        // Whoever is in front may have traded places with one of these.
+        let slot = self.slot;
+        for f in self.foes.iter_mut().filter(|f| f.person.slot == slot) {
+            fix(&mut f.person.carry);
+        }
         item
     }
     pub fn step_items(&mut self, ship: &Motion) {

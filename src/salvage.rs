@@ -26,6 +26,8 @@ const DISCOUNT: f32 = 0.35;
 const POST: Vec3 = Vec3::new(9., -6., -95.);
 /// What is left of a wreck turns into one last loose piece below this many cells.
 const HUSK: u32 = 220_000;
+/// Pieces of ships that are not here any more are numbered from here.
+const LOTS: usize = 64;
 /// Seconds to get somebody back aboard who blacked out, and what that costs.
 const RESCUE: f32 = 4.;
 const FEE: f32 = 1500.;
@@ -47,12 +49,15 @@ pub struct Find {
     hi: IVec3,
     /// Cells it had in working order.
     whole: u32,
-    /// Matches the owner of the pieces of its wreck. The wreck nearby is 1.
-    lot: usize,
+    /// Matches the owner of the pieces of its wreck: the number of a ship that is
+    /// here, or from LOTS on one that is not.
+    pub(crate) lot: usize,
 }
 /// Something bolted to the outside of the wreck, in its cells, and the way off.
 #[derive(Clone, Debug)]
 pub struct Fitting {
+    /// Number of the ship.
+    pub(crate) lot: usize,
     pub name: &'static str,
     pub lo: IVec3,
     pub hi: IVec3,
@@ -117,7 +122,7 @@ pub struct Job {
     pub name: &'static str,
     /// Of every wreck so far, since pieces of old ones may still be aboard.
     pub finds: Vec<Find>,
-    /// Equipment on the outside of the wreck.
+    /// Equipment on the outside of the ships here.
     pub mounts: Vec<Fitting>,
     /// What the wreck weighed when it was found.
     pub tonnes: f32,
@@ -148,16 +153,19 @@ pub struct Job {
     pub(crate) hush: f32,
     /// What lies about on the station while nobody is there.
     pub(crate) locker: Option<Vec<crate::items::Item>>,
-    /// The hull of a wreck that fell apart. The renderer needs to know what was
-    /// in its place.
-    pub husk: Option<Box<Volume>>,
-    /// Set while the other ship is a hostile one, or was.
-    pub fight: Option<crate::bounty::Fight>,
+    /// One for each ship here that is hostile, or was.
+    pub fights: Vec<crate::bounty::Fight>,
+    /// Seconds since the crew's ship was beyond help.
+    pub(crate) adrift: f32,
+    /// Ships so far that had pieces left behind.
+    lots: usize,
     /// A delivery that is under way.
     pub haul: Option<crate::freight::Haul>,
     pub cart: crate::cart::Cart,
     /// Page of the price list in the station's shop.
     pub page: usize,
+    /// Scenarios that are going on.
+    pub story: crate::story::Story,
 }
 impl Job {
     pub(crate) fn new(seed: u32) -> Self {
@@ -184,11 +192,13 @@ impl Job {
             trip: None,
             hush: 0.,
             locker: None,
-            husk: None,
-            fight: None,
+            fights: Vec::new(),
+            adrift: 0.,
+            lots: 0,
             haul: None,
             cart: Default::default(),
             page: 0,
+            story: Default::default(),
         }
     }
 }
@@ -209,7 +219,7 @@ fn weight(v: &Volume) -> f32 {
     v.counts.iter().sum::<u32>() as f32 / DENSITY
 }
 /// Everything aboard that a yard pays extra for.
-fn finds(ship: &Ship, hull: &Volume) -> Vec<Find> {
+fn finds(ship: &Ship, hull: &Volume, lot: usize) -> Vec<Find> {
     let pods = ship.pods.iter().filter(|p| p.price > 0.);
     pods.filter_map(|p| {
         let (lo, hi) = p.core?;
@@ -220,7 +230,7 @@ fn finds(ship: &Ship, hull: &Volume) -> Vec<Find> {
             lo,
             hi,
             whole: whole.max(1),
-            lot: 1,
+            lot,
         })
     })
     .collect()
@@ -241,33 +251,14 @@ fn derelict(number: u32, seed: u32) -> (Sim, Vec<Find>, &'static str) {
     let kind = WRECKS[(number.max(1) as usize - 1) % WRECKS.len()];
     let text = HULLS.iter().find(|p| p.0 == kind).expect("a wreck").1;
     let mut s = Sim::from_design(&Design::from_text(text).expect("a wreck"));
-    let finds = finds(&s.ship, &s.hull);
+    let finds = finds(&s.ship, &s.hull, 1);
     s.name = "WRECK";
     s.mine = false;
     s.slot = 1;
     s.derelict = true;
     let roll = |k: u32| noise(seed.wrapping_mul(7919) ^ number.wrapping_mul(104_729) ^ k * 31);
-    let pods = s.ship.pods.iter().skip(1).filter(|p| p.bounds.is_none());
-    let rooms: Vec<Vec3> = pods.map(|p| p.center).collect();
-    for k in 0..5 {
-        let n = 10 * k + 1;
-        let room = rooms[(roll(n) * rooms.len() as f32) as usize % rooms.len()];
-        let way = Vec3::new(roll(n + 1) - 0.5, roll(n + 2) - 0.5, roll(n + 3) - 0.5);
-        let way = way.normalize_or(Vec3::X) * 50.;
-        let side = Vec3::new(roll(n + 4) - 0.5, roll(n + 5) - 0.5, roll(n + 6) - 0.5) * 40.;
-        s.hull
-            .cut(room + side - way, room + side + way, 7. + 9. * roll(n + 7));
-    }
-    s.hull.discard_undo();
-    for c in &mut s.ship.circuits {
-        c.requested = false;
-    }
-    for p in &mut s.ship.pods {
-        p.charge = 0.;
-        p.fuel = 0.;
-        p.rounds = 0.;
-    }
-    s.ship.tripped = true;
+    s.batter(roll);
+    s.shut_down();
     // Some doors were left open when the crew went.
     for (k, h) in s.hatches.iter_mut().enumerate() {
         h.closing = roll(200 + k as u32) < 0.4;
@@ -279,6 +270,36 @@ fn derelict(number: u32, seed: u32) -> (Sim, Vec<Find>, &'static str) {
     (s, finds, kind)
 }
 impl Sim {
+    /// Shoot a few holes through this ship.
+    pub(crate) fn batter(&mut self, roll: impl Fn(u32) -> f32) {
+        let pods = self.ship.pods.iter().skip(1).filter(|p| p.bounds.is_none());
+        let rooms: Vec<Vec3> = pods.map(|p| p.center).collect();
+        if rooms.is_empty() {
+            return;
+        }
+        for k in 0..5 {
+            let n = 10 * k + 1;
+            let room = rooms[(roll(n) * rooms.len() as f32) as usize % rooms.len()];
+            let way = Vec3::new(roll(n + 1) - 0.5, roll(n + 2) - 0.5, roll(n + 3) - 0.5);
+            let way = way.normalize_or(Vec3::X) * 50.;
+            let side = Vec3::new(roll(n + 4) - 0.5, roll(n + 5) - 0.5, roll(n + 6) - 0.5) * 40.;
+            let size = 7. + 9. * roll(n + 7);
+            self.hull.cut(room + side - way, room + side + way, size);
+        }
+        self.hull.discard_undo();
+    }
+    /// No fuel, no charge and nothing switched on.
+    pub(crate) fn shut_down(&mut self) {
+        for c in &mut self.ship.circuits {
+            c.requested = false;
+        }
+        for p in &mut self.ship.pods {
+            p.charge = 0.;
+            p.fuel = 0.;
+            p.rounds = 0.;
+        }
+        self.ship.tripped = true;
+    }
     /// A ship with its crew. With `two` a second person is aboard. They are in
     /// front between ticks, first the one and then the other.
     pub(crate) fn with_crew(design: &Design, two: bool) -> Self {
@@ -326,44 +347,74 @@ impl Sim {
     /// Note down everything of value on the ship nearby.
     pub(crate) fn survey_wreck(&mut self, b: &Sim, number: u32, name: &'static str) {
         let job = self.job.as_mut().expect("a job");
-        let finds = finds(&b.ship, &b.hull);
-        let gear = b.ship.pods.iter().filter(|p| !p.inside);
-        job.mounts = gear
-            .filter_map(|p| {
-                let (lo, hi) = p.bounds?;
-                Some(Fitting {
-                    name: p.spec.name,
-                    lo,
-                    hi,
-                    out: p.normal,
-                })
-            })
-            .collect();
-        job.finds.extend(finds);
+        job.mounts.clear();
+        job.fights.clear();
+        job.adrift = 0.;
         job.tonnes = weight(&b.hull);
         job.metals = Default::default();
         job.number = number;
         job.name = name;
         job.place = Place::Wreck;
         job.gate = Self::way_home();
-        job.fight = None;
+        self.list_goods(b);
+    }
+    /// The same for one more ship.
+    pub(crate) fn list_goods(&mut self, b: &Sim) {
+        let job = self.job.as_mut().expect("a job");
+        job.finds.extend(finds(&b.ship, &b.hull, b.slot));
+        let gear = b.ship.pods.iter().filter(|p| !p.inside);
+        let gear = gear
+            .filter_map(|p| {
+                let (lo, hi) = p.bounds?;
+                Some(Fitting {
+                    lot: b.slot,
+                    name: p.spec.name,
+                    lo,
+                    hi,
+                    out: p.normal,
+                })
+            });
+        job.mounts.extend(gear);
+    }
+    /// Nothing on a ship is for the taking.
+    pub(crate) fn spare_goods(&mut self, slot: usize) {
+        let job = self.job.as_mut().expect("a job");
+        job.finds.retain(|f| f.lot != slot);
+        job.mounts.retain(|m| m.lot != slot);
     }
     /// The wreck is given up. Pieces of it that are aboard get a number of their
     /// own, so that they are not taken for pieces of the next one.
     pub(crate) fn leave_wreck(&mut self) {
-        self.foes.clear();
+        self.quit_site();
+        // Passengers go where the ship goes.
+        self.foes.retain(|f| f.rides && f.able());
         self.charges.clear();
+        if let Some(job) = &mut self.job {
+            job.fights.clear();
+            job.adrift = 0.;
+            job.round += 1;
+        }
+        for slot in 1..crate::encounter::SHIPS {
+            self.retire(slot);
+        }
+    }
+    /// Pieces of a ship that is not here any more get a number of their own.
+    pub(crate) fn retire(&mut self, slot: usize) {
         let Some(job) = &mut self.job else { return };
-        job.round += 1;
-        job.fight = None;
-        let lot = job.round as usize + 1;
-        for f in job.finds.iter_mut().filter(|f| f.lot == 1) {
+        job.mounts.retain(|m| m.lot != slot);
+        let any = job.finds.iter().any(|f| f.lot == slot) || job.rocks.contains(&slot);
+        if !any && self.debris.bodies.iter().all(|b| b.owner != slot) {
+            return;
+        }
+        let lot = LOTS + job.lots;
+        job.lots += 1;
+        for f in job.finds.iter_mut().filter(|f| f.lot == slot) {
             f.lot = lot;
         }
-        for r in job.rocks.iter_mut().filter(|r| **r == 1) {
+        for r in job.rocks.iter_mut().filter(|r| **r == slot) {
             *r = lot;
         }
-        for b in self.debris.bodies.iter_mut().filter(|b| b.owner == 1) {
+        for b in self.debris.bodies.iter_mut().filter(|b| b.owner == slot) {
             b.owner = lot;
         }
     }
@@ -464,17 +515,16 @@ impl Sim {
         let (hit, body) = self.in_sight()?;
         let c = hit.at.floor().as_ivec3();
         let body = body.map(|i| &self.debris.bodies[i]);
-        let hull = match (hit.other, body) {
-            (_, Some(b)) if b.owner == 0 => return None,
-            (_, Some(_)) => None,
-            (true, _) if self.mine => Some(&self.other.as_ref()?.hull),
-            (false, _) if !self.mine => Some(&self.hull),
-            _ => return None,
+        let hull = match body {
+            Some(b) if b.owner == 0 => return None,
+            Some(_) => None,
+            None if hit.ship == 0 => return None,
+            None => Some(self.vessel(hit.ship).map_or(&self.hull, |o| &o.hull)),
         };
         let f = job
             .finds
             .iter()
-            .filter(|f| f.lot == body.map_or(1, |b| b.owner))
+            .filter(|f| f.lot == body.map_or(hit.ship, |b| b.owner))
             .find(|f| c.cmpge(f.lo).all() && c.cmple(f.hi).all())?;
         let left = count(f.lo, f.hi, |c| match (hull, body) {
             (Some(v), _) => v.get(c) != 0,
@@ -567,6 +617,7 @@ impl Sim {
         self.crumble();
         self.step_fight();
         self.step_freight();
+        self.step_story();
     }
     /// Bring somebody who blacked out back to the deck of their own ship.
     fn rescue(&mut self) {
@@ -595,60 +646,77 @@ impl Sim {
         self.notify(format!("{what}   /   REVIVED ABOARD FOR {FEE:.0} CR"));
         self.remaining = 6.;
     }
-    /// Once little is left of the wreck it becomes a loose piece like the others.
+    /// Once little is left of a wreck it becomes a loose piece like the others.
     fn crumble(&mut self) {
-        let left = |v: &Volume| v.counts.iter().sum::<u32>();
-        let cells = if self.derelict {
-            left(&self.hull)
-        } else {
-            match &self.other {
-                Some(o) if o.derelict => left(&o.hull),
-                _ => return,
+        let small = |v: &Volume, shell: &[IVec3]| {
+            let bricks = shell.iter().map(|b| v.counts[crate::index(*b) / crate::CELLS]);
+            bricks.sum::<u32>() <= HUSK
+        };
+        let own = self.derelict && small(&self.hull, &self.shell);
+        let others = self.others();
+        let others = others.filter(|o| o.derelict && small(&o.hull, &o.shell));
+        let all: Vec<usize> = own.then_some(self.slot).into_iter().chain(others.map(|o| o.slot)).collect();
+        for slot in all {
+            if !self.debris.has_room() {
+                return;
+            }
+            // Everyone off first.
+            self.each_crew(|s| {
+                if s.slot == slot {
+                    s.board();
+                }
+            });
+            let rock = self.mining_here() && slot == 1;
+            let Some(mut o) = self.let_go(slot) else {
+                continue;
+            };
+            self.debris.swallow(&mut o.hull, &o.flight, slot);
+            self.each_crew(|s| {
+                s.notify(match rock {
+                    true => "THE LAST OF THE ASTEROID IS ADRIFT",
+                    false => "THE LAST OF THE WRECK IS ADRIFT",
+                })
+            });
+        }
+    }
+    /// Take a ship that nobody of the crew is on out of the world, and whoever is
+    /// aboard with it.
+    pub(crate) fn let_go(&mut self, slot: usize) -> Option<Box<Vessel>> {
+        use crate::{arm::Held, track::Target};
+        let o = self.dismiss(slot)?;
+        // An arm may have had hold of it.
+        let drop = |a: &mut Option<crate::arm::Arm>| {
+            if let Some(a) = a {
+                a.hold = a.hold.filter(|h| h.what != Held::Ship(slot));
             }
         };
-        if cells > HUSK || !self.debris.has_room() {
-            return;
-        }
-        // Everyone off first.
-        self.each_crew(|s| {
-            if s.derelict {
-                s.board();
-            }
-        });
-        let Some(mut o) = self.other.take() else {
-            return;
-        };
-        // The arm may have had hold of it.
-        let held = self
-            .arm
-            .as_ref()
-            .and_then(|a| a.hold)
-            .is_some_and(|h| h.what == crate::arm::Held::Ship);
-        if held {
-            self.arm.as_mut().unwrap().hold = None;
-        }
-        self.debris.swallow(&mut o.hull, &o.flight, 1);
-        if self.lock == Some(crate::track::Target::Ship) {
+        drop(&mut self.arm);
+        self.others_mut().for_each(|v| drop(&mut v.arm));
+        if self.lock == Some(Target::Ship(slot)) {
             self.lock = None;
             self.follow = false;
         }
-        if let Some(j) = &mut self.job {
-            j.husk = Some(Box::new(std::mem::replace(&mut o.hull, Volume::empty())));
+        for b in &mut self.debris.bodies {
+            b.rest = b.rest.filter(|r| r.0 != slot);
         }
-        let rock = self.mining_here();
-        self.each_crew(|s| {
-            s.notify(match rock {
-                true => "THE LAST OF THE ASTEROID IS ADRIFT",
-                false => "THE LAST OF THE WRECK IS ADRIFT",
-            })
-        });
+        self.foes.retain(|f| f.person.slot != slot);
+        self.charges.retain(|c| c.slot != slot);
+        if let Some(j) = &mut self.job {
+            j.fights.retain(|f| f.slot != slot || f.won);
+            for f in j.fights.iter_mut().filter(|f| f.slot == slot) {
+                f.slot = 0;
+            }
+        }
+        Some(o)
     }
     /// Cells of the wreck that still hang together, in tonnes.
     pub fn wreck_left(&self) -> f32 {
         let v = if self.derelict {
             Some(&self.hull)
         } else {
-            self.other.as_ref().filter(|o| o.derelict).map(|o| &o.hull)
+            let near = self.subject().filter(|o| o.derelict);
+            let any = || self.others().find(|o| o.derelict);
+            near.or_else(any).map(|o| &o.hull)
         };
         v.map_or(0., weight)
     }

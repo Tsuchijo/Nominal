@@ -35,6 +35,7 @@ impl Sim {
     /// Tear a hole with something violent. Remembers what the module has been
     /// through, and may set it on fire.
     pub fn gouge(&mut self, a: Vec3, b: Vec3, r: f32) -> usize {
+        self.provoke();
         let mid = ((a + b) * 0.5).floor().as_ivec3();
         let gear = self.ship.gear_at(mid);
         let pod = gear.or_else(|| self.ship.tile_pod(mid.as_vec3() + 0.5));
@@ -89,6 +90,7 @@ impl Sim {
             let d = self.scatter(way, 0.7);
             let fast = 0.6 + 0.8 * noise(self.ordnance.roll());
             self.ordnance.frags.push(Frag {
+                by: self.doer,
                 pos,
                 velocity: own + d * SPLINTER * fast,
                 life: SPLINTER_LIFE,

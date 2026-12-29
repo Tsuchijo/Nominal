@@ -306,9 +306,8 @@ impl Sim {
         let Some(hit) = self.aimed_wall() else {
             return false;
         };
-        let slot = if hit.other { 1 - self.slot } else { self.slot };
         self.charges.push(Charge {
-            slot,
+            slot: hit.ship,
             at: hit.at - hit.dir,
             dir: hit.dir,
             left: FUSE,
@@ -327,10 +326,7 @@ impl Sim {
         });
         for c in due {
             // The ship may have gone while it burned down.
-            if c.slot != self.slot && self.other.is_none() {
-                continue;
-            }
-            self.aboard(c.slot != self.slot, |s| s.breach_wall(c));
+            self.try_aboard(c.slot, |s| s.breach_wall(c));
         }
     }
     fn breach_wall(&mut self, c: Charge) {

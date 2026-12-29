@@ -502,6 +502,7 @@ fn swapping_ships_uploads_only_changes() {
     assert!(same.dirty.is_empty());
     let mut b = yard::assemble(&preset(1)).hull;
     b.succeed(&a);
+    assert_eq!(b.id, a.id);
     let marked: std::collections::HashSet<_> = b.dirty.sorted().into_iter().collect();
     for k in 0..BRICKS {
         let r = k * 512..(k + 1) * 512;

@@ -330,7 +330,7 @@ impl Sim {
     /// The item that a click takes: the top one of the stack in view.
     pub fn aimed_stored(&self) -> Option<(usize, usize)> {
         let hit = self.reach(self.pos, self.basis()[0], REACH)?;
-        if hit.other || hit.body.is_some() {
+        if hit.ship != self.slot || hit.body.is_some() {
             return None;
         }
         let cell = hit.at.floor().as_ivec3();

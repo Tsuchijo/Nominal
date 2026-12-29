@@ -804,7 +804,7 @@ impl Sim {
     /// close by, and metres to its middle.
     fn neighbor(&self, at: Vec3) -> (Vec3, Vec3, f32) {
         let mine = std::iter::once(&self.flight);
-        let all = mine.chain(self.other.as_ref().map(|o| &o.flight));
+        let all = mine.chain(self.others().map(|o| &o.flight));
         let far = |f: &crate::flight::Flight| f.pos.distance(at);
         let f = all.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
         let d = far(f);

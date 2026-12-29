@@ -1,0 +1,86 @@
+title = "Pirate home"
+summary = "The beacon from a raider points at a base inside an asteroid."
+notes = """
+Optional. Begins when somebody picks up a PIRATE HOME BEACON, which some raiders have
+aboard. The base is dug into rock that stops every weapon, so it has to be boarded
+through its tunnel and cleared by hand.
+"""
+
+[start]
+kind = "item"
+item = "PIRATE_BEACON"
+ships = ["armed_raider", "heavy_raider", "raider"]
+chance = 0.6
+repeat = true
+
+[[site]]
+id = "base"
+name = "Pirate Home"
+ship = "pirate_outpost"
+rock = true
+side = "hostile"
+crew = 9
+at = [0, 0, -260]
+turn = -90
+gold = 6
+items = ["MEDKIT", "MEDKIT", "CHARGE", "CHARGE", "ROUNDS", "ROUNDS"]
+bounty = 40000
+
+[[person]]
+id = "marrow"
+name = "Old Marrow"
+at = "base"
+
+[[stage]]
+id = "go"
+task = "Follow the beacon to the pirates' home, when you are ready for a fight"
+go = "base"
+
+[[stage]]
+id = "storm"
+task = "Rock stops every shot. Go in through the tunnel and clear the base by hand"
+go = "base"
+
+[[talk]]
+id = "taunt"
+who = "marrow"
+text = "Well now. Somebody followed us home. Shoot all you like, there are twenty metres of rock around me. If you want something from us you will have to come in and ask."
+
+[[talk.option]]
+text = "Keep the kettle on"
+to = "tea"
+
+[[talk.option]]
+text = "Give up, and nobody gets hurt"
+to = "laugh"
+
+[[talk]]
+id = "tea"
+who = "marrow"
+text = "Ha! I like this one. Shoot them last."
+
+[[talk.option]]
+text = "End the call"
+
+[[talk]]
+id = "laugh"
+who = "marrow"
+text = "Nobody gets hurt, they say. Lads, did you hear that? Leave the outer door open for them."
+
+[[talk.option]]
+text = "End the call"
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "base" }]
+do = [{ stage = "storm" }]
+
+[[rule]]
+stage = ["storm"]
+when = [{ at = "base" }, { after = 5 }]
+do = [{ call = "taunt" }]
+
+[[rule]]
+stage = ["storm"]
+when = ["beaten"]
+do = [{ win = "The pirates' home is yours. See what they left in the racks" }]

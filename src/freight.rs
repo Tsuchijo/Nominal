@@ -96,7 +96,8 @@ impl Sim {
     }
     /// Whether the crew is at one of the two places of a delivery.
     pub fn at_depot(&self) -> bool {
-        self.haul().is_some() && self.job.as_ref().is_some_and(|j| j.place == Place::Wreck)
+        let away = self.job.as_ref().is_some_and(|j| j.place == Place::Wreck);
+        self.haul().is_some() && away && !self.at_site()
     }
     /// Containers on the crew's ship.
     pub fn stowed(&self) -> usize {
@@ -107,20 +108,6 @@ impl Sim {
     /// Whether the ring leads on to where the freight goes, and not home.
     pub fn onward(&self) -> bool {
         self.haul().is_some_and(|h| !h.unloading) && self.stowed() > 0
-    }
-    /// Where a trip leads, if that is one of the places of a delivery.
-    pub fn freight_stop(&self) -> Option<&'static str> {
-        let job = self.job.as_ref()?;
-        let arrived = job.trip.as_ref()?.arrived;
-        if job.place == Place::Station {
-            let pick = job.offers.get(job.chosen?)?;
-            return (!arrived && booked(pick.number)).then_some("THE FREIGHT DEPOT");
-        }
-        match self.haul()? {
-            _ if !arrived => self.onward().then_some("THE OUTPOST"),
-            h if h.unloading => Some("THE OUTPOST"),
-            _ => Some("THE FREIGHT DEPOT"),
-        }
     }
     /// Swap whatever is nearby for a place with racks.
     fn find_racks(&mut self, text: &str, name: &'static str, number: u32) {
@@ -180,7 +167,7 @@ impl Sim {
     pub(crate) fn find_outpost(&mut self) {
         let aboard = self.pieces_aboard();
         let job = self.job.as_mut().expect("a job");
-        let number = job.number + ONWARD;
+        let number = FIRST + ONWARD + job.round;
         if let Some(h) = &mut job.haul {
             h.crates.retain(|c| aboard.contains(c));
             h.unloading = true;

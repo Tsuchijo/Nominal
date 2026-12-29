@@ -27,7 +27,7 @@ pub const SAWING: f32 = 0.8;
 #[derive(Clone, Copy)]
 pub struct Burn {
     body: Option<u32>,
-    other: bool,
+    ship: usize,
     eye: Vec3,
     dir: Vec3,
     range: f32,
@@ -73,6 +73,20 @@ pub struct Sim {
     /// The crew of a hostile ship, and the seconds until they open fire.
     pub foes: Vec<crate::foe::Foe>,
     pub truce: f32,
+    /// Whose doing whatever happens just now is, by number. Not all harm is reason to
+    /// be angry with the players.
+    pub(crate) doer: usize,
+    /// Whether the people of this ship have nothing against the crew.
+    pub peace: bool,
+    /// The ship that its guns are for, by slot.
+    pub(crate) prey: Option<usize>,
+    /// What it is there for, if a scenario has sent it.
+    pub errand: Option<crate::story::Errand>,
+    /// Whoever this crew member is talking to.
+    pub talk: Option<crate::talk::Chat>,
+    pub(crate) guest: bool,
+    /// Built into rock that no weapon gets through.
+    pub stone: bool,
     /// Breaching charges that are about to go off.
     pub charges: Vec<crate::arms::Charge>,
     /// This tick's controls.
@@ -102,7 +116,7 @@ pub struct Sim {
     pub name: &'static str,
     /// The ship the crew came on.
     pub mine: bool,
-    /// Which of the two hulls on the GPU this is.
+    /// Its number among the ships that are here. 0 is the crew's.
     pub slot: usize,
     /// Holds still by itself. Ends when someone takes the helm.
     pub autopilot: bool,
@@ -110,13 +124,16 @@ pub struct Sim {
     pub shell: Vec<IVec3>,
     /// Seconds until damaged parts are checked for loose pieces.
     pub(crate) cracked: f32,
-    /// Time left of the last contact between the hulls, and the way it pushes the
-    /// ship in slot 0.
-    pub(crate) touch: (f32, Vec3),
+    /// Contacts between hulls: which two, the time left, and the way it pushes the
+    /// ship with the lower number.
+    pub(crate) touch: Vec<((usize, usize), f32, Vec3)>,
     /// Shells each spot of the hull has taken since the last chip.
     pub(crate) wear: std::collections::BTreeMap<usize, f32>,
-    /// The ship the crew is not on.
+    /// The first of the ships that are not in front, by number: the crew's own from
+    /// anywhere else, and from there the one that the place is about.
     pub other: Option<Box<crate::encounter::Vessel>>,
+    /// The rest of them, in order.
+    pub more: Vec<Box<crate::encounter::Vessel>>,
     pub ordnance: crate::torpedo::Ordnance,
     /// Damage report waiting to be shown.
     pub(crate) news: Option<(usize, String)>,
@@ -295,6 +312,13 @@ impl Sim {
             fires: Vec::new(),
             foes: Vec::new(),
             truce: 0.,
+            doer: 0,
+            peace: false,
+            prey: None,
+            errand: None,
+            talk: None,
+            guest: false,
+            stone: false,
             charges: Vec::new(),
             input: Input::default(),
             latched: false,
@@ -305,9 +329,10 @@ impl Sim {
             autopilot: false,
             shell: crate::encounter::shell(&hull),
             cracked: 0.,
-            touch: (0., Vec3::ZERO),
+            touch: Vec::new(),
             wear: Default::default(),
             other: None,
+            more: Vec::new(),
             ordnance: Default::default(),
             news: None,
             station: 0,
@@ -861,13 +886,13 @@ impl Sim {
         };
         let now = Burn {
             body: hit.body,
-            other: hit.other,
+            ship: hit.ship,
             eye: hit.at - hit.dir * hit.range,
             dir: hit.dir,
             range: hit.range,
         };
         let from = last
-            .filter(|l| (l.body, l.other) == (now.body, now.other))
+            .filter(|l| (l.body, l.ship) == (now.body, now.ship))
             .unwrap_or(now);
         let radius = self.radius;
         let depth = if self.remote { DEPTH * FOCUS } else { DEPTH };
@@ -887,7 +912,7 @@ impl Sim {
                 self.debris.cut(i, a, b, radius);
             }
         } else {
-            self.aboard(hit.other, |s| {
+            self.aboard(hit.ship, |s| {
                 let n: usize = lines.map(|(a, b)| s.hull.cut(a, b, radius)).sum();
                 if n > 0 {
                     s.crack();
@@ -914,11 +939,7 @@ impl Sim {
     /// that belongs to the crew's ship counts.
     pub fn scrap_ahead(&self, far: f32) -> Option<crate::encounter::Strike> {
         let hit = self.reach(self.pos, self.basis()[0], far)?;
-        let wreck = if hit.other {
-            self.other.as_ref().is_some_and(|o| o.derelict)
-        } else {
-            self.derelict
-        };
+        let wreck = self.vessel(hit.ship).map_or(self.derelict, |o| o.derelict);
         let own = |id: u32| self.fleet.all.iter().any(|d| d.id == id);
         let owner = |id: u32| self.debris.find(id).map(|i| self.debris.bodies[i].owner);
         let goods = |id: u32| owner(id).is_some_and(crate::salvage::special);
@@ -931,15 +952,18 @@ impl Sim {
         let hit = self.scrap_ahead(SAW)?;
         let c = hit.at.floor().as_ivec3();
         let mounts = &self.job.as_ref()?.mounts;
+        // The ship itself, or the one that the piece is from.
+        let piece = hit.body.and_then(|id| self.debris.find(id));
+        let lot = piece.map_or(hit.ship, |i| self.debris.bodies[i].owner);
         let k = mounts
             .iter()
-            .position(|m| c.cmpge(m.lo).all() && c.cmple(m.hi).all())?;
+            .position(|m| m.lot == lot && c.cmpge(m.lo).all() && c.cmple(m.hi).all())?;
         if let Some(id) = hit.body {
             let b = &self.debris.bodies[self.debris.find(id)?];
             let (lo, hi) = (mounts[k].lo, mounts[k].hi);
             let own = b.origin.cmpge(lo).all() && (b.origin + b.size - 1).cmple(hi).all();
-            // Not a piece of the crew's ship, and not free already.
-            if b.owner != 1 || own {
+            // Not free already.
+            if own {
                 return None;
             }
         }
@@ -975,7 +999,7 @@ impl Sim {
         let (name, lo, hi, out) = (m.name, m.lo, m.hi, m.out);
         let free = match hit.body {
             Some(id) => self.debris.free_from_piece(id, (lo, hi), out),
-            None => self.aboard(hit.other, |s| {
+            None => self.aboard(hit.ship, |s| {
                 let ok = s
                     .debris
                     .free_from_hull(&mut s.hull, &s.flight, s.slot, (lo, hi), out);
@@ -1016,7 +1040,7 @@ impl Sim {
         self.input = i;
         self.tick();
     }
-    /// One tick of both ships and of everyone aboard, with controls already set.
+    /// One tick of every ship and of everyone aboard, with controls already set.
     pub(crate) fn tick(&mut self) {
         self.timer += DT;
         self.debris.step(DT);
@@ -1043,14 +1067,23 @@ impl Sim {
                 s.cut_link();
             }
         });
+        if !self.at_station() {
+            self.truce = (self.truce - DT).max(0.);
+        }
         self.step_ordnance();
         self.step_crewed();
-        if self.mate.is_some() && self.mate_aboard().is_none() {
+        // Everybody else, and the ships that no player is on.
+        let mate = self.mate.as_ref().map(|m| m.slot);
+        if mate.is_some_and(|m| m != self.slot) {
             self.swap_crew();
             self.step_crewed();
             self.swap_crew();
-        } else {
-            self.visit(|s| {
+        }
+        for slot in self.slots_beside() {
+            if Some(slot) == mate {
+                continue;
+            }
+            self.aboard(slot, |s| {
                 let motion = s.step_vessel();
                 s.step_foes(&motion);
             });

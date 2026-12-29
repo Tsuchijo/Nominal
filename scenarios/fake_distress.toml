@@ -1,0 +1,168 @@
+title = "Mayday: Hollow Reed"
+summary = "A small ship without power asks for help. It has nobody else to call."
+notes = """
+A trap. A disabled ship asks the crew to wait while its people come over.
+Nobody comes. A raider arrives instead, and attacks.
+"""
+
+[start]
+kind = "signal"
+chance = 0.35
+after = 1
+
+[[site]]
+id = "decoy"
+name = "Hollow Reed"
+ship = "scout"
+state = "disabled"
+side = "wary"
+crew = 1
+at = [25, 5, -150]
+
+[[site]]
+id = "raider"
+name = "Raider"
+ship = "armed_raider"
+side = "hostile"
+crew = 6
+at = [-190, 50, 170]
+turn = 230
+bounty = 10000
+
+[[person]]
+id = "bait"
+name = "Pilot Dell"
+at = "decoy"
+room = "ROOM"
+talk = ["caught"]
+
+[[stage]]
+id = "call"
+task = "Answer the mayday on the COMM page of the sensor station"
+
+[[stage]]
+id = "go"
+task = "Fly to the Hollow Reed. The ring leads there"
+go = "decoy"
+
+[[stage]]
+id = "wait"
+task = "Stay by the Hollow Reed while its pilot comes over"
+go = "decoy"
+
+[[stage]]
+id = "trap"
+task = "It was a trap. Fight, or fly into the ring to get away"
+go = "raider"
+
+[[talk]]
+id = "mayday"
+who = "bait"
+text = "Mayday, mayday. This is the Hollow Reed. Our reactor is gone and we are drifting. Is anybody out there? Please, we don't have long."
+
+[[talk.option]]
+text = "We hear you. We are on our way"
+to = "bless"
+do = [{ stage = "go" }, "track"]
+
+[[talk.option]]
+text = "What happened to your reactor?"
+to = "story"
+
+[[talk.option]]
+text = "Sorry, we can't help"
+do = [{ fail = "You left the Hollow Reed to somebody else" }]
+
+[[talk]]
+id = "story"
+who = "bait"
+text = "It just, uh, stopped. One moment it was there and then it wasn't. Look, does it matter? Are you coming or not?"
+
+[[talk.option]]
+text = "We are on our way"
+to = "bless"
+do = [{ stage = "go" }, "track"]
+
+[[talk.option]]
+text = "Something is off. We will pass"
+do = [{ fail = "You left the Hollow Reed to somebody else" }]
+
+[[talk]]
+id = "bless"
+who = "bait"
+text = "Bless you. We are sending you our position now."
+
+[[talk.option]]
+text = "Hold on"
+
+[[talk]]
+id = "stay"
+who = "bait"
+text = "There you are! Do not dock, the lock is jammed. Stay right where you are and power down your guns, they scare the boy. We will put our suits on and come over to you."
+
+[[talk.option]]
+text = "We will wait here"
+to = "good"
+
+[[talk.option]]
+text = "What boy? You said nothing about a boy"
+to = "boy"
+
+[[talk]]
+id = "good"
+who = "bait"
+text = "Good. Just keep still. It will not be long now."
+
+[[talk.option]]
+text = "Standing by"
+
+[[talk]]
+id = "boy"
+who = "bait"
+text = "Did I not? Well, there is one. Just keep still, all right? It will not be long now."
+
+[[talk.option]]
+text = "Standing by"
+
+[[talk]]
+id = "caught"
+who = "bait"
+text = "You were not supposed to come in here. It is nothing personal. They pay me by the ship."
+
+[[talk.option]]
+text = "Who pays you?"
+
+[[rule]]
+stage = ["call"]
+when = [{ after = 1 }]
+do = [{ call = "mayday" }]
+
+[[rule]]
+stage = ["call"]
+when = [{ unanswered = 90 }]
+do = [{ fail = "The mayday has gone quiet" }]
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "decoy" }, { after = 4 }]
+do = [{ stage = "wait" }, { call = "stay" }]
+
+[[rule]]
+stage = ["wait"]
+when = [{ any = [{ after = 40 }, "attacked"] }]
+do = [{ arrive = "raider" }, { stage = "trap" }]
+
+[[rule]]
+stage = ["wait"]
+when = ["aboard", { after = 15 }]
+do = [{ arrive = "raider" }, { stage = "trap" }]
+
+[[rule]]
+stage = ["trap"]
+when = ["beaten"]
+do = [{ win = "The trap has caught the wrong crew" }]
+
+[[rule]]
+stage = ["wait", "trap"]
+when = ["leaving"]
+do = [{ fail = "You got away from the trap" }]

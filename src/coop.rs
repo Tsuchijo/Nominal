@@ -204,6 +204,10 @@ impl Sim {
         let screen =
             (seated || on_foot && self.tool == Tool::Hands) && self.aimed_screen().is_some();
         match a {
+            Action::Interact if self.talk.is_some() => self.talk = None,
+            Action::Draw(n) if self.talk.is_some() => self.answer(n.max(1) as usize - 1),
+            Action::Interact if on_foot && self.speak() => {}
+            Action::Primary if on_foot && self.tool == Tool::Hands && self.speak() => {}
             Action::Primary => self.click(),
             Action::Secondary if self.guiding().is_some() => self.cut_link(),
             Action::Secondary if screen => self.turn_channel(-1),
@@ -247,6 +251,9 @@ impl Sim {
             Action::Lamp => self.flash = !self.flash,
             Action::Snap => self.snap_zoom(),
             Action::Draw(n) if seated && screen => self.set_channel(n.max(1) as usize - 1),
+            Action::Draw(n) if nav && self.on_radio() => {
+                self.answer_call(n.max(1) as usize - 1)
+            }
             Action::Draw(n) if nav => self.flip(n.max(1) as usize - 1),
             Action::Draw(n) if self.on_screens() => self.watch(n.max(1) as usize - 1),
             Action::Draw(n @ 2..=3) if on_foot => self.draw_tool(n as usize - 2),
@@ -295,6 +302,7 @@ impl Sim {
                 add(&[h.crates.len() as f32, h.paid.len() as f32, h.earned]);
                 add(&[h.unloading as u8 as f32]);
             }
+            Self::story_digest(j, &mut add);
             add(&[j.bridge.out, j.bridge.air, j.bridge.leaving as u8 as f32]);
             if let Some(t) = &j.trip {
                 add(&[t.leg as u8 as f32, t.t]);
@@ -308,7 +316,7 @@ impl Sim {
         for h in &self.hatches {
             add(&[h.locked as u8 as f32, h.closing as u8 as f32, h.idle]);
         }
-        let other = self.other.iter().flat_map(|o| &o.ship.pods);
+        let other = self.others().flat_map(|o| &o.ship.pods);
         for p in self.ship.pods.iter().chain(other) {
             if p.system == crate::modules::System::Viewing {
                 add(&p.walls.feed.map(f32::from));
@@ -328,6 +336,15 @@ impl Sim {
         for f in &self.foes {
             add(&f.person.pos.to_array());
             add(&f.person.crew.health.parts);
+            add(&[f.person.slot as f32, f.loot.is_some() as u8 as f32]);
+        }
+        add(&[self.truce]);
+        for (slot, e) in self.sent() {
+            add(&[slot as f32]);
+            add(&e.digest());
+        }
+        for f in self.fights() {
+            add(&[f.slot as f32, f.crew as f32, f.won as u8 as f32]);
         }
         for c in &self.charges {
             add(&[c.left]);
@@ -342,8 +359,8 @@ impl Sim {
             };
             let lock = match s.lock {
                 None => 0.,
-                Some(Target::Ship) => 1.,
-                Some(_) => 2.,
+                Some(Target::Ship(n)) => 1. + n as f32,
+                Some(_) => -1.,
             };
             add(&[role, lock, s.foam.left as f32, s.weld.chips.len() as f32]);
             add(&[s.weld.wire as f32]);
@@ -356,24 +373,33 @@ impl Sim {
             add(&[s.crew.mask, s.arms.bottle, s.arms.pistol.all() as f32]);
             add(&[s.crew.health.strain, s.arms.shotgun.all() as f32]);
             add(&[s.pressure().unwrap_or(-1.)]);
+            let (who, talk) = s.talk.map_or((0, 0), |t| (t.who, t.talk));
+            add(&[who as f32, talk as f32]);
         });
-        let ships = [
-            Some((
-                (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),
-                &self.press,
-            )),
-            self.other
-                .as_ref()
-                .map(|o| ((&o.flight, &o.hull, &o.ship, &o.items, &o.arm), &o.press)),
-        ];
-        let fleets = [Some(&self.fleet), self.other.as_ref().map(|o| &o.fleet)];
-        for x in fleets.into_iter().flatten() {
+        let own = (
+            (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),
+            &self.press,
+            &self.fleet,
+            (self.slot, self.peace, self.prey),
+        );
+        let others = self.others().map(|o| {
+            (
+                (&o.flight, &o.hull, &o.ship, &o.items, &o.arm),
+                &o.press,
+                &o.fleet,
+                (o.slot, o.peace, o.prey),
+            )
+        });
+        let ships: Vec<_> = std::iter::once(own).chain(others).collect();
+        for (_, _, x, (slot, peace, prey)) in &ships {
+            let prey = prey.map_or(-1., |n| n as f32);
+            add(&[*slot as f32, *peace as u8 as f32, prey]);
             for d in &x.all {
                 add(&d.digest());
             }
             add(&[x.orders.len() as f32]);
         }
-        for ((f, hull, ship, items, arm), press) in ships.into_iter().flatten() {
+        for ((f, hull, ship, items, arm), press, ..) in ships {
             add(&[press.tonnes()]);
             add(&press.stock);
             add(&[press.work, press.product as f32]);

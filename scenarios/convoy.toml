@@ -1,0 +1,202 @@
+title = "Convoy Run"
+summary = "Raiders are going after a convoy of two freighters. Every hull that gets away pays."
+notes = """
+Many ships in one place: two freighters and their armed escort against three raiders, the
+last of which comes late. The convoy's guns shoot at the raiders and the other way round.
+The pay goes by how many freighters are left.
+"""
+
+[start]
+kind = "signal"
+chance = 0.3
+after = 2
+repeat = true
+
+[[site]]
+id = "lead"
+name = "Long Haul"
+ship = "freighter"
+side = "friendly"
+crew = 3
+at = [90, 0, -180]
+turn = 90
+with = ["second", "guard", "wolf", "jackal"]
+
+[[site]]
+id = "second"
+name = "Second Wind"
+ship = "freighter"
+side = "friendly"
+crew = 2
+at = [-60, 20, -240]
+turn = 90
+
+[[site]]
+id = "guard"
+name = "Picket"
+ship = "armed_raider"
+side = "friendly"
+crew = 5
+at = [20, 40, -320]
+
+[[site]]
+id = "wolf"
+name = "Grey Wolf"
+ship = "raider"
+side = "hostile"
+crew = 4
+bounty = 4000
+at = [-120, 10, -620]
+
+[[site]]
+id = "jackal"
+name = "Jackal"
+ship = "raider"
+side = "hostile"
+crew = 4
+bounty = 4000
+at = [180, 60, -640]
+
+[[site]]
+id = "late"
+name = "Black Dog"
+ship = "armed_raider"
+side = "hostile"
+crew = 5
+bounty = 6000
+at = [0, 120, 600]
+turn = 180
+
+[[person]]
+id = "oda"
+name = "Captain Oda"
+at = "lead"
+room = "COMMAND DECK"
+talk = ["aboard"]
+
+[[stage]]
+id = "call"
+task = "Answer the call on the COMM page of the sensor station"
+
+[[stage]]
+id = "go"
+task = "Help the convoy. The ring leads there"
+go = "lead"
+
+[[stage]]
+id = "fight"
+task = "Keep the raiders off the freighters Long Haul and Second Wind"
+go = "lead"
+
+[[stage]]
+id = "last"
+task = "One more raider. Finish it before it gets to the freighters"
+go = "lead"
+
+[[stage]]
+id = "over"
+task = "The convoy is safe. Leave through the ring when you are ready"
+
+[[talk]]
+id = "plea"
+who = "oda"
+text = "Freighter Long Haul to any armed ship. There are raiders on our tail, and our one escort cannot hold them all. 5000 credits for each freighter that is still flying at the end."
+
+[[talk.option]]
+text = "Hold on. We are on our way"
+do = [{ stage = "go" }, "track"]
+
+[[talk.option]]
+text = "This is not our fight"
+do = [{ fail = "The convoy was left to the raiders" }]
+
+[[talk]]
+id = "warn"
+who = "oda"
+text = "One more on the scope, coming in from behind you! That one has bigger guns."
+
+[[talk.option]]
+text = "We see it"
+
+[[talk]]
+id = "both"
+who = "oda"
+text = "That was the last of them, and we are all still here. I did not think I would get to say that. Your 5000 for each of us is on its way."
+
+[[talk.option]]
+text = "Fly safe, Long Haul"
+
+[[talk]]
+id = "one"
+who = "Convoy"
+text = "They are gone. We lost a ship today, but not all of them. Here are your 5000."
+
+[[talk.option]]
+text = "We are sorry about the others"
+
+[[talk]]
+id = "aboard"
+who = "oda"
+text = "You came over here in the middle of all this? Mind the crates."
+
+[[talk.option]]
+text = "Just looking"
+
+[[rule]]
+stage = ["call"]
+when = [{ after = 1 }]
+do = [{ call = "plea" }]
+
+[[rule]]
+stage = ["call"]
+when = [{ unanswered = 90 }]
+do = [{ fail = "The convoy has stopped calling" }]
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "lead" }]
+do = [{ stage = "fight" }, { notice = "RAIDERS ARE CLOSING ON THE CONVOY" }]
+
+[[rule]]
+stage = ["fight", "last"]
+when = [{ beaten = "lead" }, { beaten = "second" }]
+do = [{ fail = "Both freighters are lost" }]
+
+[[rule]]
+stage = ["fight", "last"]
+when = ["leaving"]
+do = [{ fail = "You left the convoy to the raiders" }]
+
+[[rule]]
+stage = ["fight"]
+when = [{ any = [{ after = 100 }, { beaten = "wolf" }, { beaten = "jackal" }] }]
+do = [{ stage = "last" }, { join = "late" }, { call = "warn" }]
+
+[[rule]]
+stage = ["last"]
+when = [
+  "beaten",
+  { not = { beaten = "lead" } },
+  { not = { beaten = "second" } },
+]
+do = [
+  { stage = "over" },
+  { pay = 10000 },
+  { call = "both" },
+  { approach = "guard" },
+]
+
+[[rule]]
+stage = ["last"]
+when = ["beaten"]
+do = [{ stage = "over" }, { pay = 5000 }, { call = "one" }]
+
+[[rule]]
+stage = ["over"]
+when = [{ after = 25 }]
+do = [{ leave = "lead" }, { leave = "second" }, { leave = "guard" }]
+
+[[rule]]
+stage = ["over"]
+when = [{ any = ["leaving", { after = 90 }] }]
+do = [{ win = "What is left of the convoy is safe" }]

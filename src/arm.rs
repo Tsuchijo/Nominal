@@ -81,8 +81,8 @@ pub fn hand() -> Vec<u8> {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Held {
     Piece(u32),
-    /// Whichever ship the arm is not on.
-    Ship,
+    /// Another ship, by its number.
+    Ship(usize),
     Item(u32),
 }
 /// What the gripper has, where its middle is from the gripper in cells, and how
@@ -213,14 +213,14 @@ impl Sim {
             let hit = self.reach(a.at, a.turn * w.normalize(), GRASP)?;
             match hit.body {
                 Some(id) => Some(Held::Piece(id)),
-                None => hit.other.then_some(Held::Ship),
+                None => (hit.ship != self.slot).then_some(Held::Ship(hit.ship)),
             }
         })
     }
     /// Name of what the gripper holds or could take.
     pub fn held_name(&self, h: Held) -> String {
         match h {
-            Held::Ship => self.other.as_ref().map_or("SHIP", |o| o.name).into(),
+            Held::Ship(n) => self.vessel(n).map_or("SHIP", |o| o.name).into(),
             Held::Piece(id) => self
                 .debris
                 .find(id)
@@ -245,7 +245,7 @@ impl Sim {
             self.notify("NOTHING WITHIN 2 M OF THE GRIPPER");
             return;
         };
-        if what == Held::Ship && (self.at_station() || self.at_depot()) {
+        if matches!(what, Held::Ship(_)) && (self.at_station() || self.at_depot()) {
             self.notify("THAT STAYS WHERE IT IS");
             return;
         }
@@ -255,8 +255,8 @@ impl Sim {
                 let i = self.debris.find(id).expect("just found");
                 self.debris.bodies[i].relative(&self.flight)
             }
-            Held::Ship => {
-                let o = self.other.as_ref().expect("just found");
+            Held::Ship(n) => {
+                let o = self.vessel(n).expect("just found");
                 let link = Link::new(&o.flight, &self.flight);
                 (link.point(o.flight.pivot), link.turn)
             }
@@ -294,7 +294,7 @@ impl Sim {
         });
         let live = self.arm_live();
         let (i, view) = stick.filter(|_| live).unwrap_or((Input::default(), None));
-        let link = self.link();
+        let links = self.links();
         let held = self.arm.as_ref().and_then(|a| match a.hold?.what {
             Held::Piece(id) => Some(id),
             _ => None,
@@ -304,10 +304,10 @@ impl Sim {
                 let i = self.debris.find(id);
                 i.map(|i| self.debris.bodies[i].mass().max(0.01))
             }
-            Some(Held::Ship) => self.visit(|s| s.as_load().mass()),
+            Some(Held::Ship(n)) => self.try_aboard(n, |s| s.as_load().mass()),
             _ => None,
         };
-        let tows = |h: Option<Hold>| h.is_some_and(|h| h.what == Held::Ship);
+        let tows = |h: Option<Hold>| h.is_some_and(|h| matches!(h.what, Held::Ship(_)));
         let mut a = self.arm.take().unwrap();
         // Nothing in hand, nothing to wait for.
         if a.hold.is_none() {
@@ -349,7 +349,7 @@ impl Sim {
             q[axis] = to[axis];
             let bump = |p: Vec3| {
                 self.hull.solid_at(p, 6.)
-                    || !tows(a.hold) && self.other_blocks(link, p)
+                    || !tows(a.hold) && self.others_block(&links, p)
                     || self.debris.blocks_but(&self.flight, p, 5., held)
             };
             // Something may have drifted into it. Then it can back out.
@@ -385,7 +385,7 @@ impl Sim {
                 .debris
                 .find(id)
                 .map(|i| Load::from(&self.debris.bodies[i])),
-            Held::Ship => self.visit(|s| s.as_load()),
+            Held::Ship(n) => self.try_aboard(n, |s| s.as_load()),
             Held::Item(id) => {
                 let goal = at + turn * hold.off;
                 let item = self.items.iter_mut().find(|i| i.id == id);
@@ -421,9 +421,8 @@ impl Sim {
                 let i = self.debris.find(id).unwrap();
                 self.debris.bodies[i].push(kick, twist);
             }
-            _ => {
-                self.visit(|s| s.wrench(kick, twist));
-            }
+            Held::Ship(n) => self.aboard(n, |s| s.wrench(kick, twist)),
+            Held::Item(_) => {}
         }
         // The ship is pushed the other way.
         self.shove(load.pos, -kick);

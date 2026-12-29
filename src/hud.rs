@@ -2,6 +2,7 @@ use nominal::{
     editor::Editor,
     items::Offer,
     modules::{Stat, System, STATS},
+    sensors::wrap,
     ship::{Device, Role},
     sim::{Mode, Sim},
     switches::{COLUMNS, TOP},
@@ -1242,7 +1243,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             use nominal::torpedo::{ARM, MOTOR};
             let t = s.guiding().unwrap();
             h.center(2, 3, " TV LINK ");
-            let range = s.other.as_ref().map_or(String::new(), |o| {
+            let range = s.subject().map_or(String::new(), |o| {
                 format!(
                     "{} {:.0} M    ",
                     s.other_name(),
@@ -1375,11 +1376,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 53,
                 3,
                 if s.nav.page == nominal::sensors::Page::Radar {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT CONTACT    1 TO 4 PAGES    F RELEASE "
+                    " WASD TURN    SPACE / C ZOOM    T NEXT CONTACT    1 TO 6 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Rooms {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 TO 4 PAGES    F RELEASE "
+                    " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 TO 6 PAGES    F RELEASE "
+                } else if s.nav.page == nominal::sensors::Page::Comms && s.call().is_some() {
+                    " 1 TO 4 OR CLICK   ANSWER    F RELEASE "
                 } else {
-                    " SENSORS    1 TO 4 PAGES    T NEXT    F RELEASE "
+                    " SENSORS    1 TO 6 PAGES    T NEXT    F RELEASE "
                 },
             );
             use nominal::sensors::Key;
@@ -1485,10 +1488,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     } else if s.braced() {
         h.center(47, 4, " SPACE   PUSH OFF THE WAY YOU LOOK ");
     }
+    people(&mut h, s);
     track(&mut h, s);
     body(&mut h, s);
     if s.remaining > 0. {
-        h.center(42, 2, &format!(" {} ", s.message))
+        // Out of the way of what somebody says.
+        let row = if s.talk.is_some() { 24 } else { 42 };
+        h.center(row, 2, &format!(" {} ", s.message))
     }
     h
 }
@@ -1536,13 +1542,63 @@ fn body(h: &mut Hud, s: &Sim) {
     }
     if !s.fires.is_empty() {
         let n = s.fires.len();
-        h.line(2, 10, 2, &format!(" FIRE ABOARD   {n} "));
+        h.line(2, 12, 2, &format!(" FIRE ABOARD   {n} "));
     }
-    let fight = s.job.as_ref().and_then(|j| j.fight);
-    if let Some(f) = fight.filter(|f| !f.won && s.trip().is_none()) {
-        let text = format!(" ENEMY CREW {} OF {} ", s.enemies(), f.crew);
-        h.line(98 - text.len(), 16, 2, &text);
+    if s.trip().is_none() {
+        let left: Vec<_> = s.fights().filter(|f| !f.won).collect();
+        // The names help to tell them apart.
+        let several = s.others().count() > 1;
+        for (k, f) in left.iter().take(6).enumerate() {
+            let own = s.vessel(f.slot).map_or(s.name, |o| s.name_for(o));
+            let who = if several { own } else { "ENEMY" };
+            let text = format!(" {who} CREW {} OF {} ", s.enemies_of(f.slot), f.crew);
+            h.line(98 - text.len(), 16 + 2 * k, 2, &text);
+        }
     }
+}
+/// The names of people close by, who there is to talk to, and what they say.
+fn people(h: &mut Hud, s: &Sim) {
+    if s.mode != Mode::Suit {
+        return;
+    }
+    let talking = s.talk.map(|t| t.who);
+    for f in s.foes.iter().filter(|f| f.person.slot == s.slot && f.able()) {
+        let Some(name) = s.name_of(f).filter(|_| f.friend || s.peace_of(f.home)) else {
+            continue;
+        };
+        let at = f.person.pos + glam::Vec3::Y * 9.;
+        let far = at.distance(s.pos);
+        let to = (at - s.pos).normalize_or_zero();
+        let clear = far < 260. && s.hull.pick_within(s.pos, to, far - 8.).is_none();
+        if let Some((p, _)) = crate::radar::spot(s, at).filter(|_| clear) {
+            let p = place(p);
+            let shown = (1. ..99.).contains(&p.x) && (5. ..44.).contains(&p.y);
+            if shown && talking != Some(f.person.id) {
+                h.point(p, 4, name.to_owned());
+            }
+        }
+    }
+    let Some((name, text, answers)) = s.chatting() else {
+        if let Some((_, name)) = s.aimed_person() {
+            h.center(49, 4, &format!(" F   TALK TO {name} "));
+        }
+        return;
+    };
+    const WIDE: usize = 60;
+    let lines = wrap(text, WIDE);
+    let said = lines.into_iter().map(|l| (1, l));
+    let answers = answers.iter().enumerate();
+    let answers = answers.map(|(n, (text, _))| (4, format!("{}   {text}", n + 1)));
+    let all: Vec<_> = std::iter::once((3, name.to_owned()))
+        .chain(said)
+        .chain(answers)
+        .collect();
+    // It grows up from the bottom.
+    let top = 50usize.saturating_sub(2 * all.len());
+    for (k, (style, text)) in all.iter().enumerate() {
+        h.center(top + 2 * k, *style, &format!(" {text} "));
+    }
+    h.center(53, 4, " 1 TO 4   ANSWER       F   WALK AWAY ");
 }
 /// What the job has brought in so far, and the way to and from it. True on the
 /// way, when there is nothing else to do.
@@ -1553,22 +1609,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         return false;
     }
     if let Some(t) = s.trip() {
-        let to_wreck = (j.place == Place::Station) != t.arrived;
-        let (kind, hostile) = match j.chosen.and_then(|k| j.offers.get(k)) {
-            Some(c) => (c.name, c.bounty > 0.),
-            None => (j.name, s.fighting()),
-        };
-        let rock = match j.chosen.and_then(|k| j.offers.get(k)) {
-            Some(c) => c.rock(),
-            None => nominal::asteroid::tonnes(&j.metals) > 0.,
-        };
-        let to = match to_wreck {
-            _ if s.freight_stop().is_some() => s.freight_stop().unwrap().to_owned(),
-            true if hostile => format!("A HOSTILE {kind}"),
-            true if rock => format!("THE {kind}"),
-            true => format!("THE WRECK OF A {kind}"),
-            false => "THE STATION".to_owned(),
-        };
+        let to = s.bound_for();
         match t.leg {
             Leg::Spool => {
                 let left = (nominal::station::SPOOL - t.t).ceil().max(1.);
@@ -1600,8 +1641,14 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     }
     let bank = format!(" BANK {:.0} CR ", j.bank);
     h.line(98 - bank.len(), 8, 4, &bank);
-    if let Some(task) = s.task() {
-        h.line(2, 8, 3, &format!(" {task} "));
+    // A long one goes over several lines.
+    for (k, l) in s.task().iter().flat_map(|t| wrap(t, 48)).enumerate() {
+        h.line(2, 8 + 2 * k, 3, &format!(" {l} "));
+    }
+    if let Some(who) = s.caller().filter(|_| s.call().is_some_and(|c| !c.open)) {
+        if s.timer % 0.8 < 0.55 && s.mode != Mode::Console(Role::Nav) {
+            h.center(39, 2, &format!(" CALL FROM {who}   /   SEE COMM "));
+        }
     }
     for (name, at) in s.signs() {
         let range = at.distance(s.pos) * 0.05;
@@ -1645,7 +1692,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     let (tonnes, value) = s.takings();
     let share = tonnes / j.tonnes.max(0.1) * 100.;
     let text = match j.place {
-        Place::Wreck if s.haul().is_some() => {
+        Place::Wreck if s.haul().is_some() && !s.at_site() => {
             let h = s.haul().unwrap();
             let all = h.crates.len();
             match h.unloading {
@@ -1920,13 +1967,18 @@ fn lock_line(h: &mut Hud, s: &Sim) {
 }
 /// Mark the other ship in view, and say what still works aboard.
 fn track(h: &mut Hud, s: &Sim) {
-    let Some(o) = &s.other else { return };
+    let Some(o) = s.subject() else { return };
     if s.mode == Mode::Suit && s.bay().is_some() || s.mode == Mode::Console(Role::Nav) {
         return;
     }
-    let locked = s.lock == Some(nominal::track::Target::Ship);
     let name = s.other_name();
-    mark(h, s, name, o.flight.pos, locked);
+    // The one that was picked first.
+    let rest = s.others().filter(|v| v.slot != o.slot);
+    for v in std::iter::once(o).chain(rest) {
+        let locked = s.lock == Some(nominal::track::Target::Ship(v.slot));
+        let style = if s.friendly(v.slot) { 4 } else { 2 };
+        mark_as(h, s, style, s.name_for(v), v.flight.pos, locked);
+    }
     // Out here it is easy to lose sight of the way back.
     let home = s.flight.pos;
     let gone = s.global(s.pos).distance(home);
@@ -1969,6 +2021,9 @@ fn place(at: glam::Vec2) -> glam::Vec2 {
 /// Name a ship on the view, with its range unless that is shown elsewhere. False
 /// when it is out of sight.
 fn mark(h: &mut Hud, s: &Sim, name: &str, pos: glam::Vec3, locked: bool) -> bool {
+    mark_as(h, s, 2, name, pos, locked)
+}
+fn mark_as(h: &mut Hud, s: &Sim, style: u32, name: &str, pos: glam::Vec3, locked: bool) -> bool {
     let to = s.local(pos);
     let from = s.sight().filter(|_| s.on_screens());
     let range = to.distance(from.map_or(s.eye().0, |f| f.0)) * 0.05;
@@ -1983,7 +2038,7 @@ fn mark(h: &mut Hud, s: &Sim, name: &str, pos: glam::Vec3, locked: bool) -> bool
             false => format!("{name} {range:.0} M"),
         };
         if (1. ..99.).contains(&at.x) && (5. ..44.).contains(&at.y) {
-            h.point(at, 2, text);
+            h.point(at, style, text);
             return true;
         }
     }

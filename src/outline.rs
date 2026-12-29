@@ -131,11 +131,11 @@ fn trim(a: Vec3, b: Vec3, lens: f32, wide: f32) -> Option<(Vec2, Vec2)> {
     }
     (from < to).then_some((a + d * from, a + d * to))
 }
-/// Lines around everything that working point defense on the other ship can hit, in
+/// Lines around everything that working point defense on the ship looked at can hit, in
 /// cells of this one, and how bright. Over 1 once it has a lock on a torpedo. There are
 /// none where its own hull is in the way.
 fn cover(s: &Sim) -> Vec<(Vec3, Vec3, f32)> {
-    let (Some(o), Some(link)) = (&s.other, s.link()) else {
+    let (Some(o), Some(link)) = (s.subject(), s.subject_link()) else {
         return Vec::new();
     };
     let mut out = Vec::new();

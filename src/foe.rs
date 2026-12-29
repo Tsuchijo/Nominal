@@ -1,8 +1,9 @@
-//! The crew of a hostile ship. Each of them is a person like the players, with
+//! The crew of a hostile ship, and everybody else who is not a player. Each of them is a person like the players, with
 //! the same body, suit and tools, and everything they do goes through the same
 //! controls. This file only decides what they want. Whoever dies leaves their
 //! station empty, and a ship without a crew is a wreck.
 use crate::{
+    boarding::Order,
     body::{Frame, Part, FOE},
     encounter::Crew,
     flight::{Input, Motion},
@@ -10,6 +11,7 @@ use crate::{
     modules::{Stat, System},
     ship::Role,
     sim::{Mode, Sim, Tool, DT, RADIUS},
+    story::Errand,
     torpedo::noise,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -99,6 +101,12 @@ const HUNT: f32 = 14.;
 /// second.
 const STANDOFF: f32 = 85.;
 const CIRCLE: f32 = 9.;
+/// How far off a ship stays that comes alongside, in metres.
+const BESIDE: f32 = 48.;
+/// How far ships that do not fight each other keep apart, in metres.
+const APART: f32 = 70.;
+/// Seconds between looks at which ship to go for.
+const CHOOSE: f32 = 2.;
 /// How fast a gunner swings a gun.
 const TRAIN: f32 = 0.7;
 /// Seconds after arriving before anyone opens fire.
@@ -109,9 +117,25 @@ const RETRY: f32 = 8.;
 const LOADING: f32 = 6.;
 /// Spacing of the places a route can go through, in cells.
 const STEP: i32 = 8;
+/// Somebody who is not a player. Not all of them are enemies.
 pub struct Foe {
+    /// The ship whose crew they are.
+    pub home: usize,
     pub person: Crew,
     pub mind: Mind,
+    /// Never fights, whatever happens.
+    pub friend: bool,
+    /// Rides along on the crew's ship.
+    pub rides: bool,
+    /// The task and scenario they belong to, and who of its people they are.
+    pub uid: u32,
+    pub quest: usize,
+    pub cast: Option<usize>,
+    /// What they have been told to do, which comes before their duty.
+    pub(crate) order: Option<Order>,
+    /// The item that they carry off, and the one that they are after.
+    pub(crate) loot: Option<u32>,
+    pub(crate) wants: Option<u32>,
 }
 /// What one of them is up to.
 #[derive(Default)]
@@ -155,10 +179,38 @@ pub struct Mind {
     bow: Option<Vec3>,
     /// Hardly anyone else is left, so boarders matter more than any station.
     last: bool,
+    /// Orders, while it is their turn.
+    told: Option<Order>,
+    /// The people of their ship are at peace with the players.
+    peace: bool,
 }
 /// How few have to be left for all of them to go after boarders.
 const LAST: usize = 2;
+impl Mind {
+    /// Nobody expects them back at their station for now.
+    pub(crate) fn leave_post(&mut self) {
+        self.post = None;
+        self.duty = Duty::Marine;
+        self.path.clear();
+        self.goal = None;
+    }
+}
 impl Foe {
+    pub(crate) fn new(person: Crew, mind: Mind) -> Self {
+        Self {
+            home: person.slot,
+            person,
+            mind,
+            friend: false,
+            rides: false,
+            uid: 0,
+            quest: 0,
+            cast: None,
+            order: None,
+            loot: None,
+            wants: None,
+        }
+    }
     /// Still in the fight.
     pub fn able(&self) -> bool {
         let c = &self.person.crew;
@@ -178,9 +230,11 @@ fn swing(from: Quat, to: Quat, most: f32) -> Quat {
     }
 }
 impl Sim {
-    /// Put a crew aboard the ship in front, which has to be the hostile one.
+    /// Put a crew aboard the ship in front.
     pub(crate) fn man_ship(&mut self, hands: usize, skill: Skill) {
-        self.foes.clear();
+        let slot = self.slot;
+        self.foes.retain(|f| f.person.slot != slot);
+        let first = self.next_id();
         let pods = &self.ship.pods;
         let of = |r: Role| {
             let all = pods.iter().enumerate();
@@ -195,6 +249,7 @@ impl Sim {
         while jobs.len() < hands {
             jobs.push((Duty::Marine, None));
         }
+        jobs.truncate(hands);
         let rooms: Vec<Vec3> = pods
             .iter()
             .filter(|p| p.bounds.is_none())
@@ -202,16 +257,7 @@ impl Sim {
             .filter(|c| !self.hull.solid_at(*c, RADIUS + 1.))
             .collect();
         for (k, (duty, post)) in jobs.into_iter().enumerate() {
-            let mut person = Crew::from(&*self);
-            person.id = FOE + k;
-            person.slot = self.slot;
-            person.input = Input::default();
-            person.velocity = Vec3::ZERO;
-            person.crew = Default::default();
-            person.assist = true;
-            person.carry = None;
-            person.arms = Default::default();
-            person.mode = Mode::Suit;
+            let mut person = self.stranger(first + k);
             let seat = post.map(|p| self.ship.pods[p].mount.seat);
             let spare = rooms.get(k * 3 % rooms.len().max(1)).copied();
             person.pos = seat.or(spare).unwrap_or(self.ship.pods[0].center);
@@ -243,51 +289,194 @@ impl Sim {
                 bottles: BOTTLES,
                 ..Default::default()
             };
-            self.foes.push(Foe { person, mind });
+            self.foes.push(Foe::new(person, mind));
+        }
+    }
+    /// A number for one more person.
+    fn next_id(&self) -> usize {
+        let last = self.foes.iter().map(|f| f.person.id + 1).max();
+        last.unwrap_or(FOE).max(FOE)
+    }
+    /// Somebody new on the ship in front, with nothing in hand.
+    fn stranger(&self, id: usize) -> Crew {
+        let mut person = Crew::from(self);
+        person.id = id;
+        person.slot = self.slot;
+        person.input = Input::default();
+        person.velocity = Vec3::ZERO;
+        person.crew = Default::default();
+        person.assist = true;
+        person.carry = None;
+        person.grab = None;
+        person.back = None;
+        person.talk = None;
+        person.guest = false;
+        person.arms = Default::default();
+        person.mode = Mode::Suit;
+        person.message.clear();
+        person
+    }
+    /// Give the crew aboard the ship in front the names of a scenario, and put
+    /// those who have a room of their own there.
+    pub(crate) fn cast_crew(&mut self, uid: u32, quest: usize, site: &str, friend: bool) {
+        let slot = self.slot;
+        for f in self.foes.iter_mut().filter(|f| f.person.slot == slot) {
+            (f.uid, f.quest, f.friend) = (uid, quest, friend);
+        }
+        let q = &crate::quest::quests()[quest];
+        let named: Vec<usize> = (0..q.people.len())
+            .filter(|k| q.people[*k].at == site)
+            .collect();
+        let own: Vec<usize> = (0..self.foes.len())
+            .filter(|i| self.foes[*i].person.slot == slot)
+            .collect();
+        // From the end, so that the stations stay manned as long as possible.
+        for (k, i) in named.into_iter().zip(own.into_iter().rev()) {
+            self.foes[i].cast = Some(k);
+            let Some(at) = q.people[k].room.as_ref().and_then(|r| self.room_called(r, k)) else {
+                continue;
+            };
+            let f = &mut self.foes[i];
+            f.mind.leave_post();
+            f.person.mode = Mode::Suit;
+            f.person.pos = at;
+            f.order = Some(Order::Stay);
+        }
+    }
+    /// A place in the room of a name, a little to one side.
+    fn room_called(&self, name: &str, k: usize) -> Option<Vec3> {
+        let mut pods = self.ship.pods.iter().filter(|p| p.bounds.is_none());
+        let at = pods.find(|p| p.spec.name.eq_ignore_ascii_case(name))?.center + 0.5;
+        let off = [
+            Vec3::new(-12., 0., -8.),
+            Vec3::new(12., 0., 8.),
+            Vec3::new(12., 0., -8.),
+            Vec3::new(-12., 0., 8.),
+            Vec3::ZERO,
+        ];
+        let free = |o: Vec3| !self.hull.solid_at(at + o, RADIUS + 1.);
+        let mut all = (0..off.len()).map(|n| off[(n + k) % off.len()]);
+        Some(at + all.find(|o| free(*o)).unwrap_or(Vec3::ZERO))
+    }
+    /// One of a scenario's people takes their place on the ship in front.
+    pub(crate) fn post_person(&mut self, uid: u32, quest: usize, k: usize) {
+        let mut person = self.stranger(self.next_id());
+        let p = &crate::quest::quests()[quest].people[k];
+        let room = p.room.as_ref().and_then(|r| self.room_called(r, k));
+        let hall = self.ship.pods[0].mount.spawn;
+        let hall = hall.unwrap_or(self.ship.pods[0].center + 0.5);
+        person.pos = room.unwrap_or(hall + Vec3::new(-16., 0., -20.));
+        person.head = Quat::IDENTITY;
+        person.tool = Tool::Hands;
+        person.belt = [None, None];
+        let mut f = Foe::new(person, Mind::default());
+        (f.uid, f.quest, f.cast, f.friend) = (uid, quest, Some(k), true);
+        f.order = Some(Order::Stay);
+        self.foes.push(f);
+    }
+    /// Whether the people of a ship have nothing against the players.
+    pub fn peace_of(&self, slot: usize) -> bool {
+        match slot {
+            0 => true,
+            n if n == self.slot => self.peace,
+            n => self.vessel(n).is_some_and(|o| o.peace),
         }
     }
     /// Enemies still able to fight.
     pub fn enemies(&self) -> usize {
-        self.foes.iter().filter(|f| f.able()).count()
+        let foe = |f: &&Foe| f.able() && !f.friend && !self.peace_of(f.home);
+        self.foes.iter().filter(foe).count()
     }
-    /// Whether the crew of the other ship holds its fire for now.
+    /// The same for one ship's crew, wherever they are.
+    pub fn enemies_of(&self, slot: usize) -> usize {
+        let foe = |f: &&Foe| f.home == slot && f.able() && !f.friend;
+        match self.peace_of(slot) {
+            true => 0,
+            false => self.foes.iter().filter(foe).count(),
+        }
+    }
+    /// Which side a ship is on: the crew's, or against it. None for whoever keeps
+    /// out of it.
+    fn stand(slot: usize, derelict: bool, peace: bool, e: &Option<Errand>) -> Option<bool> {
+        match e {
+            _ if slot == 0 => Some(true),
+            _ if derelict => None,
+            _ if !peace => Some(false),
+            Some(e) if e.ally() && !e.down => Some(true),
+            _ => None,
+        }
+    }
+    fn own_stand(&self) -> Option<bool> {
+        Self::stand(self.slot, self.derelict, self.peace, &self.errand)
+    }
+    /// Whether another ship is on the same side as the one in front.
+    pub(crate) fn sided_with(&self, slot: usize) -> bool {
+        let there = self.vessel(slot);
+        let there = there.and_then(|o| Self::stand(slot, o.derelict, o.peace, &o.errand));
+        slot == self.slot || there.is_some() && there == self.own_stand()
+    }
+    /// The nearest ship that this one is at war with. Rather the one it has picked
+    /// already.
+    fn pick_prey(&self) -> Option<usize> {
+        let own = self.own_stand()?;
+        let far = |o: &crate::encounter::Vessel| {
+            let far = o.flight.pos.distance(self.flight.pos);
+            far * if self.prey == Some(o.slot) { 0.7 } else { 1. }
+        };
+        let all = self.others().filter(|o| {
+            // Nothing gets through rock.
+            let stand = Self::stand(o.slot, o.derelict, o.peace, &o.errand);
+            !o.stone && stand == Some(!own)
+        });
+        let all = all.map(|o| (far(o), o.slot));
+        all.min_by(|a, b| a.0.total_cmp(&b.0)).map(|o| o.1)
+    }
+    /// Whether the ship in front holds its fire for now.
     fn truce(&self) -> bool {
-        self.truce > 0. || self.trip().is_some()
+        self.truce > 0. || self.prey.is_none() || self.trip().is_some()
     }
-    /// What an enemy pilot does with the ship in front, if one is at the helm.
+    /// What the pilot of the ship in front does with it, if it is not the crew's and
+    /// one is at the helm.
     pub(crate) fn enemy_helm(&mut self) -> Option<Input> {
-        if self.slot != 1 {
+        let slot = self.slot;
+        if slot == 0 {
             return None;
         }
         let helm = Mode::Console(Role::Bridge);
-        let at = self
-            .foes
-            .iter()
-            .find(|f| f.person.mode == helm && f.able())?;
-        let (alive, seat) = (at.able(), at.person.id);
+        let there = |f: &&Foe| f.person.mode == helm && f.person.slot == slot && f.able();
+        let at = self.foes.iter().find(there)?;
+        let bow = at.mind.bow.unwrap_or(Vec3::NEG_Z);
         let still = Input {
             brake: true,
             ..Default::default()
         };
-        if self.truce() || !alive || seat < FOE {
+        if let Some(i) = self.escort() {
+            return Some(i);
+        }
+        if self.truce() {
             return Some(still);
         }
-        let Some(o) = &self.other else {
+        let Some(o) = self.prey.and_then(|n| self.vessel(n)) else {
             return Some(still);
         };
         let f = &self.flight;
         let to = o.flight.pos - f.pos;
         let (range, way) = (to.length(), to.normalize_or(Vec3::Z));
-        let bow = at.mind.bow.unwrap_or(Vec3::NEG_Z);
         let here = f.attitude.inverse() * way;
         let goal = (f.attitude * Quat::from_rotation_arc(bow, here)).normalize();
+        if self.peace {
+            // Friends stay where they were told to, and turn their guns the right way.
+            self.flight.goal = Some(goal);
+            self.flight.free = false;
+            return Some(still);
+        }
         // Around the target rather than straight at it, and never quite evenly.
         let level = if way.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
         let side = way.cross(level).normalize_or(Vec3::X);
         let weave = crate::maths::sin(self.timer * 0.23);
         let round = side * CIRCLE + side.cross(way) * (weave * CIRCLE * 0.6);
         let near = ((range - STANDOFF) * 0.25).clamp(-14., 22.);
-        let want = o.flight.velocity + way * near + round;
+        let want = o.flight.velocity + way * near + round + self.elbow_room(o.slot);
         let push = f.attitude.inverse() * (want - f.velocity) * 0.5;
         self.flight.goal = Some(goal);
         self.flight.free = false;
@@ -296,12 +485,61 @@ impl Sim {
             ..Default::default()
         })
     }
-    /// One tick of everyone in the hostile crew. Their ship has to be in front.
+    /// Speed away from every ship that is too close, but for the one that this one
+    /// flies around.
+    fn elbow_room(&self, but: usize) -> Vec3 {
+        let all = self.others().filter(|o| o.slot != but);
+        all.fold(Vec3::ZERO, |sum, o| {
+            let off = self.flight.pos - o.flight.pos;
+            let close = (APART - off.length()).max(0.);
+            sum + off.normalize_or(Vec3::Y) * close * 0.35
+        })
+    }
+    /// How somebody who means no harm flies the ship in front.
+    fn escort(&mut self) -> Option<Input> {
+        use crate::story::Fly;
+        let here = self.errand?;
+        if here.fly == Fly::Away {
+            return Some(Input::default());
+        }
+        if !self.peace {
+            return None;
+        }
+        let o = self.vessel(0)?;
+        let f = &self.flight;
+        let to = o.flight.pos - f.pos;
+        let (range, way) = (to.length(), to.normalize_or(Vec3::Z));
+        let want = match here.fly {
+            Fly::Near => {
+                let near = way * ((range - BESIDE) * 0.2).clamp(-6., 26.);
+                o.flight.velocity + near + self.elbow_room(0)
+            }
+            _ => return None,
+        };
+        let push = f.attitude.inverse() * (want - f.velocity) * 0.5;
+        let goal = (f.attitude
+            * Quat::from_rotation_arc(Vec3::NEG_Z, f.attitude.inverse() * way))
+        .normalize();
+        self.flight.goal = Some(goal);
+        self.flight.free = false;
+        Some(Input {
+            axes: push.clamp_length_max(1.),
+            ..Default::default()
+        })
+    }
+    /// One tick of everyone aboard the ship in front who is not a player.
     pub(crate) fn step_foes(&mut self, motion: &Motion) {
-        if self.slot != 1 || self.foes.is_empty() {
+        let slot = self.slot;
+        if !self.foes.iter().any(|f| f.person.slot == slot) {
             return;
         }
-        self.truce = (self.truce - DT).max(0.);
+        let home = slot != 0 && !self.at_station();
+        // Not all ships at once.
+        let turn = self.timer + 0.37 * slot.saturating_sub(1) as f32;
+        let there = self.prey.is_some_and(|n| self.vessel(n).is_some_and(|o| !o.derelict));
+        if home && (!there || turn % CHOOSE < DT) {
+            self.prey = self.pick_prey();
+        }
         // Players they might see.
         let mut prey: Vec<(usize, Frame)> = self.folk();
         prey.retain(|(id, _)| *id < FOE);
@@ -311,28 +549,65 @@ impl Sim {
                 up.push(f);
             }
         }
-        if self.timer % MUSTER < DT {
+        if home && turn % MUSTER < DT {
             self.fill_posts();
             self.reset_power();
         }
-        let pilot = self.foes.iter().position(|f| f.mind.duty == Duty::Pilot);
-        if let Some(i) = pilot {
-            if self.foes[i].mind.bow.is_none() || self.timer % TACK < DT {
+        let pilot = |f: &Foe| f.mind.duty == Duty::Pilot && f.person.slot == slot;
+        let pilot = self.foes.iter().position(pilot);
+        if let Some(i) = pilot.filter(|_| home && self.prey.is_some()) {
+            if self.foes[i].mind.bow.is_none() || turn % TACK < DT {
                 let bow = self.best_side(self.foes[i].mind.bow);
                 self.foes[i].mind.bow = Some(bow);
             }
         }
-        let last = self.enemies() <= LAST;
         for i in 0..self.foes.len() {
-            self.foes[i].mind.last = last;
-            self.with_foe(i, |s, mind| s.step_foe(mind, &up, motion));
+            if self.foes[i].person.slot != slot {
+                continue;
+            }
+            let from = self.foes[i].home;
+            let peace = self.peace_of(from);
+            self.foes[i].mind.peace = peace;
+            self.foes[i].mind.last = !peace && self.enemies_of(from) <= LAST;
+            let order = self.foes[i].order.take();
+            let calm = self.foes[i].friend || peace;
+            let order = self.with_foe(i, |s, mind| {
+                s.step_foe(mind, order, calm, &up, motion);
+                std::mem::take(&mut mind.told)
+            });
+            self.foes[i].order = order;
+            self.carry_loot(i);
         }
+    }
+    /// What somebody makes off with stays in their hands until they are dead, out
+    /// cold, or somebody takes it from them.
+    fn carry_loot(&mut self, i: usize) {
+        let Some(id) = self.foes[i].loot else { return };
+        let slot = self.slot;
+        let Some(k) = self.items.iter().position(|x| x.id == id) else {
+            self.foes[i].loot = None;
+            return;
+        };
+        let held = self.carry == Some(k);
+        let held = held || self.mate_aboard().is_some_and(|m| m.carry == Some(k));
+        let f = &self.foes[i];
+        if held || !f.able() || f.person.slot != slot {
+            self.foes[i].loot = None;
+            return;
+        }
+        let (at, head, v) = (f.person.pos, f.person.head, f.person.velocity);
+        let x = &mut self.items[k];
+        x.slot = None;
+        x.pos = at + head * Vec3::new(0., -3., -(x.half() + 9.));
+        x.rotation = head;
+        x.velocity = v;
+        x.spin = Vec3::ZERO;
     }
     /// Somebody at the panel sets a tripped breaker again, with less on it if that is
     /// what there is power for.
     fn reset_power(&mut self) {
         use crate::ship::Device;
-        if !self.ship.tripped || self.enemies() == 0 || noise(self.ordnance.roll()) < 0.6 {
+        if !self.ship.tripped || self.prey.is_none() || noise(self.ordnance.roll()) < 0.6 {
             return;
         }
         for device in [Device::Floodlight, Device::Beam, Device::PointDefense] {
@@ -407,7 +682,8 @@ impl Sim {
                 .filter(|i| works(*i))
         };
         // A station that is gone needs nobody.
-        for f in &mut self.foes {
+        let slot = self.slot;
+        for f in self.foes.iter_mut().filter(|f| f.home == slot) {
             if f.mind.post.is_some_and(|p| !works(p)) {
                 f.mind.post = None;
                 f.mind.duty = Duty::Engineer;
@@ -418,11 +694,11 @@ impl Sim {
         for (post, duty) in (helm.into_iter().map(|p| (p, Duty::Pilot)))
             .chain(guns.into_iter().map(|p| (p, Duty::Gunner)))
         {
-            let manned = |f: &Foe| f.mind.post == Some(post) && f.able();
+            let manned = |f: &Foe| f.mind.post == Some(post) && f.able() && f.home == slot && f.person.slot == slot;
             if self.foes.iter().any(manned) {
                 continue;
             }
-            let engineers = self.foes.iter();
+            let engineers = self.foes.iter().filter(|f| f.home == slot);
             let engineers = engineers.filter(|f| f.able() && f.mind.duty == Duty::Engineer);
             let spare = engineers.count() > 1;
             let rank = |f: &Foe| match f.mind.duty {
@@ -431,7 +707,10 @@ impl Sim {
                 Duty::Gunner if duty == Duty::Pilot => Some(2),
                 _ => None,
             };
-            let able = self.foes.iter_mut().filter(|f| f.able());
+            let here = |f: &&mut Foe| {
+                f.able() && f.home == slot && f.person.slot == slot && f.order.is_none()
+            };
+            let able = self.foes.iter_mut().filter(here);
             let next = able.filter_map(|f| Some((rank(f)?, f)));
             if let Some((_, f)) = next.min_by_key(|x| x.0) {
                 f.mind.post = Some(post);
@@ -463,7 +742,15 @@ impl Sim {
             crew.health.treat();
         }
     }
-    fn step_foe(&mut self, f: &mut Mind, prey: &[Frame], motion: &Motion) {
+    fn step_foe(
+        &mut self,
+        f: &mut Mind,
+        order: Option<Order>,
+        calm: bool,
+        prey: &[Frame],
+        motion: &Motion,
+    ) {
+        f.told = order;
         self.remaining = (self.remaining - DT).max(0.);
         self.beam = (self.beam - DT).max(0.);
         f.wait -= DT;
@@ -481,7 +768,10 @@ impl Sim {
             Input::default()
         } else {
             self.keep_alive(f);
-            self.decide(f, prey)
+            match self.obey(f, calm, prey) {
+                Some(i) => i,
+                None => self.decide(f, calm, prey),
+            }
         };
         // A console that is shot away throws them out.
         if let Mode::Console(_) = self.mode {
@@ -503,7 +793,70 @@ impl Sim {
         }
         self.settle_body();
     }
-    fn decide(&mut self, f: &mut Mind, prey: &[Frame]) -> Input {
+    /// Do what they have been told to, unless there is somebody to fight.
+    fn obey(&mut self, f: &mut Mind, calm: bool, prey: &[Frame]) -> Option<Input> {
+        let order = f.told.clone()?;
+        let still = Input {
+            brake: true,
+            ..Default::default()
+        };
+        if self.crew.changing.is_some() {
+            return Some(still);
+        }
+        if !calm {
+            let eye = self.pos;
+            let near = prey.iter().any(|p| {
+                let to = p.eye - eye;
+                let far = to.length();
+                far < SIGHT * 0.6 && self.strike(eye, to.normalize_or_zero(), far).is_none()
+            });
+            if near {
+                return None;
+            }
+        }
+        self.mode = Mode::Suit;
+        if calm {
+            self.tool = Tool::Hands;
+        }
+        Some(match order {
+            Order::Stay => {
+                // They look at whoever comes close.
+                let near = prey.iter().filter(|p| p.eye.distance(self.pos) < 160.);
+                let far = |p: &&Frame| p.eye.distance_squared(self.pos);
+                let who = near.min_by(|a, b| far(a).total_cmp(&far(b)));
+                if let Some(p) = who {
+                    self.look(p.eye);
+                }
+                still
+            }
+            Order::Walk(at) if self.pos.distance(at) < 10. => still,
+            Order::Walk(at) => self.go(f, at),
+            Order::Fly(mut path) => {
+                while path.len() > 1 && path[0].distance(self.pos) < 30. {
+                    path.remove(0);
+                }
+                let Some(&at) = path.first() else {
+                    return Some(still);
+                };
+                let to = at - self.pos;
+                let far = to.length();
+                f.told = Some(Order::Fly(path));
+                if far < 5. {
+                    return Some(still);
+                }
+                self.look(at);
+                let push = to / far * (far / 40.).clamp(0.12, 1.);
+                Input {
+                    axes: self.head.inverse() * push,
+                    fast: far > 90.,
+                    ..Default::default()
+                }
+            }
+        })
+    }
+    fn decide(&mut self, f: &mut Mind, calm: bool, prey: &[Frame]) -> Input {
+        // Those who mean no harm see nobody to fight.
+        let prey = if calm { &[] } else { prey };
         let air = self.breathable();
         if self.crew.changing.is_some() {
             return Input {
@@ -599,8 +952,9 @@ impl Sim {
         if f.burst > BURST.0 + BURST.1 {
             f.burst = 0.;
         }
+        let held = self.truce > 0. || f.peace || self.trip().is_some();
         let mark = BEAD.max(4. / far.max(1.));
-        let fire = off < mark && f.alert > REACT && f.burst < BURST.0 && !self.truce();
+        let fire = off < mark && f.alert > REACT && f.burst < BURST.0 && !held;
         // Closer with a shotgun, and never quite still.
         let near = if self.tool == Tool::Shotgun {
             55.
@@ -936,7 +1290,9 @@ impl Sim {
     }
     /// Pick a gun that bears on the target, follow it and fire.
     fn work_guns(&mut self, f: &mut Mind) {
-        let Some(o) = &self.other else { return };
+        let Some(o) = self.prey.and_then(|n| self.vessel(n)) else {
+            return;
+        };
         if self.truce() {
             return;
         }
@@ -1018,6 +1374,14 @@ impl Sim {
         if !bears || off[0].abs().max(off[1].abs()) > tight {
             return;
         }
+        // Not through somebody else.
+        if !self.more.is_empty() {
+            let g = &self.guns[k];
+            let hit = self.strike(g.pivot + g.ahead() * 60., g.ahead(), far * 20.);
+            if hit.is_some_and(|h| h.ship != self.slot && Some(h.ship) != self.prey) {
+                return;
+            }
+        }
         match kind {
             // In bursts.
             System::Chaingun | System::Beam => {
@@ -1042,7 +1406,8 @@ impl Sim {
     /// Guns that others in the crew are working.
     fn taken_guns(&self) -> Vec<usize> {
         let all: Vec<usize> = self.armament().collect();
-        let at = |p: &Crew| p.mode == Mode::Console(Role::Weapons) && p.id >= FOE;
+        let gunner = Mode::Console(Role::Weapons);
+        let at = |p: &Crew| p.mode == gunner && p.id >= FOE && p.slot == self.slot;
         let busy = self.foes.iter().map(|f| &f.person).filter(|p| at(p));
         busy.filter_map(|p| all.get(p.camera).copied()).collect()
     }

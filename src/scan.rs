@@ -4,6 +4,7 @@
 //! defense sensor what its point defense covers.
 use crate::{
     body::{Frame, FOE},
+    encounter::{Link, Vessel},
     modules::System,
     salvage::SCRAP,
     sensors::{boxed, tiles_of, Model},
@@ -68,8 +69,7 @@ impl Sim {
     /// defense sensor.
     pub fn guards(&self) -> Vec<&Pod> {
         let Some(o) = self
-            .other
-            .as_ref()
+            .subject()
             .filter(|_| self.defense_sensor() && self.read())
         else {
             return Vec::new();
@@ -84,7 +84,7 @@ impl Sim {
     /// How many of those a torpedo has to get past if it comes from a place given
     /// in cells of this ship.
     pub fn guarded_from(&self, p: Vec3) -> usize {
-        let (Some(o), Some(link)) = (&self.other, self.link()) else {
+        let (Some(o), Some(link)) = (self.subject(), self.subject_link()) else {
             return 0;
         };
         let at = link.point(p);
@@ -95,31 +95,69 @@ impl Sim {
         };
         self.guards().iter().filter(|g| facing(g)).count()
     }
+    /// The ship that the sensors look at: the one they are locked onto, or else the
+    /// nearest.
+    pub fn subject(&self) -> Option<&Vessel> {
+        if let Some(Target::Ship(n)) = self.lock {
+            if let Some(o) = self.vessel(n) {
+                return Some(o);
+            }
+        }
+        let far = |o: &&Vessel| o.flight.pos.distance_squared(self.flight.pos);
+        self.others().min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+    pub fn subject_link(&self) -> Option<Link> {
+        Some(Link::new(&self.flight, &self.subject()?.flight))
+    }
     /// Whether a scan has reached the ship nearby.
     pub fn read(&self) -> bool {
-        let far = self.other.as_ref();
+        let far = self.subject();
         let far = far.map(|o| o.flight.pos.distance(self.flight.pos));
         far.zip(self.scanned()).is_some_and(|(far, r)| far <= r)
     }
     /// What the sensors call the ship nearby.
     pub fn other_name(&self) -> &'static str {
-        let Some(o) = &self.other else { return "" };
+        self.subject().map_or("", |o| self.name_for(o))
+    }
+    /// What they call any of the others.
+    pub fn name_for(&self, o: &Vessel) -> &'static str {
         let docked = self.job.as_ref().is_some_and(|j| j.place == Place::Station);
-        if o.mine || o.derelict || docked || self.at_depot() || self.nav.named {
+        let known = o.mine || o.derelict || self.nav.knows(o.slot) || self.friendly(o.slot);
+        if known || docked || self.at_depot() {
             o.name
-        } else {
+        } else if self.more.is_empty() {
             "UNKNOWN SHIP"
+        } else {
+            // By their numbers, so that they can be told apart.
+            const ALL: [&str; crate::encounter::SHIPS] = [
+                "UNKNOWN SHIP",
+                "UNKNOWN 1",
+                "UNKNOWN 2",
+                "UNKNOWN 3",
+                "UNKNOWN 4",
+                "UNKNOWN 5",
+                "UNKNOWN 6",
+                "UNKNOWN 7",
+            ];
+            ALL[o.slot]
         }
+    }
+    /// Whether a ship tells everybody that it is a friend. It takes power to do so.
+    pub fn friendly(&self, slot: usize) -> bool {
+        let running = crate::quest::State::Running;
+        let friend = |e: &crate::story::Errand| e.ally() && e.place().state == running;
+        self.sent().any(|s| s.0 == slot && friend(s.1))
     }
     /// How many are alive aboard it.
     pub fn head_count(&self) -> Option<usize> {
+        let own = Target::Ship(self.subject()?.slot);
         let all = self.contacts();
-        all.iter().find(|b| b.target == Target::Ship)?.life
+        all.iter().find(|b| b.target == own)?.life
     }
     /// Where they are, in cells of that ship, and whether they are hostile. Takes a
     /// life sensor.
     pub fn located(&self) -> Vec<(Vec3, bool)> {
-        let (Some(o), Some(link)) = (&self.other, self.link()) else {
+        let (Some(o), Some(link)) = (self.subject(), self.subject_link()) else {
             return Vec::new();
         };
         if !self.life_sensor() || !self.read() {
@@ -152,7 +190,7 @@ impl Sim {
     }
     /// Tiles with a room in them, or with anything in them for an asteroid.
     fn other_tiles(&self) -> Vec<(IVec3, usize)> {
-        let Some(o) = &self.other else {
+        let Some(o) = self.subject() else {
             return Vec::new();
         };
         if !self.surveying_rock() {
@@ -163,7 +201,7 @@ impl Sim {
     }
     /// Its rooms, in tiles.
     pub fn other_rooms(&self) -> Vec<(Vec3, Vec3)> {
-        if let Some(o) = self.other.as_ref().filter(|_| self.surveying_rock()) {
+        if let Some(o) = self.subject().filter(|_| self.surveying_rock()) {
             // Close around it.
             let all = || o.shell.iter().copied();
             let ends = all().reduce(IVec3::min).zip(all().reduce(IVec3::max));
@@ -178,13 +216,22 @@ impl Sim {
     }
     /// What the system sensor found.
     pub fn survey_of_other(&self) -> Option<&Survey> {
-        let ready = self.system_sensor() && self.read();
+        let same = self.subject().map(|o| o.slot) == self.nav.subject;
+        let ready = same && self.system_sensor() && self.read();
         self.nav.survey.as_ref().filter(|_| ready)
     }
     /// One tick of the sensors, after the scan itself.
     pub(crate) fn step_scan(&mut self) {
+        let reach = self.scanned().unwrap_or(-1.);
+        let near = |o: &&Vessel| o.flight.pos.distance(self.flight.pos) <= reach;
+        let near: Vec<usize> = self.others().filter(near).map(|o| o.slot).collect();
+        near.into_iter().for_each(|n| self.nav.name(n));
         let read = self.read();
-        self.nav.named |= read;
+        let subject = self.subject().map(|o| o.slot);
+        if self.nav.subject != subject {
+            (self.nav.look, self.nav.survey) = (0., None);
+            self.nav.subject = subject;
+        }
         if !read || !self.system_sensor() || !self.page_open(crate::sensors::Page::Scan) {
             (self.nav.look, self.nav.survey) = (0., None);
             return;
@@ -197,10 +244,10 @@ impl Sim {
     }
     /// Whether the thing nearby is an asteroid.
     pub fn surveying_rock(&self) -> bool {
-        self.mining_here() && self.other.as_ref().is_some_and(|o| o.derelict)
+        self.mining_here() && self.subject().is_some_and(|o| o.derelict && o.slot <= 1)
     }
     fn take_stock(&self) -> Option<Survey> {
-        let o = self.other.as_ref()?;
+        let o = self.subject()?;
         let tonnes = o.hull.counts.iter().sum::<u32>() as f32 / DENSITY;
         if self.surveying_rock() {
             let one = |(k, at, t): (usize, Vec3, f32)| Entry {

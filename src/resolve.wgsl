@@ -5,7 +5,7 @@ struct View {
     basis_x:vec4f, basis_y:vec4f, basis_z:vec4f,
     ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
-    link:array<vec4f,4>,
+    fleet:vec4f,
     frame: vec4f, // dimensions, history length, lamps
 }
 @group(0) @binding(0) var<uniform> cam: View;

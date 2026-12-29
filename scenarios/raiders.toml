@@ -1,0 +1,143 @@
+title = "Raiders"
+summary = "Raiders have stopped you on your way. They want to come aboard."
+notes = """
+The usual kind of robbery. They hail you and demand to be let aboard.
+If you comply, two of them come across and carry off what they find.
+If you refuse, do not answer, or attack at any time, they fight.
+"""
+
+[start]
+kind = "ambush"
+chance = 0.3
+after = 1
+repeat = true
+
+[[site]]
+id = "raider"
+name = "Raider"
+ship = "armed_raider"
+side = "wary"
+crew = 6
+at = [50, 10, -210]
+bounty = 8000
+
+[[person]]
+id = "boss"
+name = "Captain Rusk"
+at = "raider"
+talk = ["busy"]
+
+[[stage]]
+id = "hail"
+task = "A raider is calling. Answer on the COMM page of the sensor station"
+go = "raider"
+
+[[stage]]
+id = "robbed"
+task = "Let them take what they want, or take up arms"
+go = "raider"
+
+[[stage]]
+id = "fight"
+task = "Fight the raiders off, or fly into the ring to get away"
+go = "raider"
+
+[[talk]]
+id = "demand"
+who = "boss"
+text = "Cut your drive and keep your hands off the guns. My people are coming over for your cargo. Sit still and everybody gets to go home tonight. What will it be?"
+
+[[talk.option]]
+text = "All right. Come aboard, just don't shoot"
+to = "wise"
+do = ["approach", { board = { crew = 2, trips = 2 } }, { stage = "robbed" }]
+
+[[talk.option]]
+text = "What do you want from us?"
+to = "want"
+
+[[talk.option]]
+text = "Come and try it"
+do = ["hostile", { stage = "fight" }]
+
+[[talk]]
+id = "want"
+who = "boss"
+text = "Whatever is not bolted down. Cubes, tools, that nice gold if you have any. You can earn it back. You can't earn back a hull full of holes."
+
+[[talk.option]]
+text = "Fine. Come aboard"
+to = "wise"
+do = ["approach", { board = { crew = 2, trips = 2 } }, { stage = "robbed" }]
+
+[[talk.option]]
+text = "Over my dead body"
+do = ["hostile", { stage = "fight" }]
+
+[[talk]]
+id = "wise"
+who = "boss"
+text = "Smart crew. Two of mine are putting their suits on. Stay out of their way and do not touch a weapon."
+
+[[talk.option]]
+text = "Understood"
+
+[[talk]]
+id = "bye"
+who = "boss"
+text = "Pleasure doing business. Buy yourselves some guns, will you? It gets boring out here."
+
+[[talk.option]]
+text = "We will remember you"
+
+[[talk]]
+id = "busy"
+who = "boss"
+text = "You have some nerve, walking onto my ship. Get off it before I change my mind."
+
+[[talk.option]]
+text = "Just leaving"
+
+[[rule]]
+stage = ["hail"]
+when = [{ after = 3 }]
+do = [{ call = "demand" }]
+
+[[rule]]
+stage = ["hail"]
+when = [{ unanswered = 45 }]
+do = [{ notice = "The raiders are tired of waiting" }, "hostile", { stage = "fight" }]
+
+[[rule]]
+stage = ["hail", "robbed"]
+when = ["attacked"]
+do = ["hostile", { stage = "fight" }]
+
+[[rule]]
+stage = ["robbed"]
+when = ["boarded"]
+do = [{ notice = "Two raiders are aboard" }]
+
+[[rule]]
+stage = ["robbed"]
+when = ["lost"]
+do = ["hostile", { stage = "fight" }]
+
+[[rule]]
+stage = ["robbed"]
+when = ["returned"]
+do = [{ call = "bye" }, "leave", { flag = "paid" }]
+
+[[rule]]
+stage = ["robbed"]
+when = [{ flag = "paid" }, { after = 12 }]
+do = [{ win = "The raiders have what they came for. You are free to go" }]
+
+[[rule]]
+stage = ["fight"]
+when = ["beaten"]
+do = [{ win = "That was the last of the raiders" }]
+
+[[rule]]
+when = ["leaving"]
+do = [{ fail = "You got away from the raiders" }]

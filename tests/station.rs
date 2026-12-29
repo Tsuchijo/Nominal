@@ -265,7 +265,7 @@ fn a_bounty_leads_to_a_fight() {
     }
     wait(&mut s, 10., |s| !s.fighting());
     travel(&mut s);
-    assert!(place(&s) == Place::Station && s.foes.is_empty());
+    assert!(place(&s) == Place::Station && s.enemies() == 0);
     assert!(s.job.as_ref().unwrap().bank > 0.);
 }
 #[test]

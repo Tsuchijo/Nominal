@@ -6,21 +6,17 @@ struct View {
     basis_x:vec4f, basis_y:vec4f, basis_z:vec4f,
     ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
-    // The other ship: its pivot seen from here and whether it exists, turn from
-    // here to there, sun in its axes, own pivot there and slot of this ship.
-    link:array<vec4f,4>,
-    frame: vec4f, far:array<vec4f,5>,gun:vec4f,tool:vec4f,parts:array<Body,103>, // dimensions, history length, lamps; cfg and sys of the other ship
+    fleet:vec4f, // number of other ships, slot of this one
+    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,103>, // dimensions, history length, lamps
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
     lit:array<vec4f,7>, // one bit per tile
     box_lo:vec4f, box_hi:vec4f,
     panels:array<vec4f,48>, // corner and material, column direction, row direction
-    guns:array<vec4f,36>, // pivot and intact, orientation, then pulse, start, end and shape of the barrels
     sys:vec4f, // radiator glow, loose items, floodlights, brightness of the cabin lights
     items:array<vec4f,168>, // center and half width, rotation, color
     lamps:array<vec4f,8>, // position, direction
-    far_lit:array<vec4f,7>,
     glow:vec4f, // sparks
     sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
     feeds:array<vec4f,7>, // working screens, one bit per tile
@@ -34,8 +30,16 @@ const DIM=vec3u(448,448,512);
 @group(0) @binding(3) var<storage,read_write> history: array<vec4f>;
 @group(0) @binding(4) var<storage,read> ui:array<u32>;
 @group(0) @binding(5) var<storage,read> pieces:array<u32>;
-@group(0) @binding(6) var<storage,read> cells_b:array<u32>;
-// Ship whose cells and lights are being looked at. 0 is the crew's, 1 the other.
+// Another ship: the pivot of the one that the eye is on in its cells and its slot, the
+// turn from here to there, and the sun in its axes. Then as in View, and the box that
+// its cells are in.
+struct Ship {at:vec4f,turn:vec4f,sun:vec4f,cfg:vec4f,sys:vec4f,lo:vec4f,hi:vec4f,lit:array<vec4f,7>}
+// Guns of all ships: pivot and intact, orientation, then pulse, start, end and shape of
+// the barrels.
+struct Fleet {ships:array<Ship,7>,guns:array<vec4f,GUN_ROWS>}
+@group(0) @binding(6) var<storage,read> fleet:Fleet;
+// Ship whose cells and lights are being looked at. 0 is the one that the eye is on, and
+// the others count from 1.
 var<private> deck:u32=0u;
 // Distance to what this pixel shows.
 var<private> depth:f32=1e6;
@@ -45,10 +49,13 @@ var<private> feed:f32=0.;
 var<private> ray_o:vec3f;
 var<private> ray_d:vec3f;
 const BRICKS=200704u;
-fn slot()->u32{let s=u32(cam.link[3].w);return select(s,1u-s,deck==1u);}
-fn sunlight()->vec3f{return select(cam.sun.xyz,cam.link[2].xyz,deck==1u);}
-fn fit()->vec4f{return select(cam.cfg,cam.far[0],deck==1u);}
-fn plant()->vec4f{return select(cam.sys,cam.far[1],deck==1u);}
+// A place or a direction in cells of the ship on deck.
+fn over(p:vec3f)->vec3f{let s=fleet.ships[deck-1u];return s.at.xyz+turn(s.turn,p-cam.mid.xyz);}
+fn along(d:vec3f)->vec3f{return turn(fleet.ships[deck-1u].turn,d);}
+fn slot()->u32{if(deck==0u){return u32(cam.fleet.y);}return u32(fleet.ships[deck-1u].at.w);}
+fn sunlight()->vec3f{if(deck==0u){return cam.sun.xyz;}return fleet.ships[deck-1u].sun.xyz;}
+fn fit()->vec4f{if(deck==0u){return cam.cfg;}return fleet.ships[deck-1u].cfg;}
+fn plant()->vec4f{if(deck==0u){return cam.sys;}return fleet.ships[deck-1u].sys;}
 var<private> guide:f32;
 // What display.wgsl draws again here, at the resolution of the window: 0 is nothing,
 // from 1 on a panel, from 20 a screen at the desk and from 100 a switch. The part after
@@ -63,10 +70,18 @@ fn remark(id:f32,p:vec3f,corner:vec3f,across:vec3f,down:vec3f){
 
 struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32 }
 fn brick(c:vec3u)->u32 {return c.x/8u + 56u*(c.y/8u + 56u*(c.z/8u));}
+// `b` is the place of the brick in the store, from 1.
 fn material(c:vec3u,b:u32)->u32{
-    let i=b*512u + c.x%8u+8u*(c.y%8u+8u*(c.z%8u));
-    if(slot()==1u){return (cells_b[i/4u]>>((i%4u)*8u))&255u;}
+    let i=(b-1u)*512u + c.x%8u+8u*(c.y%8u+8u*(c.z%8u));
     return (cells[i/4u]>>((i%4u)*8u))&255u;
+}
+// Whether a ray gets to a box within some distance.
+fn boxed(o:vec3f,d:vec3f,lo:vec3f,hi:vec3f,most:f32)->bool{
+    let inv=1./select(d,vec3f(1e-7),abs(d)<vec3f(1e-7));
+    let a=(lo-o)*inv;let b=(hi-o)*inv;
+    let s=min(a,b);let e=max(a,b);
+    let near=max(0.,max(s.x,max(s.y,s.z)));
+    return near<=min(most,min(e.x,min(e.y,e.z)));
 }
 fn axis(v:vec3f,k:f32)->vec3f{
     if(v.x==k){return vec3f(1,0,0);}
@@ -99,8 +114,8 @@ fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
         let p=o+d*t+sign(d)*0.00006103515625;
         let c=vec3u(p);
         if(any(c>=DIM)||any(p<vec3f(0))){break;}
-        let id=brick(c);
-        let empty=counts[id+store]==0u;
+        let id=counts[brick(c)+store];
+        let empty=id==0u;
         if(!empty){
             let m=material(c,id);
             if(m!=0u && m!=10u){return Hit(o+d*t,n,m,t+skip);}
@@ -118,8 +133,14 @@ fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
 fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
     var h=nearest;
     for(var g=0u;g<u32(cam.num.y);g++){
-    let pivot=cam.guns[3u*g];let aim=cam.guns[3u*g+1u];
+    let pivot=fleet.guns[3u*g];let aim=fleet.guns[3u*g+1u];
     if(pivot.w<.5){continue;}
+    let make=fleet.guns[3u*g+2u];
+    let slide=max(0.,make.x-.38)*28.;
+    // Most rays go nowhere near it.
+    let far=pivot.xyz-o;let ahead=dot(far,d);let off=far-ahead*d;
+    let reach=max(abs(make.y-slide),abs(make.z))+18.;
+    if(dot(off,off)>reach*reach||ahead<-reach||ahead-reach>h.t){continue;}
     let forward=turn(aim,vec3f(0,0,-1));
     let right=turn(aim,vec3f(1,0,0));
     let up=cross(right,forward);
@@ -127,8 +148,6 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
     let ray=transpose(basis)*d;
     let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
     let eye=transpose(basis)*(o-pivot.xyz);
-    let make=cam.guns[3u*g+2u];
-    let slide=max(0.,make.x-.38)*28.;
     // Railgun, chain gun, beam cutter and torpedo tubes: spacing and half sizes.
     let apart=array<f32,4>(7.,3.2,6.,7.)[u32(make.w)];
     let thick=array<vec2f,4>(vec2f(1.9,1.7),vec2f(1.3,1.3),vec2f(1.1,2.6),vec2f(4.5,4.5))[u32(make.w)];
@@ -266,7 +285,7 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
 // own and no sun.
 var<private> lined:bool=false;
 fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
-    if(deck==1u){return mainHull(o,d,limit);}
+    if(deck>0u){return mainHull(o,d,limit);}
     lined=false;
     var h=loose(o,d,carriage(o,d,mainHull(o,d,limit)));
     for(var j=0u;j<u32(cam.gun.w);j++){
@@ -307,7 +326,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
 }
 const PICTURE=10744u;
 fn panel(h:Hit)->vec3f{
-    if(deck==1u){return vec3f(.01,.05,.06);}
+    if(deck>0u){return vec3f(.01,.05,.06);}
     var uv=vec2f(0);
     for(var i=0u;i<u32(cam.num.x);i++){
         let c=cam.panels[3u*i];let across=cam.panels[3u*i+1u].xyz;let down=cam.panels[3u*i+2u].xyz;
@@ -416,7 +435,9 @@ fn zone(p:vec3f)->vec4f{
         let t=vec3i(floor(p/64.));
         if(any(t<vec3i(0))||any(t>=vec3i(7,7,8))){return vec4f(0);}
         let i=u32(t.x+7*(t.y+7*t.z));
-        let bits=u32(select(cam.lit[i/64u][(i/16u)%4u],cam.far_lit[i/64u][(i/16u)%4u],deck==1u));
+        var bits=0u;
+        if(deck==0u){bits=u32(cam.lit[i/64u][(i/16u)%4u]);}
+        else{bits=u32(fleet.ships[deck-1u].lit[i/64u][(i/16u)%4u]);}
         return vec4f(0,f32((bits>>(i%16u))&1u)*plant().w,0,0);
     }
     for(var i=0u;i<4u;i++){if(p.z<cam.pod[i].x){return cam.pod[i]*vec4f(1,plant().w,1,1);}}
@@ -425,7 +446,7 @@ fn zone(p:vec3f)->vec4f{
 // Whether the emergency light of the tile at p is lit.
 fn alert(p:vec3f)->f32{
     let t=vec3i(floor(p/64.));
-    if(deck==1u||cam.cfg.x==0.||any(t<vec3i(0))||any(t>=vec3i(7,7,8))){return 0.;}
+    if(deck>0u||cam.cfg.x==0.||any(t<vec3i(0))||any(t>=vec3i(7,7,8))){return 0.;}
     let i=u32(t.x+7*(t.y+7*t.z));
     return f32((u32(cam.beacons[i/64u][(i/16u)%4u])>>(i%16u))&1u);
 }
@@ -533,11 +554,8 @@ fn flood(h:Hit)->vec3f{
         let lamp=cam.lamps[2u*i];
         if(lamp.w<.5){continue;}
         var at=lamp.xyz;var way=cam.lamps[2u*i+1u].xyz;
-        if(deck==1u){
-            // They are placed in the axes of the ship that the eye is on.
-            at=cam.link[3].xyz+turn(cam.link[1],at-cam.link[0].xyz);
-            way=turn(cam.link[1],way);
-        }
+        // They are placed in the axes of the ship that the eye is on.
+        if(deck>0u){at=over(at);way=along(way);}
         let delta=at-h.p;let l=normalize(delta);
         let nl=dot(h.n,l);let cone=smoothstep(.45,.8,dot(-l,way));
         if(nl<=0.||cone<=0.){continue;}
@@ -682,14 +700,16 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
             h=trace(o,d,1e5);
         }
     }
-    if(cam.link[0].w>0.){
-        // The other hull, in its own axes. Lighting there works the same way.
-        let there=cam.link[3].xyz+turn(cam.link[1],o-cam.link[0].xyz);
-        let ray=turn(cam.link[1],d);
-        deck=1u;
+    // The other hulls, each in its own axes. Lighting there works the same way.
+    var found=0u;let start=o;let toward=d;
+    for(var k=1u;k<=u32(cam.fleet.x);k++){
+        deck=k;
+        let there=over(start);let ray=along(toward);
+        if(!boxed(there,ray,fleet.ships[k-1u].lo.xyz,fleet.ships[k-1u].hi.xyz,h.t)){continue;}
         let h2=mainHull(there,ray,h.t);
-        if(h2.m!=0u){h=h2;o=there;d=ray;}else{deck=0u;}
+        if(h2.m!=0u){h=h2;o=there;d=ray;found=k;}
     }
+    deck=found;
     let lamps=lined&&deck==0u;
     depth=select(past+h.t,1e6,h.m==0u);
     // Material sliced by the cutaway reads as a flat plan.

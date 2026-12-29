@@ -200,10 +200,9 @@ impl Sim {
     pub fn switches(&self) -> Vec<Switch> {
         all(&self.ship, &self.hull, self.cabin.as_ref())
     }
-    /// Those of the other ship, in its own cells.
-    pub fn far_switches(&self) -> Vec<Switch> {
-        let far = self.other.as_ref();
-        far.map_or(Vec::new(), |o| all(&o.ship, &o.hull, o.cabin.as_ref()))
+    /// Those of another ship, in its own cells.
+    pub fn far_switches(&self, o: &crate::encounter::Vessel) -> Vec<Switch> {
+        all(&o.ship, &o.hull, o.cabin.as_ref())
     }
     /// The one under the crosshair, within reach.
     pub fn aimed_handle(&self) -> Option<Switch> {

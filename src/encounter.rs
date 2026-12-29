@@ -1,6 +1,8 @@
-//! A second ship in the same space. Both are complete ships. Sim holds the one
-//! the crew is on, and the other waits in `other`. Going aboard trades places,
-//! so everything that works on one ship works on both.
+//! Several ships in the same space. All of them are complete ships with a number of
+//! their own, their slot: 0 is the crew's, and the rest are whatever they have come
+//! across. Sim holds the one in front. The others wait in `other` and `more`, in the
+//! order of their numbers. Going aboard trades places, so everything that works on
+//! one ship works on all of them.
 use crate::{
     brick_origin,
     flight::{Flight, Input},
@@ -13,6 +15,8 @@ use glam::{IVec3, Mat3, Quat, Vec3};
 /// Where the raider waits, in metres. In view from the bridge, a little to
 /// starboard.
 pub const POST: Vec3 = Vec3::new(38., 5., -100.);
+/// The most ships in one place, with the crew's own.
+pub const SHIPS: usize = 8;
 /// Hulls that met this many seconds ago are still in the same collision.
 const TOUCH: f32 = 0.2;
 macro_rules! vessel {
@@ -70,6 +74,14 @@ vessel! {
     keys: crate::auth::Side,
     /// The drones, if the ship has a bay for them.
     fleet: crate::drone::Fleet,
+    /// Built into rock that no weapon gets through.
+    stone: bool,
+    /// Its people do the players no harm.
+    peace: bool,
+    /// The ship that its guns are for.
+    prey: Option<usize>,
+    /// What it is there for, if a scenario has sent it.
+    errand: Option<crate::story::Errand>,
 }
 macro_rules! crew {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
@@ -129,6 +141,10 @@ crew! {
     flash: bool,
     message: String,
     remaining: f32,
+    /// Whoever they are talking to.
+    talk: Option<crate::talk::Chat>,
+    /// Every door opens for them, on either ship.
+    guest: bool,
 }
 /// Where somebody really was before a look ahead.
 pub struct Present {
@@ -218,7 +234,8 @@ impl Link {
 /// Something solid in the way of a ray.
 #[derive(Clone, Copy, Debug)]
 pub struct Strike {
-    pub other: bool,
+    /// Slot of the ship that was hit, or of the one in front for a piece.
+    pub ship: usize,
     /// Loose piece that was hit instead of a ship. `at` is then in cells of the
     /// ship it came from.
     pub body: Option<u32>,
@@ -255,27 +272,106 @@ impl Sim {
             _ => (self.design.as_ref(), self.buffered),
         }
     }
+    /// The way to the first of the other ships. That is the crew's own from anywhere
+    /// else, and from there whatever the place they are at is about.
     pub fn link(&self) -> Option<Link> {
         let o = self.other.as_ref()?;
         Some(Link::new(&self.flight, &o.flight))
     }
-    /// Put the other ship in the foreground. The crew stays where it is in space.
-    pub(crate) fn exchange(&mut self) {
-        let Some(mut o) = self.other.take() else {
+    /// Every ship but the one in front, in the order of their numbers.
+    pub fn others(&self) -> impl Iterator<Item = &Vessel> + '_ {
+        self.other.iter().chain(&self.more).map(|v| &**v)
+    }
+    pub(crate) fn others_mut(&mut self) -> impl Iterator<Item = &mut Vessel> + '_ {
+        self.other.iter_mut().chain(&mut self.more).map(|v| &mut **v)
+    }
+    /// One of the ships that are not in front.
+    pub fn vessel(&self, slot: usize) -> Option<&Vessel> {
+        self.others().find(|v| v.slot == slot)
+    }
+    /// The numbers of the others.
+    pub fn slots_beside(&self) -> Vec<usize> {
+        self.others().map(|v| v.slot).collect()
+    }
+    /// The way to one of the others.
+    pub fn link_to(&self, slot: usize) -> Option<Link> {
+        Some(Link::new(&self.flight, &self.vessel(slot)?.flight))
+    }
+    /// The ways to all of them.
+    pub fn links(&self) -> Vec<(usize, Link)> {
+        let to = |v: &Vessel| (v.slot, Link::new(&self.flight, &v.flight));
+        self.others().map(to).collect()
+    }
+    /// A place in some ship's cells, in cells of the one in front.
+    pub fn from_ship(&self, slot: usize, p: Vec3) -> Option<Vec3> {
+        match slot == self.slot {
+            true => Some(p),
+            false => Some(self.link_to(slot)?.back(p)),
+        }
+    }
+    /// Put the others back in order. There is only one order for each ship in front,
+    /// so going somewhere and back leaves everything as it was.
+    fn put_back(&mut self, mut all: Vec<Box<Vessel>>) {
+        all.sort_by_key(|v| v.slot);
+        let mut all = all.into_iter();
+        self.other = all.next();
+        self.more = all.collect();
+    }
+    fn fetch(&mut self) -> Vec<Box<Vessel>> {
+        let mut all = std::mem::take(&mut self.more);
+        all.extend(self.other.take());
+        all
+    }
+    /// One more ship. Whatever had its number goes, and is given back.
+    pub(crate) fn admit(&mut self, v: Vessel) -> Option<Box<Vessel>> {
+        let old = self.dismiss(v.slot);
+        let mut all = self.fetch();
+        all.push(Box::new(v));
+        self.put_back(all);
+        old
+    }
+    /// Take one of the others out of the world.
+    pub(crate) fn dismiss(&mut self, slot: usize) -> Option<Box<Vessel>> {
+        let mut all = self.fetch();
+        let at = all.iter().position(|v| v.slot == slot);
+        let out = at.map(|k| all.remove(k));
+        self.put_back(all);
+        out
+    }
+    /// The lowest number that no ship has.
+    pub(crate) fn free_number(&self) -> Option<usize> {
+        (1..SHIPS).find(|n| *n != self.slot && self.vessel(*n).is_none())
+    }
+    /// Let a ship take the place of the one in front, and nothing else. Foam in the
+    /// air or on the hull stays, but the crew keeps its sprayer.
+    fn bring(&mut self, slot: usize) -> bool {
+        if slot == self.slot {
+            return true;
+        }
+        let mut all = self.fetch();
+        let at = all.iter().position(|v| v.slot == slot);
+        if let Some(k) = at {
+            self.trade(&mut all[k]);
+            std::mem::swap(&mut self.foam.left, &mut all[k].foam.left);
+        }
+        self.put_back(all);
+        at.is_some()
+    }
+    /// Put another ship in front. The crew stays where it is in space.
+    pub(crate) fn exchange(&mut self, slot: usize) {
+        let Some(o) = self.vessel(slot) else {
             return;
         };
         let link = Link::new(&self.flight, &o.flight);
         let arm = self.pos - self.flight.pivot;
         let drift = self.velocity + self.flight.spin().cross(arm);
         let lead = (self.flight.velocity - o.flight.velocity) * 20.;
-        self.pos = link.point(self.pos);
-        self.velocity = o.flight.attitude.inverse() * lead + link.turn * drift
-            - o.flight.spin().cross(self.pos - o.flight.pivot);
+        let pos = link.point(self.pos);
+        let velocity = o.flight.attitude.inverse() * lead + link.turn * drift
+            - o.flight.spin().cross(pos - o.flight.pivot);
+        (self.pos, self.velocity) = (pos, velocity);
         self.head = (link.turn * self.head).normalize();
-        self.trade(&mut o);
-        // Foam in the air or on the hull stays, but the crew keeps its sprayer.
-        std::mem::swap(&mut self.foam.left, &mut o.foam.left);
-        self.other = Some(o);
+        self.bring(slot);
     }
     /// Swap crew members who are on the same ship.
     fn change_places(&mut self) {
@@ -292,12 +388,7 @@ impl Sim {
         let Some(m) = &mut self.mate else { return };
         let goal = std::mem::replace(&mut m.slot, self.slot);
         self.change_places();
-        if goal != self.slot {
-            let mut o = self.other.take().expect("a ship for each");
-            self.trade(&mut o);
-            std::mem::swap(&mut self.foam.left, &mut o.foam.left);
-            self.other = Some(o);
-        }
+        assert!(self.bring(goal), "a ship for each");
     }
     /// The other crew member, if they are on this ship.
     pub(crate) fn mate_aboard(&mut self) -> Option<&mut Crew> {
@@ -362,14 +453,10 @@ impl Sim {
     }
     /// Where people are, in cells of this ship.
     pub(crate) fn crowd(&self) -> impl Iterator<Item = Vec3> + '_ {
-        let mate = self.mate.as_ref().and_then(|m| {
-            if m.slot == self.slot {
-                Some(m.pos)
-            } else {
-                // Seldom near enough to matter, but they may be in a doorway.
-                Some(self.link()?.back(m.pos))
-            }
-        });
+        // On another ship they are seldom near enough to matter, but they may be in a
+        // doorway.
+        let mate = self.mate.as_ref();
+        let mate = mate.and_then(|m| self.from_ship(m.slot, m.pos));
         let foes = self.foes.iter().map(|f| &f.person);
         let foes = foes.filter(|p| p.slot == self.slot).map(|p| p.pos);
         std::iter::once(self.pos).chain(mate).chain(foes)
@@ -380,23 +467,36 @@ impl Sim {
             return;
         };
         self.each_crew(|s| {
-            let name = match &s.other {
-                Some(o) if slot != s.slot => o.name,
-                _ => s.name,
-            };
+            let name = s.vessel(slot).map_or(s.name, |o| o.name);
             s.notify(format!("{name} LOST {lost}"));
         });
     }
-    /// Do something to the other ship, then come back.
+    /// Do something to the first of the other ships, then come back.
     pub fn visit<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
-        self.other.as_ref()?;
+        let slot = self.other.as_ref()?.slot;
+        self.try_aboard(slot, f)
+    }
+    /// Do something to each of the others, one after another.
+    pub(crate) fn visit_all(&mut self, mut f: impl FnMut(&mut Self)) {
+        for slot in self.slots_beside() {
+            self.try_aboard(slot, &mut f);
+        }
+    }
+    /// Do something to any of the ships, whichever is in front. None if there is no
+    /// such ship.
+    pub fn try_aboard<R>(&mut self, slot: usize, f: impl FnOnce(&mut Self) -> R) -> Option<R> {
+        if slot == self.slot {
+            return Some(f(self));
+        }
+        self.vessel(slot)?;
+        let home = self.slot;
         let kept = (self.pos, self.velocity, self.head, self.footing, self.mode);
         let (carry, input) = (self.carry.take(), std::mem::take(&mut self.input));
         let (message, remaining) = (std::mem::take(&mut self.message), self.remaining);
-        self.exchange();
+        self.exchange(slot);
         self.mode = Mode::Suit;
         let out = f(self);
-        self.exchange();
+        self.exchange(home);
         (self.pos, self.velocity, self.head, self.footing, self.mode) = kept;
         self.carry = carry;
         self.input = input;
@@ -404,19 +504,23 @@ impl Sim {
         self.remaining = remaining;
         Some(out)
     }
-    /// Do something to one ship or the other.
-    pub(crate) fn aboard<R>(&mut self, other: bool, f: impl FnOnce(&mut Self) -> R) -> R {
-        if other {
-            self.visit(f).expect("another ship")
-        } else {
-            f(self)
+    /// The same for a ship that is certainly there.
+    pub(crate) fn aboard<R>(&mut self, slot: usize, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.try_aboard(slot, f).expect("that ship")
+    }
+    /// Move over to the first of the other ships for good, with whatever is in hand.
+    pub fn board(&mut self) {
+        if let Some(slot) = self.other.as_ref().map(|o| o.slot) {
+            self.board_ship(slot);
         }
     }
-    /// Move over to the other ship for good, with whatever is in hand.
-    pub fn board(&mut self) {
+    /// Move over to any of them.
+    pub fn board_ship(&mut self, slot: usize) {
         // Finish checking the ship being left.
         self.inspect_weld();
-        let Some(link) = self.link() else { return };
+        let Some(link) = self.link_to(slot) else {
+            return;
+        };
         let held = self.carry.take().map(|i| {
             let mut item = self.remove_item(i);
             item.pos = link.point(item.pos);
@@ -424,10 +528,10 @@ impl Sim {
             item.rotation = (link.turn * item.rotation).normalize();
             item
         });
-        self.exchange();
+        self.exchange(slot);
         // Its name is on the wall.
         if let Some(o) = self.other.as_mut().filter(|o| o.mine) {
-            o.nav.named = true;
+            o.nav.name(slot);
         }
         if let Some(item) = held {
             self.items.push(item);
@@ -436,15 +540,11 @@ impl Sim {
         self.footing.reset();
         self.notify(format!("NOW ABOARD   /   {}", self.name));
     }
-    /// The crew belongs to the ship it is inside, or else to the nearer one.
+    /// The crew belongs to the ship it is inside, or else to the nearest one.
     pub(crate) fn choose_ship(&mut self) {
-        let Some(link) = self.link() else { return };
-        if self.bay().is_some() {
+        if self.other.is_none() || self.bay().is_some() {
             return;
         }
-        let o = self.other.as_ref().unwrap();
-        let p = link.point(self.pos);
-        let inside = crate::sim::bay(&o.ship, o.design.is_some(), p).is_some();
         let gap = |shell: &[IVec3], p: Vec3| {
             shell
                 .iter()
@@ -452,35 +552,51 @@ impl Sim {
                 .fold(f32::INFINITY, f32::min)
                 .sqrt()
         };
-        // Both may be close. A margin keeps the choice from flickering.
-        if inside || gap(&o.shell, p) + 16. < gap(&self.shell, self.pos) {
-            self.board();
+        // Several may be close. A margin keeps the choice from flickering.
+        let mut near = gap(&self.shell, self.pos) - 16.;
+        let mut next = None;
+        for o in self.others() {
+            let p = Link::new(&self.flight, &o.flight).point(self.pos);
+            if crate::sim::bay(&o.ship, o.design.is_some(), p).is_some() {
+                next = Some(o.slot);
+                break;
+            }
+            // Most are too far away to look at closely.
+            if p.distance(p.clamp(Vec3::ZERO, DIM.as_vec3())) >= near {
+                continue;
+            }
+            let far = gap(&o.shell, p);
+            if far < near {
+                (near, next) = (far, Some(o.slot));
+            }
+        }
+        if let Some(slot) = next {
+            self.board_ship(slot);
         }
     }
-    /// Whether the other ship is in the way at `p`.
-    pub(crate) fn other_blocks(&self, link: Option<Link>, p: Vec3) -> bool {
-        match (link, &self.other) {
-            (Some(l), Some(o)) => o.hull.solid_at(l.point(p), RADIUS),
-            _ => false,
-        }
+    /// Whether one of the other ships is in the way at `p`. `links` are the ways there.
+    pub(crate) fn others_block(&self, links: &[(usize, Link)], p: Vec3) -> bool {
+        let mut all = links.iter().zip(self.others());
+        all.any(|((_, l), o)| o.hull.solid_at(l.point(p), RADIUS))
     }
-    /// First thing hit within `far` cells of `o`, on either ship.
+    /// First thing hit within `far` cells of `o`, on any ship.
     pub fn strike(&self, o: Vec3, d: Vec3, far: f32) -> Option<Strike> {
-        let hit = |other, v: &Volume, o: Vec3, dir: Vec3, far| {
+        let hit = |ship, v: &Volume, o: Vec3, dir: Vec3, far| {
             v.pick_within(o, dir, far).map(|at| Strike {
-                other,
+                ship,
                 body: None,
                 at,
                 dir,
                 range: at.distance(o),
             })
         };
-        let near = hit(false, &self.hull, o, d, far);
-        let far = near.map_or(far, |n| n.range);
-        self.link()
-            .zip(self.other.as_ref())
-            .and_then(|(l, v)| hit(true, &v.hull, l.point(o), l.turn * d, far))
-            .or(near)
+        let mut best = hit(self.slot, &self.hull, o, d, far);
+        for v in self.others() {
+            let l = Link::new(&self.flight, &v.flight);
+            let far = best.map_or(far, |n| n.range);
+            best = hit(v.slot, &v.hull, l.point(o), l.turn * d, far).or(best);
+        }
+        best
     }
     /// Mass in tonnes and inverse inertia in ship axes.
     pub(crate) fn heft(&self) -> (f32, Mat3) {
@@ -527,18 +643,28 @@ impl Sim {
             }
         }
     }
-    /// Keep the two hulls from passing through each other.
+    /// Keep hulls from passing through each other.
     pub(crate) fn collide(&mut self) {
-        self.touch.0 -= DT;
+        self.touch.iter_mut().for_each(|t| t.1 -= DT);
+        self.touch.retain(|t| t.1 > 0.);
         if self.guided() {
             return;
         }
-        let Some(link) = self.link() else { return };
-        let o = self.other.as_ref().unwrap();
+        let all = self.slots_beside();
+        for (k, a) in all.iter().enumerate() {
+            self.collide_with(*a);
+            for b in &all[k + 1..] {
+                self.aboard(*a, |s| s.collide_with(*b));
+            }
+        }
+    }
+    fn collide_with(&mut self, slot: usize) {
+        let Some(o) = self.vessel(slot) else { return };
         // Corner to corner a build volume is about 41 m.
         if o.flight.pos.distance(self.flight.pos) > 42. {
             return;
         }
+        let link = Link::new(&self.flight, &o.flight);
         let full = |b: IVec3| {
             let g = DIM / 8;
             b.cmpge(IVec3::ZERO).all()
@@ -606,11 +732,13 @@ impl Sim {
         let better = stuck(-deep) - stuck(deep);
         // Which side they came from. Once they bounce the speed says the opposite,
         // so go by the first moment of the contact for as long as it lasts.
-        let side = if self.slot == 0 { 1. } else { -1. };
-        let known = self.touch.1 * side;
+        let side = if self.slot < slot { 1. } else { -1. };
+        let pair = (self.slot.min(slot), self.slot.max(slot));
+        let last = self.touch.iter().find(|t| t.0 == pair).map(|t| t.2);
+        let known = last.unwrap_or(Vec3::ZERO) * side;
         let lean = if better != 0. {
             better
-        } else if self.touch.0 > 0. && known.dot(out).abs() > 0.6 {
+        } else if last.is_some() && known.dot(out).abs() > 0.6 {
             known.dot(out)
         } else if rush.dot(out).abs() > 0.05 {
             -rush.dot(out)
@@ -618,30 +746,36 @@ impl Sim {
             (self.flight.pos - at).dot(out)
         };
         out *= lean.signum();
-        self.touch = (TOUCH, out * side);
+        self.touch.retain(|t| t.0 != pair);
+        self.touch.push((pair, TOUCH, out * side));
         let depth = size[axis].min(12.) * 0.05;
         let give = |f: &Flight, (m, i): (f32, Mat3), d: Vec3| {
             let t = f.attitude.inverse() * (at - f.pos).cross(d);
             1. / m + (f.attitude * (i * t)).cross(at - f.pos).dot(d)
         };
         let ours = self.heft();
-        let theirs = self.visit(|s| s.heft()).unwrap();
-        let o = self.other.as_mut().unwrap();
+        let theirs = self.aboard(slot, |s| s.heft());
+        let o = self.others_mut().find(|v| v.slot == slot).unwrap();
         let share = theirs.0 / (ours.0 + theirs.0);
-        self.flight.pos += out * depth * 0.4 * share;
         o.flight.pos -= out * depth * 0.4 * (1. - share);
+        let theirs_give = give(&o.flight, theirs, out);
+        self.flight.pos += out * depth * 0.4 * share;
         let hit = -rush.dot(out);
         if hit <= 0. {
             return;
         }
-        let ease = give(&self.flight, ours, out) + give(&o.flight, theirs, out);
+        let ease = give(&self.flight, ours, out) + theirs_give;
         let slide = rush + out * hit;
         let push = 1.1 * hit / ease;
         let kick = out * push - slide.clamp_length_max(1.) * push * 0.2;
         self.shove(at, kick);
-        self.visit(|s| s.shove(at, -kick));
+        self.aboard(slot, |s| s.shove(at, -kick));
         if hit > 0.5 {
-            self.each_crew(|s| s.notify(format!("COLLISION   {hit:.1} M/S")));
+            self.each_crew(|s| {
+                if s.slot == pair.0 || s.slot == pair.1 {
+                    s.notify(format!("COLLISION   {hit:.1} M/S"));
+                }
+            });
         }
     }
     /// Wait a moment before looking for loose pieces, so that a burst of hits

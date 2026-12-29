@@ -180,7 +180,8 @@ pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
         h.screen(4, 9, 2, "           NO POWER");
         return;
     }
-    crate::glass::tabs(h, page);
+    let ringing = s.call().is_some_and(|c| !c.open) && s.timer % 0.8 < 0.45;
+    crate::glass::tabs(h, page, ringing);
     if page != Page::Radar {
         return crate::glass::draw(h, s, page);
     }
@@ -242,15 +243,15 @@ pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
             }
             continue;
         }
-        let hot = locked
-            || matches!(
-                b.target,
-                Target::Ship | Target::Torpedo(_) | Target::Person(_)
-            );
+        let hot = match b.target {
+            Target::Ship(n) => locked || !s.friendly(n),
+            Target::Torpedo(_) | Target::Person(_) => true,
+            _ => locked,
+        };
         // Down to the ship's plane, with a small circle there.
         p.stroke(foot, tip, hot, 5., 1.6, 0.);
         p.spot(foot, 1., hot, 4.);
-        let size = if b.target == Target::Ship { 3.2 } else { 1.7 };
+        let size = if matches!(b.target, Target::Ship(_)) { 3.2 } else { 1.7 };
         p.spot(tip, size * (1. + near * 0.25), hot, 7.);
         if locked {
             p.frame(tip, 8., true);

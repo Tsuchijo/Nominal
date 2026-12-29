@@ -1,0 +1,86 @@
+title = "Crowd"
+summary = "Only for tests: as many ships as there can be."
+[start]
+kind = "manual"
+[[site]]
+id = "a"
+name = "A"
+ship = "raider"
+side = "hostile"
+crew = 3
+at = [0, 0, -300]
+with = ["b", "c", "d", "e", "f"]
+[[site]]
+id = "b"
+name = "B"
+ship = "scout"
+crew = 1
+team = "pack"
+at = [100, 0, -300]
+[[site]]
+id = "c"
+name = "C"
+ship = "scout"
+crew = 1
+team = "pack"
+at = [200, 0, -300]
+[[site]]
+id = "d"
+name = "D"
+ship = "raider"
+side = "friendly"
+crew = 3
+at = [0, 100, -200]
+[[site]]
+id = "e"
+name = "E"
+ship = "scout"
+state = "wreck"
+at = [100, 100, -300]
+[[site]]
+id = "f"
+name = "F"
+ship = "scout"
+crew = 1
+at = [200, 100, -300]
+[[site]]
+id = "g"
+name = "G"
+ship = "scout"
+crew = 1
+at = [0, 0, 100]
+[[site]]
+id = "h"
+name = "H"
+ship = "scout"
+crew = 1
+at = [0, 0, 100]
+[[stage]]
+id = "all"
+task = "Wait"
+go = "a"
+[[stage]]
+id = "more"
+task = "More"
+go = "a"
+[[rule]]
+stage = ["more"]
+when = []
+do = [{ join = "g" }, { join = "h" }]
+[[rule]]
+stage = ["more"]
+when = [{ after = 2 }]
+do = [{ leave = "f" }]
+[[rule]]
+stage = ["more"]
+when = [{ gone = "f" }]
+do = [{ flag = "gone" }, { join = "h" }]
+[[rule]]
+when = [{ attacked = "b" }]
+do = [{ flag = "b" }]
+[[rule]]
+when = [{ attacked = "c" }]
+do = [{ flag = "c" }]
+[[rule]]
+when = [{ beaten = "a" }]
+do = [{ flag = "a" }]

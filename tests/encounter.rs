@@ -428,7 +428,7 @@ fn braking_matches_the_raider() {
     let o = s.other.as_mut().unwrap();
     o.autopilot = false;
     o.flight.velocity = drift;
-    s.set_lock(Some(nominal::track::Target::Ship));
+    s.set_lock(Some(nominal::track::Target::Ship(1)));
     let brake = Input {
         brake: true,
         ..Default::default()

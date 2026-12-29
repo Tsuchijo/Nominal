@@ -1,0 +1,130 @@
+title = "Station people"
+notes = "Everybody who is always at the station. Add more of them here."
+
+[start]
+kind = "always"
+
+[[stage]]
+id = "on"
+task = "Nothing to do"
+
+[[person]]
+id = "dock"
+name = "Dockmaster Oyelaran"
+at = "station"
+room = "CONCOURSE"
+talk = ["dock_hello"]
+
+[[person]]
+id = "shop"
+name = "Pell"
+at = "station"
+room = "SUPPLY SHOP"
+talk = ["shop_hello"]
+
+[[person]]
+id = "vet"
+name = "Sergeant Brandt"
+at = "station"
+room = "LOCKER ROOM"
+talk = ["vet_hello"]
+
+[[talk]]
+id = "dock_hello"
+who = "dock"
+text = "Welcome in. Contracts are on the board next door, and your ship is fuelled whenever you dock. What do you need?"
+
+[[talk.option]]
+text = "How do I choose where to fly?"
+to = "dock_ring"
+
+[[talk.option]]
+text = "What if somebody calls us out there?"
+to = "dock_radio"
+
+[[talk.option]]
+text = "Nothing, thanks"
+
+[[talk]]
+id = "dock_ring"
+who = "dock"
+text = "Pick a contract here, or open the TASKS page at your sensor station and touch what you want to do. The ring takes you to whatever is marked there."
+
+[[talk.option]]
+text = "What if somebody calls us out there?"
+to = "dock_radio"
+
+[[talk.option]]
+text = "Got it"
+
+[[talk]]
+id = "dock_radio"
+who = "dock"
+text = "The COMM page blinks when there is a call. Maydays are mostly honest. Mostly. If a story sounds thin, keep your guns warm."
+
+[[talk.option]]
+text = "How do I choose where to fly?"
+to = "dock_ring"
+
+[[talk.option]]
+text = "Got it"
+
+[[talk]]
+id = "shop_hello"
+who = "shop"
+text = "Everything on the screen is for sale, nothing on the shelf is a gift. If you go where people shoot, take medkits. They never come back to complain."
+
+[[talk.option]]
+text = "Who doesn't?"
+to = "shop_joke"
+
+[[talk.option]]
+text = "I will have a look"
+
+[[talk]]
+id = "shop_joke"
+who = "shop"
+text = "The ones who didn't take any."
+
+[[talk.option]]
+text = "Cheerful"
+
+[[talk]]
+id = "vet_hello"
+who = "vet"
+text = "Heading out? Raiders are thick this season. They do talk before they shoot, these days. Some call that manners."
+
+[[talk.option]]
+text = "What happens if we let them board?"
+to = "vet_board"
+
+[[talk.option]]
+text = "Where do they all come from?"
+to = "vet_home"
+
+[[talk.option]]
+text = "We can look after ourselves"
+
+[[talk]]
+id = "vet_board"
+who = "vet"
+text = "They empty your racks and go. You live. Or you wait until half of them are aboard your ship, and then it is a much shorter fight. I did not say that."
+
+[[talk.option]]
+text = "Where do they all come from?"
+to = "vet_home"
+
+[[talk.option]]
+text = "Say what?"
+
+[[talk]]
+id = "vet_home"
+who = "vet"
+text = "A rock somewhere. No gun gets through it. Some of their ships carry a red beacon to find the way back. Take one off a wreck and you will know more than I do."
+
+[[talk.option]]
+text = "What happens if we let them board?"
+to = "vet_board"
+
+[[talk.option]]
+text = "Good to know"

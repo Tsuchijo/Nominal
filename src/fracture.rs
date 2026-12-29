@@ -31,7 +31,7 @@ pub struct Body {
     /// Clamped to the ship in this slot, at a place and angle in its axes.
     pub rest: Option<(usize, Vec3, Quat)>,
     /// Seconds spent coming to rest in a hold.
-    pub(crate) settling: [f32; 2],
+    pub(crate) settling: [f32; crate::encounter::SHIPS],
     /// What it would fetch. Worked out again whenever it changes.
     pub worth: Option<crate::salvage::Worth>,
     /// Points on the surface, in cells from the middle.
@@ -89,7 +89,7 @@ pub struct Debris {
     pub touched: Option<(usize, usize)>,
 }
 /// Bytes at the start of the atlas that hold the models of moving things: a
-/// torpedo, two kinds of people, the arm, and what people hold.
+/// torpedo, three kinds of people, the arm, and what people hold.
 pub fn models() -> usize {
     Debris::default().packed.len()
 }
@@ -103,6 +103,7 @@ impl Default for Debris {
                 crate::torpedo::model(),
                 crate::body::figure(crate::body::LIVERY[0]),
                 crate::body::figure(crate::body::LIVERY[1]),
+                crate::body::figure(crate::body::LIVERY[2]),
                 crate::arm::boom(),
                 crate::arm::hand(),
                 crate::arms::props(),
@@ -511,7 +512,7 @@ impl Debris {
             owner,
             drone: false,
             rest: None,
-            settling: [0.; 2],
+            settling: Default::default(),
             worth: None,
             skin: skin(&local, size),
             cracked: 0.,
@@ -548,7 +549,7 @@ impl Debris {
             owner: rest.0,
             drone: true,
             rest: Some(rest),
-            settling: [0.; 2],
+            settling: Default::default(),
             worth: None,
             skin: Vec::new(),
             cracked: 0.,

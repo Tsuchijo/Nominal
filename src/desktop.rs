@@ -21,9 +21,27 @@ use winit::{
     keyboard::{KeyCode as K, PhysicalKey},
     window::{CursorGrabMode, WindowId},
 };
+/// What the window opens with.
+pub enum Open {
+    /// At the station, as everyone else does.
+    Game,
+    /// In the middle of a scenario, at a stage or from the beginning.
+    Scenario(String, Option<String>),
+    /// The shipyard, for a ship in a file of its own.
+    Yard(std::path::PathBuf),
+}
+impl Open {
+    fn sim(&self, design: &nominal::parts::Design) -> Sim {
+        let Open::Scenario(id, stage) = self else {
+            return arrive(design);
+        };
+        let s = Sim::scenario(design, seed(), id, stage.as_deref(), false);
+        s.unwrap_or_else(|why| panic!("{why}"))
+    }
+}
 /// `lobby` opens the shipyard as a host, or as a guest of some address. `ready`
 /// flies the last ship as soon as the other side is there.
-pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
+pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool, open: Open) {
     let mut client = Client {
         width,
         session: None,
@@ -42,7 +60,9 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
         actions: Vec::new(),
         shelf: None,
         leaving: None,
+        done: false,
         lobby,
+        open,
         eager: ready,
         record: Record::default(),
         hidden: false,
@@ -62,9 +82,11 @@ fn tug() -> nominal::parts::Design {
 }
 /// At the station alone.
 fn arrive(design: &nominal::parts::Design) -> Sim {
+    Sim::station(design, seed(), false)
+}
+fn seed() -> u32 {
     let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let seed = clock.map_or(1, |t| t.as_millis() as u32);
-    Sim::station(design, seed, false)
+    clock.map_or(1, |t| t.as_millis() as u32)
 }
 /// The ship from last time, if it flies.
 fn last() -> nominal::parts::Design {
@@ -76,6 +98,7 @@ fn last() -> nominal::parts::Design {
 }
 struct Client {
     width: u32,
+    open: Open,
     pending: Option<Arc<Window>>,
     failed: bool,
     session: Option<(Arc<Window>, App)>,
@@ -97,6 +120,8 @@ struct Client {
     actions: Vec<Action>,
     /// The game itself, while the shipyard's plans are on the screen.
     shelf: Option<Sim>,
+    /// Whoever worked on a file is done with it.
+    done: bool,
     /// When F2 was pressed. A second press means it.
     leaving: Option<Instant>,
     /// What the command line asked for.
@@ -128,8 +153,10 @@ enum After {
     Host,
     Join,
 }
-fn act(e: &mut Editor, a: Act) -> After {
+/// `work` is on a file, which may be a ship that nobody can fly.
+fn act(e: &mut Editor, a: Act, work: bool) -> After {
     match a {
+        Act::Launch if work => return After::Fly,
         Act::Launch => match e.design.ready() {
             Ok(()) => return After::Fly,
             Err(why) => e.message = why.into(),
@@ -155,7 +182,14 @@ impl Client {
         };
         let mut game = app.world_mut().resource_mut::<Game>();
         let design = game.sim.home().0.cloned().unwrap_or_else(editor::load);
-        let e = Editor::new(design);
+        let mut e = Editor::new(design);
+        if let Open::Yard(path) = &self.open {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            if let Some(d) = nominal::parts::Design::read(&text) {
+                e = Editor::new(d);
+            }
+            e.message = "ENTER SAVES THIS SHIP   /   ESC CLOSES".into();
+        }
         game.sim.help = false;
         game.sim.paused = false;
         game.sim.desk = false;
@@ -196,6 +230,11 @@ impl Client {
         }
     }
     fn open_lobby(&mut self, host: bool) {
+        // The scenarios here come from files that a friend may not have.
+        if !matches!(self.open, Open::Game) {
+            self.say("NOT WHILE YOU TRY OUT A SCENARIO");
+            return;
+        }
         // The same key again gives up.
         if self.net.take().is_some() {
             self.say("LEFT THE CREW");
@@ -418,6 +457,7 @@ impl Client {
     }
     /// Shipyard input. The simulation is not stepped while it is open.
     fn yard_event(&mut self, event: &WindowEvent) {
+        let work = matches!(self.open, Open::Yard(_));
         let Some((window, app)) = &mut self.session else {
             return;
         };
@@ -463,7 +503,7 @@ impl Client {
                         (MouseButton::Left, Some(Hit::Line(Line::Module(i)))) => e.select(i),
                         (MouseButton::Left, Some(Hit::Line(Line::Group(g)))) => e.unfold(g),
                         (MouseButton::Left, Some(Hit::Search)) => e.typing = true,
-                        (MouseButton::Left, Some(Hit::Act(a))) => after = act(e, a),
+                        (MouseButton::Left, Some(Hit::Act(a))) => after = act(e, a, work),
                         (MouseButton::Left, None) => e.place(),
                         (MouseButton::Right, None) => e.remove(),
                         _ => {}
@@ -554,8 +594,8 @@ impl Client {
                     K::KeyZ => e.act(Act::Undo),
                     K::KeyV => e.act(Act::Cut),
                     _ if event.repeat => {}
-                    K::KeyH => after = act(e, Act::Host),
-                    K::KeyJ => after = act(e, Act::Join),
+                    K::KeyH => after = act(e, Act::Host, work),
+                    K::KeyJ => after = act(e, Act::Join, work),
                     K::KeyN => e.act(Act::Preset),
                     K::KeyG => e.act(Act::Run),
                     K::KeyF => e.act(Act::Factory),
@@ -564,12 +604,31 @@ impl Client {
                     K::Digit3 => e.stock(2),
                     K::Backspace => e.act(Act::Clear),
                     K::Delete | K::KeyX => e.remove(),
-                    K::Enter | K::NumpadEnter | K::F2 => after = act(e, Act::Launch),
-                    K::Escape => after = act(e, Act::Leave),
+                    K::Enter | K::NumpadEnter | K::F2 => after = act(e, Act::Launch, work),
+                    K::Escape => after = act(e, Act::Leave, work),
                     _ => {}
                 }
             }
             _ => {}
+        }
+        // Somebody works on a file. There is no game to go back to.
+        if let Open::Yard(path) = &self.open {
+            match after {
+                After::Stay => {}
+                After::Stock => self.done = true,
+                After::Host | After::Join => e.message = "NOT WHILE YOU WORK ON A FILE".into(),
+                After::Fly => {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                    e.message = match crate::workshop::put(path, &e.design.to_text()) {
+                        Err(why) => format!("NOT SAVED   /   {why}").to_uppercase(),
+                        Ok(()) => match e.design.ready() {
+                            Ok(()) => format!("SAVED {name}"),
+                            Err(why) => format!("SAVED {name}   /   IT CANNOT FLY: {why}"),
+                        },
+                    };
+                }
+            }
+            return;
         }
         let next = match after {
             After::Stay => return,
@@ -775,7 +834,7 @@ impl ApplicationHandler for Client {
         if self.pending.is_some() && !self.failed && matches!(event, WindowEvent::RedrawRequested) {
             let w = self.pending.as_ref().unwrap().clone();
             let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut app = setup(Some(w.clone()), self.width, 0, arrive(&last()));
+                let mut app = setup(Some(w.clone()), self.width, 0, self.open.sim(&last()));
                 app.world_mut().resource_mut::<Game>().sim.help = true;
                 diagnostics::note("Submitting first frame");
                 app.update();
@@ -788,7 +847,9 @@ impl ApplicationHandler for Client {
                     self.last = Instant::now();
                     w.set_title("NOMINAL   /   Flight test 04.1");
                     self.session = Some((w.clone(), app));
-                    if let Some(to) = self.lobby.take() {
+                    if matches!(self.open, Open::Yard(_)) {
+                        self.open_yard();
+                    } else if let Some(to) = self.lobby.take() {
                         self.open_yard();
                         match to {
                             Some(a) if !a.is_empty() => self.net = Some(Net::join(&a)),
@@ -851,7 +912,7 @@ impl ApplicationHandler for Client {
                             return;
                         }
                         let design = game.sim.home().0.cloned();
-                        game.replace(arrive(&design.unwrap_or_else(last)));
+                        game.replace(self.open.sim(&design.unwrap_or_else(last)));
                         return;
                     }
                     _ => {}
@@ -865,6 +926,9 @@ impl ApplicationHandler for Client {
                 _ => {
                     drop(game);
                     self.yard_event(&event);
+                    if self.done {
+                        e.exit();
+                    }
                     return;
                 }
             }
@@ -919,7 +983,7 @@ impl ApplicationHandler for Client {
                             }
                             K::F5 if !together => {
                                 let design = s.home().0.cloned();
-                                game.replace(arrive(&design.unwrap_or_else(last)));
+                                game.replace(self.open.sim(&design.unwrap_or_else(last)));
                             }
                             K::KeyP => {
                                 drop(game);

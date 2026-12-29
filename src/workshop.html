@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nominal Workshop</title>
+<style>
+:root { --bg:#14171a; --card:#1d2226; --line:#343c42; --ink:#e6e3da; --dim:#99a2a6; --hot:#f0a63a; --bad:#ff7a66; --good:#7fc79a; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 -apple-system,system-ui,sans-serif; display:grid; grid-template-columns:230px minmax(0,1fr) 320px; height:100vh }
+aside,main { overflow:auto; padding:16px }
+aside { border-right:1px solid var(--line) } aside.right { border:0; border-left:1px solid var(--line) }
+h1 { font-size:15px; margin:0 0 12px } h2 { font-size:13px; margin:22px 0 8px; color:var(--hot) } h2 small { color:var(--dim); font-weight:400; margin-left:6px }
+button,input,select,textarea { font:inherit; color:inherit; background:#12161a; border:1px solid var(--line); border-radius:5px; padding:5px 8px }
+button { background:#2a3137; cursor:pointer } button:hover { border-color:var(--hot) } button.main { background:var(--hot); color:#1a1408; border-color:var(--hot) }
+button.x { padding:2px 7px; color:var(--dim) } :focus-visible { outline:2px solid var(--hot); outline-offset:1px }
+.pick { display:block; width:100%; text-align:left; margin-bottom:4px } .pick.on { border-color:var(--hot) } .pick small { display:block; color:var(--dim) }
+.card { background:var(--card); border:1px solid var(--line); border-radius:7px; padding:10px 12px; margin-bottom:10px }
+.row { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:end; margin-bottom:8px } .row > .end { margin-left:auto }
+label { display:flex; flex-direction:column; gap:3px; color:var(--dim); font-size:12px } label > * { color:var(--ink); font-size:14px } label.wide { flex:1 1 260px }
+textarea { width:100%; resize:vertical; min-height:54px } input[type=number] { width:84px } input[type=checkbox] { width:16px; height:16px }
+.step { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:4px 0; padding-left:8px; border-left:2px solid var(--line) } .step input[type=text] { flex:1 1 180px }
+.answer { border-left:2px solid var(--hot); padding-left:10px; margin:10px 0 }
+.fault { padding:6px 8px; border-left:3px solid var(--hot); background:var(--card); margin-bottom:6px; font-size:13px; white-space:pre-wrap } .fault.bad { border-color:var(--bad) } .ok { color:var(--good) }
+.count { font-size:11px; color:var(--dim) } .count.over { color:var(--bad) } p.dim,.dim { color:var(--dim) } #raw { min-height:60vh; font:12.5px/1.5 ui-monospace,monospace }
+#say { min-height:20px; margin:8px 0 }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Scenarios</h1><div id="list"></div><button id="new">+ New scenario</button>
+  <h2>Ships</h2><div id="ships"></div><button id="newship">+ New ship</button>
+</aside>
+<main id="main"><p class="dim">Choose a scenario, or begin a new one.</p></main>
+<aside class="right">
+  <div class="row"><button class="main" id="save">Save</button><button id="reload">Read files again</button></div>
+  <div class="row"><label>Play from stage<select id="from"></select></label><button id="play">Play</button></div>
+  <button id="claude">Copy a prompt for Claude</button>
+  <div id="say" role="status"></div>
+  <h2>Check</h2><div id="faults"></div>
+</aside>
+<script>
+"use strict";
+const KEY = new URLSearchParams(location.search).get("k") || "";
+let world = {scenarios:[],ships:[],items:[],station:[],limits:{}}, id = null, q = null, was = "", dirty = false, raw = null, timer = 0;
+const $ = s => document.getElementById(s);
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.startsWith("on") ? e.addEventListener(k.slice(2), v) : k in e ? e[k] = v : e.setAttribute(k, v);
+  e.append(...kids.flat(9).filter(k => k !== null && k !== undefined)); return e;
+}
+async function api(method, path, body) {
+  const r = await fetch(path, {method, body, headers:{"X-Key":KEY}});
+  const d = await r.json(); if (!r.ok) throw new Error(d.error || r.status); return d;
+}
+const say = (t, bad) => { $("say").textContent = t; $("say").style.color = bad ? "var(--bad)" : "var(--good)"; };
+const attempt = f => async (...a) => { try { await f(...a); } catch (e) { say(e.message, true); } };
+
+// What there is to choose from. The second word is what each needs.
+const CONDS = {docked:["the crew's ship is docked at the station"],after:["seconds in this stage, at least","num",10],at:["the crew is at the site","site"],near:["ship closer than (metres)","range",150],far:["ship further than (metres)","range",400],flag:["the flag is set","text"],heard:["this has been said","talk"],unanswered:["a call has rung for (seconds)","num",40],attacked:["the crew has attacked them","who"],beaten:["nobody there can fight any more","who"],gone:["the ship has flown away","site"],boarded:["the people sent across are aboard","who"],returned:["the people sent across are back","who"],lost:["the people sent across are dead","who"],riding:["passengers are aboard"],aboard:["one of the crew is aboard their ship","who"],holding:["one of the crew holds the item","item"],dead:["this person is dead","person"],leaving:["the crew leaves"],not:["NOT","cond"],any:["ANY OF","conds"]};
+const ACTS = {stage:["go to stage","stage"],call:["call the crew on the radio with","talk"],hang_up:["end the call"],notice:["show a line","text"],hostile:["they attack","who"],calm:["they stop fighting","who"],board:["send people across to take things","board"],ride:["send passengers across (how many)","ride",1],disembark:["the passengers leave"],approach:["their ship comes close","who"],hold:["their ship stays where it is","who"],leave:["their ship flies away","who"],arrive:["another ship takes the place of the first","site"],join:["one more ship comes","site"],pay:["pay credits","num",500],fine:["take credits","num",200],give:["give the item","item"],take:["take the item","item"],flag:["set the flag","text"],unflag:["clear the flag","text"],start:["begin the scenario","quest"],track:["choose this task on the board"],win:["it is over, well done","text"],fail:["it is over, badly","text"]};
+const ids = k => (q[k] || []).map(x => x.id);
+const options = {site:() => ids("site"),stage:() => ids("stage"),talk:() => ids("talk"),person:() => ids("person"),item:() => world.items,quest:() => world.scenarios.map(s => s.id)};
+const first = kind => ({num:0,text:"",cond:"docked",conds:["docked"],board:{crew:2,trips:2}})[kind] ?? (options[kind] ? options[kind]()[0] || "" : null);
+
+function touch() { dirty = true; clearTimeout(timer); timer = setTimeout(attempt(check), 350); }
+function select(value, all, set, blank) {
+  const s = el("select", {onchange:() => { set(s.value); touch(); }});
+  const list = [...all]; if (value && !list.includes(value)) list.unshift(value);
+  if (blank !== undefined) s.append(el("option", {value:"", textContent:blank}));
+  for (const o of list) s.append(el("option", {value:o, textContent:o})); s.value = value || ""; return s;
+}
+function field(o, key, name, kind = "text", more = {}) {
+  let i;
+  if (kind === "select") i = select(o[key], more.all, v => { v ? o[key] = v : delete o[key]; if (more.redraw) draw(); }, more.blank);
+  else if (kind === "check") i = el("input", {type:"checkbox", checked:!!o[key], onchange:() => { o[key] = i.checked; touch(); }});
+  else {
+    i = el(kind === "area" ? "textarea" : "input", kind === "area" ? {} : {type:kind === "num" ? "number" : "text", step:"any"});
+    i.value = o[key] ?? (more.usual ?? "");
+    i.addEventListener("input", () => { if (kind === "num") { i.value === "" ? delete o[key] : o[key] = Number(i.value); } else i.value === "" && !more.keep ? delete o[key] : o[key] = i.value; if (count) tally(); touch(); });
+    // Lists of what can be chosen show ids.
+    if (key === "id") i.addEventListener("change", draw);
+  }
+  const count = more.max && el("span", {className:"count"});
+  const tally = () => { const n = (o[key] || "").length; count.textContent = n + " / " + more.max; count.className = "count" + (n > more.max ? " over" : ""); };
+  if (count) tally();
+  return el("label", {className:kind === "area" || more.wide ? "wide" : ""}, name, i, count || null);
+}
+/// One condition or action. They are "word" or {word: value}.
+function step(table, get, set, drop) {
+  const v = get(), name = typeof v === "string" ? v : Object.keys(v)[0], kind = (table[name] || [])[1], val = typeof v === "string" ? null : v[name];
+  const pick = el("select", {onchange:() => { const k = table[pick.value]; set(k[1] && k[1] !== "who" ? {[pick.value]:k[2] ?? first(k[1])} : pick.value); touch(); draw(); }});
+  for (const [k, t] of Object.entries(table)) pick.append(el("option", {value:k, textContent:t[0]})); pick.value = name;
+  const put = x => { set({[name]:x}); touch(); }; let more = [];
+  // Some are about one ship, or about all of them if none is chosen.
+  const ship = (now, all, put) => select(now, ids("site"), put, all);
+  if (kind === "who") more = [ship(val, "any or all ships", x => set(x ? {[name]:x} : name))];
+  else if (kind === "range" || kind === "ride") {
+    const n = kind === "range" ? "m" : "crew", now = typeof val === "object" ? {...val} : {ship:"", [n]:val};
+    const keep = () => put(now.ship ? {ship:now.ship, [n]:now[n]} : now[n]);
+    more = [el("input", {type:"number", step:"any", value:now[n], oninput:e => { now[n] = Number(e.target.value); keep(); }}), kind === "range" ? null : "from", ship(now.ship, kind === "range" ? "the nearest ship" : "the first ship", x => { now.ship = x; keep(); })];
+  }
+  else if (kind === "num") more = [el("input", {type:"number", step:"any", value:val, oninput:e => put(Number(e.target.value))})];
+  else if (kind === "text") more = [el("input", {type:"text", value:val, oninput:e => put(e.target.value)})];
+  else if (kind === "board") more = [el("input", {type:"number", min:1, max:world.limits.party, value:val.crew, title:"people", oninput:e => { val.crew = Number(e.target.value); touch(); }}), "people,", el("input", {type:"number", min:1, max:9, value:val.trips ?? 1, title:"times", oninput:e => { val.trips = Number(e.target.value); touch(); }}), "times, from", ship(val.ship, "the first ship", x => { x ? val.ship = x : delete val.ship; })];
+  else if (kind === "cond") more = [step(table, () => val, put, null)];
+  else if (kind === "conds") more = [steps(table, val)];
+  else if (options[kind]) more = [select(val, options[kind](), put)];
+  return el("div", {className:"step"}, pick, more.filter(x => x !== null), drop && el("button", {className:"x", textContent:"remove", onclick:() => { drop(); touch(); draw(); }}));
+}
+function steps(table, list) {
+  const word = table === CONDS ? "condition" : "effect";
+  return el("div", {}, list.map((_, i) => step(table, () => list[i], v => list[i] = v, () => list.splice(i, 1))),
+    el("button", {className:"x", textContent:"+ " + word, onclick:() => { const k = Object.keys(table)[0]; list.push(table[k][1] && table[k][1] !== "who" ? {[k]:table[k][2] ?? first(table[k][1])} : k); touch(); draw(); }}));
+}
+const part = (o, key) => o[key] ||= [];
+function section(key, title, hint, make, body) {
+  const all = part(q, key);
+  return [el("h2", {}, title, el("small", {}, hint)), all.map((o, i) => el("div", {className:"card"}, body(o, i), el("div", {className:"row"},
+    i > 0 ? el("button", {className:"x", textContent:"move up", onclick:() => { all.splice(i - 1, 0, all.splice(i, 1)[0]); touch(); draw(); }}) : null,
+    el("button", {className:"x end", textContent:"remove", onclick:() => { all.splice(i, 1); touch(); draw(); }})))),
+    el("button", {textContent:"+ Add", onclick:() => { all.push(make(fresh(key))); touch(); draw(); }})];
+}
+function fresh(key) { let n = 1; while (ids(key).includes(key + n)) n++; return key + n; }
+function toggles(o, key, all, name) {
+  const list = part(o, key);
+  return el("label", {className:"wide"}, name, el("span", {}, all.map(v => { const c = el("input", {type:"checkbox", checked:list.includes(v), onchange:() => { c.checked ? list.push(v) : list.splice(list.indexOf(v), 1); touch(); }}); return el("span", {style:"margin-right:12px;white-space:nowrap"}, c, " " + v); })));
+}
+function draw() {
+  const m = $("main"), top = m.scrollTop; m.replaceChildren(); lists();
+  if (!id) return;
+  m.append(el("div", {className:"row"}, el("h1", {textContent:"scenarios/" + id + ".toml"}), el("button", {className:"end", textContent:raw === null ? "Edit as text" : "Edit as form", onclick:attempt(flip)})));
+  if (raw !== null) { m.append(el("textarea", {id:"raw", value:raw, spellcheck:false, oninput:e => { raw = e.target.value; touch(); }})); return; }
+  q.start ||= {kind:"signal"};
+  const st = q.start, ships = world.ships.map(s => s.id);
+  const add = (...all) => m.append(...all.flat(9).filter(k => k !== null && k !== undefined));
+  add(el("div", {className:"card"}, el("div", {className:"row"}, field(q, "title", "Title", "text", {max:28, keep:true, wide:true})), field(q, "summary", "Summary, for the task board", "area", {max:116}),
+    field(q, "notes", "Notes: your ideas, in your own words. Claude reads them. The game does not", "area")),
+    el("h2", {}, "How it begins"), el("div", {className:"card"}, el("div", {className:"row"},
+      field(st, "kind", "Kind", "select", {all:["ambush","signal","item","always","manual"], redraw:true}), field(st, "chance", "Chance, 0 to 1", "num", {usual:1}), field(st, "after", "Trips to make first", "num", {usual:0}), field(st, "repeat", "Can happen again", "check")),
+      st.kind === "item" ? [el("div", {className:"row"}, field(st, "item", "Item", "select", {all:world.items, blank:"-"})), toggles(st, "ships", ships, "Ships that carry it")] : null,
+      el("p", {className:"dim"}, {ambush:"Stops the crew on the way to somewhere else, at the site of the first stage.", signal:"Comes in over the radio some time after a trip.", item:"Begins when somebody picks up an item that these ships carry.", always:"Goes on all the time, and is not on the task board. For people at the station.", manual:"Only another scenario begins it."}[st.kind] || "")),
+    ...section("site", "Ships and places", "what the crew comes to", i => ({id:i, name:"Unknown ship", ship:ships[0], crew:2, at:[40, 8, -220]}), s => { s.at ||= [40, 8, -220]; return [el("div", {className:"row"}, field(s, "id", "Id"), field(s, "name", "Name", "text", {max:20}), field(s, "ship", "Ship", "select", {all:ships}), field(s, "crew", "People aboard", "num", {usual:0}), field(s, "skill", "Skill", "select", {all:["regular","veteran"], blank:"regular"})),
+      el("div", {className:"row"}, field(s, "side", "They are", "select", {all:["hostile","wary","friendly"], blank:"wary"}), field(s, "state", "The ship is", "select", {all:["running","disabled","wreck"], blank:"running"}), field(s, "rock", "Built into rock", "check"), field(s, "gold", "Cubes of gold", "num", {usual:0}), field(s, "bounty", "Bounty", "num", {usual:0})),
+      el("div", {className:"row"}, field(s.at, 0, "Metres right", "num"), field(s.at, 1, "Metres up", "num"), field(s.at, 2, "Metres back (minus is ahead)", "num"), field(s, "turn", "Turned, degrees", "num", {usual:0}), field(s, "team", "Team: they stand up for each other")), ids("site").length > 1 ? toggles(s, "with", ids("site").filter(o => o !== s.id), "Also there, up to 7 ships in all") : null]; }),
+    ...section("person", "People with names", "part of a ship's crew, or at the station", i => ({id:i, name:"Somebody", at:"station", talk:[]}), p => { const site = (q.site || []).find(s => s.id === p.at), rooms = p.at === "station" ? world.station : (world.ships.find(s => s.id === site?.ship) || {rooms:[]}).rooms; return [el("div", {className:"row"}, field(p, "id", "Id"), field(p, "name", "Name", "text", {max:24}), field(p, "at", "Is at", "select", {all:["station", ...ids("site")], redraw:true}), field(p, "room", "Room", "select", {all:rooms, blank:"anywhere"})), toggles(p, "stages", ids("stage"), "Only during (none ticked means always)"), toggles(p, "talk", ids("talk"), "Says when spoken to: the first that applies")]; }),
+    ...section("stage", "Stages", "steps of the scenario, beginning with the first", i => ({id:i, task:"What to do now"}), s => [el("div", {className:"row"}, field(s, "id", "Id"), field(s, "go", "The ring leads to", "select", {all:["station", ...ids("site")], blank:"-"}), field(s, "task", "On the task board", "text", {max:84, wide:true}))]),
+    ...section("talk", "Dialogue", "what somebody says, and the answers", i => ({id:i, who:ids("person")[0] || "Unknown ship", text:"", option:[]}), t => [el("div", {className:"row"}, field(t, "id", "Id"), field(t, "who", "Who: the id of a person, or any name")), field(t, "text", "They say", "area", {max:world.limits.text}), el("div", {className:"dim"}, "Only if"), steps(CONDS, part(t, "if")), el("div", {className:"dim"}, "As soon as it is said"), steps(ACTS, part(t, "do")),
+      part(t, "option").map((o, k) => el("div", {className:"answer"}, el("div", {className:"row"}, field(o, "text", "Answer " + (k + 1), "text", {max:world.limits.reply, wide:true, keep:true}), field(o, "to", "They reply with", "select", {all:ids("talk"), blank:"nothing, the talk ends"}), el("button", {className:"x", textContent:"remove", onclick:() => { t.option.splice(k, 1); touch(); draw(); }})), el("div", {className:"dim"}, "Only offered if"), steps(CONDS, part(o, "if")), el("div", {className:"dim"}, "Then"), steps(ACTS, part(o, "do")))),
+      t.option.length < world.limits.answers ? el("button", {textContent:"+ Answer", onclick:() => { t.option.push({text:""}); touch(); draw(); }}) : null]),
+    ...section("rule", "Rules", "what happens by itself, once per stage", () => ({stage:[], when:[], do:[]}), r => [toggles(r, "stage", ids("stage"), "During (none ticked means any)"), el("div", {className:"dim"}, "When all of these hold"), steps(CONDS, part(r, "when")), el("div", {className:"dim"}, "Then"), steps(ACTS, part(r, "do"))]));
+  m.scrollTop = top;
+}
+// Writing TOML.
+const str = s => JSON.stringify(s).replace(/\u007f/g, "\\u007f"), num = n => Number.isFinite(n) ? String(n) : "0";
+const val = v => typeof v === "string" ? str(v) : typeof v === "number" ? num(v) : typeof v === "boolean" ? String(v) : Array.isArray(v) ? "[" + v.map(val).join(", ") + "]" : "{ " + Object.entries(v).map(([k, x]) => k + " = " + val(x)).join(", ") + " }";
+const empty = v => v === undefined || v === null || v === "" || v === false || Array.isArray(v) && !v.length;
+function long(s) { return s.includes("\n") ? '"""\n' + s.replace(/\\/g, "\\\\").replace(/"""/g, '""\\"') + '"""' : str(s); }
+// The order that people read them in.
+const ORDER = ["kind","item","ships","id","who","name","ship","state","side","text","to","stage","task","go","if","when","do"], rank = k => (ORDER.indexOf(k) + 1) || 99;
+function table(o, skip = []) { return Object.entries(o).sort((a, b) => rank(a[0]) - rank(b[0])).filter(([k, v]) => !skip.includes(k) && !empty(v)).map(([k, v]) => Array.isArray(v) && (k === "do" || k === "when" || k === "if") && v.length > 1 ? k + " = [\n" + v.map(x => "  " + val(x) + ",\n").join("") + "]\n" : k + " = " + (k === "notes" ? long(v) : val(v)) + "\n").join(""); }
+function write() {
+  let out = "title = " + str(q.title || "") + "\n" + (q.summary ? "summary = " + str(q.summary) + "\n" : "") + (q.notes ? "notes = " + long(q.notes) + "\n" : "") + "\n[start]\n" + table(q.start || {kind:"signal"});
+  for (const k of ["site", "person", "stage", "talk", "rule"]) for (const o of q[k] || []) {
+    // A rule without effects still has to say so.
+    out += "\n[[" + k + "]]\n" + table(o, ["option"]) + (k === "rule" && empty(o.do) ? "do = []\n" : "");
+    for (const a of o.option || []) out += "\n[[talk.option]]\ntext = " + str(a.text || "") + "\n" + table(a, ["text"]);
+  }
+  return out;
+}
+const text = () => raw === null ? write() : raw;
+function faults(list) { $("faults").replaceChildren(...(list.length ? list.map(f => el("div", {className:"fault" + (f.fatal ? " bad" : ""), textContent:f.text})) : [el("div", {className:"ok", textContent:"Nothing wrong with it."})])); }
+async function check() { if (id) faults((await api("POST", "/api/check?id=" + id, text())).faults); }
+async function flip() {
+  if (raw === null) raw = write();
+  else { const d = await api("POST", "/api/check?id=" + id, raw); if (!d.data) throw new Error("This text is not valid TOML yet"); q = d.data; raw = null; }
+  draw();
+}
+async function save() {
+  if (!id) return; const d = await api("POST", `/api/save?id=${id}&was=${was}`, text());
+  was = d.was; dirty = false; faults(d.faults); const i = world.scenarios.findIndex(s => s.id === id); i < 0 ? world.scenarios.push(d) : world.scenarios[i] = d; lists(); say("Saved scenarios/" + id + ".toml");
+}
+function lists() {
+  $("list").replaceChildren(...world.scenarios.map(s => el("button", {className:"pick" + (s.id === id ? " on" : ""), onclick:() => open(s)}, s.id, el("small", {}, (s.data?.title || "cannot be read") + (s.faults.some(f => f.fatal) ? "  /  has errors" : "")))));
+  $("ships").replaceChildren(...world.ships.map(s => el("button", {className:"pick", title:"Open in the shipyard", onclick:attempt(async () => { await api("POST", "/api/yard?id=" + s.id); say("The shipyard opens in its own window. ENTER saves there."); })}, s.id, s.advice ? el("small", {}, s.advice.toLowerCase()) : null)));
+  const f = $("from"), old = f.value; f.replaceChildren(...(id && q ? ids("stage") : []).map(s => el("option", {textContent:s}))); if (old && ids2(old)) f.value = old;
+}
+const ids2 = s => id && q && ids("stage").includes(s);
+function open(s) {
+  if (dirty && !confirm("Leave without saving your changes?")) return;
+  id = s.id; was = s.was; dirty = false; raw = s.data ? null : s.text; q = structuredClone(s.data || {}); say(""); faults(s.faults); $("main").scrollTop = 0; draw();
+}
+function named(what) { const n = prompt(what + " (small letters, digits and _)"); if (!n) return null; if (!/^[a-z0-9_]{1,40}$/.test(n)) { say("Names have small letters, digits and _ only", true); return null; } return n; }
+$("new").onclick = () => {
+  const n = named("Name of the file"); if (!n) return;
+  if (world.scenarios.some(s => s.id === n)) return say("There is one of that name", true);
+  open({id:n, was:"", faults:[], data:{title:"New scenario", summary:"", notes:"", start:{kind:"signal", chance:0.3}, site:[], person:[], stage:[{id:"begin", task:"What to do now"}], talk:[], rule:[]}});
+  if (id === n) dirty = true;
+};
+$("newship").onclick = attempt(async () => {
+  const n = named("Name of the ship"); if (!n) return;
+  const from = prompt("Begin with a copy of", "scout"); if (!from) return;
+  await api("POST", `/api/yard?id=${n}&from=${encodeURIComponent(from)}`); say("The shipyard opens in its own window. ENTER saves there."); await load();
+});
+$("save").onclick = attempt(save);
+$("play").onclick = attempt(async () => { if (!id) return; if (dirty) await save(); await api("POST", `/api/play?id=${id}&stage=${encodeURIComponent($("from").value)}`); say("The game opens in its own window."); });
+$("claude").onclick = attempt(async () => {
+  if (!id) return; if (dirty) await save();
+  await navigator.clipboard.writeText(`Finish the scenario in scenarios/${id}.toml. Read scenarios/README.md first. Follow my notes in the file, keep the dialogue I wrote, and fill in what is missing: ships, people, stages, talks and rules. If my notes need something the format cannot do, add it to the game. Then check it with "cargo run --release --locked -- --scenarios" and play it through in a test.`); say("Copied. Paste it to Claude in this project.");
+});
+async function load() { world = await api("GET", "/api/state"); lists(); }
+$("reload").onclick = attempt(async () => { if (dirty && !confirm("Leave without saving your changes?")) return; dirty = false; await load(); const s = world.scenarios.find(s => s.id === id); if (s) open(s); say("Read again."); });
+addEventListener("beforeunload", e => { if (dirty) e.preventDefault(); });
+addEventListener("keydown", e => { if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); $("save").click(); } });
+attempt(load)();
+</script>
+</body>
+</html>

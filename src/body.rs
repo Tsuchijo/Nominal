@@ -375,14 +375,14 @@ pub const FOE: usize = 8;
 impl Sim {
     /// Everyone's number and body, in cells of this ship.
     pub fn folk(&self) -> Vec<(usize, Frame)> {
-        let link = self.link();
+        let links = self.links();
         let of = |m: &crate::encounter::Crew| {
             let f = Frame::new(m.pos, m.head, m.crew.posture);
             if m.slot == self.slot {
-                Some((m.id, f))
-            } else {
-                link.map(|l| (m.id, f.moved(l, true)))
+                return Some((m.id, f));
             }
+            let (_, l) = links.iter().find(|l| l.0 == m.slot)?;
+            Some((m.id, f.moved(*l, true)))
         };
         let own = Frame::new(self.pos, self.head, self.crew.posture);
         let mut out = vec![(self.id, own)];
@@ -401,7 +401,7 @@ impl Sim {
         foes.find(|f| f.person.id == id).map(|f| &mut f.person.crew)
     }
     /// Hurt one part of somebody.
-    pub(crate) fn wound(
+    pub fn wound(
         &mut self,
         who: usize,
         part: Part,
@@ -409,6 +409,15 @@ impl Sim {
         cuts: bool,
         cause: &'static str,
     ) {
+        if who >= FOE {
+            // Security at the station sees to it that nobody comes to harm.
+            if self.at_station() {
+                return;
+            }
+            if let Some(f) = self.foes.iter().find(|f| f.person.id == who) {
+                self.provoke_ship(f.home);
+            }
+        }
         let Some(c) = self.body_of(who) else { return };
         if c.lost {
             return;
@@ -469,7 +478,12 @@ impl Sim {
             }
             let far = (to.length() - 8.).max(0.);
             // Part of it comes through a wall.
-            let walled = self.strike(at, to.normalize_or_zero(), far).is_some();
+            let wall = self.strike(at, to.normalize_or_zero(), far);
+            // Nothing comes through solid rock.
+            if wall.is_some_and(|w| self.stony(w.ship) && !self.own_room(at, w.ship)) {
+                continue;
+            }
+            let walled = wall.is_some();
             let hard = hard * if walled { MUFFLED } else { 1. };
             let suited = self.body_of(who).is_some_and(|c| c.suited);
             let share = if suited { 0.6 } else { 1. };
@@ -580,7 +594,7 @@ pub const HEAD: IVec3 = IVec3::new(7, 8, 7);
 pub const TRUNK: IVec3 = IVec3::new(13, 10, 8);
 pub const SHANKS: IVec3 = IVec3::new(7, 11, 6);
 /// How the models of one kind of person are colored: suit, trim and visor.
-pub const LIVERY: [[u8; 3]; 2] = [[1, 5, 8], [3, 4, 13]];
+pub const LIVERY: [[u8; 3]; 3] = [[1, 5, 8], [3, 4, 13], [1, 11, 8]];
 pub fn figure([suit, trim, visor]: [u8; 3]) -> Vec<u8> {
     let draw = |size: IVec3, boxes: &[([i32; 3], [i32; 3], u8)]| {
         let mut out = vec![0; (size.x * size.y * size.z) as usize];

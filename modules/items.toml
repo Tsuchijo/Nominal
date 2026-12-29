@@ -233,3 +233,12 @@ width = 8
 mass = 0.03
 color = [0.8, 0.3, 0.03]
 tank = true
+
+# Found on raiders. Picking it up begins scenarios/pirate_outpost.toml.
+[[item]]
+id = "PIRATE_BEACON"
+name = "PIRATE HOME BEACON"
+size = "small"
+width = 7
+mass = 0.02
+color = [0.75, 0.02, 0.08]

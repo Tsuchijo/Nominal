@@ -1,0 +1,170 @@
+title = "Mayday: Marigold"
+summary = "The Marigold is out of fuel and air. Take its people to the station."
+notes = """
+Honest people in trouble. They come over in their suits while you wait, and ride
+along. Bring them to the station for a reward.
+"""
+
+[start]
+kind = "signal"
+chance = 0.35
+
+[[site]]
+id = "marigold"
+name = "Marigold"
+ship = "marigold"
+state = "disabled"
+side = "friendly"
+crew = 2
+at = [30, 5, -120]
+
+[[person]]
+id = "ines"
+name = "Ines Marlow"
+at = "marigold"
+talk = ["aboard", "there"]
+
+[[person]]
+id = "tomas"
+name = "Tomas Marlow"
+at = "marigold"
+talk = ["quiet"]
+
+[[stage]]
+id = "call"
+task = "Answer the mayday on the COMM page of the sensor station"
+
+[[stage]]
+id = "go"
+task = "Fly to the Marigold. The ring leads there"
+go = "marigold"
+
+[[stage]]
+id = "wait"
+task = "Stay within 100 m of the Marigold while its people come over"
+go = "marigold"
+
+[[stage]]
+id = "home"
+task = "Bring your passengers to the station and dock"
+go = "station"
+
+[[talk]]
+id = "mayday"
+who = "ines"
+text = "This is Ines Marlow of the Marigold, to anybody who can hear this. Our tank was holed two days ago. No fuel, no power, and the air is going stale. There are two of us."
+
+[[talk.option]]
+text = "We are coming to get you"
+to = "thanks"
+do = [{ stage = "go" }, "track"]
+
+[[talk.option]]
+text = "What is in it for us?"
+to = "deal"
+
+[[talk.option]]
+text = "We can't. Good luck"
+do = [{ fail = "You left the Marigold to its fate" }]
+
+[[talk]]
+id = "deal"
+who = "ines"
+text = "The insurance pays for a rescue: 9000 credits, once we stand on the deck of a station. I would pay you more if I had it."
+
+[[talk.option]]
+text = "Good enough. We are coming"
+to = "thanks"
+do = [{ stage = "go" }, "track"]
+
+[[talk.option]]
+text = "Not worth our time"
+do = [{ fail = "You left the Marigold to its fate" }]
+
+[[talk]]
+id = "thanks"
+who = "ines"
+text = "Thank you. Thank you! We will be ready when you get here."
+
+[[talk.option]]
+text = "See you soon"
+
+[[talk]]
+id = "hold"
+who = "ines"
+text = "We see you! Please hold her steady and stay close. We are coming over in our suits. Keep your airlock clear for us."
+
+[[talk.option]]
+text = "Holding steady. Come on over"
+
+[[talk]]
+id = "in"
+who = "ines"
+text = "We are both in. I never want to see that ship again. Take us to the station, please, and the reward is yours."
+
+[[talk.option]]
+text = "Make yourselves at home"
+
+[[talk]]
+id = "aboard"
+who = "ines"
+if = ["riding"]
+text = "It smells so much better in here. Two days, can you imagine? Is it far to the station?"
+
+[[talk.option]]
+text = "One jump. You are safe now"
+
+[[talk]]
+id = "there"
+who = "ines"
+text = "You came. You really came. Go on back to your ship, we will follow you."
+
+[[talk.option]]
+text = "Mind the gap"
+
+[[talk]]
+id = "quiet"
+who = "tomas"
+text = "I told her to buy the second tank. I told her. Did she tell you that I told her?"
+
+[[talk.option]]
+text = "I am staying out of this"
+
+[[rule]]
+stage = ["call"]
+when = [{ after = 1 }]
+do = [{ call = "mayday" }]
+
+[[rule]]
+stage = ["call"]
+when = [{ unanswered = 90 }]
+do = [{ fail = "The mayday has gone quiet" }]
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "marigold" }, { after = 4 }]
+do = [{ stage = "wait" }, { call = "hold" }, { ride = 2 }]
+
+[[rule]]
+stage = ["wait"]
+when = ["riding", "boarded"]
+do = [{ call = "in" }, { stage = "home" }, "track"]
+
+[[rule]]
+stage = ["wait"]
+when = ["lost"]
+do = [{ fail = "Nobody from the Marigold made it" }]
+
+[[rule]]
+stage = ["home"]
+when = ["docked", "riding"]
+do = [
+  "disembark",
+  { pay = 9000 },
+  { win = "The Marlows are safe. The insurance has paid 9000 CR" },
+]
+
+[[rule]]
+stage = ["home"]
+when = [{ not = "riding" }]
+do = [{ fail = "Your passengers did not make it" }]

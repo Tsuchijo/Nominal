@@ -46,10 +46,12 @@ fn the_pages_flip_by_key_and_by_click() {
     let mut s = seated(SHIP);
     assert_eq!(s.nav.page, Page::Radar);
     for (key, u, page) in [
-        (2, 12., Page::Rooms),
-        (3, 20., Page::Camera),
-        (4, 29., Page::Scan),
-        (1, 4., Page::Radar),
+        (2, 9., Page::Rooms),
+        (3, 14., Page::Camera),
+        (4, 18., Page::Scan),
+        (5, 24., Page::Tasks),
+        (6, 29., Page::Comms),
+        (1, 3., Page::Radar),
     ] {
         s.nav.page = Page::Radar;
         s.act(Action::Draw(key));
@@ -262,13 +264,13 @@ fn the_radar_turns_and_zooms() {
                 s.step(hold(axes));
             }
             let all = s.contacts();
-            let b = all.iter().find(|b| b.target == Target::Ship).unwrap();
+            let b = all.iter().find(|b| b.target == Target::Ship(1)).unwrap();
             let tip = s.plot(b, &s.scope(&all)).unwrap().1 / 8.;
             assert!(
                 tip.x > 0. && tip.x < 32. && tip.y > 2. && tip.y < 16.,
                 "{tip}"
             );
-            assert_eq!(s.nav_key(tip.x, tip.y), Some(Key::Contact(Target::Ship)));
+            assert_eq!(s.nav_key(tip.x, tip.y), Some(Key::Contact(Target::Ship(1))));
         }
     }
     let scale = |s: &Sim| s.scale(&s.contacts());
@@ -284,7 +286,7 @@ fn the_radar_turns_and_zooms() {
     // It does not go on past the end, so the way back starts at once.
     s.step(hold(Vec3::Y));
     assert!(scale(&s) < nominal::track::RANGE);
-    s.set_lock(Some(Target::Ship));
+    s.set_lock(Some(Target::Ship(1)));
     assert_eq!(scale(&s), start, "a new lock is fitted again");
 }
 #[test]
@@ -292,7 +294,7 @@ fn a_life_scan_counts_who_is_where() {
     let mut s = seated(SHIP).with_raider();
     let ship = |s: &Sim| {
         let all = s.contacts();
-        all.into_iter().find(|b| b.target == Target::Ship).unwrap()
+        all.into_iter().find(|b| b.target == Target::Ship(1)).unwrap()
     };
     assert_eq!(ship(&s).life, None);
     s.press(Key::Scan);

@@ -60,6 +60,9 @@ pub struct Volume {
     pub cells: Vec<u8>,
     pub counts: Vec<u32>,
     pub dirty: Dirty,
+    /// Tells the renderer whether this is still the hull it has a copy of. Nothing
+    /// else may depend on it.
+    pub id: u32,
     history: Vec<Vec<(usize, u8)>>,
 }
 impl Volume {
@@ -68,6 +71,7 @@ impl Volume {
             cells: vec![0; BRICKS * CELLS],
             counts: vec![0; BRICKS],
             dirty: Dirty::new(),
+            id: track::serial(),
             history: Vec::new(),
         }
     }
@@ -278,9 +282,11 @@ impl Volume {
         }
         false
     }
-    /// Replace the contents of the GPU copy of `old` with this volume.
-    /// Marks only bricks that differ, plus any `old` had not uploaded yet.
+    /// Take over from another hull that the renderer may have a copy of. Only bricks
+    /// that differ are sent again, and any that `old` had not sent yet. Without this
+    /// all of them are.
     pub fn succeed(&mut self, old: &Volume) {
+        self.id = old.id;
         self.dirty.clear();
         for b in 0..BRICKS {
             let span = b * CELLS..(b + 1) * CELLS;
@@ -290,12 +296,6 @@ impl Volume {
             }
         }
         for &b in &old.dirty.list {
-            self.dirty.insert(b);
-        }
-    }
-    /// Queue everything for upload, whatever the GPU holds now.
-    pub fn refresh(&mut self) {
-        for b in (0..BRICKS).filter(|b| self.counts[*b] != 0) {
             self.dirty.insert(b);
         }
     }
@@ -314,6 +314,7 @@ impl Volume {
             cells: self.snapshot(),
             counts: self.counts.clone(),
             dirty: Dirty::new(),
+            id: track::serial(),
             history: Vec::new(),
         }
     }
@@ -328,6 +329,7 @@ pub mod asteroid;
 pub mod auth;
 pub mod backup;
 pub mod beacon;
+pub mod boarding;
 pub mod body;
 pub mod bounty;
 pub mod breach;
@@ -347,6 +349,7 @@ pub mod encounter;
 pub mod fire;
 pub mod foam;
 pub mod foe;
+pub mod fortress;
 pub mod fracture;
 pub mod freight;
 pub mod gunnery;
@@ -363,13 +366,16 @@ pub mod pack;
 pub mod parts;
 pub mod press;
 pub mod pressure;
+pub mod quest;
 pub mod ruin;
 pub mod salvage;
 pub mod shop;
 pub mod station;
+pub mod story;
 pub mod suit;
 pub mod switches;
 pub mod systems;
+pub mod talk;
 pub mod thrust;
 pub mod torpedo;
 pub mod track;

@@ -53,15 +53,39 @@ pub enum Page {
     Camera,
     /// What a scan tells about the ship nearby.
     Scan,
+    /// What there is to do, and which of it the ring leads to.
+    Tasks,
+    /// The radio.
+    Comms,
 }
-pub const PAGES: [(Page, &str); 4] = [
-    (Page::Radar, "1 RADAR"),
-    (Page::Rooms, "2 ROOMS"),
-    (Page::Camera, "3 CAMERA"),
-    (Page::Scan, "4 SCAN"),
+pub const PAGES: [(Page, &str); 6] = [
+    (Page::Radar, "RADAR"),
+    (Page::Rooms, "ROOMS"),
+    (Page::Camera, "CAM"),
+    (Page::Scan, "SCAN"),
+    (Page::Tasks, "TASKS"),
+    (Page::Comms, "COMM"),
 ];
+/// First row of the list on the task board, and rows for each entry.
+pub const BOARD: (usize, usize) = (2, 2);
+/// The same for the answers on the radio.
+pub const ANSWERS: (usize, usize) = (14, 2);
+/// Break a text into lines.
+pub fn wrap(text: &str, wide: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match out.last_mut() {
+            Some(l) if l.len() + 1 + word.len() <= wide => {
+                l.push(' ');
+                l.push_str(word);
+            }
+            _ => out.push(word.to_owned()),
+        }
+    }
+    out
+}
 /// First column of each tab, and how wide it is.
-pub const TABS: [(usize, usize); 4] = [(0, 8), (8, 8), (16, 9), (25, 7)];
+pub const TABS: [(usize, usize); 6] = [(0, 6), (6, 6), (12, 4), (16, 5), (21, 6), (27, 5)];
 /// Something on the glass that can be clicked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
@@ -93,6 +117,12 @@ pub enum Key {
     Next(i32),
     /// A line in the list of a ship's parts.
     Entry(usize),
+    /// A task on the board, or the contract.
+    Task(Option<u32>),
+    /// Give up the chosen one.
+    Drop,
+    /// One of the answers on the radio.
+    Answer(usize),
 }
 #[derive(Clone, Default)]
 pub struct Station {
@@ -112,8 +142,10 @@ pub struct Station {
     pub(crate) scan: Option<f32>,
     /// How far the model of the ship nearby has been turned.
     pose: [f32; 2],
-    /// A scan has told the name of the ship nearby.
-    pub(crate) named: bool,
+    /// Ships whose names a scan has told, by slot.
+    named: [bool; crate::encounter::SHIPS],
+    /// The one that was looked at last.
+    pub(crate) subject: Option<usize>,
     /// What it is fitted with, seconds until that is looked at again, and the line
     /// that is picked.
     pub(crate) survey: Option<crate::scan::Survey>,
@@ -121,6 +153,19 @@ pub struct Station {
     pub(crate) pick: usize,
     /// Waiting for a second click, and for how long.
     sure: Option<(Key, f32)>,
+}
+impl Station {
+    pub(crate) fn name(&mut self, slot: usize) {
+        self.named[slot] = true;
+    }
+    pub(crate) fn knows(&self, slot: usize) -> bool {
+        self.named[slot]
+    }
+    /// There is another ship by that number now.
+    pub(crate) fn forget(&mut self, slot: usize) {
+        self.named[slot] = false;
+        self.subject = None;
+    }
 }
 /// The camera in a room.
 #[derive(Clone, Copy, Debug)]
@@ -447,16 +492,10 @@ impl Sim {
     }
     /// Everybody alive, by number and place in cells of this ship.
     pub fn living(&self) -> Vec<(usize, Vec3)> {
-        let link = self.link();
         let others = self.mate.iter().map(|m| &**m);
         let others = others.chain(self.foes.iter().map(|f| &f.person));
-        let others = others.filter(|m| !m.crew.lost).filter_map(|m| {
-            let at = match m.slot == self.slot {
-                true => m.pos,
-                false => link?.back(m.pos),
-            };
-            Some((m.id, at))
-        });
+        let others = others.filter(|m| !m.crew.lost);
+        let others = others.filter_map(|m| Some((m.id, self.from_ship(m.slot, m.pos)?)));
         let own = (!self.crew.lost).then_some((self.id, self.pos));
         own.into_iter().chain(others).collect()
     }
@@ -658,7 +697,26 @@ impl Sim {
                 let at = at + self.listed_part().1;
                 (at < n).then_some(Key::Entry(at))
             }
+            Page::Tasks if row >= 23 => self.story()?.tracked.map(|_| Key::Drop),
+            Page::Tasks => {
+                let at = row.checked_sub(BOARD.0)? / BOARD.1;
+                self.agenda().get(at).map(|e| Key::Task(*e))
+            }
+            Page::Comms => {
+                let at = row.checked_sub(ANSWERS.0)? / ANSWERS.1;
+                let most = match self.heard() {
+                    Some((_, all)) => all.len(),
+                    None => self.call().is_some() as usize,
+                };
+                (at < most).then_some(Key::Answer(at))
+            }
         }
+    }
+    /// The entries of the task board: the contract if there is one, then every task.
+    pub fn agenda(&self) -> Vec<Option<u32>> {
+        let contract = self.contract().map(|_| None);
+        let tasks = self.story().into_iter().flat_map(|s| s.listed());
+        contract.into_iter().chain(tasks.map(|t| Some(t.uid))).collect()
     }
     /// The same for whatever is under the crosshair.
     pub fn nav_aim(&self) -> Option<Key> {
@@ -675,6 +733,17 @@ impl Sim {
     pub fn leaf(&mut self, by: i32) {
         if self.nav.page == Page::Radar {
             return self.cycle(by);
+        }
+        if matches!(self.nav.page, Page::Tasks | Page::Comms) {
+            if self.nav.page == Page::Tasks {
+                let all = self.agenda();
+                let now = self.story().and_then(|s| s.tracked);
+                let at = all.iter().position(|e| *e == now).map_or(0, |i| i as i32 + by);
+                if let Some(e) = all.get(at.rem_euclid(all.len().max(1) as i32) as usize) {
+                    self.track(*e);
+                }
+            }
+            return;
         }
         if self.nav.page == Page::Scan {
             let n = self.nav.survey.as_ref().map_or(0, |s| s.entries.len());
@@ -700,7 +769,8 @@ impl Sim {
     }
     /// The same with the keys, from the seat.
     pub(crate) fn turn_model(&mut self, axes: Vec3) {
-        if self.nav.page != Page::Camera && axes != Vec3::ZERO {
+        let still = matches!(self.nav.page, Page::Camera | Page::Tasks | Page::Comms);
+        if !still && axes != Vec3::ZERO {
             self.spin([axes.x * SPIN * DT, -axes.z * SPIN * DT]);
             let by = axes.y * SPIN * DT;
             if self.nav.page == Page::Rooms {
@@ -798,6 +868,16 @@ impl Sim {
             }
             Key::Next(by) => self.leaf(by),
             Key::Entry(n) => self.nav.pick = n,
+            Key::Task(uid) => self.track(uid),
+            Key::Answer(n) => self.answer_call(n),
+            Key::Drop => {
+                let Some(uid) = self.story().and_then(|s| s.tracked) else {
+                    return;
+                };
+                if self.certain(Key::Drop, "GIVE UP THIS TASK".into()) {
+                    self.drop_task(uid);
+                }
+            }
             Key::View => {
                 self.nav.page = match self.nav.page {
                     Page::Camera => Page::Rooms,

@@ -89,7 +89,8 @@ impl Sim {
             // Everything there is. Hull cameras come first, as at the helm.
             let hull = self.cameras().into_iter().map(Feed::Hull);
             let nav = self.ship.pods.iter().any(|p| p.mount.nav.is_some());
-            let pages = PAGES.iter().filter(|_| nav).map(|p| Feed::Page(p.0));
+            // The rest are of no use without somebody at the glass.
+            let pages = PAGES.iter().take(4).filter(|_| nav).map(|p| Feed::Page(p.0));
             let all = hull.chain(pages).chain(self.first_feed());
             let all = all.chain(self.feeds(Desk::Guns));
             return all.chain(self.feeds(Desk::Drones)).collect();
@@ -266,7 +267,7 @@ impl Sim {
             Feed::Drone(_) => format!("{} DRONE", n + 1),
             Feed::Page(p) => {
                 let name = PAGES.iter().find(|q| q.0 == p).map_or("", |q| q.1);
-                format!("{} {}", n + 1, name.trim_start_matches(|c| c < 'A'))
+                format!("{} {name}", n + 1)
             }
         }
     }

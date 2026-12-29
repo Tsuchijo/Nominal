@@ -91,6 +91,8 @@ pub struct Frag {
     pub punch: u8,
     /// Off the inside of a wall. It hurts people but no hull.
     pub splinter: bool,
+    /// Whose doing it is.
+    pub(crate) by: usize,
 }
 /// Short-lived light: fireballs and gun tracers.
 pub struct Flash {
@@ -243,7 +245,7 @@ impl Sim {
         let out = base * Vec3::NEG_Z;
         let clear = !self.hull.solid_at(start, 3.6)
             && self.hull.pick_within(start, out, 60.).is_none()
-            && !self.other_blocks(self.link(), start);
+            && !self.others_block(&self.links(), start);
         if !clear {
             self.notify("TUBE OBSTRUCTED");
             return;
@@ -348,11 +350,14 @@ impl Sim {
                 life: 0.7 + 0.2 * r(3),
                 punch: 1 + (2. * r(3)) as u8,
                 splinter: false,
+                by: t.operator,
             });
         }
+        self.doer = t.operator;
         self.concuss(self.local(t.pos), 45., 1.4, "A TORPEDO");
         self.blast(t.pos, ahead);
-        self.visit(|s| s.blast(t.pos, ahead));
+        self.visit_all(|s| s.blast(t.pos, ahead));
+        self.doer = 0;
         let nose = self.flight.attitude.inverse() * ahead;
         let struck = self.strike(self.local(t.pos), nose, FUSE * 1.5).is_some();
         for b in &mut self.debris.bodies {
@@ -381,9 +386,9 @@ impl Sim {
         );
     }
     /// What a warhead does to this ship directly.
-    fn blast(&mut self, at: Vec3, ahead: Vec3) {
+    pub(crate) fn blast(&mut self, at: Vec3, ahead: Vec3) {
         let p = self.local(at);
-        if self.hull.solid_at(p, CRATER) {
+        if !self.stone && self.hull.solid_at(p, CRATER) {
             let d = self.flight.attitude.inverse() * ahead;
             let probe = self.hull.pick_within(p, d, CRATER).unwrap_or(p);
             let tough = self.ship.toughness(probe);
@@ -418,6 +423,7 @@ impl Sim {
         }
         let folk = self.folk();
         frags.retain_mut(|f| {
+            self.doer = f.by;
             f.life -= DT;
             let a = self.local(f.pos);
             f.pos += f.velocity * DT;
@@ -443,7 +449,10 @@ impl Sim {
             if f.splinter {
                 return false;
             }
-            let end = self.aboard(h.other, |s| {
+            if self.stony(h.ship) {
+                return false;
+            }
+            let end = self.aboard(h.ship, |s| {
                 let tough = s.ship.toughness(h.at);
                 let end = h.at + h.dir * (FRAG_DEPTH / tough);
                 s.gouge(h.at, end, FRAG_RADIUS / tough.sqrt());
@@ -458,6 +467,7 @@ impl Sim {
             f.punch -= 1;
             f.punch > 0
         });
+        self.doer = 0;
         // Splinters that came off while the others flew.
         frags.append(&mut self.ordnance.frags);
         self.ordnance.frags = frags;
@@ -480,7 +490,7 @@ impl Sim {
             .torpedoes
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.owner != self.slot)
+            .filter(|(_, t)| !self.sided_with(t.owner))
             .map(|(i, t)| (i, self.local(t.pos) - muzzle))
             .filter(|(_, to)| {
                 let (far, d) = (to.length(), to.normalize_or_zero());

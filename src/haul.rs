@@ -216,7 +216,7 @@ impl Sim {
                 if range < near {
                     near = range;
                     best = Some(Strike {
-                        other: false,
+                        ship: self.slot,
                         body: Some(b.id),
                         at,
                         dir: way,
@@ -239,7 +239,7 @@ impl Sim {
         };
         let b = &mut self.debris.bodies[i];
         b.rest = None;
-        b.settling = [0.; 2];
+        b.settling = Default::default();
         let drop = |g: &mut Option<Grab>| {
             if g.is_some_and(|g| g.id == id) {
                 *g = None;
@@ -258,7 +258,7 @@ impl Sim {
             }
         };
         gone(&mut self.arm);
-        if let Some(o) = &mut self.other {
+        for o in self.others_mut() {
             gone(&mut o.arm);
         }
     }
@@ -437,11 +437,8 @@ impl Sim {
         }
         let mut busy = vec![self.grab.map(|g| g.id)];
         busy.push(self.mate.as_ref().and_then(|m| m.grab).map(|g| g.id));
-        let arms = [
-            self.arm.as_ref(),
-            self.other.as_ref().and_then(|o| o.arm.as_ref()),
-        ];
-        busy.extend(arms.into_iter().flatten().map(|a| match a.hold?.what {
+        let arms = self.others().filter_map(|o| o.arm.as_ref());
+        busy.extend(self.arm.iter().chain(arms).map(|a| match a.hold?.what {
             crate::arm::Held::Piece(id) => Some(id),
             _ => None,
         }));
@@ -540,24 +537,24 @@ impl Sim {
         self.debris.settle(DT);
         drop(breaks);
         self.step_hold();
-        self.visit(|s| s.step_hold());
+        self.visit_all(|s| s.step_hold());
         self.each_crew(|s| s.step_grab());
         let pieces = crate::watch::time(crate::watch::Part::Pieces);
         self.bump_hull();
-        self.visit(|s| s.bump_hull());
+        self.visit_all(|s| s.bump_hull());
         self.bump_pieces();
         drop(pieces);
         self.step_magnets();
-        self.visit(|s| s.step_magnets());
+        self.visit_all(|s| s.step_magnets());
         self.pass_items();
-        self.visit(|s| s.pass_items());
+        self.visit_all(|s| s.pass_items());
         self.step_catch();
-        self.visit(|s| s.step_catch());
+        self.visit_all(|s| s.step_catch());
         self.step_cart();
         self.step_press();
-        self.visit(|s| s.step_press());
+        self.visit_all(|s| s.step_press());
         self.step_craft();
-        self.visit(|s| s.step_craft());
+        self.visit_all(|s| s.step_craft());
         self.appraise();
     }
     /// Whether the crew is in a hangar.

@@ -102,8 +102,7 @@ impl Sim {
         for (i, item) in cart.load.iter().enumerate() {
             cells.extend(place(i, Some(item.kind)));
         }
-        let far = self.slot == 0;
-        let id = self.aboard(far, |s| {
+        let id = self.aboard(1, |s| {
             let bay = s.ship.pods.iter().find(|p| p.hold.is_some())?;
             let (lo, hi) = bay.hold?;
             // Between the pens, clear of the desk.
@@ -161,11 +160,7 @@ impl Sim {
     pub fn cart_bay(&self) -> Option<usize> {
         let b = &self.debris.bodies[self.debris.find(self.cart()?.id?)?];
         let mine = std::iter::once((self.slot, &self.ship, &self.flight));
-        let other = self
-            .other
-            .as_ref()
-            .map(|o| (1 - self.slot, &o.ship, &o.flight));
-        let mut all = mine.chain(other);
+        let mut all = mine.chain(self.others().map(|o| (o.slot, &o.ship, &o.flight)));
         let inside = |ship: &crate::ship::Ship, c: Vec3| {
             let mut holds = ship.pods.iter().filter_map(|p| p.hold);
             holds.any(|(a, z)| c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all())
@@ -186,10 +181,7 @@ impl Sim {
     pub fn cart_job(&self) -> Option<bool> {
         let slot = self.cart_bay()?;
         let cart = self.cart()?;
-        let piles = match &self.other {
-            Some(o) if slot != self.slot => &o.piles,
-            _ => &self.piles,
-        };
+        let piles = self.vessel(slot).map_or(&self.piles, |o| &o.piles);
         let stored = piles.iter().flat_map(|p| p.cubes.iter().flatten());
         let any = stored.filter(|s| wanted(slot, &s.item)).count() > 0;
         // Home to the buyer, that is the way it goes.
@@ -224,10 +216,9 @@ impl Sim {
         let n = cart.load.len();
         let slot = self.cart_bay();
         let done = slot.is_none_or(|slot| {
-            let far = slot != self.slot;
             if load {
                 let next = if n < Cart::room() {
-                    self.aboard(far, |s| s.next_cube(slot))
+                    self.aboard(slot, |s| s.next_cube(slot))
                 } else {
                     None
                 };
@@ -239,14 +230,14 @@ impl Sim {
                 self.debris.mend(id, SIZE, &cells);
                 return false;
             }
-            let free = n > 0 && self.aboard(far, |s| s.free_pen(None).is_some());
+            let free = n > 0 && self.aboard(slot, |s| s.free_pen(None).is_some());
             if !free {
                 return true;
             }
             let cart = &mut self.job.as_mut().unwrap().cart;
             let (item, id) = (cart.load.pop().expect("a cube"), cart.id.expect("a cart"));
             self.debris.mend(id, SIZE, &place(n - 1, None));
-            self.aboard(far, |s| {
+            self.aboard(slot, |s| {
                 if let Some((pile, i)) = s.free_pen(None) {
                     s.place_item(pile, i, item);
                 }
@@ -362,10 +353,13 @@ impl Sim {
             }
         }
     }
-    /// Loose things that leave this ship and come up against the other one belong to
+    /// Loose things that leave this ship and come up against another one belong to
     /// that from then on, so that its walls stop them.
     pub(crate) fn pass_items(&mut self) {
-        let Some(link) = self.link() else { return };
+        let links = self.links();
+        if links.is_empty() || self.items.iter().all(|i| i.slot.is_some()) {
+            return;
+        }
         let mut held = [self.carry, None];
         held[1] = self.mate_aboard().and_then(|m| m.carry);
         let held: Vec<u32> = held.iter().flatten().map(|i| self.items[*i].id).collect();
@@ -376,26 +370,30 @@ impl Sim {
             if busy || i.slot.is_some() || self.ship.tile_pod(i.pos).is_some() {
                 continue;
             }
-            let (f, o) = (&self.flight, self.other.as_ref().unwrap());
             let space = self.global(i.pos);
-            let speed = self.drift(space) + f.attitude * i.velocity * 0.05;
-            let g = &o.flight;
-            let theirs = g.velocity + g.omega.cross(space - g.pos);
-            let velocity = g.attitude.inverse() * (speed - theirs) * 20.;
-            let pos = link.point(i.pos);
-            // As soon as its front reaches them.
-            let front = pos + velocity.normalize_or_zero() * (i.half() + 2.);
-            if [pos, front].iter().any(|p| o.ship.tile_pod(*p).is_some()) {
-                out.push((i.id, pos, velocity));
+            let speed = self.drift(space) + self.flight.attitude * i.velocity * 0.05;
+            for ((_, link), o) in links.iter().zip(self.others()) {
+                let g = &o.flight;
+                let theirs = g.velocity + g.omega.cross(space - g.pos);
+                let velocity = g.attitude.inverse() * (speed - theirs) * 20.;
+                let pos = link.point(i.pos);
+                // As soon as its front reaches them.
+                let front = pos + velocity.normalize_or_zero() * (i.half() + 2.);
+                if [pos, front].iter().any(|p| o.ship.tile_pod(*p).is_some()) {
+                    out.push((i.id, o.slot, link.turn, pos, velocity));
+                    break;
+                }
             }
         }
-        for (id, pos, velocity) in out {
+        for (id, slot, turn, pos, velocity) in out {
             let i = self.items.iter().position(|i| i.id == id).expect("an item");
             let mut item = self.remove_item(i);
             (item.pos, item.velocity) = (pos, velocity);
-            item.rotation = (link.turn * item.rotation).normalize();
-            item.spin = link.turn * item.spin;
-            self.other.as_mut().unwrap().items.push(item);
+            item.rotation = (turn * item.rotation).normalize();
+            item.spin = turn * item.spin;
+            let mut all = self.others_mut();
+            let there = all.find(|o| o.slot == slot).expect("just found");
+            there.items.push(item);
         }
     }
     /// What is on the cart if that is in a hold of the ship in this slot.

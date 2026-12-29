@@ -175,7 +175,7 @@ fn look_to_lock_then_track() {
     assert_eq!(s.lock, None, "{}", s.message);
     s.flight.attitude = Quat::from_rotation_arc(Vec3::NEG_Z, to);
     s.lock_on();
-    assert_eq!(s.lock, Some(Target::Ship));
+    assert_eq!(s.lock, Some(Target::Ship(1)));
     let o = s.other.as_mut().unwrap();
     o.autopilot = false;
     o.flight.velocity = Vec3::new(0., 3., 6.);
@@ -279,9 +279,9 @@ fn the_deck_has_two_working_stations() {
         let way = nav.facing.inverse() * (at - s.pos).normalize();
         s.glance = [(-way.x).atan2(-way.z), way.y.asin()];
         s.step(Input::default());
-        assert_eq!(s.radar_aim(), Some(Target::Ship), "{u} {v}");
+        assert_eq!(s.radar_aim(), Some(Target::Ship(1)), "{u} {v}");
         s.click();
-        assert_eq!(s.lock, Some(Target::Ship));
+        assert_eq!(s.lock, Some(Target::Ship(1)));
     }
     // Smash the radar. The helm goes on working.
     s.hull

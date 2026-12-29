@@ -85,7 +85,7 @@ pub struct Turret {
     /// Railgun, Chaingun, Beam or Torpedo.
     pub kind: System,
     /// Where the beam last cut: a line in the axes of the ship it is cutting.
-    line: Option<(Vec3, Vec3)>,
+    line: Option<(usize, Vec3, Vec3)>,
     pub arc: Arc,
     /// On the hull, and worked from a weapons station.
     pub outside: bool,
@@ -411,16 +411,26 @@ impl Sim {
         let dir = g.ahead();
         let clear = if g.outside { 2. } else { 55. };
         // A cut only carries on from the last one while the trigger is held.
-        let last = g.line.take().filter(|_| g.pulse > 0.);
+        let line = g.line.take().filter(|_| g.pulse > 0.);
         g.pulse = 0.1;
         let pod = &self.ship.pods[g.pod];
         let (id, draw) = (pod.spec.id, pod.stats.get(Stat::Shot));
         self.ship.set_load(Device::Beam, id, draw);
+        // In the axes of what it cuts, which may move and turn.
+        let last = line.and_then(|(n, o, d)| {
+            let l = self.link_to(n)?;
+            Some((l.back(o), l.turn.inverse() * d))
+        });
+        let old = line.map(|l| l.0);
         let (line, hit) = self.sweep(k, last, (muzzle, dir));
         let far = hit.map_or(BEAM_REACH, |h| h.range);
         self.scorch(line, far, SCORCH * DT);
-        let link = self.link();
-        self.guns[k].line = Some(link.map_or(line, |l| (l.point(line.0), l.turn * line.1)));
+        let there = hit.map(|h| h.ship).filter(|n| *n != self.slot);
+        let there = there.or(old).or(self.subject().map(|o| o.slot));
+        self.guns[k].line = there.and_then(|n| {
+            let l = self.link_to(n)?;
+            Some((n, l.point(line.0), l.turn * line.1))
+        });
         let way = hit.map_or(dir, |h| (line.0 + line.1 * h.range - muzzle).normalize());
         let far = hit.map_or(BEAM_REACH, |h| (line.0 + line.1 * h.range).distance(muzzle));
         let end = self.global(muzzle + way * far);
@@ -447,10 +457,9 @@ impl Sim {
         let name = match piece {
             Some(i) if self.is_rock(&self.debris.bodies[i]) => "ROCK",
             _ if hit.body.is_some() => "SCRAP",
-            _ => self.aboard(hit.other, |s| s.name_at(hit.at)),
+            _ => self.aboard(hit.ship, |s| s.name_at(hit.at)),
         };
-        // On foot aboard the wreck the crew's own ship is the other one.
-        let own = hit.body.is_none() && hit.other != self.mine;
+        let own = hit.body.is_none() && hit.ship == 0;
         self.notify(if !own {
             format!("CUTTING   /   {name}")
         } else {
@@ -465,11 +474,6 @@ impl Sim {
         last: Option<(Vec3, Vec3)>,
         aim: (Vec3, Vec3),
     ) -> ((Vec3, Vec3), Option<Strike>) {
-        let link = self.link();
-        let last = last.map(|(o, d)| {
-            link.as_ref()
-                .map_or((o, d), |l| (l.back(o), l.turn.inverse() * d))
-        });
         let now = self.beam_hit(aim);
         let old = last.and_then(|l| self.beam_hit(l));
         let Some(last) = last else {
@@ -514,7 +518,7 @@ impl Sim {
     /// What the beam meets along a line. Never the ship that it is mounted on.
     fn beam_hit(&self, line: (Vec3, Vec3)) -> Option<Strike> {
         let hit = self.reach(line.0, line.1, BEAM_REACH)?;
-        (hit.other || hit.body.is_some()).then_some(hit)
+        (hit.ship != self.slot || hit.body.is_some()).then_some(hit)
     }
     /// What a shot at some place in this ship hits, as the gunner is told.
     fn name_at(&self, p: Vec3) -> &'static str {
@@ -555,7 +559,11 @@ impl Sim {
             self.debris.cut(i, edge, end, SLICE_RADIUS);
             return end.distance(hit.at);
         }
-        self.aboard(hit.other, |s| {
+        self.aboard(hit.ship, |s| {
+            s.provoke();
+            if s.stone {
+                return 1.;
+            }
             let mut left = SLICE;
             let mut run = Some(edge);
             let mut last = hit.at;
@@ -594,6 +602,7 @@ impl Sim {
     pub(crate) fn step_shots(&mut self) {
         let mut shots = std::mem::take(&mut self.ordnance.shots);
         shots.retain_mut(|s| {
+            self.doer = s.gunner;
             s.life -= DT;
             let from = s.pos;
             s.pos += s.velocity * DT;
@@ -619,6 +628,7 @@ impl Sim {
             self.speed_on(s, from);
             s.punch > 0. && s.life > 0.
         });
+        self.doer = 0;
         self.ordnance.shots.extend(shots);
     }
     /// Move one round along, through people and hulls in the order it meets them.
@@ -695,9 +705,23 @@ impl Sim {
             }
             return;
         }
+        if self.stony(hit.ship) {
+            // It bursts on the rock.
+            shot.punch = 0.;
+            let p = self.aboard(hit.ship, |s| s.global(hit.at));
+            self.ordnance.flashes.push(Flash {
+                a: p,
+                b: p,
+                age: 0.,
+                life: 0.12,
+                size: 0.2,
+                hot: true,
+            });
+            return;
+        }
         let start = shot.punch;
         let mut stopped = false;
-        let struck = self.aboard(hit.other, |s| {
+        let struck = self.aboard(hit.ship, |s| {
             let mut run: Option<Vec3> = None;
             let mut last = hit.at;
             let bore = |s: &mut Sim, a: Vec3, b: Vec3| {

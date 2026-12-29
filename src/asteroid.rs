@@ -160,7 +160,7 @@ pub(crate) fn seams(v: &Volume) -> Vec<(usize, Vec3, f32)> {
     out
 }
 /// Smooth noise from -1 to 1 that changes over about one unit.
-fn bumps(p: Vec3, seed: u32) -> f32 {
+pub(crate) fn bumps(p: Vec3, seed: u32) -> f32 {
     let (cell, t) = (p.floor(), p - p.floor());
     let t = t * t * (3. - 2. * t);
     let cell = cell.as_ivec3();
@@ -384,8 +384,8 @@ impl Sim {
         let c = hit.at.floor().as_ivec3();
         let m = match body {
             Some(i) => self.debris.cell(&self.debris.bodies[i], c),
-            None if hit.other => {
-                let rock = self.other.as_ref().filter(|o| o.derelict);
+            None if hit.ship != self.slot => {
+                let rock = self.vessel(hit.ship).filter(|o| o.derelict);
                 rock.map_or(0, |o| o.hull.get(c))
             }
             None if self.derelict => self.hull.get(c),

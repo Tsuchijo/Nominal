@@ -11,6 +11,7 @@ use crate::{
     salvage::{Job, Worth, WRECKS},
     ship::Role,
     sim::{Mode, Sim, DT},
+    story::Goal,
 };
 use glam::{IVec3, Quat, Vec3};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -78,6 +79,8 @@ pub struct Trip {
     pub leg: Leg,
     /// Seconds into it.
     pub t: f32,
+    /// Where it was meant to go, whatever happens on the way.
+    pub goal: crate::story::Goal,
     /// Where this leg begins, or for the last one where it ends.
     at: (Vec3, Quat),
     aim: Quat,
@@ -205,7 +208,7 @@ impl Sim {
         let mut a = Self::with_crew(design, two);
         a.job = Some(Job::new(seed));
         a.moor();
-        a.exchange();
+        a.exchange(1);
         a.velocity = Vec3::ZERO;
         a.head = Quat::IDENTITY;
         a.pos = a.ship.pods[0].mount.spawn.unwrap_or(a.pos);
@@ -246,7 +249,7 @@ impl Sim {
         let held = |j: &Job| j.place == Place::Station && j.dock == Dock::Held;
         match self.slot {
             0 => self.guided() || self.job.as_ref().is_some_and(held),
-            _ => self.at_station() || self.at_depot(),
+            _ => self.at_station() || self.at_depot() || self.stone,
         }
     }
     /// Metres per second, for show.
@@ -308,7 +311,7 @@ impl Sim {
     }
     /// Put the crew's ship somewhere, at rest, along with what is in it. Whatever
     /// moves about in there keeps doing so.
-    fn place_ship(&mut self, pos: Vec3, attitude: Quat) {
+    pub(crate) fn place_ship(&mut self, pos: Vec3, attitude: Quat) {
         let Some(f) = self.own_flight() else { return };
         let old = (f.pos, f.attitude);
         let (velocity, omega) = (f.velocity, f.omega);
@@ -330,19 +333,25 @@ impl Sim {
             b.rotation = (turn * b.rotation).normalize();
         }
     }
-    /// Give the second place in the world to another ship. The renderer only
-    /// sends what differs from the hull that was there.
-    pub(crate) fn meet(&mut self, mut next: Vessel) {
-        let husk = self.job.as_mut().and_then(|j| j.husk.take());
-        if let Some(o) = &self.other {
-            next.hull.succeed(&o.hull);
-        } else if let Some(h) = husk {
-            next.hull.succeed(&h);
+    /// Everything nearby makes way for another ship, which is number 1. The crew has to
+    /// be on its own.
+    pub(crate) fn meet(&mut self, next: Vessel) {
+        for slot in self.slots_beside() {
+            self.dismiss(slot);
+            self.nav.forget(slot);
         }
-        self.other = Some(Box::new(next));
+        self.join(next);
         // Nobody has looked at this one yet.
-        self.nav.named = false;
         self.nav.scan = None;
+    }
+    /// One more ship is here, in the place of whatever had its number.
+    pub(crate) fn join(&mut self, next: Vessel) {
+        let slot = next.slot;
+        self.admit(next);
+        self.nav.forget(slot);
+        for o in self.others_mut() {
+            o.nav.forget(slot);
+        }
     }
     /// Swap whatever is nearby for the station, and find a berth. The crew has to
     /// be on their own ship.
@@ -364,7 +373,11 @@ impl Sim {
         self.meet(next);
         self.drop_freight();
         self.find_berth();
-        self.visit(|s| s.service());
+        self.visit(|s| {
+            s.service();
+            s.peace = true;
+        });
+        self.begin_always();
         let (pos, turn) = self.job.as_ref().unwrap().berth;
         self.place_ship(pos, turn);
         self.service();
@@ -492,8 +505,7 @@ impl Sim {
                     Dock::Pull(t, from, turn)
                 } else {
                     self.place_ship(berth.0, berth.1);
-                    let far = self.slot != 0;
-                    self.aboard(far, |s| s.service());
+                    self.aboard(0, |s| s.service());
                     self.each_crew(|s| s.notify("DOCKED   /   REFUELLED AND RECHARGED"));
                     Dock::Held
                 }
@@ -504,11 +516,11 @@ impl Sim {
     }
     /// What still keeps the crew from leaving through the ring.
     pub fn departure(&self) -> Result<(), &'static str> {
-        let Some(job) = &self.job else {
+        if self.job.is_none() {
             return Err("NOWHERE TO GO");
-        };
-        if job.place == Place::Station && job.chosen.is_none() {
-            return Err("PICK A CONTRACT AT THE STATION FIRST");
+        }
+        if self.goal().is_none() {
+            return Err("PICK A CONTRACT, OR A TASK AT THE SENSOR STATION");
         }
         let ship = match &self.other {
             Some(o) if self.slot != 0 => &o.ship,
@@ -564,8 +576,10 @@ impl Sim {
         let Some(f) = self.own_flight() else { return };
         let at = (f.pos, f.attitude);
         f.goal = None;
+        let goal = self.goal().unwrap_or(Goal::Home);
         self.job.as_mut().unwrap().trip = Some(Trip {
             leg: Leg::Spool,
+            goal,
             t: 0.,
             at,
             aim,
@@ -594,7 +608,7 @@ impl Sim {
                     // It would come along otherwise.
                     let arm = self.arm.as_mut();
                     if let Some(a) = arm {
-                        if a.hold.is_some_and(|h| h.what == crate::arm::Held::Ship) {
+                        if a.hold.is_some_and(|h| matches!(h.what, crate::arm::Held::Ship(_))) {
                             a.hold = None;
                         }
                     }
@@ -611,7 +625,8 @@ impl Sim {
                 // The screen goes dark first, since this takes a moment.
                 if !trip.arrived && trip.t > 0.4 {
                     trip.arrived = true;
-                    trip.at = self.arrive();
+                    let goal = self.arrive(trip.goal);
+                    trip.at = goal;
                     trip.aim = trip.at.1;
                     let far = RUSH * BRAKE / 3.;
                     self.place_ship(trip.at.0 - trip.aim * Vec3::NEG_Z * far, trip.aim);
@@ -626,13 +641,16 @@ impl Sim {
                 self.place_ship(trip.at.0 - way * far, trip.aim);
                 if trip.t >= BRAKE {
                     let place = self.job.as_ref().unwrap().place;
-                    let hostile = self.fighting();
+                    let foes = self.fights().filter(|f| !f.won).count();
                     let rock = self.mining_here();
                     let haul = self.haul().map(|h| h.unloading);
+                    let story = self.arrival();
                     self.each_crew(|s| {
                         s.notify(match place {
+                            _ if story.is_some() => story.unwrap(),
                             Place::Station => "BACK AT THE STATION   /   FLY IN BESIDE IT TO DOCK",
-                            Place::Wreck if hostile => "HOSTILE SHIP AHEAD   /   MAN THE GUNS",
+                            Place::Wreck if foes > 1 => "HOSTILE SHIPS AHEAD   /   MAN THE GUNS",
+                            Place::Wreck if foes > 0 => "HOSTILE SHIP AHEAD   /   MAN THE GUNS",
                             Place::Wreck if haul == Some(false) => {
                                 "FREIGHT DEPOT AHEAD   /   LOAD THE CONTAINERS WITH THE ARM"
                             }
@@ -654,9 +672,16 @@ impl Sim {
         }
         self.job.as_mut().unwrap().trip = Some(trip);
     }
+    /// The crew is away from the station, and what lies about there waits.
+    pub(crate) fn quit_station(&mut self) {
+        // Whatever was left lying about there stays.
+        let items = self.other.as_mut().map(|o| std::mem::take(&mut o.items));
+        self.job.as_mut().unwrap().locker = items;
+        self.park_cart();
+        self.foes.retain(|f| f.rides);
+    }
     /// Trade one place for the other. Returns where the ship comes to rest.
-    fn arrive(&mut self) -> (Vec3, Quat) {
-        let onward = self.onward();
+    fn arrive(&mut self, goal: Goal) -> (Vec3, Quat) {
         let load = self.pieces_aboard();
         self.debris.bodies.retain(|b| load.contains(&b.id));
         self.ordnance.clear();
@@ -677,43 +702,55 @@ impl Sim {
         self.follow = false;
         self.flight.goal = None;
         let job = self.job.as_mut().expect("a job");
+        // Whatever was sold at the station in the meantime, this is what they took.
+        job.chosen = None;
         match job.place {
-            Place::Station => {
-                let pick = job.chosen.take().unwrap_or(0);
-                let number = job.offers.get(pick).map_or(1, |c| c.number);
-                // Whatever was left lying about there stays.
-                let items = self.other.as_mut().map(|o| std::mem::take(&mut o.items));
-                self.job.as_mut().unwrap().locker = items;
-                self.park_cart();
-                if crate::bounty::hunted(number) {
-                    self.find_enemy(number);
-                } else if crate::asteroid::mined(number) {
-                    self.find_asteroid(number);
-                } else if crate::freight::booked(number) {
-                    self.find_depot(number);
-                    return (Vec3::ZERO, Quat::IDENTITY);
-                } else {
-                    self.find_wreck(number);
-                }
-                self.strew();
-                (Vec3::ZERO, Quat::IDENTITY)
-            }
-            Place::Wreck if onward => {
-                self.leave_wreck();
-                self.find_outpost();
-                (Vec3::ZERO, Quat::IDENTITY)
-            }
-            Place::Wreck => {
-                self.leave_wreck();
-                self.moor();
-                let job = self.job.as_mut().unwrap();
-                job.dock = Dock::Away;
-                (
-                    job.berth.0 + ARRIVAL,
-                    Quat::from_rotation_y(std::f32::consts::PI),
-                )
-            }
+            Place::Station => self.quit_station(),
+            Place::Wreck => self.leave_wreck(),
         }
+        let rest = (Vec3::ZERO, Quat::IDENTITY);
+        // Somebody may be waiting for them on the way.
+        let stop = match goal {
+            Goal::Site(..) => {
+                self.tale().trips += 1;
+                None
+            }
+            _ => self.waylaid(),
+        };
+        self.tale().next = stop.map(|_| goal);
+        match stop.unwrap_or(goal) {
+            Goal::Site(uid, site) => {
+                // It may have ended when the crew left.
+                if self.tale().task(uid).is_none() {
+                    return self.come_home();
+                }
+                self.find_site(uid, site);
+                return rest;
+            }
+            Goal::Contract(number) if crate::bounty::hunted(number) => self.find_enemy(number),
+            Goal::Contract(number) if crate::asteroid::mined(number) => self.find_asteroid(number),
+            Goal::Contract(number) if crate::freight::booked(number) => {
+                self.find_depot(number);
+                return rest;
+            }
+            Goal::Contract(number) => self.find_wreck(number),
+            Goal::Onward => {
+                self.find_outpost();
+                return rest;
+            }
+            Goal::Home => return self.come_home(),
+        }
+        self.strew();
+        rest
+    }
+    fn come_home(&mut self) -> (Vec3, Quat) {
+        self.moor();
+        let job = self.job.as_mut().unwrap();
+        job.dock = Dock::Away;
+        (
+            job.berth.0 + ARRIVAL,
+            Quat::from_rotation_y(std::f32::consts::PI),
+        )
     }
     /// The ring at a wreck, which leads back to the station.
     pub(crate) fn way_home() -> Vec3 {
@@ -748,6 +785,7 @@ impl Sim {
             return;
         };
         job.chosen = Some(k);
+        job.story.tracked = None;
         self.each_crew(|s| {
             let what = c.title();
             s.notify(format!("CONTRACT   /   {what}   /   FLY TO THE EXIT RING"));
@@ -859,7 +897,7 @@ impl Sim {
         }
         self.drop_bridge();
         self.save_cart();
-        self.visit(|s| s.replace_ship(design));
+        self.aboard(0, |s| s.replace_ship(design));
         // Pieces of the old one.
         let load = self.pieces_aboard();
         self.debris.bodies.retain(|b| !load.contains(&b.id));
@@ -902,8 +940,11 @@ impl Sim {
         if job.trip.is_some() {
             return None;
         }
+        if let Some((_, task)) = self.tracked_task() {
+            return Some(task);
+        }
         if job.place == Place::Wreck {
-            let h = job.haul.as_ref()?;
+            let h = job.haul.as_ref().filter(|_| !self.at_site())?;
             let left = h.crates.len() - h.paid.len();
             return Some(match (h.unloading, self.stowed()) {
                 (true, _) if left == 0 => "FLY INTO THE RING TO GO HOME",
@@ -925,10 +966,11 @@ impl Sim {
             "FLY OUT TO THE EXIT RING"
         })
     }
-    /// The rooms worth finding on the station, in its cells.
+    /// The rooms worth finding on the station, in its cells, or things worth finding
+    /// on a ship.
     pub fn signs(&self) -> Vec<(&'static str, Vec3)> {
         if !self.on_station_deck() {
-            return Vec::new();
+            return self.beacons();
         }
         let here = self.bay();
         let pods = self.ship.pods.iter().enumerate();

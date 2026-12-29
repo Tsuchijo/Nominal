@@ -36,6 +36,9 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | Metal from an asteroid | 500 to 12 000 CR a tonne. See [Asteroids](#asteroids). The rock around it pays nothing |
 | A bounty | 12 000 or 16 000 CR once her crew is beaten, 30 000 CR for the HEAVY RAIDER |
 | Gold from a raider's storeroom | 3000 CR a cube, four in a RAIDER and eight in a HEAVY RAIDER |
+| Raiders who stopped you, beaten | 8000 or 10 000 CR |
+| People brought to safety | 9000 CR |
+| The pirates' home, cleared | 40 000 CR |
 | A container delivered | 2200 to 5500 CR |
 | Dying | You are revived aboard for a 1500 CR fee |
 | Losing the ship | A tow home and a new ship for 4000 CR |
@@ -146,7 +149,7 @@ Every new ship is built around one, two tiles wide and three long. It is meant t
 
 ### The sensor station
 
-Four pages, picked with 1 to 4 or by clicking the tabs. T or the wheel moves to the next contact, room or part. Everyone who looks at the glass sees the same page.
+Six pages, picked with 1 to 6 or by clicking the tabs. T or the wheel moves to the next contact, room or part. Everyone who looks at the glass sees the same page.
 
 - **RADAR** A sphere around the ship, which is in the middle. The arrow on the rim is the bow. At the seat, WASD turns it and Space and C change its range. TURN VIEW on the glass turns it too. Click a contact on it or in the list to lock the whole ship onto it. Lines lead from each one to the plane of the ship, so they show how far above or below it is. The ring that leads away from here is drawn the way it faces, and when it is out of range an arrow on the rim points to it. SCAN ALL SHIPS sends a sweep out to 2 km in 4 seconds. For the next 30 seconds the list says how many are alive aboard each ship, people adrift are contacts of their own, and the deck plan shows everyone aboard yours.
 - **ROOMS** A model of the ship that you can see through, close up on one room. At the seat, WASD turns it and Space and C zoom. The glass has TURN VIEW and WHOLE SHIP to click as well. Rooms in trouble are orange. Click a room to see its air, temperature and power, to turn its oxygen valve, or to vent it. Its doors are on the model, filled in while they are shut and orange if they are locked. Click one to choose it and again to open or shut it, or go through them with the arrows. The specks are the air in the room, and stream out while it is vented.
@@ -155,6 +158,9 @@ Four pages, picked with 1 to 4 or by clicking the tabs. T or the wheel moves to 
   - A **life sensor** (small) shows where they are in a model of the ship. It also outlines people through walls on the large screen at the helm and the guns, and on the room cameras. Hostile ones are orange.
   - A **system sensor** (medium) lists weapons and systems, how many of each are in one piece, and what those would fetch along with the scrap in the hull. Pick a line to see where those parts are.
   - A **defense sensor** (small) shows gunners what point defense covers. On the large screen at the guns, yellow lines go around the cone that each turret can hit, out to 90 m. Turrets that are switched off or empty have none. A gap in the lines is where its own hull is in the way, so a torpedo gets through there. The lines get brighter while the turret is locking onto a torpedo, and turn red once it can fire. The text below says how many turrets cover the side you are looking from.
+
+- **TASKS** Everything there is to do: your contract, and up to five [tasks](#people-and-tasks). Click one to choose it. The ring then leads there. GIVE UP drops the chosen task.
+- **COMM** The radio. The tab blinks while somebody is calling. Click to answer, then click an answer or press its number.
 
 With any of these sensors working, what you found stays up to date for as long as the ship is within 2 km. Sensors need power, and can be shot off.
 
@@ -257,6 +263,20 @@ You start with nothing on you. Every tool is an object that lies in a storage sl
 - You need empty hands to carry boxes, move scrap or load a gun. Taking a tool in hand lets go of what you hold.
 
 The bottom left of the visor shows your hands and both places on the belt. Tools stay where you leave them. A ship from the yard comes with a new set.
+
+### People and tasks
+
+There are people at the station and aboard some ships who do not want to shoot you. Their names float over their heads. Look at one from up close with empty hands and press F to talk. Pick an answer with 1 to 4, and press F to walk away.
+
+Others call by radio. A line on the visor tells you who, and you answer at the [sensor station](#the-sensor-station), on the COMM page. Not everybody tells the truth. Some calls come in after a trip, and sometimes a ship stops you on your way. What you say decides what happens next, and so does what you do: whoever you attack fights back.
+
+What comes of it is a task. The TASKS page lists them, along with your contract, and you choose which one the ring leads to. The visor shows what to do next. You can fly somewhere else first and come back to a task later. If somebody stops you on the way to a contract, the ring leads on to that contract afterwards.
+
+- **Raiders** may ask for your cargo before they shoot. If you let them, two of them come aboard, take what they can carry and go. You can change your mind at any time.
+- **Maydays** come from ships in trouble. If they are honest, the people come over in their suits and ride along to the station, which pays a reward.
+- **A red beacon** aboard some raiders shows where they come from. Pick it up if you want to go there. Their home is dug into an asteroid, and nothing you can shoot gets through the rock. Fly up to the tunnel, board it and clear it by hand.
+
+To make encounters of your own, see [scenarios/README.md](scenarios/README.md). `--workshop` opens an editor for them in your browser.
 
 ### Bounties
 

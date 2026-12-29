@@ -252,14 +252,14 @@ fn the_arm_takes_hold_of_the_wreck_itself() {
         s.other.as_mut().unwrap().flight.pos = at;
         far -= 8.;
     }
-    assert_eq!(s.in_grasp(), Some(Held::Ship));
+    assert_eq!(s.in_grasp(), Some(Held::Ship(1)));
     let both = |s: &mut Sim| {
         let (a, b) = (s.mass, s.visit(|o| o.mass).unwrap());
         let o = &s.other.as_ref().unwrap().flight;
         (s.flight.velocity * a + o.velocity * b, o.velocity)
     };
     s.act(Action::Primary);
-    assert_eq!(s.arm.as_ref().unwrap().hold.unwrap().what, Held::Ship);
+    assert_eq!(s.arm.as_ref().unwrap().hold.unwrap().what, Held::Ship(1));
     let before = both(&mut s).0;
     for _ in 0..240 {
         s.step(Input {
@@ -702,7 +702,10 @@ fn every_item_has_a_use() {
         let used = !i.feeds.is_empty() || i.foam || i.plate || i.tool.is_some();
         let used =
             used || i.arms || i.heals || i.oxygen || i.charge || i.wire || i.breather || i.tank;
-        assert!(used || sells, "{}", i.name);
+        // Or somebody who picks it up has something new to do.
+        let all = nominal::quest::quests().iter();
+        let begins = all.filter_map(|q| q.start.item.as_ref()).any(|b| *b == i.id);
+        assert!(used || sells || begins, "{}", i.name);
     }
 }
 /// A working part keeps its price in a crate of its own.

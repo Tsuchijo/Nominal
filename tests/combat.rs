@@ -623,7 +623,7 @@ fn a_lost_ship_is_towed_home() {
         p.wrecked |= p.spec.role == Role::Bridge;
     }
     assert!(until(&mut s, Input::default(), 30, |s| s.at_station()));
-    assert!(s.foes.is_empty() && !s.fighting());
+    assert!(s.enemies() == 0 && !s.fighting());
     assert!(!s.crew.lost);
     step(&mut s, 60);
     let o = s.other.as_ref().unwrap();

@@ -1,5 +1,5 @@
 use super::*;
-use nominal::{Volume, BRICKS, CELLS};
+use nominal::{encounter::SHIPS, Volume, BRICKS, CELLS};
 use wgpu::{self as w, util::DeviceExt};
 #[derive(Resource)]
 pub(crate) struct Gpu {
@@ -21,9 +21,13 @@ pub(crate) struct Gpu {
     thrown: Vec<[u32; 4]>,
     drawn: f32,
     start: std::time::Instant,
-    /// One for each ship.
-    cells: [w::Buffer; 2],
+    /// Bricks of all ships, and where in there each brick of each ship is.
+    cells: w::Buffer,
     counts: w::Buffer,
+    store: Store,
+    /// The other ships and all guns, and what was last sent.
+    fleet: w::Buffer,
+    ships: Vec<[f32; 4]>,
     width: u32,
     height: u32,
     screen: Option<Screen>,
@@ -38,6 +42,94 @@ pub(crate) struct Gpu {
     window: w::Buffer,
     /// Stands in for the window when there is none.
     sheet: Option<w::Texture>,
+}
+/// Bricks that there is room for, for all ships together: 128 MB. A large ship has some
+/// 15,000, and one built into rock 40,000.
+const ROOM: usize = 1 << 18;
+/// Which brick of which ship is where on the GPU. The empty ones are not there at all.
+struct Store {
+    /// Places that are free, the first ones last.
+    free: Vec<u32>,
+    slots: Vec<Slot>,
+}
+struct Slot {
+    /// The hull that is there now. See Volume.
+    id: Option<u32>,
+    /// For each brick 0, or its place counted from 1.
+    table: Vec<u32>,
+    /// The box in cells that all of its bricks are in.
+    bounds: (Vec3, Vec3),
+}
+impl Store {
+    fn new() -> Self {
+        let slot = || Slot {
+            id: None,
+            table: Vec::new(),
+            bounds: (Vec3::ZERO, Vec3::ZERO),
+        };
+        Self {
+            free: (0..ROOM as u32).rev().collect(),
+            slots: (0..SHIPS).map(|_| slot()).collect(),
+        }
+    }
+    fn clear(&mut self, slot: usize) {
+        let s = &mut self.slots[slot];
+        s.id = None;
+        s.bounds = (Vec3::ZERO, Vec3::ZERO);
+        self.free.extend(s.table.iter().filter(|p| **p > 0).map(|p| p - 1));
+        s.table.clear();
+        // Bricks next to each other go up in one piece.
+        self.free.sort_unstable_by(|a, b| b.cmp(a));
+    }
+    fn wants(&self, slot: usize, hull: &Volume) -> bool {
+        self.slots[slot].id != Some(hull.id) || !hull.dirty.is_empty()
+    }
+    /// Find places for what has changed in a hull. Gives the bytes to send and where
+    /// they go, in bricks, and the part of the table that is different now.
+    fn take(&mut self, slot: usize, hull: &Volume) -> (Vec<(usize, Vec<u8>)>, Option<(usize, usize)>) {
+        let s = &mut self.slots[slot];
+        let mut table = None;
+        let bricks: Vec<usize> = if s.id == Some(hull.id) {
+            hull.dirty.sorted()
+        } else {
+            s.id = Some(hull.id);
+            s.table = vec![0; BRICKS];
+            table = Some((0, BRICKS));
+            (0..BRICKS).filter(|b| hull.counts[*b] > 0).collect()
+        };
+        let mut sent = Vec::with_capacity(bricks.len());
+        for b in bricks {
+            let was = s.table[b];
+            if hull.counts[b] == 0 {
+                self.free.extend((was > 0).then(|| was - 1));
+                s.table[b] = 0;
+            } else {
+                if was == 0 {
+                    // What there is no room for is not seen.
+                    let Some(at) = self.free.pop() else { continue };
+                    s.table[b] = at + 1;
+                    let at = Vec3::new((b % 56) as f32, (b / 56 % 56) as f32, (b / 3136) as f32);
+                    let (lo, hi) = (at * 8., at * 8. + 8.);
+                    s.bounds = match s.bounds.0 == s.bounds.1 {
+                        true => (lo, hi),
+                        false => (s.bounds.0.min(lo), s.bounds.1.max(hi)),
+                    };
+                }
+                sent.push((s.table[b] as usize - 1, b));
+            }
+            if s.table[b] != was {
+                let (from, to) = table.unwrap_or((b, b + 1));
+                table = Some((from.min(b), to.max(b + 1)));
+            }
+        }
+        sent.sort_unstable();
+        let runs = sent.chunk_by(|a, b| a.0 + 1 == b.0);
+        let runs = runs.map(|run| {
+            let cells = run.iter().flat_map(|(_, b)| &hull.cells[b * CELLS..(b + 1) * CELLS]);
+            (run[0].0, cells.copied().collect())
+        });
+        (runs.collect(), table)
+    }
 }
 struct Screen {
     surface: w::Surface<'static>,
@@ -112,8 +204,9 @@ impl Gpu {
                 mapped_at_creation: false,
             })
         };
-        let cells = [blank(BRICKS * CELLS), blank(BRICKS * CELLS)];
-        let counts = blank(BRICKS * 4 * 2);
+        let cells = blank(ROOM * CELLS);
+        let counts = blank(BRICKS * 4 * SHIPS);
+        let fleet = blank(FLEET_ROWS * 16);
         let size = (width * height * 4) as u64;
         let hist = device.create_buffer(&w::BufferDescriptor {
             label: None,
@@ -179,7 +272,7 @@ impl Gpu {
             }
         };
         let layout = pipe.get_bind_group_layout(0);
-        let mut used = buffers(&[&params, &cells[0], &counts, &hist, &hud, &pieces, &cells[1], &handles]);
+        let mut used = buffers(&[&params, &cells, &counts, &hist, &hud, &pieces, &fleet, &handles]);
         if styles::styled() {
             used.extend(buffers(&[&shapes, &aux]));
             used.push(w::BindingResource::TextureView(&ui.sheets));
@@ -235,6 +328,9 @@ impl Gpu {
             start: std::time::Instant::now(),
             cells,
             counts,
+            store: Store::new(),
+            fleet,
+            ships: Vec::new(),
             width,
             height,
             screen,
@@ -302,7 +398,7 @@ fn tracer_source(compact: bool) -> String {
         .collect();
     let shader = format!(
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
-        include_str!("trace.wgsl")
+        include_str!("trace.wgsl").replace("GUN_ROWS", &(3 * GUNS).to_string())
     );
     if styles::styled() {
         return styles::trace(shader, compact);
@@ -481,33 +577,50 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     gpu.queue
         .write_buffer(&gpu.hud, 0, bytemuck::cast_slice(words));
     let lab = &mut *game;
-    let mut upload = |slot: usize, hull: &mut Volume| {
-        if hull.dirty.is_empty() {
-            return;
+    let gpu = &mut *gpu;
+    let s = &mut lab.sim;
+    let others = s.other.iter_mut().chain(&mut s.more);
+    let others = others.map(|o| (o.slot, &mut o.hull));
+    let mut hulls: Vec<_> = std::iter::once((s.slot, &mut s.hull)).chain(others).collect();
+    // First make room.
+    for slot in 0..SHIPS {
+        let id = hulls.iter().find(|h| h.0 == slot).map(|h| h.1.id);
+        if gpu.store.slots[slot].id != id {
+            gpu.store.clear(slot);
         }
-        let bricks = hull.dirty.sorted();
-        for run in bricks.chunk_by(|a, b| a + 1 == *b) {
-            let span = run[0] * CELLS..(run[run.len() - 1] + 1) * CELLS;
+    }
+    for (slot, hull) in &mut hulls {
+        if !gpu.store.wants(*slot, hull) {
+            continue;
+        }
+        let (runs, table) = gpu.store.take(*slot, hull);
+        for (at, bytes) in runs {
             gpu.queue
-                .write_buffer(&gpu.cells[slot], span.start as u64, &hull.cells[span]);
+                .write_buffer(&gpu.cells, (at * CELLS) as u64, &bytes);
         }
-        let start = (slot * BRICKS * 4) as u64;
-        gpu.queue
-            .write_buffer(&gpu.counts, start, bytemuck::cast_slice(&hull.counts));
+        if let Some((from, to)) = table {
+            let start = ((*slot * BRICKS + from) * 4) as u64;
+            let rows = &gpu.store.slots[*slot].table[from..to];
+            gpu.queue
+                .write_buffer(&gpu.counts, start, bytemuck::cast_slice(rows));
+        }
         hull.dirty.clear();
         gpu.frame = 0;
-    };
-    upload(lab.sim.slot, &mut lab.sim.hull);
-    if let Some(o) = &mut lab.sim.other {
-        upload(o.slot, &mut o.hull);
     }
-    params[17][2] = gpu.frame as f32;
+    let boxes: Vec<_> = gpu.store.slots.iter().map(|s| s.bounds).collect();
+    let ships = lab.fleet(&boxes);
+    if gpu.ships != ships {
+        gpu.frame = 0;
+        gpu.queue
+            .write_buffer(&gpu.fleet, 0, bytemuck::cast_slice(&ships));
+        gpu.ships = ships;
+    }
+    params[FRAME][2] = gpu.frame as f32;
     gpu.queue
         .write_buffer(&gpu.params, 0, bytemuck::cast_slice(&params));
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     {
         // Consoles come first, since they are seen in the world.
-        let gpu = &mut *gpu;
         gpu.ui
             .prepare(&gpu.device, &gpu.queue, &mut enc, gpu.painter.sheet(), &pages, &visor);
     }
@@ -526,7 +639,6 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         p.dispatch_workgroups(gpu.width.div_ceil(8), gpu.height.div_ceil(8), 1);
     }
     let mut present = None;
-    let gpu = &mut *gpu;
     if let Some(s) = &gpu.screen {
         let asked = std::time::Instant::now();
         let frame = s.surface.get_current_texture();

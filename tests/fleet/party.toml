@@ -1,0 +1,44 @@
+title = "Two boats"
+summary = "Only for tests: people come over from two ships at once."
+[start]
+kind = "manual"
+[[site]]
+id = "first"
+name = "First"
+ship = "scout"
+side = "friendly"
+crew = 2
+at = [45, 0, -70]
+with = ["second", "third"]
+[[site]]
+id = "second"
+name = "Second"
+ship = "marigold"
+side = "friendly"
+crew = 2
+at = [-50, 0, -70]
+[[site]]
+id = "third"
+name = "Third"
+ship = "raider"
+crew = 3
+at = [0, 70, -60]
+[[stage]]
+id = "wait"
+task = "Wait"
+go = "first"
+[[stage]]
+id = "end"
+task = "Over"
+[[rule]]
+stage = ["wait"]
+when = [{ after = 1 }]
+do = [{ ride = { ship = "second", crew = 1 } }, { board = { ship = "third", crew = 1 } }]
+[[rule]]
+stage = ["wait"]
+when = [{ boarded = "second" }]
+do = [{ flag = "came" }]
+[[rule]]
+stage = ["wait"]
+when = [{ returned = "third" }, "riding", { flag = "came" }]
+do = [{ stage = "end" }]

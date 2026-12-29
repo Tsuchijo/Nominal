@@ -22,8 +22,8 @@ fn noise3(p:vec3f)->f32{
 fn fbm(p:vec3f)->f32{return .5*noise3(p)+.27*noise3(p*2.1+7.)+.15*noise3(p*4.3+3.)+.08*noise3(p*8.7);}
 fn solid(c:vec3i)->bool{
     if(any(c<vec3i(0))||any(c>=vec3i(DIM))){return false;}
-    let u=vec3u(c);let b=brick(u);
-    if(counts[b+slot()*BRICKS]==0u){return false;}
+    let u=vec3u(c);let b=counts[brick(u)+slot()*BRICKS];
+    if(b==0u){return false;}
     let m=material(u,b);
     return m!=0u&&m!=10u;
 }
@@ -179,10 +179,10 @@ fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
         let lamp=cam.lamps[2u*i];
         if(lamp.w<.5){continue;}
         var at=lamp.xyz;var aim=cam.lamps[2u*i+1u].xyz;
-        if(deck==1u){
+        if(deck>0u){
             // As in flood(), for the ship that the eye is not on.
-            at=cam.link[3].xyz+turn(cam.link[1],at-cam.link[0].xyz);
-            aim=turn(cam.link[1],aim);
+            at=over(at);
+            aim=along(aim);
         }
         let delta=at-h.p;let way=normalize(delta);
         let nk=dot(s.n,way);let cone=smoothstep(.45,.8,dot(-way,aim));
@@ -313,7 +313,7 @@ var<private> pane_q:vec2f;
 // src/crt.rs, which has the same numbers.
 fn tube(h0:Hit,d:vec3f)->Hit{
     var h=h0;
-    if(deck==1u){return h;}
+    if(deck>0u){return h;}
     var corner=vec3f(0);var u=vec3f(0);var w=vec3f(0);var size=vec2f(0);
     if(h.m==29u){
         let at=monitor(h.p,0u,7u);

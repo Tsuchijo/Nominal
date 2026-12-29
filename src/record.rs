@@ -36,7 +36,7 @@ impl Scene {
         Self {
             round: s.job.as_ref().map_or(0, |j| j.round),
             place: s.job.as_ref().map(|j| j.place),
-            contact: s.other.as_ref().map(|_| s.other_name()),
+            contact: s.subject().map(|_| s.other_name()),
             enemies: s.enemies(),
             pieces: s.debris.bodies.len(),
             dead: s.crew.lost,

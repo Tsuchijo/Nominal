@@ -148,7 +148,7 @@ fn a_side_camera_flies_a_broadside() {
     // Straight off the starboard side, with the bow well away from it.
     s.flight.attitude = Quat::from_rotation_arc(Vec3::X, to(&s));
     s.act(Action::Lock);
-    assert_eq!(s.lock, Some(Target::Ship), "{}", s.message);
+    assert_eq!(s.lock, Some(Target::Ship(1)), "{}", s.message);
     s.act(Action::Follow);
     s.other.as_mut().unwrap().flight.velocity = Vec3::new(0., 3., 6.);
     step(&mut s, 60 * 20, Input::default());

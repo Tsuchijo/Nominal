@@ -23,8 +23,8 @@ pub fn serial() -> u32 {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Target {
-    /// Whichever ship this one is not.
-    Ship,
+    /// One of the other ships, by slot.
+    Ship(usize),
     Torpedo(u32),
     Wreck(u32),
     Item(u32),
@@ -68,10 +68,12 @@ impl Sim {
         } else {
             Vec::new()
         };
-        let link = self.link();
+        let links = self.links();
+        // Which of the other ships a place is inside of.
         let theirs = |p: Vec3| {
-            let o = self.other.as_ref()?;
-            o.ship.tile_pod(link?.point(p))
+            let mut all = links.iter().zip(self.others());
+            let inside = all.find(|((_, l), o)| o.ship.tile_pod(l.point(p)).is_some());
+            inside.map(|((slot, _), _)| *slot)
         };
         let mut add = |target, name, pos: Vec3, velocity: Vec3, size| {
             let to = pos - f.pos;
@@ -88,8 +90,8 @@ impl Sim {
                     closing: (f.velocity - velocity).dot(to.normalize_or_zero()),
                     life: match target {
                         _ if range > reach => None,
-                        Target::Ship => {
-                            Some(living.iter().filter(|p| theirs(p.1).is_some()).count())
+                        Target::Ship(n) => {
+                            Some(living.iter().filter(|p| theirs(p.1) == Some(n)).count())
                         }
                         Target::Person(_) => Some(1),
                         Target::Wreck(_) => Some(0),
@@ -98,10 +100,10 @@ impl Sim {
                 });
             }
         };
-        if let Some(o) = &self.other {
+        for o in self.others() {
             add(
-                Target::Ship,
-                self.other_name(),
+                Target::Ship(o.slot),
+                self.name_for(o),
                 o.flight.pos,
                 o.flight.velocity,
                 11.,
@@ -109,11 +111,8 @@ impl Sim {
         }
         if let Some(j) = &self.job {
             use crate::station::{Dock, Place, RING};
-            let (name, away) = match j.place {
-                Place::Station => ("EXIT", j.dock != Dock::Held),
-                Place::Wreck if self.onward() => ("WAY TO THE OUTPOST", false),
-                Place::Wreck => ("WAY HOME", false),
-            };
+            let name = self.way_out();
+            let away = j.place == Place::Station && j.dock != Dock::Held;
             add(Target::Gate, name, j.gate, Vec3::ZERO, RING);
             if away {
                 add(Target::Berth, "BERTH", j.berth.0, Vec3::ZERO, 11.);
@@ -164,11 +163,11 @@ impl Sim {
                 }
             };
         adrift(&self.items, &self.ship, f);
-        if let Some(o) = &self.other {
+        for o in self.others() {
             adrift(&o.items, &o.ship, &o.flight);
         }
         out.sort_by(|a, b| {
-            let first = |b: &Blip| b.target != Target::Ship;
+            let first = |b: &Blip| !matches!(b.target, Target::Ship(_));
             (first(a), a.range)
                 .partial_cmp(&(first(b), b.range))
                 .unwrap_or(std::cmp::Ordering::Equal)

@@ -6,12 +6,19 @@ use crate::{
 use glam::Vec3;
 use nominal::{
     life::{Supply, LOW},
-    sensors::{Key, Model, Page, DOOR, LAST, LEAF, MORE, NAME, ORDERS, PAGES, TABS},
+    sensors::{
+        wrap, Key, Model, Page, ANSWERS, BOARD, DOOR, LAST, LEAF, MORE, NAME, ORDERS, PAGES, TABS,
+    },
     sim::Sim,
 };
-pub fn tabs(h: &mut Hud, open: Page) {
+/// `ringing` makes the last tab blink.
+pub fn tabs(h: &mut Hud, open: Page, ringing: bool) {
     for (k, (page, name)) in PAGES.iter().enumerate() {
-        let style = if open == *page { 3 } else { 4 };
+        let style = match open == *page {
+            true => 3,
+            false if *page == Page::Comms && ringing => 2,
+            false => 4,
+        };
         let (col, wide) = TABS[k];
         h.cells(ID, 0, col, style, &format!(" {name:0$.0$}", wide - 1));
     }
@@ -29,6 +36,7 @@ pub fn plain(h: &mut Hud, s: &Sim, page: Page) {
             };
             put(23, &text);
         }
+        Page::Tasks | Page::Comms => {}
         Page::Camera => {
             put(22, "");
             put(23, "");
@@ -86,8 +94,11 @@ fn life(s: &Sim, pod: usize) -> String {
     }
 }
 pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
-    if page == Page::Scan {
-        return scan(h, s);
+    match page {
+        Page::Scan => return scan(h, s),
+        Page::Tasks => return tasks(h, s),
+        Page::Comms => return comms(h, s),
+        _ => {}
     }
     let Some(pod) = s.chosen() else {
         h.screen(ID, 9, 1, "     NO ROOMS TO SHOW");
@@ -96,6 +107,93 @@ pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
     match page {
         Page::Camera => camera(h, s, pod),
         _ => rooms(h, s, pod),
+    }
+}
+/// The task board: the contract and every scenario that is going on.
+fn tasks(h: &mut Hud, s: &Sim) {
+    let Some(story) = s.story() else {
+        return h.screen(ID, 9, 1, "        NOTHING TO DO");
+    };
+    let all = s.agenda();
+    if all.is_empty() {
+        h.screen(ID, 9, 1, "       NO TASKS JUST NOW");
+        h.screen(ID, 11, 1, "  CONTRACTS ARE AT THE STATION");
+        return;
+    }
+    h.screen(ID, 1, 1, " TOUCH ONE TO SET COURSE FOR IT");
+    for (n, uid) in all.iter().enumerate() {
+        let row = BOARD.0 + n * BOARD.1;
+        let on = *uid == story.tracked;
+        let task = uid.and_then(|u| story.task(u));
+        let title = match task {
+            Some(t) => t.plan().title.clone(),
+            None => s.contract().unwrap_or_default(),
+        };
+        let here = uid.is_some() && story.here.map(|h| h.uid) == *uid;
+        let kind = match (uid, here) {
+            (None, _) => "CONTRACT",
+            (_, true) => "HAPPENING HERE",
+            _ => "TASK",
+        };
+        let mark = if on { ">>" } else { "  " };
+        let style = if on { 3 } else { 4 };
+        h.screen(ID, row, style, &format!("{mark}{title:.30}"));
+        h.screen(ID, row + 1, if on { 3 } else { 1 }, &format!("   {kind}"));
+    }
+    let mut row = 15;
+    let mut say = |h: &mut Hud, style, text: &str| {
+        for l in wrap(text, 30) {
+            if row < 23 {
+                h.screen(ID, row, style, &format!(" {l}"));
+                row += 1;
+            }
+        }
+    };
+    match story.tracked.and_then(|u| story.task(u)) {
+        Some(t) => {
+            say(h, 1, &t.plan().summary);
+            say(h, 2, &t.step().task);
+            let sure = if s.unsure(Key::Drop) {
+                "    TOUCH AGAIN TO GIVE IT UP"
+            } else {
+                "       GIVE UP THIS TASK"
+            };
+            h.screen(ID, 23, 4, sure);
+        }
+        None => {
+            if let Some(g) = s.goal() {
+                say(h, 1, &format!("COURSE: {}", s.goal_name(g)));
+            }
+        }
+    }
+}
+/// The radio: who is calling, what they say and what to say to that.
+fn comms(h: &mut Hud, s: &Sim) {
+    let Some(who) = s.caller() else {
+        h.screen(ID, 9, 1, "       NOBODY IS CALLING");
+        return h.screen(ID, 11, 1, "    THE CHANNEL IS OPEN");
+    };
+    let Some((text, all)) = s.heard() else {
+        h.screen(ID, 5, 2, "        INCOMING CALL");
+        h.screen(ID, 8, 3, &format!(" {who:^30.30}"));
+        return h.screen(ID, ANSWERS.0, 4, " 1 ANSWER");
+    };
+    h.screen(ID, 1, 3, &format!(" {who:.30}"));
+    for (k, l) in wrap(text, 30).into_iter().take(ANSWERS.0 - 4).enumerate() {
+        h.screen(ID, 3 + k, 1, &format!(" {l}"));
+    }
+    for (n, (text, _)) in all.iter().enumerate() {
+        let lines = wrap(text, 28);
+        for k in 0..ANSWERS.1 {
+            let line = lines.get(k).map_or("", String::as_str);
+            let mark = if k == 0 {
+                format!("{}", n + 1)
+            } else {
+                " ".into()
+            };
+            let row = ANSWERS.0 + n * ANSWERS.1 + k;
+            h.screen(ID, row, 4, &format!(" {mark} {line}"));
+        }
     }
 }
 fn camera(h: &mut Hud, s: &Sim, pod: usize) {
@@ -122,7 +220,7 @@ fn scan(h: &mut Hud, s: &Sim) {
     if !s.sensing() {
         return h.screen(ID, 9, 2, "        SENSORS OFFLINE");
     }
-    let Some(o) = &s.other else {
+    let Some(o) = s.subject() else {
         return h.screen(ID, 9, 1, "       NO SHIP TO SCAN");
     };
     let far = o.flight.pos.distance(s.flight.pos);

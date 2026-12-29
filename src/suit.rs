@@ -333,12 +333,12 @@ impl Sim {
             }
         }
         // Moving things may have caught up with the suit. Let it slip out.
-        let link = self.link();
+        let links = self.links();
         let tube = self.tube();
         let held = self.grab.map(|g| g.id);
         let loose = |s: &Self, q: Vec3| {
             s.debris.blocks_but(&s.flight, q, RADIUS, held)
-                || s.other_blocks(link, q)
+                || s.others_block(&links, q)
                 || tube.is_some_and(|t| t.blocks(q, RADIUS))
         };
         let caught = loose(self, self.pos);

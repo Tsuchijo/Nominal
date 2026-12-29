@@ -40,11 +40,15 @@ A tool is an Item while it is stored and a place in Sim::belt while it is carrie
 
 editor.rs has the camera, picking and edits, without window types. Editor::furnish finds the place for equipment inside a room that is closest to the mouse. Picking tests boxes so the previewed part cannot get under the mouse. Each change assembles a whole new ship, and Volume::succeed uploads only the bricks that differ. To add a module, see modules/README.md. To add a behavior, extend System, give it a circuit in yard.rs and act on its stats in systems.rs. Editor::inspect is the mode with nothing in hand. Design::sealed is a rule for placing only, apart from fits, because loading a saved ship uses fits.
 
-## Two ships
+## Many ships
 
-encounter.rs holds the second ship. A Vessel is every field of Sim that belongs to a ship rather than to the crew, listed once in the vessel! macro. The crew is always on the ship in Sim's own fields, and the other waits in Sim::other. Boarding swaps the two sets of fields and moves the crew's position, velocity and view into the new axes, so walking, tools, hatches, consoles and spin gravity need no special cases. Sim::choose_ship does it when the crew is inside the other ship, or outside and nearer to it.
+encounter.rs holds the ships besides the one the crew is on, up to SHIPS in all. A Vessel is every field of Sim that belongs to a ship rather than to the crew, listed once in the vessel! macro. The crew is always on the ship in Sim's own fields. Every ship has a number, Sim::slot, and the crew's own is 0. The others wait in Sim::other, which is the one with the lowest number, and Sim::more, which has the rest in order. For each ship in front there is only one way to arrange them, so going aboard another and back restores every bit. At the station, the depot and a contract there is never more than Sim::other. Only scenarios bring more.
 
-Sim::visit swaps, runs a closure and swaps back. It steps the other ship and applies damage to it. Add new ship state to the vessel! list, or it will stay behind with the crew. Link converts places between the two sets of axes, and Sim::strike finds the first thing a ray hits on either hull.
+Boarding swaps two sets of fields and moves the crew's position, velocity and view into the new axes, so walking, tools, hatches, consoles and spin gravity need no special cases. Sim::choose_ship does it when the crew is inside another ship, or outside and nearer to it. Sim::aboard swaps, runs a closure and swaps back. It steps the other ships and applies damage to them. Add new ship state to the vessel! list, or it will stay behind with the crew. Link converts places between two sets of axes, Sim::from_ship does that for any ship by number, and Sim::strike finds the first thing a ray hits on any hull. Sim::subject is the ship that the sensor pages are about: the one locked on to, or the nearest.
+
+Loose pieces, finds and people carry the number of their ship. When one goes away for good, Sim::let_go drops every hold and lock on it and Sim::retire gives its pieces a number that is never used for a ship, so the next one with its number does not inherit them.
+
+Each ship has its own Vessel::peace and Vessel::prey, the ship that it fights, which Sim::pick_prey looks for every two seconds among those on the other side. Friendly ships of a scenario are on the side of the crew. Foe::home is the ship somebody belongs to, wherever they are. bounty.rs keeps a Fight for each ship that has turned on the crew.
 
 Hulls collide by testing cells of one against the other where their bricks touch, and trade one impulse along the thinnest side of the overlap. Sim::touch remembers which side that was until they part, since the speed says the opposite after a bounce. Autopilot is just the brake held down.
 
@@ -62,7 +66,7 @@ gunnery.rs keeps slugs and shells in the same list, and moves each along a segme
 
 fracture.rs looks for loose pieces with bit masks, one brick at a time. That takes about 2 ms, which matters because the chain gun and beam need it several times a second. The part with the anchor stays the ship. A wreck has no anchor, so its biggest part does. A Body keeps the cell coordinates of the ship it came from for as long as it exists, however often it is cut. A piece that finds no room stays on the wreck until there is some.
 
-On the GPU each ship keeps its own cell buffer, numbered by Sim::slot, so boarding uploads nothing. The shader traces the other hull in its own axes and shades it there, with `deck` choosing which cells, sun direction and lights apply. The two ships do not cast shadows on each other.
+On the GPU the bricks of all ships share one buffer. Store in renderer.rs gives a place to each brick that is not empty, and a table for each Sim::slot says where they are, so boarding uploads nothing. Volume::id tells the renderer whether the hull in a slot is still the same one. The fleet buffer has the axes, lights and bounding box of every other ship, and all guns. The shader traces each hull that the ray can meet in its own axes and shades the nearest hit there, with `deck` choosing which cells, sun direction and lights apply. Ships do not cast shadows on each other.
 
 life.rs runs the life support plants each tick from Sim::breathe. A plant is any pod with Stat::Rooms, the command deck among them. Each serves the nearest rooms that its pipes reach and no other plant does, up to that number, and Cabin::short marks the ones left over. yard.rs lays air pipes, materials 30 and 31, in ship axes right after the copper: along the ceiling center, around deck hatches, and between decks beside the copper and across from its riser. yard::vent hangs a grille under the pipe in each tile of a room that holds air, wherever storage and machines leave space, and Ship::vents lists them. They are for show: the plant fills a room through its pipe. In a hangar they only join its doors and the oxygen station, along the walls beside them and around the edge of the ceiling between different walls. After damage Cabin::check_pipes floods them from each plant's Mount::air, and the plant reaches every pod whose own box the flood touches. Air::fill shares its output, and the fuel comes from Ship::drink. Valves live in Cabin and are touched through panel material 27.
 
@@ -107,6 +111,20 @@ bridge.rs is the airbridge between the two airlocks. Its state is Job::bridge, a
 Job::gate is the middle of the ring. When the ship is in it and Sim::departure finds everyone seated, a Trip begins: Spool, Burn, Transit, during which the places are traded behind a dark screen, and Brake. From Burn on, Sim::act ignores everything. The speeds on the display and the dust going by are only for show. Game::sky turns the stars for every wreck, again only to look at.
 
 The screens on the station reuse the pages of the helm, drive and weapons consoles, filled in by hud::station, and clicks on them go to Sim::touch_station. The shipyard's desk only sets Sim::desk. The window then puts the running Sim on a shelf and opens the editor, and a finished design comes back through Sim::refit. With a friend, the shelved game keeps running and the design goes to both computers as Action::Paper, four bytes at a time.
+
+## Scenarios
+
+A scenario is a file in scenarios/, built into the game by build.rs like the modules. quest.rs has the format, reads it and checks it. A file with errors is left out, and tests/scenarios.rs fails for it. story.rs plays them: Job::story holds a Task for each one that is going on, with its stage and flags, and Sim::step_story looks at the rules once a tick, right after the fights. Sim::holds says whether a Cond is true and Sim::perform does an Act. To add either one, add it there, in quest.rs and to the lists in workshop.html.
+
+A Goal says where a trip leads. Sim::goal works it out from the task chosen on the board, the contract, and Story::next, which is where the crew was going when an ambush stopped them. Sim::waylaid decides on ambushes in Sim::arrive, once the screen is dark. Sim::find_site brings in the ships of a site the same way as find_wreck does, and Story::here is set while the crew is there. Each of them has an Errand: which site it is from and what it is up to. A place is made new every time.
+
+People who are not players are all Foe, with numbers from FOE up. Sim::peace keeps the crew of a ship from fighting, Foe::friend keeps one of them from it for good, and Sim::provoke ends the peace on the next tick. Foe::order comes before whatever they would do by themselves. boarding.rs takes a Party from its ship to that of the crew: into the airlock, out, along Sim::flight_path around the hulls, and in. Each ship can send one, and they take turns in a lock. Each step has a time limit, after which whoever is stuck is put where they were going. What a boarder carries off is an item named by Foe::loot. Passengers have Foe::rides and stay with the crew's ship when places are traded.
+
+talk.rs has dialogue. Story::call is the one over the radio and Sim::talk the one each player has face to face. Both lead through the same talks, and answers are Actions.
+
+fortress.rs digs a design into rock. Sim::stone then keeps shots, torpedoes and beams from doing anything to it, while breaching charges still open doors.
+
+workshop.rs is not part of the game. It serves the page workshop.html to this computer only, on a port of its own with a key in the address, and starts the game with --scenario or --yard in another process.
 
 ## Two players
 

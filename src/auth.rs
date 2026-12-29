@@ -56,7 +56,7 @@ impl Sim {
     }
     /// Whether a door does not open for whoever is in front.
     pub fn barred(&self, hatch: usize) -> bool {
-        !self.known() && self.bolted(hatch)
+        !self.known() && !self.guest && self.bolted(hatch)
     }
     /// Lock every door and give the keys to one side.
     pub(crate) fn lock_up(&mut self, side: Side) {

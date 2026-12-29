@@ -1,0 +1,185 @@
+title = "Finders Keepers"
+summary = "Three scavenger ships have found a wreck before you, and they do not like to share."
+notes = """
+A wreck with three ships around it that stand up for each other: shoot at one and all of
+them fight. They can be paid off, sent away with a bluff, or ignored at a distance.
+"""
+
+[start]
+kind = "ambush"
+chance = 0.12
+after = 2
+repeat = true
+
+[[site]]
+id = "wreck"
+name = "Broken Hauler"
+ship = "freighter"
+state = "wreck"
+gold = 4
+at = [40, 0, -200]
+with = ["queen", "magpie", "crow"]
+
+[[site]]
+id = "queen"
+name = "Rust Queen"
+ship = "armed_raider"
+crew = 5
+bounty = 5000
+team = "flock"
+at = [150, 30, -260]
+turn = 60
+
+[[site]]
+id = "magpie"
+name = "Magpie"
+ship = "scout"
+crew = 2
+bounty = 1000
+team = "flock"
+at = [-70, 10, -250]
+turn = -70
+
+[[site]]
+id = "crow"
+name = "Crow"
+ship = "raider"
+crew = 3
+bounty = 3000
+team = "flock"
+at = [40, 80, -330]
+
+[[person]]
+id = "mags"
+name = "Old Mags"
+at = "queen"
+talk = ["visit"]
+
+[[stage]]
+id = "meet"
+task = "Answer the call on the COMM page of the sensor station"
+go = "wreck"
+
+[[stage]]
+id = "ours"
+task = "The wreck is yours. Take what you want and leave through the ring"
+
+[[stage]]
+id = "fight"
+task = "Beat the scavengers, or get out through the ring"
+go = "wreck"
+
+[[talk]]
+id = "claim"
+who = "mags"
+text = "That hauler is ours, dearie. We found it, we strip it. There are three of us and one of you. Off you go."
+
+[[talk.option]]
+text = "What if we buy it from you? 3000 credits"
+to = "sold"
+do = [{ fine = 3000 }]
+
+[[talk.option]]
+text = "Its fuel is leaking. It could blow any minute"
+to = "bluff"
+
+[[talk.option]]
+text = "It belongs to whoever is left"
+do = ["hostile", { stage = "fight" }]
+
+[[talk.option]]
+text = "Keep it. We are going"
+do = [{ fail = "You left the wreck to the scavengers" }]
+
+[[talk]]
+id = "sold"
+who = "mags"
+text = "Three thousand for that old thing? Done! Come along, children, before they change their mind."
+do = [{ stage = "ours" }]
+
+[[talk.option]]
+text = "Pleasure doing business"
+
+[[talk]]
+id = "bluff"
+who = "mags"
+text = "Leaking? Crow, you said you had checked the tanks! ...Magpie, Crow, get away from it. You can have it. I would not sit so close if I were you."
+do = [{ leave = "magpie" }, { leave = "crow" }, { flag = "bluffed" }, { stage = "ours" }]
+
+[[talk.option]]
+text = "We will take our chances"
+
+[[talk]]
+id = "visit"
+who = "mags"
+text = "Who let you in? Wipe your boots."
+
+[[talk.option]]
+text = "Sorry"
+
+[[talk]]
+id = "found_out"
+who = "mags"
+text = "There is nothing wrong with those tanks, is there? You lying little... Well, the children are halfway home. This one is yours. I will remember it."
+
+[[talk.option]]
+text = "No hard feelings"
+
+[[rule]]
+stage = ["meet"]
+when = [{ at = "wreck" }, { after = 4 }]
+do = [{ call = "claim" }]
+
+[[rule]]
+stage = ["meet"]
+when = [{ unanswered = 60 }]
+do = [
+  { notice = "THE SCAVENGERS HAVE RUN OUT OF PATIENCE" },
+  "hostile",
+  { stage = "fight" },
+]
+
+[[rule]]
+stage = ["meet", "ours"]
+when = ["attacked"]
+do = [{ stage = "fight" }]
+
+[[rule]]
+stage = ["meet"]
+when = [{ after = 240 }]
+do = ["hostile", { stage = "fight" }]
+
+[[rule]]
+stage = ["ours"]
+when = [{ after = 40 }, { flag = "bluffed" }]
+do = [{ call = "found_out" }]
+
+[[rule]]
+stage = ["ours"]
+when = [{ after = 4 }, { not = { flag = "bluffed" } }]
+do = ["leave"]
+
+[[rule]]
+stage = ["ours"]
+when = [{ after = 70 }]
+do = ["leave"]
+
+[[rule]]
+stage = ["ours"]
+when = ["leaving"]
+do = [{ win = "The wreck was yours" }]
+
+[[rule]]
+stage = ["fight"]
+when = []
+do = ["hostile"]
+
+[[rule]]
+stage = ["fight"]
+when = ["beaten"]
+do = [{ win = "The scavengers are beaten. Everything here is yours" }]
+
+[[rule]]
+stage = ["meet", "fight"]
+when = ["leaving"]
+do = [{ fail = "You left the wreck to the scavengers" }]
