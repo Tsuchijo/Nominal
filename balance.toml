@@ -116,18 +116,18 @@ harm = 5.0              # To whoever one hits
 swath = 8.0             # Cells from somebody that still count as a hit
 
 [point_defense]
-range = 90              # Metres
-swing = 1.1             # Radians per second
-settle = 0.6            # Seconds on target before it opens fire
-lock_on = 1.4           # Seconds it has to follow each torpedo first
-shared = 0.07           # Taken off that for every other turret
-quickest = 0.3          # The least that can leave, in seconds
-notice = 0.6            # Seconds to notice a change of course
-dodge = 0.01            # Radians it is off for each m/s of a swerve
+range = 120             # Metres
+swing = 2.5             # Radians per second
+settle = 0.25           # Seconds on target before it opens fire
+lock_on = 0.5           # Seconds it has to follow each torpedo first
+shared = 0.03           # Taken off that for every other turret
+quickest = 0.2          # The least that can leave, in seconds
+notice = 0.25           # Seconds to notice a change of course
+dodge = 0.004           # Radians it is off for each m/s of a swerve
 cycle = 0.08            # Seconds between shots
 spread = 0.014          # How far shells stray, in radians
 speed = 400             # Metres per second
-near = 0.3              # Metres from a torpedo that still kill it
+near = 0.5              # Metres from a torpedo that still kill it
 
 [pistol]
 harm = 0.3              # A suit takes part of it

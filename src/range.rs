@@ -142,7 +142,7 @@ pub struct Setup {
 }
 impl Setup {
     pub fn new(arm: Arm, target: &str) -> Self {
-        let mut s = Self { arm, target: target.into(), far: 0., turn: 1, guard: false };
+        let mut s = Self { arm, target: target.into(), far: 0., turn: 1, guard: true };
         s.rearm(arm);
         s
     }

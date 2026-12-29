@@ -190,7 +190,7 @@ impl Story {
 const CARRIERS: [(&str, &str); 3] = [
     ("RAIDER", "armed_raider"),
     ("HEAVY RAIDER", "heavy_raider"),
-    ("GUNSHIP", "gunship"),
+    ("GUNSHIP", "pirate_gunship"),
 ];
 impl Sim {
     pub fn story(&self) -> Option<&Story> {
