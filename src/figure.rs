@@ -74,6 +74,11 @@ const PIECES: [Piece; 10] = {
 pub const COUNT: usize = 15;
 /// Middle of the helmet from the eyes, its outer radius, and that of the visor.
 pub const BALL: (Vec3, f32, f32) = (Vec3::new(0., 0.2, 0.7), 6.6, 6.1);
+/// Middle of the right eye from the point between both, and its size. They are round and
+/// have lids of their own, so trace.wgsl draws them. The head has sockets for them.
+pub const EYE: (Vec3, Vec3) = (Vec3::new(2.05, 0.1, -1.7), Vec3::new(1.55, 1.7, 1.55));
+/// How much larger the lids are than the eye below them.
+pub const LID: f32 = 1.12;
 /// How far the opening of the helmet reaches around, as a cosine, and how far down it
 /// is tipped, so that there is room for a snout.
 pub const OPEN: f32 = 0.42;
@@ -414,14 +419,17 @@ fn face(a: Vec3, p: Vec3, suited: bool, grain: i32) -> Option<u8> {
             return Some(if inner { PAD } else { fur });
         }
     }
-    // Eyes are drawn on the front of the head, which is round and has no fuzz there.
+    // Room for the eyes, with a brow over them.
+    let q = (a - EYE.0) / (EYE.1 * LID);
+    if q.length() < 0.97 && p.z < EYE.0.z + 0.6 {
+        return None;
+    }
+    if round(a, [2., 1.95, -1.5], [2., 0.75, 1.5], 2.3) {
+        return Some(fur);
+    }
     let fuzz = if grain == 2 && p.z > -1. { 0.2 * speck(p) } else { 0. };
     let half = [4.1 + fuzz, 3.9 + fuzz, 3.9 + fuzz];
     let head = round(p, [0., 0.3, 0.9], half, 2.5);
-    // In whole cells there is a thick row of lashes, over eyes that are drawn.
-    if head && grain == 1 && p.z < 0. && (1. ..4.).contains(&a.x) && (1. ..2.).contains(&p.y) {
-        return Some(DARK);
-    }
     // Tufts: cheeks, then a crest that falls over the forehead, then the back.
     if tuft(a, [3., -1.2, 0.3], [5.7, -2.7, 0.7], 1.5) {
         return Some(PALE);
@@ -536,22 +544,6 @@ fn soften(cells: &[u8], size: IVec3) -> Vec<u8> {
     }
     now.into_iter().map(|v| (v * 255.) as u8).collect()
 }
-/// How eyes are made: of voxels, drawn flat on the head, or drawn on domes that stand
-/// out of it. NOMINAL_EYES can be voxel, painted or dome, to compare them.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Eyes {
-    Painted,
-    Dome,
-    Voxel,
-}
-pub fn eyes() -> Eyes {
-    static CHOICE: std::sync::OnceLock<Eyes> = std::sync::OnceLock::new();
-    *CHOICE.get_or_init(|| match std::env::var("NOMINAL_EYES").as_deref() {
-        Ok("dome") => Eyes::Dome,
-        Ok("voxel") => Eyes::Voxel,
-        _ => Eyes::Painted,
-    })
-}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mood {
     Calm,
@@ -585,7 +577,6 @@ pub struct Act {
     /// How far the eyes are closed, and what is on their mind.
     pub shut: f32,
     pub mood: Mood,
-    pub eyes: Eyes,
     /// Where the right hand holds something, and the left one.
     pub hold: [Option<Vec3>; 2],
     pub limp: bool,
@@ -602,7 +593,6 @@ impl Default for Act {
             idle: false,
             shut: 0.,
             mood: Mood::Calm,
-            eyes: eyes(),
             hold: [None; 2],
             limp: false,
             suited: false,
