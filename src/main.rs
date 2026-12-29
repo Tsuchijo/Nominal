@@ -159,6 +159,10 @@ struct Gait {
     stride: f32,
     time: f32,
     mood: f32,
+    open: f32,
+    /// What they are saying, and for how long they have.
+    says: Option<nominal::talk::Chat>,
+    since: f32,
 }
 /// Somebody as they are drawn: their body, head, what they do, clothes and voxels.
 #[derive(Clone, Copy)]
@@ -340,7 +344,8 @@ impl Game {
                 put(5 + 3 * k, turn.into());
                 put(6 + 3 * k, size.as_vec3().extend(smooth as u8 as f32));
             }
-            let visor = p.act.suited as u8 as f32;
+            // The part after the point is how far the mouth is open.
+            let visor = p.act.suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
             let count = parts.len() as f32 + 0.9 * p.act.shut;
@@ -385,8 +390,13 @@ impl Game {
                 Livery::Raider => 1.,
                 _ => 0.,
             };
+            let says = [s.talk, s.mate.as_ref().and_then(|m| m.talk)];
+            let says = says.into_iter().flatten().find(|c| c.who == m.id);
             let fresh = Gait {
                 mood,
+                open: 0.,
+                says,
+                since: 0.,
                 speed: m.velocity,
                 stride: 0.,
                 // Nobody sways or blinks along with anybody else.
@@ -397,6 +407,19 @@ impl Game {
             let seated = m.mode != Mode::Suit;
             let step = dt.unwrap_or(0.).clamp(0., 0.1);
             g.speed += (m.velocity - g.speed) * (1. - (-9. * step).exp());
+            g.since = if says == g.says { g.since + step } else { 0. };
+            g.says = says;
+            let open = match () {
+                _ if limp => 0.12,
+                _ if says.is_some() && g.since < 3.5 => figure::speak(g.time),
+                _ if mood < 0. => 0.7,
+                _ if mood > 0. => 0.25,
+                _ => 0.,
+            };
+            g.open += (open - g.open) * if dt.is_none() { 1. } else { 1. - (-22. * step).exp() };
+            if (open - g.open).abs() < 0.01 {
+                g.open = open;
+            }
             g.mood += (mood - g.mood) * (1. - (-10. * step).exp());
             if (mood - g.mood).abs() < 0.02 {
                 g.mood = mood;
@@ -460,6 +483,7 @@ impl Game {
                 sit,
                 shut: if limp { 1. } else { figure::blink(g.time) },
                 mood: g.mood,
+                open: g.open,
                 idle: !desk,
                 hold,
                 limp,
@@ -1786,18 +1810,20 @@ fn figures_view(game: &mut Game, view: &str) {
             }
         }
         // The same up close.
-        // One kind of body with their eyes open, half closed, closed, angry and hurt.
+        // One kind of body at rest, speaking, knocked out, angry and hurt. Then
+        // the same from the side.
         _ if view.starts_with("figures-moods") => {
             let grain = match view {
-                "figures-moods-cells" => 1,
-                "figures-moods-smooth" => figure::SMOOTH,
+                _ if view.contains("cells") => 1,
+                _ if view.contains("smooth") => figure::SMOOTH,
                 _ => figure::GRAIN,
             };
-            let moods = [(0., 0.), (0.5, 0.), (1., 0.), (0., 1.), (0., -1.)];
-            for (k, (shut, mood)) in moods.into_iter().enumerate() {
-                let act = Act { shut, mood, ..plain };
+            let moods = [(0., 0., 0.), (0., 0., 0.6), (1., 0., 0.12), (0., 1., 0.3), (0., -1., 0.7)];
+            for (k, (shut, mood, open)) in moods.into_iter().enumerate() {
+                let act = Act { shut, mood, open, ..plain };
                 let x = 6. + 13. * k as f32;
-                let turn = front - ((x - 32.) / 31.).atan();
+                let turn = if view.ends_with("side") { 2. } else { front };
+                let turn = turn - ((x - 32.) / 31.).atan();
                 out.push(stand(x, 48., turn, act, Livery::First, grain));
             }
             (at, to) = (Vec3::new(32., 1., 79.), Vec3::new(32., 0., 48.));
@@ -1842,7 +1868,7 @@ fn figures_view(game: &mut Game, view: &str) {
             };
             out.push(stand(-2., 44., 2.2, walk(0.05, 45., 2.2), Livery::Staff, grain));
             out.push(stand(12., 44., 2.6, Act { suited: true, ..walk(0.3, 45., 2.6) }, Livery::Second, grain));
-            let mut gun = Act { suited: true, mood: 1., ..plain };
+            let mut gun = Act { suited: true, mood: 1., open: 0.25, ..plain };
             let raider = stand(25., 44., 2.7, gun, Livery::Raider, grain);
             let hand = |p: Vec3| Some(raider.frame.eye + raider.head * p);
             gun.hold = [hand(Vec3::new(1.8, -7., -4.6)), hand(Vec3::new(0.8, -6.6, -7.6))];

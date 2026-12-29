@@ -345,16 +345,27 @@ fn in_head(i:u32,at:vec3f)->vec3f{
 // The mouth is drawn on whatever the head is made of, as sharp as the picture is.
 // `p` is where the ray met it, and `m` what is there.
 fn expression(i:u32,p:vec3f,m:u32)->u32{
-    if((m!=1u&&m!=2u&&m!=7u)||p.z>-3.||p.y>-.6){return m;}
-    // A smile that runs back along the snout.
-    let a=abs(p.x);
-    let back=4.1+p.z;let mood=handles.people[i].ahead.w;
-    // It goes straight in anger, and down in pain.
-    let rise=select(.2+.32*mood,.2-.2*mood,mood>0.);
-    let line=-2.45+.25*rise*a+rise*max(0.,back)-.12*min(0.,mood);
-    if(back<1.05&&abs(p.y-line)<.1){return 10u;}
-    if(a<.08&&p.y<-1.6&&p.y>line&&back<.6){return 10u;}
-    return m;
+    if((m!=1u&&m!=2u&&m!=7u)||p.z>0.||p.y>-.6||p.y<-3.2){return m;}
+    let mood=handles.people[i].ahead.w;
+    let open=min(1.,fract(handles.people[i].info.z)/.4);
+    let a=abs(p.x);let back=max(0.,4.1+p.z);
+    // The corners go back and up the cheeks when it opens or snarls.
+    let far=1.35+min(1.5,1.3*open+.9*max(0.,mood));
+    if(a<.08&&back<.6&&p.y<-1.6&&p.y>-2.){return 10u;}
+    if(back>far){return m;}
+    let up=max(0.,back-.9);
+    let top=-2.02+up*up*select(.17+.1*mood,.17+.27*mood,mood<0.);
+    let front=smoothstep(1.3,.3,back);
+    let low=top-.62*open*sqrt(1.-back/far);
+    if(p.y>top+.08){return m;}
+    // The lower lip is thick in front, more so when the mouth is open.
+    if(p.y<low){return select(m,10u,p.y>low-.08-(.07+.1*open)*front);}
+    if(p.y>top-.06){return 10u;}
+    // Fangs, a tongue, and the dark behind them.
+    if(back<1.&&abs(a-.72)<.15-.42*(top-.06-p.y)){return 5u;}
+    let tongue=(p.y-low)/(.3*open+.01);
+    if(back<.8&&a*a/.42+tongue*tongue<1.){return 6u;}
+    return 13u;
 }
 // Where a ray gets into a ball of size 1, or below 0.
 fn into_ball(e:vec3f,r:vec3f,size:f32)->f32{
@@ -486,7 +497,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                             m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
                         }
                         if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
-                        let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u));
+                        let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
                         let n=turn(q,up);
                         h=Hit(o+(start+s)*d+n*.08,n,2000u+32u*u32(info.y)+m+lamp,start+s);
                         break;
@@ -505,7 +516,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 if(m!=0u){
                     if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
                     // The helmet has a lamp for the face in it.
-                    let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u));
+                    let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
                     h=Hit(o+(start+t)*d,turn(q,n),2000u+32u*u32(info.y)+m+lamp,start+t);break;
                 }
                 t=min(next.x,min(next.y,next.z));
@@ -538,6 +549,7 @@ fn coat(m:u32)->vec3f{
         case 9u:{return vec3f(.4,.41,.43);}
         case 10u:{return vec3f(.17,.085,.045);}
         case 11u:{return vec3f(.95,.16,.36);}
+        case 13u:{return vec3f(.11,.022,.024);}
         case 12u:{return vec3f(.8,.34,.015);}
         case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
         case 17u:{return trims[who];}

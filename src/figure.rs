@@ -398,7 +398,11 @@ fn face(a: Vec3, p: Vec3, suited: bool, grain: i32) -> Option<u8> {
     let t = ((-2. - p.z) / 2.).clamp(0., 1.);
     let q = Vec3::new(a.x / (2.1 - 0.75 * t), (p.y + 1.85) / (1.25 - 0.3 * t), 0.);
     if p.z > -4.1 && p.z < 0. && q.x.powf(2.6) + q.y.abs().powf(2.6) <= 1. {
-        return Some(if p.y < -1.8 { PALE } else { FUR });
+        return Some(if p.y < -1.6 { PALE } else { FUR });
+    }
+    // A chin with a full lower lip, which the mouth is drawn on.
+    if round(p, [0., -2.35, -3.45], [1.15, 0.68, 0.7], 2.8) {
+        return Some(PALE);
     }
     // Two shades that are nearly the same, so that it looks soft.
     let fur = if grain != SMOOTH && speck(p) > 0.82 { HAIR } else { FUR };
@@ -554,6 +558,11 @@ pub fn middle(suited: bool) -> Vec3 {
     let (lo, hi) = Piece::Head.bounds(suited);
     (lo + hi).as_vec3() * 0.5
 }
+/// How far a mouth is open while somebody speaks.
+pub fn speak(time: f32) -> f32 {
+    let word = 0.55 + 0.45 * (time * 2.3).sin();
+    (time * 9.).sin().abs() * word
+}
 /// What somebody is doing, as far as it shows.
 #[derive(Clone, Copy, Debug)]
 pub struct Act {
@@ -571,6 +580,8 @@ pub struct Act {
     /// How far the eyes are closed, and what the brows say: 1 is anger and -1 is pain.
     pub shut: f32,
     pub mood: f32,
+    /// How far the mouth is open.
+    pub open: f32,
     /// Where the right hand holds something, and the left one.
     pub hold: [Option<Vec3>; 2],
     pub limp: bool,
@@ -587,6 +598,7 @@ impl Default for Act {
             idle: false,
             shut: 0.,
             mood: 0.,
+            open: 0.,
             hold: [None; 2],
             limp: false,
             suited: false,
