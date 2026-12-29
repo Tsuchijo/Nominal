@@ -37,6 +37,8 @@ struct Game {
     build: Option<std::thread::JoinHandle<Sim>>,
     /// How far each switch nearby is thrown, by ship, pod and number. Only for show.
     thrown: std::collections::HashMap<(usize, usize, usize), f32>,
+    /// The same for the hand controllers.
+    leaning: std::collections::HashMap<(usize, usize, bool), [f32; 4]>,
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
 }
@@ -302,15 +304,54 @@ impl Game {
         let far = |w: &nominal::switches::Switch| w.plate.at.distance(s.pos);
         near.retain(|(_, w)| far(w) < SEEN);
         near.sort_by(|a, b| far(&a.1).total_cmp(&far(&b.1)));
-        near.truncate(HANDLES);
+        let mut sticks: Vec<_> = s.sticks().into_iter().map(|w| (s.slot, w)).collect();
+        for o in s.others() {
+            let l = Link::new(&s.flight, &o.flight);
+            if l.back(o.flight.pivot).distance(s.pos) > SEEN + 450. {
+                continue;
+            }
+            sticks.extend(s.far_sticks(o).into_iter().map(|mut w| {
+                let p = &mut w.plate;
+                let back = l.turn.inverse();
+                (p.at, p.right, p.up) = (l.back(p.at), back * p.right, back * p.up);
+                (o.slot, w)
+            }));
+        }
+        sticks.retain(|(_, w)| w.plate.at.distance(s.pos) < SEEN);
+        sticks.sort_by(|a, b| a.1.plate.at.distance(s.pos).total_cmp(&b.1.plate.at.distance(s.pos)));
+        sticks.truncate(6);
+        near.truncate(HANDLES - sticks.len());
         let mut rows = vec![[0; 4]; HANDLE_ROWS];
-        rows[0][0] = (near.len() as f32).to_bits();
+        rows[0][0] = ((near.len() + sticks.len()) as f32).to_bits();
+        let mut leaning = std::collections::HashMap::new();
+        for (i, (slot, w)) in sticks.iter().enumerate() {
+            let key = (*slot, w.pod, w.turns);
+            let mut now = self.leaning.get(&key).copied().unwrap_or(w.way);
+            // Hands follow within a tenth of a second or so, and springs do the rest.
+            let share = dt.map_or(1., |dt| 1. - (-14. * dt).exp());
+            for (a, b) in now.iter_mut().zip(w.way) {
+                *a += (b - *a) * share;
+                // At rest nothing is drawn again.
+                if (b - *a).abs() < 0.01 {
+                    *a = b;
+                }
+            }
+            leaning.insert(key, now);
+            let a = &mut rows[1 + 6 * (near.len() + i)..];
+            let p = &w.plate;
+            a[0] = p.at.extend(3.).to_array().map(f32::to_bits);
+            a[1] = p.right.extend(w.turns as u8 as f32).to_array().map(f32::to_bits);
+            a[2] = p.up.extend(0.).to_array().map(f32::to_bits);
+            a[3] = now.map(f32::to_bits);
+        }
+        self.leaning = leaning;
         let mut thrown = std::collections::HashMap::new();
         for (i, (slot, w)) in near.iter().enumerate() {
             let key = (*slot, w.pod, w.number);
             let goal = w.on as u8 as f32;
             let was = self.thrown.get(&key).copied().unwrap_or(goal);
-            let lever = !matches!(w.work, nominal::switches::Work::Circuit(_));
+            use nominal::switches::Work;
+            let lever = !matches!(w.work, Work::Circuit(_) | Work::Helm(_));
             let time = if lever { HEAVE } else { THROW };
             let now = match dt {
                 Some(dt) => was + (goal - was).clamp(-dt / time, dt / time),
@@ -318,9 +359,9 @@ impl Game {
             };
             thrown.insert(key, now);
             let kind = match w.work {
-                nominal::switches::Work::Circuit(_) => 0.,
-                nominal::switches::Work::Breaker => 1.,
-                nominal::switches::Work::Airlock => 2.,
+                Work::Circuit(_) | Work::Helm(_) => 0.,
+                Work::Breaker => 1.,
+                Work::Airlock => 2.,
             };
             let text = |t: &str, most: usize, first: usize, row: &mut [u32; 4]| {
                 for (k, c) in t.bytes().take(most).enumerate() {
@@ -445,6 +486,10 @@ impl Game {
             }
             let marks = radar::marks(s);
             a[MARKS_AT][0] = marks.len().min(MARKS) as f32;
+            // The nose is in the middle of the picture, wherever that is in the view.
+            if let Some(p) = radar::frame(s).and_then(|(place, _)| place(glam::Vec2::ZERO)) {
+                a[MARKS_AT][2..].copy_from_slice(&p.to_array());
+            }
             for (i, (p, kind, size)) in marks.into_iter().take(MARKS).enumerate() {
                 a[MARKS_AT + 1 + i] = [p.x, p.y, kind as u8 as f32, size];
             }
@@ -965,6 +1010,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
         yard: None,
         build: None,
         thrown: Default::default(),
+        leaning: Default::default(),
         notes: Vec::new(),
     })
     .insert_resource(gpu)
@@ -1861,6 +1907,49 @@ fn custom_view(
             s.pos = s.ship.pods[0].mount.seat;
             s.mode = Mode::Console(Role::Bridge);
         }
+        // Looking up at the switches, or at a ship on the screen.
+        "switches" | "pick" | "path" | "path-still" | "path-lock" | "path-turn" | "path-port" => {
+            let mut next = Sim::from_design(&design).with_raider();
+            std::mem::swap(s, &mut next);
+            s.other.as_mut().unwrap().flight.pos = Vec3::new(6., 3., -60.);
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            let turn = match view {
+                "pick" => [0.075, 0.],
+                "switches" => [-0.03, -0.5],
+                _ => [0.; 2],
+            };
+            s.path = view.starts_with("path");
+            if view == "path-lock" {
+                s.lock = Some(nominal::track::Target::Ship(1));
+                s.flight.damp = true;
+                s.follow = true;
+            }
+            if view != "path-still" && s.path {
+                s.flight.velocity = s.flight.attitude
+                    * match view {
+                        "path-turn" => Vec3::new(-1.8, 0.5, -4.7),
+                        "path-port" => Vec3::new(-5., 0.3, -0.5),
+                        _ => Vec3::new(0.7, 0.25, -5.),
+                    };
+                s.camera = (view == "path-port") as usize;
+            }
+            s.step(nominal::flight::Input {
+                look: turn != [0.; 2],
+                turn,
+                ..Default::default()
+            });
+        }
+        // Pushed ahead and to starboard, with the nose going up and around.
+        "stick" => {
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            s.step(nominal::flight::Input {
+                axes: Vec3::new(1., 0., -1.),
+                turn: [0.03, -0.03],
+                ..Default::default()
+            });
+        }
         "nav" => {
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             s.pos = nav.seat;
@@ -2257,6 +2346,18 @@ fn custom_view(
             }
         }
         "power" => near(s, Role::Distribution),
+        // With thrusters shot off and the main breaker open.
+        "power-hurt" => {
+            near(s, Role::Distribution);
+            for p in s.ship.pods.iter_mut().filter(|p| p.system == System::Rcs) {
+                p.wrecked = true;
+                p.terminal = false;
+            }
+            s.ship.tripped = true;
+            for _ in 0..3 {
+                s.step(Default::default());
+            }
+        }
         "engine" => near(s, Role::Engine),
         "rail" => {
             s.take_gun(0);

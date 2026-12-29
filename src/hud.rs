@@ -3,7 +3,7 @@ use nominal::{
     items::Offer,
     modules::{Stat, System, STATS},
     sensors::wrap,
-    ship::{Device, Role},
+    ship::{Device, Role, NAME},
     sim::{Mode, Sim},
     switches::{COLUMNS, TOP},
 };
@@ -29,6 +29,12 @@ pub enum Kind {
     Room,
     /// Over something out there.
     Pointer,
+    /// On a hoop of the flight path.
+    Hoop,
+    /// On the large screen, which side of the place it is on from -1 to 1, and how large.
+    Glass(i8, f32),
+    /// The same, with a bar in front that is filled up this far.
+    Gauge(f32, f32),
 }
 /// A name on something in view. It moves along smoothly, so it is not on the grid, but
 /// its middle is still given in letters.
@@ -69,6 +75,13 @@ impl Hud {
             text,
             kind,
         });
+    }
+    /// Text on the large screen of a desk, `at` being 1 from its middle at the lower edge.
+    fn glass(&mut self, s: &Sim, at: [f32; 2], style: u32, text: String, kind: impl Fn(f32) -> Kind) {
+        let Some((spot, scale)) = crate::radar::frame(s) else { return };
+        if let Some(p) = spot(at.into()) {
+            self.tags.push(Tag { at: place(p), style, text, kind: kind(scale) });
+        }
     }
     fn center(&mut self, y: usize, c: u32, t: &str) {
         self.line(100usize.saturating_sub(t.len()) / 2, y, c, t)
@@ -696,22 +709,30 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         } else {
             format!(" {:2.0}", c.mw)
         };
-        // The switch covers the start of the line.
-        let label = if nominal::crt::on() {
-            // There the switches are on a board of their own.
-            let state = match (c.live, c.requested) {
-                (true, _) => "LIVE",
-                (_, true) => "WAIT",
-                _ => "OFF",
-            };
-            format!(" {:14} {mw} MW  {state}", c.label)
+        // The switch covers the start of the line, unless there is a board for them.
+        let label = if nominal::crt::on() && s.design.is_some() {
+            format!(" {:14} {mw} MW", c.label)
+        } else if s.design.is_some() {
+            // What the switch and the state leave free, down to the last letter.
+            let n = NAME + 4 - c.label.len().min(NAME);
+            format!("{:w$} {:.*}{:>n$} MW", "", NAME, c.label, mw.trim(), w = COLUMNS)
         } else {
-            format!("{:w$} {:12} {mw} MW", "", c.label, w = COLUMNS)
+            format!("{:w$} {:10.10} {mw} MW", "", c.label, w = COLUMNS)
         };
-        let style = if c.live { 4 } else { 5 };
-        h.screen(1, TOP + i * pitch, style, &label);
+        let (style, state) = match (c.live, c.requested) {
+            (true, _) => (6, " LIVE "),
+            _ if c.broken => (8, "BROKEN"),
+            // Nothing is wrong with it, but there is no power.
+            (_, true) => (7, " WAIT "),
+            _ => (7, " OFF  "),
+        };
+        let mut line = |id: usize, row: usize| {
+            h.screen(id, row, 4, &label);
+            h.cells(id, row, 32 - state.len(), style, state);
+        };
+        line(1, TOP + i * pitch);
         if c.drive {
-            h.screen(2, TOP + j * pitch, style, &label);
+            line(2, TOP + j * pitch);
             j += 1;
         }
     }
@@ -855,8 +876,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
 
     h.grid[256] = 1;
     if s.design.is_some() && !s.on_station_deck() {
-        h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
-        if let Some((name, t)) = grid.hottest().filter(|p| p.1 > 85.) {
+        let glass = on_glass(s);
+        if !glass {
+            h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
+        }
+        if let Some((name, t)) = grid.hottest().filter(|p| p.1 > 85. && !glass) {
             h.line(2, 5, 2, &format!(" {name}  {t:.0} C "));
         }
         let guards = || {
@@ -1153,21 +1177,27 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 screen_keys(&mut h, s, false);
             } else if let Some((m, _)) = s.point() {
                 let deck = s.on_station_deck();
+                // A controller does what the glass in front of it does.
+                let m = match s.aimed_stick().is_some() {
+                    true if s.focus() == Some(Role::Bridge) => 15,
+                    true => 18,
+                    false => m,
+                };
                 let label = match m {
                     17 if deck => " TAKE A CONTRACT ",
                     26 if deck => " BUY WHAT YOU TOUCH ",
                     15 if deck => " OPEN THE SHIPYARD'S PLANS ",
                     18 if deck => " SELL WHAT IS IN THE BAY ",
                     16 | 27 if deck => " STATION STAFF ONLY ",
-                    15 | 19 => " TAKE HELM ",
+                    15 => " TAKE HELM ",
                     26 if s.radar_aim().is_some() => " LOCK ON ",
                     26 if s.nav_aim().is_some() => " TOUCH SCREEN ",
                     16 | 17 => " TOUCH CIRCUIT ",
                     27 => " TOUCH VALVE ",
-                    18 | 21 if s.focus() == Some(Role::Arm) => " TAKE ARM ",
-                    18 | 21 if s.focus() == Some(Role::Drone) => " TAKE DRONES ",
-                    18 | 21 if s.on_station() => " TAKE WEAPONS ",
-                    18 | 21 => " TAKE GUN ",
+                    18 if s.focus() == Some(Role::Arm) => " TAKE ARM ",
+                    18 if s.focus() == Some(Role::Drone) => " TAKE DRONES ",
+                    18 if s.on_station() => " TAKE WEAPONS ",
+                    18 => " TAKE GUN ",
                     20 => {
                         if grid.tripped {
                             " RESET MAIN "
@@ -1401,25 +1431,47 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             let locked = s.locked().filter(|_| s.sensing());
             let over = locked.map_or("THE STARS", |b| b.name);
             let speed = s.slip().length();
-            h.center(
-                46,
-                3,
-                &format!(
-                    " {speed:.1} M/S OVER {over}    {:.1} DEG/S ",
-                    f.omega.length().to_degrees()
-                ),
-            );
+            let glass = on_glass(s);
+            // The lock has its name on the screen already.
+            let over = if glass && locked.is_some() { "TARGET" } else { over };
+            let speed = format!("{speed:.1} M/S OVER {over}   {:.1} DEG/S", f.omega.length().to_degrees());
             let x = if locked.is_some() { "MATCH" } else { "STOP" };
             let t = match (s.sighted(), s.lock) {
                 (Some(b), l) if l != Some(b.target) => "LOCK ON",
                 (_, Some(_)) => "UNLOCK",
                 _ => "LOCK ON",
             };
-            h.center(
-                53,
-                4,
-                &format!(" 1-6 CAMERA   X {x}   T {t}   H FACE TARGET   Z DAMPING   R FREE SPIN   F LEAVE "),
-            );
+            for (at, text) in crate::outline::hoops(s).1 {
+                if let Some((p, _)) = crate::radar::spot(s, at) {
+                    let at = glam::Vec2::new((p.x * 9. / 16. + 1.) * 50., (p.y + 1.) * 28.);
+                    h.tags.push(Tag { at, style: 1, text, kind: Kind::Hoop });
+                }
+            }
+            if s.looking() {
+                let text = if let Some(w) = s.aimed_handle() {
+                    let [on, off] = w.words();
+                    format!(" {}   /   TURN {} ", &w.label[2..], if w.on { off } else { on })
+                } else if let Some(k) = s.aimed_picture() {
+                    format!(" WATCH CAMERA {} ", k + 1)
+                } else if let Some(b) = s.aimed_contact() {
+                    let act = if s.lock == Some(b.target) { "LET GO OF" } else { "LOCK ONTO" };
+                    format!(" {act} {} ", b.name)
+                } else {
+                    String::new()
+                };
+                h.center(50, 3, &text);
+                h.center(53, 4, " ALT BACK TO STEERING   CLICK SHIPS, SCREENS AND SWITCHES   F LEAVE ");
+            } else {
+                h.center(
+                    53,
+                    4,
+                    &match glass {
+                        // The rest is written on the switches.
+                        true => " 1-6 CAMERA   WHEEL, SHIFT  ZOOM   ALT LOOK AND USE SWITCHES   F LEAVE ".to_owned(),
+                        false => format!(" 1-6 CAMERA   X {x}   T {t}   H FACE   Z DAMPING   R FREE SPIN   N PATH   ALT LOOK   F LEAVE "),
+                    },
+                );
+            }
             let modes = [
                 (f.free, "FREE SPIN"),
                 (f.damp, "DRIFT DAMPING"),
@@ -1427,13 +1479,21 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 (!s.sensing(), "GUIDANCE OFFLINE"),
             ];
             let on: Vec<_> = modes.iter().filter(|m| m.0).map(|m| m.1).collect();
-            if !on.is_empty() {
-                h.center(44, 2, &format!(" {} ", on.join("   /   ")));
+            let on = on.join("   /   ");
+            if glass {
+                instruments(&mut h, s, speed, on);
+            } else {
+                h.center(46, 3, &format!(" {speed} "));
+                if !on.is_empty() {
+                    h.center(44, 2, &format!(" {on} "));
+                }
+                lock_line(&mut h, s);
             }
-            lock_line(&mut h, s);
         }
     }
-    if s.zoom > 1. || s.power > 1.02 {
+    if on_glass(s) {
+        // It is on the screen.
+    } else if s.zoom > 1. || s.power > 1.02 {
         h.line(88, 4, 3, &format!(" {:4.1}X ", s.power));
     } else if matches!(
         s.mode,
@@ -1949,9 +2009,12 @@ fn valves(h: &mut Hud, s: &Sim) {
 }
 /// Range and closing speed of the lock.
 fn lock_line(h: &mut Hud, s: &Sim) {
-    let Some(b) = s.locked().filter(|_| s.sensing()) else {
-        return;
-    };
+    if let Some(text) = lock_text(s) {
+        h.center(2, 2, &format!(" {text} "));
+    }
+}
+fn lock_text(s: &Sim) -> Option<String> {
+    let b = s.locked().filter(|_| s.sensing())?;
     let pace = if b.closing.abs() < 0.05 {
         "HOLDING".into()
     } else if b.closing > 0. {
@@ -1959,11 +2022,43 @@ fn lock_line(h: &mut Hud, s: &Sim) {
     } else {
         format!("OPENING {:.1} M/S", -b.closing)
     };
-    h.center(
-        2,
-        2,
-        &format!(" LOCK  {}   {:.0} M   {pace} ", b.name, b.range),
-    );
+    Some(format!("LOCK  {}   {:.0} M   {pace}", b.name, b.range))
+}
+/// Whether what the pilot has to know is on the large screen rather than the visor. That
+/// takes one that works.
+fn on_glass(s: &Sim) -> bool {
+    let room = s.screen_room().0;
+    s.mode == Mode::Console(Role::Bridge) && s.on_screens() && room.is_some_and(|r| s.ship.picture(r))
+}
+/// Along the edges of the large screen at the helm: the lock at the top, and speed, modes,
+/// zoom and what is left of the fuel at the bottom.
+fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
+    let Some(m) = s.monitors() else { return };
+    // Clear of the rounded corners of the glass.
+    let edge = m[0].size.x / m[0].size.y - 0.17;
+    let (left, middle, right) = (|k| Kind::Glass(-1, k), |k| Kind::Glass(0, k), |k| Kind::Glass(1, k));
+    if let Some(text) = lock_text(s) {
+        h.glass(s, [edge, -0.84], 2, text, right);
+    }
+    if !modes.is_empty() {
+        h.glass(s, [0., 0.71], 2, modes, middle);
+    }
+    h.glass(s, [0., 0.84], 1, speed, middle);
+    h.glass(s, [edge, 0.84], 1, format!("ZOOM {:.1}X", s.power), right);
+    if s.design.is_some() {
+        let fuel = s.ship.fuel() / s.ship.tankage().max(0.001);
+        let style = |bad| if bad { 2 } else { 1 };
+        let text = format!("FUEL {:.0} %", fuel * 100.);
+        h.glass(s, [-edge, 0.71], style(fuel < 0.1), text, |k| Kind::Gauge(fuel, k));
+        let hot = s.coolant;
+        let text = format!("COOLANT {hot:.0} C");
+        h.glass(s, [-edge, 0.84], style(hot > 90.), text, |k| Kind::Gauge(hot / 120., k));
+        if let Some((name, t)) = s.ship.hottest().filter(|p| p.1 > 85.) {
+            h.glass(s, [-edge, 0.58], 2, format!("{name}  {t:.0} C"), left);
+        }
+    } else {
+        h.glass(s, [-edge, 0.84], 1, format!("COOLANT {:.0} C", s.coolant), left);
+    }
 }
 /// Mark the other ship in view, and say what still works aboard.
 fn track(h: &mut Hud, s: &Sim) {
@@ -2055,5 +2150,49 @@ pub fn tool_name(t: nominal::sim::Tool) -> &'static str {
         Tool::Pistol => "PISTOL",
         Tool::Shotgun => "SHOTGUN",
         Tool::Extinguisher => "EXTINGUISHER",
+    }
+}
+
+#[test]
+fn circuits_say_whether_they_work() {
+    let text = include_str!("../ships/tug.txt");
+    let mut s = Sim::from_design(&nominal::parts::Design::from_text(text).unwrap());
+    // The style and text of the box at the end of a row.
+    let state = |s: &Sim, row: usize| {
+        let h = draw(s, true, None, &[]);
+        let at = 5856 + 768 + 32 * (TOP + row * s.ship.pitch()) + 26;
+        let cells = &h.words()[at..at + 6];
+        let text: String = cells.iter().map(|c| (c % 256) as u8 as char).collect();
+        (cells[0] / 256, text)
+    };
+    for _ in 0..5 {
+        s.step(Default::default());
+    }
+    let row = s.ship.rows().iter().position(|r| r.label == "GUIDANCE").unwrap();
+    assert_eq!(state(&s, row), (6, " LIVE ".to_owned()));
+    s.ship.switch(row);
+    s.step(Default::default());
+    assert_eq!(state(&s, row), (7, " OFF  ".to_owned()));
+    s.ship.switch(row);
+    // The main breaker keeps the drive from getting any power.
+    let row = s.ship.rows().iter().position(|r| r.label == "MAIN DRIVE").unwrap();
+    s.ship.tripped = true;
+    s.step(Default::default());
+    assert_eq!(state(&s, row), (7, " WAIT ".to_owned()));
+    // Wrecked, whatever its switch says.
+    for p in s.ship.pods.iter_mut().filter(|p| p.spec.role == Role::Engine) {
+        p.terminal = false;
+    }
+    assert_eq!(state(&s, row), (8, "BROKEN".to_owned()));
+    s.ship.switch(row);
+    assert_eq!(state(&s, row), (8, "BROKEN".to_owned()));
+}
+#[test]
+fn circuit_names_fit() {
+    for (name, text) in nominal::parts::HULLS {
+        let s = Sim::from_design(&nominal::parts::Design::from_text(text).unwrap());
+        for r in s.ship.rows() {
+            assert!(r.label.len() <= NAME, "{name}: {}", r.label);
+        }
     }
 }

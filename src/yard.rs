@@ -11,7 +11,7 @@ use crate::{
     modules::{item, Class, Module, Shape, Size, Stat, System, CASES},
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
     press::{Pile, Tray},
-    ship::{Circuit, Device, Lever, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
+    ship::{Circuit, Device, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
     switches::{Board, Plate},
     Volume, BRICKS,
 };
@@ -171,21 +171,21 @@ pub fn assemble(design: &Design) -> Built {
             System::Helm => {
                 add(Device::Guidance, "GUIDANCE", 1, draw, true);
                 if stats.get(Stat::Rooms) > 0. {
-                    add(Device::LifeSupport, "LIFE SUPPORT", 1, HELM_AIR, true);
+                    add(Device::LifeSupport, "LIFE SUPP", 1, HELM_AIR, true);
                     circuits.last_mut().unwrap().row += 1;
                 }
             }
             System::LifeSupport => {
-                add(Device::LifeSupport, "LIFE SUPPORT", 1, draw, true);
+                add(Device::LifeSupport, "LIFE SUPP", 1, draw, true);
                 circuits.last_mut().unwrap().row += 1;
             }
             System::Engine => {
                 // One switch for each direction of thrust.
                 let (n, label) = [
                     (IVec3::NEG_Z, "MAIN DRIVE"),
-                    (IVec3::Z, "RETRO DRIVE"),
-                    (IVec3::NEG_X, "DRIVE LEFT"),
-                    (IVec3::X, "DRIVE RIGHT"),
+                    (IVec3::Z, "RETROS"),
+                    (IVec3::NEG_X, "PORT DRIVE"),
+                    (IVec3::X, "STBD DRIVE"),
                     (IVec3::Y, "DRIVE UP"),
                     (IVec3::NEG_Y, "DRIVE DOWN"),
                 ]
@@ -218,7 +218,7 @@ pub fn assemble(design: &Design) -> Built {
                 circuits.last_mut().unwrap().row += 4;
             }
             System::Beam => {
-                add(Device::Beam, "BEAM CUTTER", 4, 0., true);
+                add(Device::Beam, "CUTTER", 4, 0., true);
                 circuits.last_mut().unwrap().row += 5;
             }
             System::Torpedo => {
@@ -241,7 +241,7 @@ pub fn assemble(design: &Design) -> Built {
             System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
             System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
             System::PointDefense => add(Device::PointDefense, "POINT DEF", 8, draw, true),
-            System::Floodlight => add(Device::Floodlight, "FLOODLIGHTS", 9, draw, true),
+            System::Floodlight => add(Device::Floodlight, "FLOODS", 9, draw, true),
             System::None
             | System::Magazine
             | System::Reactor
@@ -267,7 +267,7 @@ pub fn assemble(design: &Design) -> Built {
             circuits.push(Circuit {
                 device: Device::Light(id),
                 pod: id,
-                label: "CABIN LIGHTS",
+                label: "CAB LIGHTS",
                 row: 0,
                 mw,
                 requested: true,
@@ -1763,16 +1763,16 @@ fn display(p: &Pen, material: u8, corner: [f32; 3], across: Vec3) -> Option<Pane
         tall: 24.,
     })
 }
-fn grip(p: &mut Pen, base: [i32; 3], out: IVec3, right: IVec3, material: u8, up: bool) -> Lever {
-    let l = Lever {
-        base: p.cell(base.into()),
-        out: p.basis.apply(out),
-        right: p.basis.apply(right),
-        up: p.basis.apply(IVec3::Y),
-        material,
-    };
-    crate::ship::lever(p.v, l, up);
-    l
+/// Hand controllers on blocks that stand on a desk, `tall` cells high from `y` up. The
+/// left one is for pushing and the right one for turning.
+fn controllers(p: &mut Pen, x: [Option<i32>; 2], [y, z]: [i32; 2], tall: i32) -> [Option<Plate>; 2] {
+    x.map(|x| {
+        let x = x?;
+        p.rect([x - 1, y, z - 1], [x + 1, y + tall - 1, z + 1], 3);
+        let turn = |v: Vec3| p.basis.vector(v).normalize();
+        let at = Vec3::new(x as f32 + 0.5, (y + tall) as f32, z as f32 + 0.5);
+        Some(Plate::new(p.point(at), turn(Vec3::Y), turn(Vec3::NEG_Z)))
+    })
 }
 /// A raised metal board for a column of switches, one cell thick, in a frame.
 fn board(p: &mut Pen, lo: [i32; 3], hi: [i32; 3]) {
@@ -1897,8 +1897,8 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.panel = display(p, id, [-16., -8., -12.], Vec3::X);
             m.console = Some(p.cell(IVec3::new(0, -13, -18)));
             m.reach = turned(p, IVec3::new(24, 13, 14));
-            let g = if gun { 21 } else { 19 };
-            m.lever = Some(grip(p, [19, -13, -13], IVec3::Z, IVec3::X, g, false));
+            let left = (!gun).then_some(-16);
+            m.sticks = controllers(p, [left, Some(16)], [-9, -18], 1);
             m.seat = p.point(Vec3::new(0.5, 2.5, if gun { 0.5 } else { 4.5 }));
             if name == "railgun" {
                 // Barbette plates around the armor.
@@ -1920,7 +1920,11 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.console = Some(p.cell(IVec3::new(C, -13, -18)));
             // Far enough back to take in the chair.
             m.reach = turned(p, IVec3::new(18, 22, 30));
-            m.lever = Some(grip(p, [C + 19, -13, -13], IVec3::Z, IVec3::X, 19, false));
+            p.rect([C - 20, 15, -23], [C + 20, 19, -22], 3);
+            let top = plate(p, [C as f32 + 0.5, 18.7, -21.], Vec3::Z);
+            m.knobs = Some(Board { top, wide: 39., tall: 3., columns: 6 });
+            // Either side of the panel, where the captain can see them.
+            m.sticks = controllers(p, [Some(C - 16), Some(C + 16)], [-11, -18], 3);
             m.seat = p.point(Vec3::new(C as f32 + 0.5, 2.5, 2.5));
             m.spawn = Some(p.point(Vec3::new(30.5, 2.5, 24.5)));
             // Captain's chair.
@@ -1968,10 +1972,9 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             p.rect([-19, -23, -23], [19, -13, -15], 3);
             p.rect([-19, -12, -23], [19, -12, -15], 4);
             p.rect([-10, -11, -18], [10, -11, -15], 11);
-            p.rect([-15, -11, -17], [-13, -7, -15], 5);
             m.console = Some(p.cell(IVec3::new(0, -13, -19)));
             m.reach = turned(p, IVec3::new(24, 32, 14));
-            m.lever = Some(grip(p, [14, -12, -14], IVec3::Z, IVec3::X, 21, false));
+            m.sticks = controllers(p, [Some(-16), Some(16)], [-11, -18], 3);
             m.seat = p.point(Vec3::new(0.5, 2.5, 2.5));
             p.rect([-2, -23, 4], [2, -15, 8], 4);
             p.rect([-7, -14, 0], [7, -13, 12], 3);
@@ -1984,10 +1987,12 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.monitors = Some(sights(p));
             p.rect([-19, -23, -23], [19, -13, -18], 3);
             p.rect([-19, -12, -23], [19, -12, -18], 4);
-            p.rect([-9, -11, -20], [9, -11, -18], 11);
+            p.rect([-5, -11, -20], [5, -11, -18], 11);
             m.console = Some(p.cell(IVec3::new(0, -13, -21)));
             m.reach = turned(p, IVec3::new(24, 32, 20));
-            m.lever = Some(grip(p, [14, -12, -17], IVec3::Z, IVec3::X, 21, false));
+            // Guns only turn.
+            let left = (name == "drone station").then_some(-8);
+            m.sticks = controllers(p, [left, Some(8)], [-11, -19], 5);
             m.seat = p.point(Vec3::new(0.5, 2.5, -6.5));
             p.rect([-2, -23, -2], [2, -15, 2], 4);
             p.rect([-7, -14, -5], [7, -13, 5], 3);

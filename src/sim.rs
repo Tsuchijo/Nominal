@@ -99,6 +99,8 @@ pub struct Sim {
     /// What the ship is locked onto, and whether its nose follows that.
     pub lock: Option<crate::track::Target>,
     pub follow: bool,
+    /// The flight path is shown at the helm.
+    pub path: bool,
     /// How far a seated crew member has turned to look, left and up.
     pub glance: [f32; 2],
     /// Which camera is on the large screen at the helm.
@@ -356,6 +358,7 @@ impl Sim {
             back: None,
             lock: None,
             follow: false,
+            path: false,
             glance: [0.; 2],
             camera: 0,
             zoom: 1.,
@@ -525,11 +528,6 @@ impl Sim {
             self.weigh();
         }
     }
-    fn grab(&mut self, pod: usize, engaged: bool) {
-        if let Some(l) = self.ship.pods[pod].mount.lever {
-            crate::ship::lever(&mut self.hull, l, engaged);
-        }
-    }
     pub fn focus(&self) -> Option<Role> {
         self.station_ahead().map(|(_, r)| r)
     }
@@ -538,6 +536,9 @@ impl Sim {
     }
     /// Station in view and within reach, chair included.
     fn station_ahead(&self) -> Option<(usize, Role)> {
+        if let Some(i) = self.aimed_stick() {
+            return Some((i, self.ship.pods[i].spec.role));
+        }
         let hit = self.hull.pick(self.pos, self.basis()[0])?;
         if self.pos.distance(hit) > 44. {
             return None;
@@ -567,11 +568,6 @@ impl Sim {
     }
     pub fn use_station(&mut self) {
         if let Mode::Console(r) = self.mode {
-            if matches!(r, Role::Bridge | Role::Weapons | Role::Arm | Role::Drone) {
-                if let Some(i) = self.active() {
-                    self.grab(i, false);
-                }
-            }
             self.mode = Mode::Suit;
             self.glance = [0.; 2];
             if matches!(r, Role::Arm | Role::Weapons | Role::Drone) {
@@ -632,9 +628,6 @@ impl Sim {
                 .filter(|_| nav.is_none())
                 .map_or(nav.map_or(mount.facing, |n| n.facing), |g| g.orientation());
             self.glance = [0.; 2];
-            if nav.is_none() {
-                self.grab(i, true);
-            }
             if r == Role::Arm {
                 self.camera = 0;
             }
@@ -671,7 +664,7 @@ impl Sim {
         }
         self.ship.solve(0.);
     }
-    // Material IDs 15..18 are display glass, 19 and 21 mechanical grips.
+    // Material IDs 15..18 are display glass.
     // Evaluate the exact intersection, rather than the center of the struck voxel.
     pub fn point(&self) -> Option<(u8, Vec3)> {
         let d = self.basis()[0];
@@ -726,7 +719,9 @@ impl Sim {
             }
             // Getting up from the helm takes F, so a stray click is harmless.
             Mode::Console(Role::Bridge) => {
-                if self.on_screens() {
+                if self.looking() {
+                    self.touch_helm();
+                } else if self.on_screens() {
                     self.next_camera();
                 }
                 return;
@@ -764,16 +759,22 @@ impl Sim {
         if self.aimed_screen().is_some() {
             return self.turn_channel(1);
         }
+        if self.aimed_stick().is_some() {
+            if !self.clumsy() {
+                self.use_station();
+            }
+            return;
+        }
         let Some((m, p)) = self.point() else { return };
         // Large buttons, made for gloves.
         if self.on_station_deck() && crate::ship::screen(m) {
             return self.touch_station(m, p);
         }
-        if (crate::ship::screen(m) || matches!(m, 19 | 21)) && self.clumsy() {
+        if crate::ship::screen(m) && self.clumsy() {
             return;
         }
         match m {
-            15 | 18 | 19 | 21 => self.use_station(),
+            15 | 18 => self.use_station(),
             // Contacts can be picked from the glass without sitting down.
             26 => {
                 if !self.touch_radar() {
@@ -1248,6 +1249,15 @@ impl Sim {
                 stick = Some((s.input, s.power, s.outlook()));
             }
         });
+        // Full stop, until somebody moves the controls.
+        if let Some((i, ..)) = stick.as_mut().filter(|_| self.autopilot) {
+            let steers = !i.look && i.turn != [0.; 2];
+            if steers || i.axes != Vec3::ZERO || i.roll != 0. {
+                self.autopilot = false;
+            } else {
+                i.brake |= self.slip().length() > 0.03 || self.flight.omega.length() > 0.004;
+            }
+        }
         if let Some(i) = self.enemy_helm() {
             stick = Some((i, 1., Quat::IDENTITY));
         }

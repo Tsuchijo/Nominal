@@ -230,7 +230,7 @@ fn key(s: &str) -> bool {
     let one = s.len() == 1 && s.as_bytes()[0].is_ascii_uppercase();
     one || matches!(
         s,
-        "CLICK" | "RIGHT CLICK" | "WASD" | "SPACE" | "WHEEL" | "ENTER" | "ESC" | "BKSP" | "1-6" | "SPACE C" | "SPACE / C" | "Q / E"
+        "ALT" | "CLICK" | "RIGHT CLICK" | "WASD" | "SPACE" | "WHEEL" | "ENTER" | "ESC" | "BKSP" | "1-6" | "SPACE C" | "SPACE / C" | "Q / E"
     )
 }
 pub struct Painter {
@@ -367,7 +367,8 @@ impl Painter {
         if let Some(k) = picture {
             c.chart(k, t.on, t.bad);
         }
-        for r in runs(text, 32) {
+        let all = runs(text, 32);
+        for (k, r) in all.iter().enumerate() {
             if r.text.trim().is_empty() && r.style < 3 {
                 continue;
             }
@@ -378,6 +379,20 @@ impl Painter {
                 h: s,
             };
             let mid = b.y + s * 0.5;
+            // Whether something works, in a box of its own at the end of its line.
+            if r.style >= 6 {
+                let (fill, ink) = match r.style {
+                    6 => (rgb(0xA6FF14, 1.), rgb(0x000000, 1.)),
+                    7 => (rgb(0x3E4146, 1.), rgb(0xFFFFFF, 1.)),
+                    _ => (rgb(0xE0101A, 1.), rgb(0xFFFFFF, 1.)),
+                };
+                let b = Box2 { x: b.x, y: b.y + 0.75 * u, w: b.w - 6. * u, h: s - 1.5 * u };
+                c.rect(b, 0., fill);
+                c.text(&mut self.fonts, Face::Text, r.text.trim(), 18. * u, b.x + b.w * 0.5, mid, Align::Middle, ink);
+                continue;
+            }
+            let boxed = all.get(k + 1).is_some_and(|n| n.row == r.row && n.style >= 6);
+            let right = if boxed { b.x + b.w - 14. * u } else { w - 14. * u };
             let head = r.row == 0 && r.style == 3;
             let (plate, ink) = match r.style {
                 // Black letters need a duller glow around them.
@@ -396,7 +411,7 @@ impl Painter {
             }
             let face = if head { Face::Head } else { Face::Text };
             let px = if head { 15. } else { 17. } * u;
-            self.set(&mut c, &r, [s, 0., 12. * u], mid, face, px, ink, w - 14. * u, 32);
+            self.set(&mut c, r, [s, 0., 12. * u], mid, face, px, ink, right, 32);
         }
         c
     }
@@ -549,6 +564,12 @@ impl Painter {
             match t.kind {
                 Kind::Room => self.plate(c, &r, x, y, Align::Middle, u),
                 Kind::Pointer => self.tag(c, &r, x, y, u),
+                Kind::Glass(side, k) => self.glass(c, &r, [x, y], side, None, k * u),
+                Kind::Gauge(part, k) => self.glass(c, &r, [x, y], -1, Some(part), k * u),
+                Kind::Hoop => {
+                    let ink = rgb(0x8FD8FF, 1.);
+                    c.text(&mut self.fonts, Face::Text, &r.text, 17. * u, x + 8. * u, y + 6. * u, Align::Left, ink);
+                }
             }
         }
         c.loose = false;
@@ -693,6 +714,31 @@ impl Painter {
                 c.text(&mut self.fonts, face, s, size, at, b.y + b.h * 0.5, Align::Left, ink)
             };
         }
+    }
+    /// A line on the large screen of a desk, as large as that looks from here.
+    fn glass(&mut self, c: &mut Canvas, r: &Run, [x, mid]: [f32; 2], side: i8, bar: Option<f32>, u: f32) {
+        let t = theme();
+        let u = u * 1.4;
+        let px = 19. * u;
+        let ink = if r.style == 2 { t.bad } else { t.on };
+        // Everything lines up behind the longer name.
+        let (name, value) = r.text.split_once(' ').filter(|_| bar.is_some()).unwrap_or(("", &r.text));
+        let ahead = if bar.is_some() { 190. * u } else { 0. };
+        let room = if bar.is_some() { 62. * u } else { self.fonts.width(Face::Text, value, px) };
+        let wide = ahead + room + 20. * u;
+        let left = x - wide * (side + 1) as f32 * 0.5;
+        let b = Box2 { x: left, y: mid - 13. * u, w: wide, h: 26. * u };
+        c.rect(b, 0., [0.005, 0.008, 0.012, 0.72]);
+        if let Some(part) = bar {
+            c.text(&mut self.fonts, Face::Text, name, px, left + 10. * u, mid, Align::Left, ink);
+            for n in 0..12 {
+                let lit = (n as f32) < part.clamp(0., 1.) * 12.;
+                let ink = [ink[0], ink[1], ink[2], if lit { ink[3] } else { 0.18 }];
+                let x = left + (88. + n as f32 * 8.6) * u;
+                c.rect(Box2 { x, y: mid - 7. * u, w: 6.2 * u, h: 14. * u }, 0., ink);
+            }
+        }
+        c.text(&mut self.fonts, Face::Text, value, px, left + ahead + 10. * u, mid, Align::Left, ink);
     }
     /// The name of something out there, over a pointer to it.
     fn tag(&mut self, c: &mut Canvas, r: &Run, x: f32, mid: f32, u: f32) {

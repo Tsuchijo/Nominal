@@ -176,9 +176,9 @@ fn take_helm_and_fly() {
     let bridge = s.ship.pods[0].mount;
     look(
         &mut s,
-        bridge.lever.unwrap().base.as_vec3() + Vec3::new(0.5, -4., 5.),
+        bridge.sticks[1].unwrap().at + Vec3::Y * 3.,
     );
-    assert_eq!(s.point().map(|p| p.0), Some(19));
+    assert!(s.aimed_stick().is_some());
     s.click();
     assert_eq!(s.mode, Mode::Console(Role::Bridge));
     step(&mut s, 120, Vec3::NEG_Z);

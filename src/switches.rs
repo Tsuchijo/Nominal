@@ -4,7 +4,8 @@
 //! draws them.
 use crate::{
     breach::Cabin,
-    ship::{Panel, Role, Ship},
+    flight::Input,
+    ship::{Device, Panel, Role, Ship},
     sim::{Mode, Sim},
     Volume,
 };
@@ -36,7 +37,7 @@ impl Plate {
         self.right.cross(self.up)
     }
     /// Whether the wall it is on is still there.
-    fn held(&self, hull: &Volume) -> bool {
+    pub(crate) fn held(&self, hull: &Volume) -> bool {
         let behind = |d: f32| hull.get((self.at - self.out() * d).floor().as_ivec3());
         [0.5, 1.5, 2.5]
             .iter()
@@ -70,7 +71,28 @@ pub enum Work {
     Airlock,
     /// A row of circuits.
     Circuit(usize),
+    /// Above the captain's screens.
+    Helm(Knob),
 }
+/// What the pilot's keys do, as switches.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Knob {
+    Lock,
+    Face,
+    Damp,
+    Spin,
+    Stop,
+    Path,
+}
+/// In the order they stand in, with the key for each.
+pub const KNOBS: [(Knob, &str); 6] = [
+    (Knob::Lock, "T LOCK ON"),
+    (Knob::Face, "H FACE TARGET"),
+    (Knob::Damp, "Z DAMPING"),
+    (Knob::Spin, "R FREE SPIN"),
+    (Knob::Stop, "X FULL STOP"),
+    (Knob::Path, "N FLIGHT PATH"),
+];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lamp {
     Dark,
@@ -102,14 +124,14 @@ impl Switch {
         }
     }
     /// How far along a line it is.
-    fn meet(&self, o: Vec3, d: Vec3) -> Option<f32> {
+    pub(crate) fn meet(&self, o: Vec3, d: Vec3) -> Option<f32> {
         let p = &self.plate;
         let turn = |v: Vec3| Vec3::new(v.dot(p.right), v.dot(p.up), v.dot(p.out()));
         let (o, d) = (turn(o - p.at), turn(d));
         let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
         // Levers have an arm on either side, and stand out farther.
         let (arms, deep) = match self.work {
-            Work::Circuit(_) if self.board => (0., DEEP + 0.4),
+            Work::Circuit(_) | Work::Helm(_) if self.board => (0., DEEP + 0.4),
             Work::Circuit(_) => (0., DEEP),
             _ => (0.8, DEEP + 0.8),
         };
@@ -120,7 +142,7 @@ impl Switch {
     }
 }
 /// Every switch on a ship that still has a wall behind it.
-pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>) -> Vec<Switch> {
+pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool; 6]) -> Vec<Switch> {
     let mut out = Vec::new();
     let rows = ship.rows();
     let pitch = ship.pitch();
@@ -137,7 +159,8 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>) -> Vec<Swit
                     on,
                     lamp,
                     label,
-                    board: matches!(work, Work::Circuit(_)) && p.mount.board.is_some(),
+                    board: matches!(work, Work::Helm(_))
+                        || matches!(work, Work::Circuit(_)) && p.mount.board.is_some(),
                 });
             }
             number += 1;
@@ -162,6 +185,16 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>) -> Vec<Swit
                 None => Lamp::Dark,
             };
             add(Work::Airlock, plate, AIRLOCK, on, lamp, p.spec.name);
+        }
+        for (k, (knob, label)) in KNOBS.into_iter().enumerate() {
+            let Some(board) = p.mount.knobs else { break };
+            let (plate, half) = board.place(k, KNOBS.len());
+            let lamp = match (ship.live(Device::Guidance), helm[k]) {
+                (true, true) => Lamp::Green,
+                (true, _) => Lamp::Amber,
+                _ => Lamp::Dark,
+            };
+            add(Work::Helm(knob), plate, half, helm[k], lamp, label);
         }
         let role = p.spec.role;
         let Some(panel) = p.mount.panel.filter(|q| matches!(q.material, 16 | 17)) else {
@@ -196,17 +229,76 @@ fn beside(p: &Panel, line: usize) -> Plate {
     let at = p.corner + p.across * c.x + p.down * c.y;
     Plate::new(at, p.normal(), -p.down)
 }
+/// A hand controller, and what is done with it, each from -1 to 1.
+#[derive(Clone, Copy, Debug)]
+pub struct Stick {
+    pub pod: usize,
+    pub plate: Plate,
+    /// Turns or aims. The other kind pushes.
+    pub turns: bool,
+    /// Leaning right and forward, twisted to the right, and pulled up.
+    pub way: [f32; 4],
+}
+/// Mouse movement in one tick that puts the stick all the way over, in radians.
+const FULL: f32 = 0.03;
+/// Somebody at a console: what they work there, where, and how.
+type Hands = (Mode, usize, Input);
+fn sticks(ship: &Ship, hull: &Volume, crew: &[Hands]) -> Vec<Stick> {
+    let mut out = Vec::new();
+    for (pod, p) in ship.pods.iter().enumerate() {
+        let here = |h: &&Hands| h.0 == Mode::Console(p.spec.role) && h.1 == pod;
+        let i = crew.iter().find(here).map_or(Input::default(), |h| h.2);
+        for (k, plate) in p.mount.sticks.into_iter().enumerate() {
+            let way = match k {
+                0 => [i.axes.x, -i.axes.z, 0., i.axes.y],
+                _ if i.look => [0., 0., -i.roll, 0.],
+                _ => [i.turn[0] / FULL, -i.turn[1] / FULL, -i.roll, 0.],
+            };
+            if let Some(plate) = plate.filter(|q| q.held(hull)) {
+                out.push(Stick {
+                    pod,
+                    plate,
+                    turns: k == 1,
+                    way: way.map(|v| v.clamp(-1., 1.)),
+                });
+            }
+        }
+    }
+    out
+}
 impl Sim {
+    /// The controllers at every desk, moved by whoever works there.
+    pub fn sticks(&self) -> Vec<Stick> {
+        let mate = self.mate.as_ref().filter(|m| m.slot == self.slot);
+        let mut crew = vec![(self.mode, self.station, self.input)];
+        crew.extend(mate.map(|m| (m.mode, m.station, m.input)));
+        // Not everybody took their seat by walking up to it.
+        for (mode, at, _) in &mut crew {
+            let fits = |p: &crate::ship::Pod| *mode == Mode::Console(p.spec.role);
+            if !self.ship.pods.get(*at).is_some_and(fits) {
+                *at = self.ship.pods.iter().position(fits).unwrap_or(usize::MAX);
+            }
+        }
+        sticks(&self.ship, &self.hull, &crew)
+    }
+    /// Those of another ship, in its own cells.
+    pub fn far_sticks(&self, o: &crate::encounter::Vessel) -> Vec<Stick> {
+        sticks(&o.ship, &o.hull, &[])
+    }
     pub fn switches(&self) -> Vec<Switch> {
-        all(&self.ship, &self.hull, self.cabin.as_ref())
+        let f = &self.flight;
+        let helm = [self.lock.is_some(), self.follow, f.damp, f.free, self.autopilot, self.path];
+        all(&self.ship, &self.hull, self.cabin.as_ref(), helm)
     }
     /// Those of another ship, in its own cells.
     pub fn far_switches(&self, o: &crate::encounter::Vessel) -> Vec<Switch> {
-        all(&o.ship, &o.hull, o.cabin.as_ref())
+        let f = &o.flight;
+        let helm = [o.lock.is_some(), o.follow, f.damp, f.free, o.autopilot, o.path];
+        all(&o.ship, &o.hull, o.cabin.as_ref(), helm)
     }
     /// The one under the crosshair, within reach.
     pub fn aimed_handle(&self) -> Option<Switch> {
-        if self.mode != Mode::Suit {
+        if self.mode != Mode::Suit && !self.looking() {
             return None;
         }
         let d = self.basis()[0];
@@ -215,6 +307,21 @@ impl Sim {
         let near = self.switches().into_iter();
         let near = near.filter_map(|w| Some((w.meet(self.pos, d).filter(|t| *t < far)?, w)));
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
+    }
+    /// The desk whose hand controller somebody on foot looks at, which is a way to take a
+    /// seat there.
+    pub fn aimed_stick(&self) -> Option<usize> {
+        if self.mode != Mode::Suit || self.on_station_deck() {
+            return None;
+        }
+        let d = self.basis()[0];
+        let wall = self.hull.pick(self.pos, d).map_or(REACH, |h| self.pos.distance(h));
+        let near = self.sticks().into_iter().find(|w| {
+            let to = w.plate.at + w.plate.out() * 3. - self.pos;
+            let along = to.dot(d);
+            along > 0. && along < REACH.min(wall + 4.) && to.distance(d * along) < 4.
+        });
+        near.map(|w| w.pod)
     }
     /// Throw a switch the other way.
     pub(crate) fn throw(&mut self, w: Switch) {
@@ -227,6 +334,9 @@ impl Sim {
         if self.clumsy() {
             return;
         }
+        if let Work::Helm(knob) = w.work {
+            return self.turn_knob(knob);
+        }
         match w.work {
             Work::Circuit(_) if !self.ship.pods[w.pod].terminal => {
                 return self.notify("PANEL DESTROYED");
@@ -236,5 +346,74 @@ impl Sim {
             _ => self.ship.tripped = true,
         }
         self.ship.solve(0.);
+    }
+    /// The same as its key at the helm, whether or not somebody sits there.
+    fn turn_knob(&mut self, knob: Knob) {
+        match knob {
+            Knob::Lock if self.lock.is_some() => self.set_lock(None),
+            // Whatever is nearest, without a picture to pick from.
+            Knob::Lock => match self.sighted().filter(|_| self.on_screens() && self.sensing()) {
+                Some(b) => self.set_lock(Some(b.target)),
+                None => self.cycle(1),
+            },
+            Knob::Face => self.toggle_follow(),
+            Knob::Damp => self.toggle_damping(),
+            Knob::Spin => self.toggle_spin(),
+            Knob::Path => self.toggle_path(),
+            Knob::Stop => {
+                self.autopilot = !self.autopilot;
+                self.notify(match self.autopilot {
+                    true => "FULL STOP   /   ANY MOVE KEY LETS GO",
+                    false => "FULL STOP   /   OFF",
+                });
+            }
+        }
+    }
+    /// At the helm with eyes and hands off the stick, for the switches and screens.
+    pub fn looking(&self) -> bool {
+        self.mode == Mode::Console(Role::Bridge) && self.input.look && self.on_screens()
+    }
+    /// The small screen at the helm in the middle of the view.
+    pub fn aimed_picture(&self) -> Option<usize> {
+        let all = self.monitors().filter(|_| self.looking())?;
+        let d = self.basis()[0];
+        let cameras = self.feeds(crate::camera::Desk::Helm).len();
+        (0..cameras.min(crate::camera::MOST)).find(|k| {
+            let m = &all[k + 1];
+            let t = (m.corner - self.pos).dot(m.across.cross(m.down)) / d.dot(m.across.cross(m.down));
+            let r = self.pos + d * t - m.corner;
+            let (u, v) = (r.dot(m.across), r.dot(m.down));
+            t > 0. && u >= 0. && u < m.size.x && v >= 0. && v < m.size.y
+        })
+    }
+    /// The contact on the large screen that the pilot looks at.
+    pub fn aimed_contact(&self) -> Option<crate::track::Blip> {
+        if !self.looking() || !self.sensing() {
+            return None;
+        }
+        // Where that place on the glass is out there, from the camera.
+        let m = self.monitors()?[0];
+        let (_, turn, lens) = self.sight()?;
+        let d = self.basis()[0];
+        let n = m.across.cross(m.down);
+        let r = self.pos + d * ((m.corner - self.pos).dot(n) / d.dot(n)) - m.corner;
+        let half = m.size * 0.5;
+        let p = Vec2::new(r.dot(m.across), r.dot(m.down)) - half;
+        if p.x.abs() > half.x || p.y.abs() > half.y {
+            return None;
+        }
+        let p = p / half.y * lens;
+        self.along(turn * Vec3::new(p.x, -p.y, -1.))
+    }
+    /// A click at the helm while looking around.
+    pub(crate) fn touch_helm(&mut self) {
+        if let Some(w) = self.aimed_handle() {
+            self.throw(w);
+        } else if let Some(k) = self.aimed_picture() {
+            self.watch(k);
+        } else if let Some(b) = self.aimed_contact() {
+            let new = (self.lock != Some(b.target)).then_some(b.target);
+            self.set_lock(new);
+        }
     }
 }

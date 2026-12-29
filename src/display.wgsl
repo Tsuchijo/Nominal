@@ -8,11 +8,12 @@
 var<private> screen:vec2f;
 struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
 struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, unused and lack of air
-    marks:vec4f, mark:array<vec4f,8>, arc:vec4f, // count; place, kind, size or angle; welding arc
+    marks:vec4f, mark:array<vec4f,8>, arc:vec4f, // count, pain and the nose; place, kind, size or angle; welding arc
     // People seen through walls: how many bars, corners of the picture they are in,
     // then both ends of each bar, its radii, whose it is, and whether they are hostile.
     // Next to the first count is one of lines around what point defense covers. Those
-    // have two ends each, and how bright they are. Over 1 is a turret with a lock.
+    // have two ends each, and how bright they are. Over 1 is a turret with a lock,
+    // and below 0 the flight path.
     seen:vec4f, clip:array<vec4f,2>, bone:array<vec4f,120>, line:array<vec4f,224>, light:array<vec4f,56> }
 @group(0) @binding(2) var<uniform> leaks:Leaks;
 fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
@@ -115,10 +116,11 @@ fn flight_marks(p:vec2f,rgb:vec3f)->vec3f{
         var ink=0.;
         var tint=vec3f(.42,1.,.82);
         if(kind==1u){
-            // A ring, tied to the crosshair by a faint line.
+            // A ring, tied to the middle of the picture by a faint line.
             ink=stroke(r-.032,w);
-            let tie=segment(uv,vec2f(0.),m.xy);
-            if(r>.036&&length(uv)>.03){ink=max(ink,.35*stroke(tie,w*.6));}
+            let nose=leaks.marks.zw;
+            let tie=segment(uv,nose,m.xy);
+            if(r>.036&&length(uv-nose)>.03){ink=max(ink,.35*stroke(tie,w*.6));}
         }else if(kind==2u||kind==3u){
             tint=vec3f(.72,.95,.25);
             if(kind==3u){tint=vec3f(1.,.45,.75);}
@@ -160,13 +162,14 @@ fn people(p:vec2f,rgb:vec3f)->vec3f{
     }
     let w=max(.0022,1./screen.y);
     var col=rgb;
-    var calm=0.;var firing=0.;
+    var calm=0.;var firing=0.;var path=0.;
     for(var i=0u;i<lines;i++){
         let ends=leaks.line[i];
         let light=leaks.light[i/4u][i%4u];
         let ink=stroke(segment(uv,ends.xy,ends.zw+vec2f(1e-5,0.)),w*.7);
-        if(light>1.){firing=max(firing,ink*(light-1.));}else{calm=max(calm,ink*light);}
+        if(light<0.){path=max(path,-light*ink);}else if(light>1.){firing=max(firing,ink*(light-1.));}else{calm=max(calm,ink*light);}
     }
+    col=mix(col,vec3f(.42,.8,1.),path);
     col=mix(col,vec3f(1.,.78,.2),calm);
     col=mix(col,vec3f(1.,.2,.12),firing);
     var d=1e3;
