@@ -238,6 +238,7 @@ impl Sim {
             Action::Secondary if self.guiding().is_some() => self.cut_link(),
             Action::Secondary if screen => self.turn_channel(-1),
             Action::Secondary if seated => {}
+            Action::Secondary if on_foot && self.tap_canister() => {}
             Action::Secondary if on_foot => self.tool = Tool::Hands,
             Action::Secondary if drone => self.next_hold(),
             Action::Secondary => self.use_station(),

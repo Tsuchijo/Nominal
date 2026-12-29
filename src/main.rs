@@ -3622,6 +3622,28 @@ fn custom_view(
                 });
             }
         }
+        // In front of a canister on a shelf with a sprayer that is short.
+        "canister" | "canister-hands" | "canister-done" => {
+            let i = s.items.iter().position(|i| i.spec().foam && i.slot.is_some()).expect("foam");
+            let slot = s.slots[s.items[i].slot.unwrap()];
+            let ways = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z];
+            let far = |d: &Vec3| s.hull.pick_within(slot.pos + *d * 6., *d, 40.).map_or(40., |p| p.distance(slot.pos));
+            let way = ways.into_iter().max_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+            s.pos = slot.pos + way * 22. + Vec3::Y * 4.;
+            s.head = nominal::camera::level((s.items[i].pos - s.pos).normalize());
+            s.belt[0] = Some(nominal::sim::Tool::Foam);
+            s.foam.left = 90;
+            if view != "canister-hands" {
+                s.tool = nominal::sim::Tool::Foam;
+            }
+            if view == "canister-done" {
+                s.act(nominal::coop::Action::Secondary);
+                eprintln!("sprayer {} canister {:?} tool {:?}", s.foam.left, s.items[i].fill, s.tool);
+                s.foam.left = 0;
+                s.act(nominal::coop::Action::Secondary);
+                eprintln!("sprayer {} items {}", s.foam.left, s.items.len());
+            }
+        }
         // The armored bow, and the helm with a camera shot away.
         "bow" => {
             s.pos = s.ship.pods[0].center + Vec3::new(-90., 40., -210.);

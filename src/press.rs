@@ -381,7 +381,13 @@ impl Sim {
     pub fn item_tag(&self, i: &Item) -> String {
         match &i.worth {
             Some(w) => self.price_tag(w),
-            None => format!("{}   {:.0} KG", i.spec().name, i.mass() * 1000.),
+            None => {
+                let part = i.fill.filter(|_| i.spec().foam);
+                let left = part.map_or(String::new(), |n| {
+                    format!("   {} % LEFT", (n * 100).div_ceil(crate::foam::FULL))
+                });
+                format!("{}   {:.0} KG{left}", i.spec().name, i.mass() * 1000.)
+            }
         }
     }
     /// Forget things that were broken off with the hull under them.

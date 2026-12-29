@@ -1221,13 +1221,15 @@ impl Sim {
             || spec.wire && d.has(Tool::Weld) && d.kit.weld.wire < crate::weld::SPOOL;
         wants.then_some(k)
     }
-    pub(crate) fn supply_drone(&mut self, k: usize, spec: &crate::modules::ItemSpec) {
+    pub(crate) fn supply_drone(&mut self, k: usize, item: &crate::items::Item) {
+        let spec = item.spec();
         if spec.arms {
             self.with_drone(k, |s| s.restock_arms());
         }
         let kit = &mut self.fleet.all[k].kit;
         if spec.foam {
-            kit.foam = crate::foam::FULL;
+            let full = crate::foam::FULL;
+            kit.foam = (kit.foam + item.fill.unwrap_or(full)).min(full);
         }
         if spec.wire {
             kit.weld.wire = crate::weld::SPOOL;

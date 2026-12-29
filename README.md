@@ -229,7 +229,7 @@ Ships turn about their center of mass, which shifts as fuel burns and pieces com
 
 Holes in the hull let the air out, and pull you and anything loose toward them. The ship drifts and turns slightly the other way. Small ones take three minutes to empty a room, medium ones 45 seconds and large ones 15. A missing wall takes no time at all, and can throw you out. Rooms joined by open hatches share their air, so close hatches with G to save the rest.
 
-With a FOAM SPRAYER in hand, hold the mouse button to spray foam. It sticks to the edge of a hole, even if you are about half a metre off, and swells into lumps that pile up over the gap and the wall around it. A patch stays until you cut it out. You can spray straight at a hole up to about 1 m across. Work around the rim of a larger one, since there is nothing to catch foam in the middle. Any hole can be closed, but wide ones take far more foam. Escaping air drags the spray along, and foam that misses shrivels up. A full sprayer holds 120 globs. To refill the one on your belt, take a foam canister from an airlock or storage room and click again.
+With a FOAM SPRAYER in hand, hold the mouse button to spray foam. It sticks to the edge of a hole, even if you are about half a metre off, and swells into lumps that pile up over the gap and the wall around it. A patch stays until you cut it out. You can spray straight at a hole up to about 1 m across. Work around the rim of a larger one, since there is nothing to catch foam in the middle. Any hole can be closed, but wide ones take far more foam. Escaping air drags the spray along, and foam that misses shrivels up. A full sprayer holds 240 globs, and so does a foam canister. To refill the sprayer on your belt or in your hand, right click a canister in an airlock or storage room. What does not fit stays in the canister.
 
 The command deck keeps the air in up to 10 rooms, itself included, and makes the oxygen from fuel, which costs next to nothing. The nearest rooms come first. A LIFE SUPPORT console in any room adds 16 more, and has a panel with a valve for every room. The yard shows how many rooms there are and how many have air. The panel marks rooms that are too many SHORT. They start full, but nothing refills them. Hangars do not count.
 
@@ -438,7 +438,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | 1 to 6, or click, at the helm | Choose the camera on the large screen |
 | Shift at the helm or a gun | Hold for 4x zoom |
 | 1 to 6 at a weapons station | Pick a gun |
-| Right click | Put tool away, leave a station or let go of a torpedo |
+| Right click | Refill the foam sprayer from a canister in view, put tool away, leave a station or let go of a torpedo |
 | F | Use equipped action or release station |
 | G / L | Toggle nearby inline hatch / suit lamp |
 | V | Reload the gun in hand. With none in hand, toggle leak vision, on by default |

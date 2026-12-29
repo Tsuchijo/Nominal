@@ -389,9 +389,9 @@ impl Sim {
                 self.load(g, case.spec());
             }
             Offer::Refill => {
-                self.remove_item(i);
-                self.foam.left = crate::foam::FULL;
-                self.notify("SPRAYER REFILLED");
+                if !self.top_up(i) {
+                    self.carry = Some(i);
+                }
             }
             Offer::Wear => self.wear(i),
             Offer::Fit(p) => {
@@ -406,7 +406,7 @@ impl Sim {
             Offer::Feed(k) => self.feed(i, k),
             Offer::Drone(k) => {
                 let item = self.remove_item(i);
-                self.supply_drone(k, item.spec());
+                self.supply_drone(k, &item);
             }
             Offer::Rewire => {
                 self.remove_item(i);

@@ -13,8 +13,8 @@ use crate::{
 };
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
-/// Globs in a full sprayer.
-pub const FULL: u32 = 120;
+/// Globs in a full sprayer, and in a full canister.
+pub const FULL: u32 = 240;
 /// Largest radius of one lump, in cells.
 const BULGE: f32 = 5.;
 /// Cells a glob fills each tick while it swells.
@@ -91,6 +91,41 @@ impl Sim {
         self.weld.wire = crate::weld::SPOOL;
         self.notify("DEBUG   /   FOAM AND HULL PLATE REFILLED");
     }
+    /// The canister in view, on a shelf or anywhere else, if the sprayer has room for
+    /// what is in it.
+    pub fn aimed_canister(&self) -> Option<usize> {
+        let short = self.has(Tool::Foam) && self.foam.left < FULL;
+        let near = self.mode == Mode::Suit && short;
+        near.then(|| self.aimed_item()).flatten().filter(|i| self.items[*i].spec().foam)
+    }
+    /// Fill the sprayer from canister `i`, which keeps what does not fit. True if that
+    /// is empty now, and gone.
+    pub(crate) fn top_up(&mut self, i: usize) -> bool {
+        let has = self.items[i].fill.unwrap_or(FULL);
+        let used = has.min(FULL - self.foam.left);
+        self.foam.left += used;
+        let left = has - used;
+        self.items[i].fill = Some(left);
+        if left == 0 {
+            self.remove_item(i);
+        }
+        let rest = (left * 100).div_ceil(FULL);
+        let sprayer = self.foam.percent();
+        self.notify(match left {
+            0 => format!("SPRAYER AT {sprayer} %   /   CANISTER EMPTY"),
+            _ => format!("SPRAYER AT {sprayer} %   /   {rest} % LEFT IN THE CANISTER"),
+        });
+        left == 0
+    }
+    /// Fill the sprayer from the canister in view without taking either in hand. False
+    /// if there is nothing to fill.
+    pub(crate) fn tap_canister(&mut self) -> bool {
+        let Some(i) = self.aimed_canister() else { return false };
+        if !self.maimed() {
+            self.top_up(i);
+        }
+        true
+    }
     fn missing(&self, c: IVec3) -> bool {
         // Grips swing through their own cells, and are not damage.
         crate::inside(c)
@@ -150,7 +185,7 @@ impl Sim {
         }
         if self.foam.left == 0 {
             if self.remaining <= 0. {
-                self.notify("FOAM EMPTY   /   FIND A CANISTER");
+                self.notify("FOAM EMPTY   /   RIGHT CLICK A CANISTER");
             }
             return;
         }

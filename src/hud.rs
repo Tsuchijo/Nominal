@@ -1043,13 +1043,15 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             }
             if s.tool != Tool::Hands {
                 if s.free_slot(nominal::modules::Size::Small).is_some() {
-                    h.center(50, 4, " R   STOW TOOL HERE ");
+                    h.center(48, 4, " R   STOW TOOL HERE ");
                 }
                 if s.tool == Tool::Foam {
                     let n = s.foam.percent();
                     let style = if n < 20 { 2 } else { 4 };
                     h.line(78, 53, style, &format!(" FOAM {n} % "));
-                    if n > 0 {
+                    if s.aimed_canister().is_some() {
+                        h.center(51, 3, " RIGHT CLICK   REFILL SPRAYER ");
+                    } else if n > 0 {
                         h.center(51, 3, " HOLD TO SPRAY THE EDGE OF A HOLE ");
                     }
                 } else if s.tool == Tool::Weld {
@@ -1153,6 +1155,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let text = format!(" {name}   {:.0} OF {most:.0}   /   {text} ", p.rounds);
                 h.center(51, style, &text);
             } else if let Some(i) = s.aimed_item() {
+                if s.aimed_canister().is_some() {
+                    let n = s.foam.percent();
+                    h.center(48, 4, &format!(" RIGHT CLICK   REFILL SPRAYER   {n} % "));
+                }
                 let i = &s.items[i];
                 let name = &i.spec().name;
                 let (style, text) = match i.spec().tool {
