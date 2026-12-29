@@ -286,7 +286,7 @@ impl Sim {
         self.arms.spraying = true;
         let ahead = self.basis()[0];
         // It pushes back.
-        self.velocity -= ahead * 14. * DT;
+        self.velocity -= ahead * SPRAY_PUSH.get() * DT;
         let eye = self.pos;
         let hull = &self.hull;
         for f in &mut self.fires {

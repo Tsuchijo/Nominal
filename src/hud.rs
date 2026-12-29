@@ -1100,13 +1100,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             });
             h.line(x, 54, if used { 3 } else { 4 }, &text);
             if s.tool == Tool::Hands && s.carry.is_none() {
-                let slot = s.free_slot(nominal::modules::Size::Small);
-                if let Some(p) = s.back.filter(|_| slot.is_some() && s.aimed_socket().is_none()) {
+                if let Some(p) = s.back.filter(|p| s.free_slot(p.kind).is_some() && s.aimed_socket().is_none()) {
                     h.center(50, 4, &format!(" R   PUT {} HERE ", p.spec().name));
                 }
             }
             if s.tool != Tool::Hands {
-                if s.free_slot(nominal::modules::Size::Small).is_some() {
+                let mut all = nominal::modules::catalog().items.iter();
+                let kind = all.position(|i| i.tool == Some(s.tool));
+                if kind.is_some_and(|k| s.free_slot(k).is_some()) {
                     h.center(48, 4, " R   STOW TOOL HERE ");
                 }
                 if s.tool == Tool::Foam {

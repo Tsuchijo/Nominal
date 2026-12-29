@@ -152,7 +152,7 @@ impl Sim {
         let ahead = self.basis()[0];
         let mut item = Item::new(p.kind, self.pos + ahead * 12.);
         item.fill = full(p.spec()).map(|_| p.left);
-        if let Some(s) = self.free_slot(item.spec().size) {
+        if let Some(s) = self.free_slot(item.kind) {
             item.secure(s, &self.slots[s]);
         } else if self.hull.solid_at(item.pos, item.half() * 1.8) {
             return self.notify("NO ROOM TO PUT IT DOWN HERE");

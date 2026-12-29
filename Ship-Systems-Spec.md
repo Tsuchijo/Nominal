@@ -163,7 +163,7 @@ Built. `REPAIR_STATION` is an upright device with three bots and a screen. Two f
 
 - Bots use what is on the shelves: one canister or one hull plate each at a time. Copper is free, as with the repair tool.
 - Leaks first, then welding. Settings: auto deploy, seal, weld, wires first, airless rooms, and 0 to 3 of each kept on the shelves.
-- They never open a door between air and space, and keep out of hangars and of airlocks in use.
+- They never open a door between air and space, and keep out of airlocks in use. They go into a hangar only for supplies, not to mend it.
 - They stay indoors, but reach through a wall to what is right behind it. Lost rooms are skipped.
 - Nothing can hit or destroy a bot yet.
 - Possible later: going outside through an airlock, taking damage, more bots per station.
@@ -195,7 +195,7 @@ Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each
 - Plugs go first, then foam, plates, fuel and slugs. What there is no room for is passed over. Otherwise a ship with worn plugs could be stuck behind a case that it has no power for.
 - It has a breaker row of its own. A ship that cannot spare the power trips its breaker.
 - `CRAFTER_UNIT` is the same for the wall of a room, with a tray for two pieces. All crafters of a ship share their hoppers and make one thing at a time.
-- Repair bots order foam, hull plates and door seals from a crafter in a room, up to a number set on their station. A hangar is open to space, so they do not go there.
+- Repair bots order foam, hull plates and door seals from a crafter in a room, up to a number set on their station. If it lacks metal or ice they fetch cubes from the hangar, one bot at a time, and cycle the bay lock on the way. With no crafter in a room they use the one in the hangar.
 
 ## Large reactor
 

@@ -701,8 +701,7 @@ impl Sim {
     pub(crate) fn stash(&mut self, kind: usize) {
         let mut item = Item::new(kind, self.pos);
         let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
-        let size = item.spec().size;
-        let free = (0..self.slots.len()).find(|i| self.slots[*i].size >= size && !used.contains(i));
+        let free = (0..self.slots.len()).find(|i| self.slots[*i].takes(kind) && !used.contains(i));
         match free {
             Some(i) => item.secure(i, &self.slots[i]),
             None => {

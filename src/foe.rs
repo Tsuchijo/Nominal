@@ -1233,7 +1233,7 @@ impl Sim {
     /// Places to pass on the way from one part of the ship to another. Empty if
     /// there is no way.
     pub fn route(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
-        self.way(from, to, (RADIUS + 0.2, 2), |i| !self.barred(i), |_| true)
+        self.way(from, to, (RADIUS + 0.2, 2), |i| !self.hatches[i].outer && !self.barred(i), |_| true)
     }
     /// The same for something of another size, which looks this many steps around either
     /// end for a place to be, and gets through the doors that `opens` says and the rooms
@@ -1244,7 +1244,7 @@ impl Sim {
         let node = |p: Vec3| (p / STEP as f32).floor().as_ivec3();
         // Those that do not open for them are walls.
         let doors: Vec<_> = (self.hatches.iter().enumerate())
-            .filter(|(i, h)| !h.outer && !h.sealed() && opens(*i))
+            .filter(|(i, h)| !h.sealed() && opens(*i))
             .map(|(_, h)| h)
             .collect();
         let open = |c: IVec3| {

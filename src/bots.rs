@@ -5,13 +5,18 @@
 //! a time, and puts back what is left. They get everywhere that there is a way to
 //! through the ship, and never go outside. While there is nothing to mend they fill
 //! the shelves from the crafter. They never open a door between air and space, and keep
-//! out of hangars and of airlocks that are in use.
+//! out of airlocks that are in use. One at a time goes into a hangar for metal and ice,
+//! through the lock in front of it, which it empties and fills as people do.
 use crate::{
+    airlock::Phase,
+    asteroid::{ICE, METAL},
     index,
     items::Item,
     life::LOW,
     modules::{System, Size},
     pack::{self, Pack},
+    press::Tray,
+    salvage::Worth,
     ship::Device,
     sim::{Sim, DT},
     weld::Chip,
@@ -39,6 +44,8 @@ const SQUIRT: f32 = 0.16;
 const SWEEP: f32 = 1.;
 /// Seconds until they try a place again that they did not get to.
 const RETRY: f32 = 25.;
+/// Seconds that one waits for a lock before it gives up.
+const PATIENCE: f32 = 40.;
 /// How close two spots are that count as one, in cells.
 const SAME: f32 = 15.;
 /// Rows of the panel with something to touch, from the top one down.
@@ -75,6 +82,8 @@ pub enum Task {
     Fetch(u32),
     /// Off the pile of a crafter: which pile, and the place in it.
     Take(usize, usize),
+    /// Metal or ice into the crafter with this pod.
+    Feed(usize),
     /// Back onto a shelf.
     Stow(usize),
     Seal(Vec3),
@@ -93,6 +102,10 @@ pub struct Bot {
     pub task: Task,
     /// A canister of foam or a hull plate.
     pub load: Option<Pack>,
+    /// What is in it, if that is a cube.
+    pub cube: Option<Worth>,
+    /// Seconds spent waiting for a lock.
+    lag: f32,
     pub chips: Vec<Chip>,
     /// Where its arc is burning.
     pub arc: Option<Vec3>,
@@ -185,6 +198,7 @@ impl Bot {
             Task::Docked => "IN ITS BAY",
             Task::Home => "COMING BACK",
             Task::Fetch(_) | Task::Take(..) => "FETCHING",
+            Task::Feed(_) => "HAULING",
             Task::Stow(_) => "STOWING",
             Task::Seal(_) => "SEALING",
             Task::Weld(_) => "WELDING",
@@ -193,7 +207,9 @@ impl Bot {
     }
     /// Middle of a plate that it carries below.
     pub fn slung(&self) -> (Vec3, Quat) {
-        (self.pos + self.turn * Vec3::new(0., -7.5, 1.), self.turn)
+        // Cubes are larger than what it hauls otherwise.
+        let low = if self.cube.is_some() { -11. } else { -7.5 };
+        (self.pos + self.turn * Vec3::new(0., low, 1.), self.turn)
     }
     fn stop(&mut self) {
         self.path.clear();
@@ -206,6 +222,12 @@ fn full(spec: &crate::modules::ItemSpec) -> u32 {
         true => crate::foam::FULL,
         false => pack::FULL,
     }
+}
+/// A lock with a door to a hangar, and which hatch that is.
+#[derive(Clone, Copy)]
+struct BayLock {
+    pod: usize,
+    outer: usize,
 }
 /// How a trip is going.
 #[derive(PartialEq)]
@@ -301,6 +323,8 @@ impl Sim {
                     turn: crate::camera::level(out),
                     task: Task::Docked,
                     load: None,
+                    cube: None,
+                    lag: 0.,
                     chips: Vec::new(),
                     arc: None,
                     aim: None,
@@ -379,7 +403,7 @@ impl Sim {
             self.bots.all[k] = b;
         }
         // Nobody has to hear of every trip to the crafter.
-        let mends = |b: &Bot| matches!(b.task, Task::Seal(_) | Task::Weld(_) | Task::Fetch(_));
+        let mends = |b: &Bot| matches!(b.task, Task::Seal(_) | Task::Weld(_) | Task::Fetch(_)) && b.aim.is_some();
         let out = match self.bots.out {
             true => self.bots.all.iter().any(|b| b.task != Task::Docked),
             false => self.bots.all.iter().any(mends),
@@ -476,6 +500,7 @@ impl Sim {
                         let item = self.remove_item(i);
                         let left = item.fill.unwrap_or(full(item.spec()));
                         b.load = Some(Pack { kind: item.kind, left });
+                        b.cube = item.worth;
                         self.done(b);
                     }
                 }
@@ -493,8 +518,24 @@ impl Sim {
                         if let Some(item) = self.take_stored(pile, i) {
                             let left = item.fill.unwrap_or(full(item.spec()));
                             b.load = Some(Pack { kind: item.kind, left });
+                            b.cube = item.worth;
                             self.survey();
                         }
+                        self.done(b);
+                    }
+                }
+            }
+            Task::Feed(pod) => {
+                let at = self.ship.pods[pod].center;
+                let Some(ore) = b.cube.as_ref().and_then(|w| self.press_takes(w)) else {
+                    return self.done(b);
+                };
+                match self.fly_bot(k, b, at, 24.) {
+                    Trip::Going => {}
+                    Trip::NoWay => self.give_up(b, at),
+                    Trip::There => {
+                        b.load = None;
+                        self.press.stock[ore] += b.cube.take().map_or(0., |w| w.metals[ore]);
                         self.done(b);
                     }
                 }
@@ -511,6 +552,7 @@ impl Sim {
                         if let Some(l) = b.load.take() {
                             let mut item = Item::new(l.kind, at);
                             item.fill = Some(l.left).filter(|n| *n < full(l.spec()));
+                            item.worth = b.cube.take();
                             item.secure(s, &self.slots[s]);
                             self.items.push(item);
                         }
@@ -708,7 +750,7 @@ impl Sim {
                     }
                     b.aim = Some(at);
                     if b.has(false) || !s.plate {
-                        match self.reachable(b, at) {
+                        match self.reachable(b, at, false) {
                             true => return Task::Weld(s.at),
                             false => return idle,
                         }
@@ -724,7 +766,14 @@ impl Sim {
         }
         b.aim = None;
         if o.auto || self.bots.sent {
-            if let Some(t) = self.restock(b, &others) {
+            // A cube is on its way to where it is of use.
+            if let Some(ore) = b.cube.as_ref().and_then(|w| self.press_takes(w)) {
+                debug_assert!(ore == METAL || ore == ICE);
+                if let Some(t) = self.feeder(k, b).map(Task::Feed) {
+                    return t;
+                }
+            }
+            if let Some(t) = self.restock(k, b, &others) {
                 return t;
             }
         }
@@ -747,7 +796,7 @@ impl Sim {
     }
     /// Fill the shelves from a crafter that they can get to: order what is short, and
     /// carry off what is ready.
-    fn restock(&mut self, b: &Bot, others: &[Task]) -> Option<Task> {
+    fn restock(&mut self, k: usize, b: &Bot, others: &[Task]) -> Option<Task> {
         self.bots.lack = None;
         let goal = self.bots.orders.stock;
         if goal == 0 {
@@ -765,17 +814,18 @@ impl Sim {
             self.press.want = None;
             return None;
         }
-        let shut = |p: usize| {
-            let room = self.ship.tile_pod(self.ship.pods[p].center);
-            let bad = |c: &crate::breach::Cabin| room.is_none_or(|r| c.shunned(r));
-            self.cabin.as_ref().is_some_and(bad) || self.bots.closed(self.ship.pods[p].center)
-        };
-        let Some((pod, pile)) = self.crafters().into_iter().find(|c| !shut(c.0)) else {
+        // Rather one in a room than in a hangar.
+        let mut open = self.crafters();
+        open.retain(|c| self.open_to(self.ship.pods[c.0].center));
+        open.sort_by_key(|c| self.in_bay(self.ship.pods[c.0].center));
+        let Some(&(pod, pile)) = open.first() else {
             let any = self.ship.pods.iter().any(|p| p.system == System::Crafter);
             self.bots.lack = any.then_some("NO CRAFTER IN REACH");
             return None;
         };
         let at = self.ship.pods[pod].center;
+        // Only one of them is out in a hangar at a time.
+        let far = self.in_bay(at) && !self.may_leave(k, b);
         let ready: Vec<(usize, usize)> = (self.piles[pile].cubes.iter().enumerate())
             .filter_map(|(i, c)| Some((i, c.as_ref()?.item.kind)))
             .collect();
@@ -787,7 +837,7 @@ impl Sim {
             // Something else is in the way of what they need.
             pick = ready.iter().find(free).copied();
         }
-        if let Some((i, kind)) = pick {
+        if let Some((i, kind)) = pick.filter(|_| !far) {
             if b.load.is_some() {
                 return self.shelf(b, others).map(Task::Stow);
             }
@@ -796,7 +846,7 @@ impl Sim {
                 self.bots.lack = Some("NO ROOM ON THE SHELVES");
                 return None;
             }
-            return self.reachable(b, at).then_some(Task::Take(pile, i));
+            return self.reachable(b, at, true).then_some(Task::Take(pile, i));
         }
         if self.press.order.is_some() || self.press.want.is_some() {
             return None;
@@ -807,10 +857,23 @@ impl Sim {
             let r = crate::craft::RECIPES.iter().position(|r| r.item == Some(GOODS[g]))?;
             let recipe = &crate::craft::RECIPES[r];
             if !self.stocked(recipe) {
-                self.bots.lack = Some(match recipe.ore == crate::asteroid::ICE {
-                    true => "THE CRAFTER NEEDS ICE",
-                    false => "THE CRAFTER NEEDS METAL",
-                });
+                let ore = recipe.ore;
+                // Whoever has some already is on the way with it.
+                let coming = |b: &Bot| b.cube.as_ref().is_some_and(|w| w.metals[ore] > 0.);
+                if self.bots.all.iter().any(coming) {
+                    continue;
+                }
+                match self.ore_near(k, b, ore, others) {
+                    Some(Some(t)) => return Some(t),
+                    // Somebody is after it, or has to come back first.
+                    Some(None) => {}
+                    None => {
+                        self.bots.lack = Some(match ore == ICE {
+                            true => "THE CRAFTER NEEDS ICE",
+                            false => "THE CRAFTER NEEDS METAL",
+                        })
+                    }
+                }
                 continue;
             }
             let load = Bot { load: Some(Pack { kind: kinds[g], left: 1 }), ..b.clone() };
@@ -818,17 +881,70 @@ impl Sim {
                 self.bots.lack = Some("NO ROOM ON THE SHELVES");
                 continue;
             }
-            if self.reachable(b, at) {
+            if self.reachable(b, at, true) {
                 self.press.want = Some((r, pile));
             }
             break;
         }
         None
     }
+    /// Which of the two hoppers of the crafter has room for a cube.
+    fn press_takes(&self, w: &Worth) -> Option<usize> {
+        let most = crate::craft::MOST + 1e-3;
+        [METAL, ICE].into_iter().find(|&o| w.metals[o] > 0. && self.press.stock[o] + w.metals[o] <= most)
+    }
+    /// The nearest crafter to put a cube into. They share what is in them.
+    fn feeder(&mut self, k: usize, b: &Bot) -> Option<usize> {
+        let leave = self.may_leave(k, b);
+        let mut all: Vec<(f32, usize)> = (self.crafters().into_iter())
+            .map(|c| (self.ship.pods[c.0].center, c.0))
+            .filter(|c| self.open_to(c.0) && (leave || !self.in_bay(c.0)))
+            // Not through a lock if there is one on this side.
+            .map(|c| (c.0.distance(b.pos) + if self.in_bay(c.0) != self.in_bay(b.pos) { 1e4 } else { 0. }, c.1))
+            .collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let pod = all.first()?.1;
+        self.reachable(b, self.ship.pods[pod].center, true).then_some(pod)
+    }
+    /// A trip for a cube of metal or ice, on a shelf, in a pen or on the tray of a
+    /// compactor. None if there is no such thing aboard, and Some(None) if somebody else
+    /// is at it.
+    fn ore_near(&mut self, k: usize, b: &Bot, ore: usize, others: &[Task]) -> Option<Option<Task>> {
+        // Nothing with gold in it, nor crates.
+        let fits = |i: &Item| {
+            let w = i.worth.as_ref().filter(|w| !w.finds());
+            w.is_some_and(|w| w.metals[ore] > 0. && self.press_takes(w) == Some(ore)) && i.spec().id == crate::asteroid::ORES[ore].cube
+        };
+        let mut all: Vec<(Vec3, Task)> = (self.items.iter())
+            .filter(|i| i.slot.is_some() && fits(i))
+            .map(|i| (i.pos, Task::Fetch(i.id)))
+            .collect();
+        for (n, p) in self.piles.iter().enumerate().filter(|(_, p)| p.tray != Tray::Made) {
+            for i in (0..p.cubes.len()).filter(|i| p.top(*i) == Some(*i)) {
+                if p.cubes[i].as_ref().is_some_and(|c| fits(&c.item)) {
+                    let (lo, hi) = p.place(i);
+                    all.push(((lo + hi + 1).as_vec3() * 0.5, Task::Take(n, i)));
+                }
+            }
+        }
+        all.retain(|a| self.open_to(a.0));
+        if all.is_empty() {
+            return None;
+        }
+        let leave = self.may_leave(k, b);
+        all.retain(|a| (leave || !self.in_bay(a.0)) && !others.contains(&a.1));
+        let far = |a: &Vec3| a.distance(b.pos) + if self.in_bay(*a) { 1e4 } else { 0. };
+        all.sort_by(|a, b| far(&a.0).total_cmp(&far(&b.0)));
+        let Some(&(at, task)) = all.first() else { return Some(None) };
+        if b.load.is_some() {
+            return Some(self.shelf(b, others).map(Task::Stow));
+        }
+        self.reachable(b, at, true).then_some(Some(task))
+    }
     /// Get what a job at `at` takes. `Wait` is that it is at hand already, and None that
     /// there is none, or no way there.
     fn supplied(&mut self, k: usize, b: &Bot, foam: bool, at: Vec3) -> Option<Task> {
-        if self.bots.closed(at) || !self.reachable(b, at) {
+        if self.bots.closed(at) || !self.reachable(b, at, false) {
             return None;
         }
         if b.has(foam) {
@@ -839,7 +955,7 @@ impl Sim {
             .map(|o| o.1.task)
             .collect();
         let mut left: Vec<(f32, u32)> = (self.items.iter())
-            .filter(|i| i.slot.is_some() && fits(i, foam))
+            .filter(|i| i.slot.is_some() && fits(i, foam) && !self.in_bay(i.pos))
             .filter(|i| others.iter().all(|t| *t != Task::Fetch(i.id)))
             .map(|i| (i.pos.distance(b.pos) + if self.bots.closed(i.pos) { 1e6 } else { 0. }, i.id))
             .collect();
@@ -862,17 +978,28 @@ impl Sim {
     fn shelf(&self, b: &Bot, others: &[Task]) -> Option<usize> {
         let size: Size = b.load?.spec().size;
         (0..self.slots.len())
-            .filter(|s| self.slots[*s].size >= size && self.empty_slot(*s))
-            .filter(|s| !others.contains(&Task::Stow(*s)) && !self.bots.closed(self.slots[*s].pos))
+            .filter(|s| self.slots[*s].only.is_none() && self.slots[*s].size >= size && self.empty_slot(*s))
+            .filter(|s| !self.in_bay(self.slots[*s].pos) && !others.contains(&Task::Stow(*s)) && !self.bots.closed(self.slots[*s].pos))
             .min_by(|a, c| {
                 let far = |s: usize| self.slots[s].pos.distance(b.pos);
                 far(*a).total_cmp(&far(*c))
             })
     }
     /// Whether there is a way to a place. If not, it is left alone for a while.
-    fn reachable(&mut self, b: &Bot, at: Vec3) -> bool {
+    /// `bay` is whether it may be in a hangar.
+    fn reachable(&mut self, b: &Bot, at: Vec3, bay: bool) -> bool {
         let from = self.start(b);
-        let there = !self.bot_way(from, at).is_empty();
+        let there = match (self.in_bay(from), self.in_bay(at)) {
+            (_, true) if !bay => false,
+            (a, z) if a == z => !self.bot_way(from, at).is_empty(),
+            // Up to the lock on this side, and on from there on the other.
+            (out, _) => self.bay_lock(from).is_some_and(|l| {
+                let (inside, outside) = if out { (at, from) } else { (from, at) };
+                let mid = self.ship.pods[l.pod].center;
+                let near = self.ship.tile_pod(inside) == Some(l.pod);
+                (near || !self.lock_way(inside, mid, l).is_empty()) && !self.bay_way(mid, outside, l, true).is_empty()
+            }),
+        };
         if !there {
             self.bots.cut_off.push((at, RETRY));
         }
@@ -884,7 +1011,139 @@ impl Sim {
         let bay = bay.filter(|(at, _)| at.distance(b.pos) < 12.);
         bay.map_or(b.pos, |(at, out)| at + out * 16.)
     }
+    /// Whether a place is in a hangar, which is open to space.
+    fn in_bay(&self, at: Vec3) -> bool {
+        let pod = self.ship.tile_pod(at);
+        pod.zip(self.cabin.as_ref()).is_some_and(|(p, c)| !c.air.holds(p))
+    }
+    /// Whether they go to a place in a room or a hangar at all.
+    fn open_to(&self, at: Vec3) -> bool {
+        let Some(pod) = self.ship.tile_pod(at).filter(|_| !self.bots.closed(at)) else {
+            return false;
+        };
+        match self.in_bay(at) {
+            true => self.bots.orders.vacuum && self.bay_lock(at).is_some(),
+            false => self.cabin.as_ref().is_none_or(|c| !c.shunned(pod)),
+        }
+    }
+    /// Whether bot `k` may go to a hangar. One at a time does, so that nobody has to
+    /// wait for anybody at the lock.
+    fn may_leave(&self, k: usize, b: &Bot) -> bool {
+        let out = |o: &Bot| {
+            let lock = self.bay_lock(o.pos).map(|l| l.pod);
+            let there = match o.task {
+                Task::Feed(p) => self.in_bay(self.ship.pods[p].center),
+                Task::Take(p, i) => self.in_bay(self.piles[p].place(i).0.as_vec3() + 0.5),
+                Task::Fetch(id) => self.items.iter().any(|i| i.id == id && self.in_bay(i.pos)),
+                _ => false,
+            };
+            there || self.in_bay(o.pos) || lock.is_some() && self.ship.tile_pod(o.pos) == lock
+        };
+        self.in_bay(b.pos) || !self.bots.all.iter().enumerate().any(|(n, o)| n != k && out(o))
+    }
+    /// The nearest lock between the rooms and a hangar that is whole.
+    fn bay_lock(&self, from: Vec3) -> Option<BayLock> {
+        let c = self.cabin.as_ref()?;
+        let works = |i: usize| !self.hatches[i].dead && !self.hatches[i].sealed();
+        let all = (0..c.locks.len()).filter(|p| c.locks[*p].is_some() && c.air.holds(*p));
+        let all = all.filter(|p| c.holes.iter().all(|h| h.pod != *p || h.radius <= 0.));
+        let all = all.filter_map(|pod| {
+            let ways = c.ways(pod);
+            let bay = |i: usize| self.beside(i).iter().any(|p| !c.air.holds(*p));
+            let outer = ways.iter().find(|w| w.1.is_none() && works(w.0) && bay(w.0))?.0;
+            // With a second way out it would not hold what is let in.
+            ways.iter().any(|w| w.1.is_some() && works(w.0) && !self.hatches[w.0].outer).then_some(BayLock { pod, outer })
+        });
+        let far = |l: &BayLock| self.ship.pods[l.pod].center.distance(from);
+        all.min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+    /// A way through the rooms to a lock, and one from there through the hangar. That one
+    /// leads through its outer door only once there is no air behind it, or if `plan`.
+    fn lock_way(&self, from: Vec3, to: Vec3, l: BayLock) -> Vec<Vec3> {
+        let shut = |p: usize| self.cabin.as_ref().is_some_and(|c| c.shunned(p));
+        let here = self.ship.tile_pod(from);
+        let enters = |p: usize| here == Some(p) || p == l.pod || !shut(p);
+        self.way(from, to, (GIRTH + 1., 3), |i| self.bot_door(i) || self.beside(i).contains(&l.pod) && !self.hatches[i].outer, enters)
+    }
+    fn bay_way(&self, from: Vec3, to: Vec3, l: BayLock, plan: bool) -> Vec<Vec3> {
+        let enters = |p: usize| p == l.pod || self.cabin.as_ref().is_some_and(|c| !c.air.holds(p));
+        self.way(from, to, (GIRTH + 1., 3), |i| i == l.outer && (plan || self.lock_dry(l)), enters)
+    }
+    /// Whether the outer door of a lock may be opened, and its inner ones.
+    fn lock_dry(&self, l: BayLock) -> bool {
+        self.cabin.as_ref().is_some_and(|c| c.phase(l.pod) == Some(Phase::Empty) && !c.ajar(l.pod).0)
+    }
+    fn lock_wet(&self, l: BayLock) -> bool {
+        self.cabin.as_ref().is_some_and(|c| !c.shunned(l.pod))
+    }
+    /// Shut the doors of a lock and change the air in it, unless somebody is in the way.
+    fn turn_lock(&mut self, l: BayLock, empty: bool) {
+        let Some(c) = &self.cabin else { return };
+        let (ways, ajar) = (c.ways(l.pod), c.ajar(l.pod));
+        if self.crowd().any(|p| self.ship.tile_pod(p) == Some(l.pod)) {
+            return;
+        }
+        for (i, ..) in ways {
+            // Before it empties the inner ones have to be shut, and before it fills
+            // the outer one. In the end it is all of them.
+            let at = self.hatches[i].center.as_vec3() + 0.5;
+            let near = self.crowd().chain(self.bots.places()).any(|p| p.distance(at) < 20.);
+            if !self.hatches[i].dead && !near {
+                self.hatches[i].closing = true;
+            }
+        }
+        if ajar == (false, false) {
+            self.pump_quietly(l.pod, empty);
+        }
+    }
+    /// The part of a trip between the rooms and a hangar that has to do with the lock:
+    /// None if there is nothing of the kind to do now.
+    fn pass_lock(&mut self, k: usize, b: &mut Bot, to: Vec3) -> Option<Trip> {
+        let here = self.ship.tile_pod(b.pos);
+        let l = self.bay_lock(b.pos)?;
+        let (within, out, bay) = (here == Some(l.pod), self.in_bay(b.pos), self.in_bay(to));
+        if within {
+            let ready = if bay { self.lock_dry(l) } else { self.lock_wet(l) };
+            // In a lock that has lost its air for good there is nothing to wait for.
+            let used = bay || out || self.cabin.as_ref().is_some_and(|c| c.held(l.pod) || c.ajar(l.pod).1);
+            if ready || !used {
+                b.lag = 0.;
+                return None;
+            }
+        } else if out == bay {
+            b.lag = 0.;
+            return None;
+        } else if if out { self.lock_dry(l) } else { self.lock_wet(l) } {
+            b.lag = 0.;
+            // Right into the middle of it, clear of the doors.
+            return Some(match self.fly_to(k, b, self.ship.pods[l.pod].center, 0.) {
+                Trip::NoWay => Trip::NoWay,
+                _ => Trip::Going,
+            });
+        }
+        // Wait for the pump, in the middle of the lock or outside of it.
+        b.lag += DT;
+        if b.lag > PATIENCE {
+            b.lag = 0.;
+            return Some(Trip::NoWay);
+        }
+        self.turn_lock(l, if within { bay } else { out });
+        match within {
+            true => {
+                let off = self.ship.pods[l.pod].center - b.pos;
+                b.path.clear();
+                self.push_bot(k, b, off.clamp_length_max(20.));
+            }
+            false => self.hover(k, b),
+        }
+        b.goal = None;
+        Some(Trip::Going)
+    }
     fn bot_way(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
+        let lock = self.bay_lock(from);
+        if let Some(l) = lock.filter(|_| self.in_bay(from) || self.in_bay(to)) {
+            return self.bay_way(from, to, l, false);
+        }
         let here = self.ship.tile_pod(from);
         let enters = |p: usize| here == Some(p) || self.cabin.as_ref().is_none_or(|c| !c.shunned(p));
         self.way(from, to, (GIRTH + 1., 3), |i| self.bot_door(i), enters)
@@ -892,6 +1151,9 @@ impl Sim {
     /// Whether they may go through a door. Never from air into a room that is open to
     /// space, and into others without air only if they are told to.
     fn bot_door(&self, i: usize) -> bool {
+        if self.hatches[i].outer {
+            return false;
+        }
         let Some(c) = &self.cabin else { return true };
         let sides = self.beside(i);
         let airy = |p: &usize| c.air.pressure(*p) >= LOW;
@@ -900,8 +1162,15 @@ impl Sim {
         lets && safe && (self.bots.orders.vacuum || sides.iter().all(airy))
     }
     /// Fly on toward a place, until there is a clear view of it from `near` cells away.
-    /// With 0 for that it goes as close as it can.
+    /// With 0 for that it goes as close as it can. Between the rooms and a hangar that
+    /// takes a lock.
     fn fly_bot(&mut self, k: usize, b: &mut Bot, to: Vec3, near: f32) -> Trip {
+        match self.pass_lock(k, b, to) {
+            Some(t) => t,
+            None => self.fly_to(k, b, to, near),
+        }
+    }
+    fn fly_to(&mut self, k: usize, b: &mut Bot, to: Vec3, near: f32) -> Trip {
         let far = b.pos.distance(to);
         let clear = |s: &Sim| {
             let way = (to - b.pos).normalize_or_zero();
@@ -990,7 +1259,7 @@ impl Sim {
     fn open_for(&mut self, b: &mut Bot, next: Vec3) {
         for i in 0..self.hatches.len() {
             let h = &self.hatches[i];
-            if !h.closing || h.outer || h.dead || h.sealed() {
+            if !h.closing || h.dead || h.sealed() {
                 continue;
             }
             let c = h.center.as_vec3() + 0.5;
@@ -1003,11 +1272,17 @@ impl Sim {
             if self.bots.all.iter().any(held) {
                 continue;
             }
-            if c.distance(b.pos) < 45. && ahead && c.distance(next) < 45. && self.bot_door(i) {
+            if c.distance(b.pos) < 45. && ahead && c.distance(next) < 45. && (self.bot_door(i) || self.lets_out(b, i)) {
                 self.hatches[i].closing = false;
                 b.doors.push(i);
             }
         }
+    }
+    /// Whether a door is that of a lock without air to a hangar, on its way through there.
+    fn lets_out(&self, b: &Bot, i: usize) -> bool {
+        let l = self.bay_lock(b.pos).filter(|l| l.outer == i);
+        let here = self.ship.tile_pod(b.pos);
+        l.is_some_and(|l| self.lock_dry(l) && (here == Some(l.pod) || self.in_bay(b.pos)))
     }
     /// Whether a cell belongs to the leaf of a door.
     fn in_leaf(&self, i: usize, at: IVec3) -> bool {

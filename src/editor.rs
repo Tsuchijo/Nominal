@@ -876,7 +876,7 @@ impl Editor {
             .hardpoints()
             .filter(|h| h.inside() && !self.inspect && !roomy)
             .filter(|h| self.module().indoors() && !taken(h))
-            .filter(|_| bay || self.module().system == System::Socket)
+            .filter(|_| bay || self.module().system.flat())
             .filter(|h| ray.dot(h.dir.as_vec3()) < 0.)
             .filter_map(|h| Some((h, None, meets(plate(&h))?)));
         // In a room it can go anywhere, so find the wall behind.

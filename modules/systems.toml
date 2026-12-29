@@ -29,7 +29,7 @@ hardpoints = [
 ]
 fixtures = ["command deck"]
 # In the middle of the front of the lockers, which no door can take away.
-built = ["POWER_PORT aft@0,0,1 32 1"]
+built = ["POWER_PORT aft@0,0,1 32 1", "EXTINGUISHER_MOUNT aft@0,0,1 24 1"]
 pack = [-20, 32]
 stats = { mass = 7, draw = 2, battery = 96, discharge = 5, gyro = 160, heat = 0.6, rooms = 10 }
 draw = [
@@ -77,7 +77,7 @@ at = [26, 5, 98]
 count = [2, 2, 4]
 step = [12, 12, 13]
 # Tools on the port side, what refills them to starboard.
-holds = ["SPRAYER", "FOAM", "SPRAYER", "FOAM", "WELDER", "PLATES", "WELDER", "PLATES", "EXTINGUISHER"]
+holds = ["SPRAYER", "FOAM", "SPRAYER", "FOAM", "WELDER", "PLATES", "WELDER", "PLATES"]
 
 # More of them low down at the front end.
 [[module.store]]
@@ -163,6 +163,7 @@ stats = { mass = 36, toughness = 2, power = 45, battery = 140, discharge = 9, he
 [[module]]
 id = "ENGINE"
 inside = ["small port 0 -4", "small starboard 0 -4"]
+built = ["EXTINGUISHER_MOUNT fore 18 0"]
 name = "MAIN ENGINE"
 group = "SYSTEMS"
 note = "PUSHES AWAY FROM ITS NOZZLE. FACES ANY WAY"

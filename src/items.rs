@@ -49,12 +49,13 @@ impl Item {
     }
     /// Rest on the tray of slot `i` rather than hang in the middle of it.
     pub fn secure(&mut self, i: usize, slot: &Slot) {
+        let held = slot.only.map(|o| o.1);
         let gap = slot_half(slot.size) as f32 + 0.5 - self.half();
         self.slot = Some(i);
-        self.pos = slot.pos - slot.up.as_vec3() * gap;
+        self.pos = slot.pos - slot.up.as_vec3() * if held.is_some() { 0. } else { gap };
         self.velocity = Vec3::ZERO;
         self.spin = Vec3::ZERO;
-        self.rotation = Quat::IDENTITY;
+        self.rotation = held.unwrap_or(Quat::IDENTITY);
     }
     pub fn spec(&self) -> &'static ItemSpec {
         &catalog().items[self.kind]
@@ -75,6 +76,15 @@ pub struct Slot {
     /// Tray cell. Without it there is nothing to hold on to.
     pub root: IVec3,
     pub up: IVec3,
+    /// A bracket for one kind of item, and how that hangs there.
+    pub only: Option<(usize, Quat)>,
+}
+impl Slot {
+    /// Whether an item of a kind goes here.
+    pub fn takes(&self, kind: usize) -> bool {
+        let size = catalog().items[kind].size;
+        self.only.map_or(self.size >= size, |o| o.0 == kind)
+    }
 }
 /// What a click would do with the item in hand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -188,7 +198,7 @@ impl Sim {
             return self.notify("TAKE THE TOOL TO STOW IN HAND FIRST");
         };
         let mut item = Item::new(kind, self.pos);
-        let Some(s) = self.free_slot(item.spec().size) else {
+        let Some(s) = self.free_slot(kind) else {
             return self.notify("FACE AN EMPTY STORAGE SLOT TO STOW IT");
         };
         item.secure(s, &self.slots[s]);
@@ -213,7 +223,7 @@ impl Sim {
                 let mut item = Item::new(kind, self.pos + Vec3::Y * 6.);
                 let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
                 let mut slots = self.slots.iter().enumerate();
-                if let Some((i, s)) = slots.find(|(i, s)| s.size == spec.size && !used.contains(i))
+                if let Some((i, s)) = slots.find(|(i, s)| s.size == spec.size && s.takes(kind) && !used.contains(i))
                 {
                     item.secure(i, s);
                 }
@@ -222,14 +232,14 @@ impl Sim {
         }
     }
     /// Empty storage slot in view that takes this size.
-    pub fn free_slot(&self, size: Size) -> Option<usize> {
+    pub fn free_slot(&self, kind: usize) -> Option<usize> {
         let d = self.basis()[0];
         let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
         self.slots
             .iter()
             .enumerate()
             .filter(|(i, s)| {
-                s.size >= size && !used.contains(i) && !matches!(self.hull.get(s.root), 0 | 14)
+                s.takes(kind) && !used.contains(i) && !matches!(self.hull.get(s.root), 0 | 14)
             })
             .filter_map(|(i, s)| {
                 let to = s.pos - self.pos;
@@ -284,7 +294,7 @@ impl Sim {
         }
         // Racks may hang right over a pen. The view has to pass through a slot for
         // it to come first.
-        let slot = self.free_slot(item.spec().size);
+        let slot = self.free_slot(item.kind);
         if let Some(i) = slot.filter(|i| self.through(*i)) {
             return Some(Offer::Stow(i));
         }

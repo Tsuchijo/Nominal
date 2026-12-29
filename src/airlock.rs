@@ -28,12 +28,15 @@ pub(crate) struct Lock {
     phase: Phase,
     /// Air in the tank, in rooms full.
     tank: f32,
+    /// A bot works it, which nobody has to hear of.
+    quiet: bool,
 }
 impl Default for Lock {
     fn default() -> Self {
         Self {
             phase: Phase::Normal,
             tank: 1.,
+            quiet: false,
         }
     }
 }
@@ -147,7 +150,7 @@ impl Sim {
                 }
             }
             cabin.locks[pod] = Some(lock);
-            if let Some(text) = say {
+            if let Some(text) = say.filter(|_| !lock.quiet) {
                 self.announce(text);
             }
         }
@@ -172,6 +175,7 @@ impl Sim {
         let power = self.pump_power();
         let lock = self.cabin.as_mut().and_then(|c| c.locks[pod].as_mut());
         let Some(lock) = lock else { return true };
+        lock.quiet = false;
         match (out, lock.phase) {
             (true, _) if !power => return false,
             (true, Phase::Normal | Phase::Filling) => lock.phase = Phase::Emptying,
@@ -179,6 +183,13 @@ impl Sim {
             _ => {}
         }
         true
+    }
+    /// The same for a bot on its way through.
+    pub(crate) fn pump_quietly(&mut self, pod: usize, out: bool) {
+        self.pump(pod, out);
+        if let Some(lock) = self.cabin.as_mut().and_then(|c| c.locks[pod].as_mut()) {
+            lock.quiet = true;
+        }
     }
     pub(crate) fn touch_switch(&mut self, pod: usize) {
         let fills = self.switch_fills(pod);
@@ -189,6 +200,7 @@ impl Sim {
         let Some(lock) = &mut cabin.locks[pod] else {
             return;
         };
+        lock.quiet = false;
         let text = if inner {
             "SHUT THE INNER HATCH FIRST"
         } else if fills && outer {

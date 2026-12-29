@@ -87,7 +87,7 @@ pub struct Worth {
 }
 impl Worth {
     /// A cube of one metal, as heavy as the compactor makes them.
-    pub(crate) fn pure(metal: usize) -> Self {
+    pub fn pure(metal: usize) -> Self {
         let mut w = Self {
             tonnes: asteroid::ORES[metal].load,
             ..Default::default()

@@ -275,6 +275,7 @@ impl Sim {
                     | System::Camera
                     | System::Floodlight
                     | System::Socket
+                    | System::Bracket
                     | System::Crafter
                     | System::RepairStation
             );

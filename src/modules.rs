@@ -151,12 +151,19 @@ pub enum System {
     RepairStation,
     /// A power port on an inner wall, for tools and devices.
     Socket,
+    /// Holds a fire extinguisher on an inner wall.
+    Bracket,
     /// What a scan of another ship can tell. See scan.rs.
     LifeSensor,
     SystemSensor,
     DefenseSensor,
 }
 impl System {
+    /// Small things that sit flat on an inner wall, at the places for them or anywhere
+    /// in a plain room.
+    pub fn flat(self) -> bool {
+        matches!(self, System::Socket | System::Bracket)
+    }
     /// Something a gunner aims.
     pub fn weapon(self) -> bool {
         matches!(
@@ -324,6 +331,8 @@ pub struct Store {
     /// Items here at launch.
     #[serde(default)]
     pub holds: Vec<String>,
+    /// The one item that goes here. There is no tray then, so draw what holds it.
+    pub only: Option<String>,
 }
 impl Store {
     pub fn places(&self) -> i32 {
@@ -482,6 +491,7 @@ impl Spec {
                     | System::Camera
                     | System::Floodlight
                     | System::Socket
+                    | System::Bracket
                     | System::Tank
                     | System::Battery
                     | System::Magazine
@@ -924,7 +934,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         }
         draw.push((d, m));
     }
-    for s in &raw.store {
+    for s in raw.store.iter().filter(|s| s.only.is_none()) {
         if s.count.iter().any(|n| !(1..=16).contains(n)) {
             return Err("store counts run from 1 to 16".into());
         }
@@ -954,7 +964,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
     let mut bulk: Vec<Block> = raw.bulk.iter().map(block).collect();
     let solid = draw.iter().filter(|(_, m)| *m != 0);
     bulk.extend(solid.flat_map(|(d, _)| d.extents()));
-    for s in &raw.store {
+    for s in raw.store.iter().filter(|s| s.only.is_none()) {
         let (half, step) = (slot_half(s.size), IVec3::from(s.step));
         for k in 0..s.places() {
             let n = IVec3::from(s.count);
@@ -1175,7 +1185,7 @@ impl Catalog {
                 .and_then(|t| t.try_into::<Raw>().map_err(|e| e.to_string()))
                 .and_then(build)
                 .and_then(|s| {
-                    let holds = s.store.iter().flat_map(|s| &s.holds);
+                    let holds = s.store.iter().flat_map(|s| s.holds.iter().chain(&s.only));
                     for h in holds {
                         if !items.iter().any(|i| i.id == *h) {
                             return Err(format!("unknown item {h:?}"));

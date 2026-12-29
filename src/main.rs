@@ -64,7 +64,8 @@ const BODIES: usize = PARTS_AT
         + nominal::bridge::MOST
         + 4
         + 3 * (PLATES + 1)
-        + BOTS);
+        + BOTS
+        + BOTTLES);
 /// Most people to draw besides the one looking, and from how far, in cells.
 const PEOPLE: usize = 9;
 /// Switches drawn at once, the rows of their buffer, and how far off they show.
@@ -100,6 +101,8 @@ fn heave(now: f32, up: bool) -> f32 {
 const PLATES: usize = 4;
 /// Repair bots and what is left of the plates that they carry, all together.
 const BOTS: usize = 12;
+/// Fire extinguishers on walls and shelves that are drawn at once.
+const BOTTLES: usize = 6;
 const NEAR: f32 = 1200.;
 const PANELS: usize = 16;
 /// Guns drawn at once, on all ships together.
@@ -235,6 +238,9 @@ fn wield(eye: Vec3, head: glam::Quat, trunk: glam::Quat, tool: nominal::sim::Too
     let up = head * Vec3::Y;
     let left = under.map(|u| (spot + head * u, Clasp::Flat(up)));
     Some((mid, size, at, [Some((spot, Clasp::Round(up))), left]))
+}
+fn bottle(i: &nominal::items::Item) -> bool {
+    i.spec().tool == Some(nominal::sim::Tool::Extinguisher)
 }
 impl Game {
     /// Fireballs, tracers, motor flames and fragments. A count, then two rows each.
@@ -1203,11 +1209,12 @@ impl Game {
         let mut near: Vec<_> = s
             .items
             .iter()
+            .filter(|i| !bottle(i))
             .map(|i| (i.pos, i.rotation, i.spec(), i.half()))
             .collect();
         for o in s.others() {
             let link = Link::new(&o.flight, &s.flight);
-            let theirs = o.items.iter();
+            let theirs = o.items.iter().filter(|i| !bottle(i));
             near.extend(theirs.map(|i| {
                 (
                     link.point(i.pos),
@@ -1577,8 +1584,19 @@ impl Game {
         }
         bots.sort_by(|a, b| a.0.total_cmp(&b.0));
         let bots = bots.into_iter().take(BOTS).map(|b| b.1);
+        // Extinguishers have a model of their own wherever they are.
+        let own = s.items.iter().filter(|i| bottle(i)).map(|i| (i.pos, i.rotation));
+        let theirs = s.others().flat_map(|o| {
+            let link = Link::new(&o.flight, &s.flight);
+            o.items.iter().filter(|i| bottle(i)).map(move |i| (link.point(i.pos), link.turn * i.rotation))
+        });
+        let mut bottles: Vec<_> = own.chain(theirs).filter(|b| b.0.distance(s.pos) < NEAR).collect();
+        bottles.sort_by(|a, b| a.0.distance_squared(s.pos).total_cmp(&b.0.distance_squared(s.pos)));
+        let bottles = nominal::arms::prop(nominal::sim::Tool::Extinguisher).into_iter().flat_map(|(size, at, _)| {
+            bottles.iter().take(BOTTLES).map(move |(mid, turn)| (*mid, *turn, size, first + at))
+        });
         let tools = first..first + nominal::arms::bytes();
-        let all = all.chain(grips).chain(plates).chain(bots).chain(bridge);
+        let all = all.chain(grips).chain(bottles).chain(plates).chain(bots).chain(bridge);
         for (i, (center, rot, size, offset)) in all.take((BODIES - PARTS_AT) / 5).enumerate() {
             a[GUN][3] = (i + 1) as f32;
             let j = PARTS_AT + 5 * i;
@@ -2128,7 +2146,44 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             }
             look(s, to + Vec3::new(-14., 7., 22.), to);
         }
+        // The brackets for fire extinguishers, one after the other.
+        _ if view.starts_with("extinguisher") => {
+            let n = view.trim_start_matches("extinguisher").trim_start_matches('-').parse().unwrap_or(0);
+            let all = s.ship.pods.iter().filter(|p| p.system == System::Bracket);
+            let p = all.skip(n).next().expect("no bracket there");
+            let (to, out) = (p.center, p.normal.as_vec3());
+            s.crew.suited = true;
+            // From whichever side there is room.
+                let side = [12., -12.].map(|k| to + out * 28. + Vec3::Y.cross(out) * k + Vec3::Y * 5.);
+                let from = side.into_iter().find(|p| s.hull.pick_within(*p, (to - *p).normalize(), 24.).is_none());
+                look(s, from.unwrap_or(side[0]), to);
+        }
         // A crafter in a room, with a bot that fetches what it made.
+        "bots-metal" => {
+            use nominal::bots::Task;
+            // One of them in the hangar with a cube from the pen.
+            s.items.retain(|i| !i.spec().plate && !i.spec().foam);
+            for (n, ore) in [0, 0, nominal::asteroid::ICE, 0].into_iter().enumerate() {
+                let cube = nominal::press::cube(nominal::salvage::Worth::pure(ore), Vec3::ZERO);
+                s.place_item(0, n, cube.expect("a cube"));
+            }
+            s.crew.suited = true;
+            for _ in 0..6000 {
+                s.step(Default::default());
+                if s.bots.all.iter().any(|b| b.cube.is_some() && matches!(b.task, Task::Feed(_))) {
+                    break;
+                }
+            }
+            for _ in 0..40 {
+                s.step(Default::default());
+            }
+            let at = s.bots.all.iter().find(|b| b.cube.is_some()).expect("a bot with a cube").pos;
+            let around = (0..24).flat_map(|k| [10., 20., 0.].map(|y| (k as f32 * 0.262, y)));
+            let spots = around.map(|(a, y)| at + Vec3::new(a.sin() * 40., y, a.cos() * 40.));
+            let clear = |p: &Vec3| !s.hull.solid_at(*p, 6.) && s.hull.pick_within(*p, (at - *p).normalize(), 38.).is_none();
+            let from = spots.into_iter().find(clear).unwrap_or(at + Vec3::Z * 30.);
+            look(s, from, at - Vec3::Y * 4.);
+        }
         "crafter-room" => {
             use nominal::bots::Task;
             s.items.retain(|i| !i.spec().plate && !i.spec().foam);
@@ -3242,7 +3297,8 @@ fn custom_view(
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
-        "crafter-room" => job_view(s, &design, view),
+        "crafter-room" | "bots-metal" => job_view(s, &design, view),
+        _ if view.starts_with("extinguisher") => job_view(s, &design, view),
         _ if view.starts_with("hold-") || view.starts_with("mate-hold-") => job_view(s, &design, view),
         "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"

@@ -82,15 +82,24 @@ impl Pen<'_> {
     fn shelves(&mut self, module: Module) -> Vec<(Slot, Option<usize>)> {
         slots(module)
             .into_iter()
-            .map(|(c, size, item)| {
-                let (lo, hi) = tray(c, size);
-                self.rect(lo.into(), hi.into(), 4);
-                self.rect([c.x - 1, lo.y, lo.z], [c.x + 1, lo.y, hi.z], 5);
+            .map(|(c, size, item, only)| {
+                let (mut lo, hi) = tray(c, size);
+                if only.is_some() {
+                    // Held by a bracket on the wall behind it.
+                    lo.y = 0;
+                } else {
+                    self.rect(lo.into(), hi.into(), 4);
+                    self.rect([c.x - 1, lo.y, lo.z], [c.x + 1, lo.y, hi.z], 5);
+                }
+                // Upright on a wall, and sideways to it.
+                let [x, _, z] = self.basis.0.map(|a| a.as_vec3());
+                let turn = glam::Mat3::from_cols((-z).cross(x), -z, x);
                 let slot = Slot {
                     pos: self.cell(c).as_vec3() + 0.5,
                     size,
                     root: self.cell(c.with_y(lo.y)),
                     up: self.basis.0[1],
+                    only: only.map(|k| (k, glam::Quat::from_mat3(&turn))),
                 };
                 (slot, item)
             })
@@ -268,7 +277,8 @@ pub fn assemble(design: &Design) -> Built {
             | System::LifeSensor
             | System::SystemSensor
             | System::DefenseSensor
-            | System::Socket => {}
+            | System::Socket
+            | System::Bracket => {}
         }
         if module.mount.is_none() && module.walkable {
             let mw = match module.system {

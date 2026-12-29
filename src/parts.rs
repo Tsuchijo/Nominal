@@ -170,7 +170,7 @@ impl Part {
                 tile: h.tile,
                 dir: h.dir,
                 slot: h.slot,
-                turn: 0,
+                turn: if find(id)?.system == System::Bracket { upright(h.dir) } else { 0 },
                 run: 0,
                 stock: None,
             };
@@ -359,7 +359,7 @@ impl Design {
     /// What stands free inside the rooms, and which piece of equipment it is.
     fn fittings(&self) -> Vec<(usize, Bounds)> {
         let all = self.gear.iter().enumerate().filter(|(_, g)| g.loose());
-        let all = all.filter(|(_, g)| g.module.system != System::Socket);
+        let all = all.filter(|(_, g)| !g.module.system.flat());
         all.filter_map(|(i, g)| Some((i, *g, self.hardpoint(g)?)))
             .flat_map(|(i, g, h)| {
                 let own: Vec<_> = g.blocks(&h, &g.module.bulk).collect();
@@ -496,9 +496,9 @@ impl Design {
         if !next.small_enough() {
             return Err(LARGE);
         }
-        let port = |g: &&Gear| g.module.system == System::Socket;
+        let port = |g: &&Gear| g.module.system.flat();
         if next.gear.iter().filter(port).any(|g| next.doorway(g)) {
-            return Err("A POWER PORT IS IN THE WAY");
+            return Err("SOMETHING ON THE WALL IS IN THE WAY");
         }
         let me = self.parts.len();
         if !self.parts.is_empty()
@@ -668,7 +668,7 @@ impl Design {
             _ if g.module.fixtures.iter().any(|f| f == "suit lockers") => 6,
             _ => 7,
         };
-        let inside = |g: &&Gear| g.inside() && g.module.system != System::Socket;
+        let inside = |g: &&Gear| g.inside() && !g.module.system.flat();
         let here = |g: &&Gear| part.tiles().any(|t| t == g.tile);
         let all = self.gear.iter().filter(inside).filter(here);
         all.min_by_key(rank).map_or(own, |g| match rank(&g) {
@@ -738,7 +738,7 @@ impl Design {
             return Err("THIS GOES INSIDE A ROOM. V OPENS THE DECK");
         }
         if g.loose() {
-            if g.module.system == System::Socket && self.doorway(&g) {
+            if g.module.system.flat() && self.doorway(&g) {
                 return Err("THERE IS A DOOR IN THIS WALL");
             }
             return self.fits_room(g, &h);
@@ -747,13 +747,13 @@ impl Design {
         if g.inside() && !g.module.indoors() {
             return Err("THIS ONLY WORKS OUTSIDE");
         }
-        let socket = g.module.system == System::Socket;
+        let socket = g.module.system.flat();
         if socket && !g.inside() {
             return Err("THIS GOES ON A WALL INSIDE A ROOM");
         }
         let bay = host.is_some_and(|p| p.module.shape == Shape::Hangar);
         if g.inside() && !bay && !socket {
-            return Err("ONLY POWER PORTS GO THERE");
+            return Err("ONLY A POWER PORT OR EXTINGUISHER GOES THERE");
         }
         if socket && self.doorway(&g) {
             return Err("THERE IS A DOOR IN THIS WALL");
@@ -981,7 +981,7 @@ pub const SIDES: [(&str, IVec3); 6] = [
     ("down", IVec3::NEG_Y),
 ];
 /// Storage places of a module, in its own cells: center, size and first item.
-pub fn slots(m: Module) -> Vec<(IVec3, crate::modules::Size, Option<usize>)> {
+pub fn slots(m: Module) -> Vec<(IVec3, crate::modules::Size, Option<usize>, Option<usize>)> {
     let mut out = Vec::new();
     for s in &m.store {
         let mut holds = s.holds.iter();
@@ -999,6 +999,7 @@ pub fn slots(m: Module) -> Vec<(IVec3, crate::modules::Size, Option<usize>)> {
                                 crate::weld::WIRE_USE > 0
                                     || !crate::modules::catalog().items[*i].wire
                             }),
+                        s.only.as_deref().and_then(crate::modules::item),
                     ));
                 }
             }

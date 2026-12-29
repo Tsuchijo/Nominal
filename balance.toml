@@ -176,6 +176,7 @@ reach = 75              # Cells
 width = 0.7             # Half the angle of the cone, in radians
 through = 10            # Solid cells it gets past. A bunk is 5, two rooms are 14 apart
 strength = 1.1          # How much of a fire goes out each second
+push = 24               # How hard it pushes back on whoever holds it, in cells per second each second
 
 [repair]
 rate = 60               # Cells of hull laid per second

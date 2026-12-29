@@ -160,6 +160,7 @@ numbers! {
     SPRAY_WIDTH = "extinguisher" "width",
     SPRAY_THROUGH = "extinguisher" "through",
     SPRAY_STRENGTH = "extinguisher" "strength",
+    SPRAY_PUSH = "extinguisher" "push",
     REPAIR_RATE = "repair" "rate",
     REPAIR_WIRING = "repair" "wiring",
     REPAIR_REACH = "repair" "reach",

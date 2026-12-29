@@ -80,7 +80,7 @@ impl Sim {
         let shop = self.ship.pods.iter().position(|p| p.spec.name == ROOM);
         let taken = |i: usize| self.items.iter().any(|o| o.slot == Some(i));
         let free = self.slots.iter().enumerate().position(|(i, s)| {
-            s.size >= spec.size && !taken(i) && self.ship.tile_pod(s.pos) == shop
+            s.takes(kind) && !taken(i) && self.ship.tile_pod(s.pos) == shop
         });
         let Some(i) = free.filter(|_| shop.is_some()) else {
             return self.notify("THE SHELVES ARE FULL   /   TAKE WHAT YOU BOUGHT FIRST");
