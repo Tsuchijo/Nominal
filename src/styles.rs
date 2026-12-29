@@ -59,12 +59,35 @@ pub fn trace(shader: String, compact: bool) -> String {
         file("cassette.wgsl", include_str!("styles/cassette.wgsl")),
     )
 }
+/// The letters of the visor for display.wgsl: from the grid, or as paint.rs drew them.
+pub fn letters() -> String {
+    if styled() {
+        return "@group(0) @binding(2) var<storage,read> over:array<u32>;
+fn overlay(p:vec2f,size:vec2f,rgb:vec3f)->vec3f{
+    let k=u32(p.x)+u32(p.y)*u32(size.x);
+    if(k>=arrayLength(&over)){return rgb;}
+    let o=unpack4x8unorm(over[k]);
+    return rgb*(1.-o.a)+o.rgb;
+}"
+        .into();
+    }
+    let all = include_str!("resolve.wgsl");
+    let (_, rest) = all.split_once("// LETTERS START").expect("letters");
+    let (code, _) = rest.split_once("// LETTERS END").expect("letters");
+    format!("@group(0) @binding(2) var<storage,read> hud:array<u32>;\n//{code}")
+}
+/// For a window, which gets its letters later on.
+pub fn without_letters(shader: &str) -> String {
+    let (start, rest) = shader.split_once("vec4f(overlay(").expect("letters");
+    let (_, rest) = rest.split_once("cam.frame.xy,").expect("letters");
+    format!("{start}vec4f(({rest}")
+}
 pub fn resolve(shader: String) -> String {
     let mut s = shader;
     let (start, rest) = s.split_once("    let mapped=").expect("tone mapping");
     let (_, end) = rest.split_once("mapped>vec3f(.0031308));").expect("tone mapping");
     s = format!("{start}    let srgb=finish(id.xy,x);{end}");
-    s = swap(s, "vec4f(overlay(", "vec4f(paint_over(");
+    s = s.replace("vec4f(overlay(", "vec4f(paint_over(");
     s = swap(s, "let radius=select(3,2,cam.frame.z>40.);", "let radius=select(1,0,cam.frame.z>24.);");
     // Marks in the color of the look.
     s = swap(s, "vec3f(.42,1.,.82)", "vec3f(1.,.68,.16)");

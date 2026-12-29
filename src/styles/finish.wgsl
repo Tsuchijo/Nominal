@@ -49,7 +49,7 @@ fn finish(p:vec2u,x0:vec3f)->vec3f{
     c+=vec3f(.012,.012,.016)*(1.-c);
     return clamp(c*(1.-.2*vig)+grain*.035,vec3f(0),vec3f(1));
 }
-fn paint_over(p:vec2u,rgb:vec3f)->vec3f{
-    let o=unpack4x8unorm(over[p.x+p.y*u32(cam.frame.x)]);
+fn paint_over(p:vec2f,size:vec2f,rgb:vec3f)->vec3f{
+    let o=unpack4x8unorm(over[u32(p.x)+u32(p.y)*u32(size.x)]);
     return rgb*(1.-o.a)+o.rgb;
 }

@@ -27,6 +27,9 @@ pub(crate) struct Gpu {
     pixels: w::Buffer,
     width: u32,
     height: u32,
+    /// Size of the window, or of the one to act as if there was. Letters are drawn as
+    /// large as that, whatever size the view has.
+    window: Option<[u32; 2]>,
     screen: Option<Screen>,
     /// Milliseconds that the last picture waited for the screen.
     pub(crate) waited: f32,
@@ -38,6 +41,12 @@ struct Screen {
     config: w::SurfaceConfiguration,
     pipe: w::RenderPipeline,
     group: w::BindGroup,
+}
+/// The largest picture of a shape that fits into a window.
+fn fit([w, h]: [u32; 2], width: u32, height: u32) -> [u32; 2] {
+    let scale = (w as f32 / width as f32).min(h as f32 / height as f32);
+    let size = |n: u32, most: u32| ((n as f32 * scale).round() as u32).clamp(1, most.max(1));
+    [size(width, w), size(height, h)]
 }
 impl Gpu {
     pub(crate) async fn new(win: Option<Arc<Window>>, width: u32, height: u32) -> Self {
@@ -119,10 +128,19 @@ impl Gpu {
             usage: U::STORAGE | U::COPY_SRC,
             mapped_at_creation: false,
         });
+        let window = match &win {
+            Some(w) => Some([w.inner_size().width.max(1), w.inner_size().height.max(1)]),
+            None => {
+                let mut args = std::env::args().skip_while(|a| a != "--window").skip(1);
+                let wide = args.next().and_then(|n| n.parse::<u32>().ok());
+                wide.map(|w| [w.clamp(160, 3840), w.clamp(160, 3840) * height / width])
+            }
+        };
         let paint = styles::styled().then(|| {
-            let over = blank((width * height * 4) as usize);
+            let [w, h] = window.map_or([width, height], |s| fit(s, width, height));
+            let over = blank((w * h * 4) as usize);
             let pages = blank(styles::PAGE_WORDS * 4);
-            let p = paint::Painter::new(width, height);
+            let p = paint::Painter::new(w, h);
             queue.write_buffer(&pages, 0, bytemuck::cast_slice(&p.pages));
             (p, over, pages)
         });
@@ -148,10 +166,7 @@ impl Gpu {
         let group = bind(&device, &layout, &used);
         let module = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Resolve"),
-            source: w::ShaderSource::Wgsl(match paint {
-                Some(_) => styles::resolve(include_str!("resolve.wgsl").into()).into(),
-                None => include_str!("resolve.wgsl").into(),
-            }),
+            source: w::ShaderSource::Wgsl(resolve_source(window.is_some()).into()),
         });
         diagnostics::note("Building resolve pipeline");
         let resolve = device.create_compute_pipeline(&w::ComputePipelineDescriptor {
@@ -165,13 +180,18 @@ impl Gpu {
         let layout = resolve.get_bind_group_layout(0);
         let resolve_group = match &paint {
             // Its letters are in `over` already.
-            Some((_, over, _)) => bind_at(
-                &device,
-                &layout,
-                &[(0, &params), (1, &hist), (2, &pixels), (4, &leaks), (5, over), (6, &aux)],
-            ),
-            None => bind(&device, &layout, &[&params, &hist, &pixels, &hud, &leaks]),
+            Some((_, over, _)) => {
+                let mut all = vec![(0, &params), (1, &hist), (2, &pixels), (4, &leaks), (6, &aux)];
+                all.extend(window.is_none().then_some((5, over)));
+                bind_at(&device, &layout, &all)
+            }
+            None => {
+                let mut all = vec![(0, &params), (1, &hist), (2, &pixels), (4, &leaks)];
+                all.extend(window.is_none().then_some((3, &hud)));
+                bind_at(&device, &layout, &all)
+            }
         };
+        let letters = paint.as_ref().map_or(&hud, |p| &p.1);
         let screen = surface.map(|surface| {
             let s = win.unwrap().inner_size();
             let config = surface
@@ -179,7 +199,7 @@ impl Gpu {
                 .unwrap();
             diagnostics::note(&format!("Configuring display {config:?}"));
             surface.configure(&device, &config);
-            let (pipe, group) = display(&device, config.format, &params, &pixels);
+            let (pipe, group) = display(&device, config.format, &params, &pixels, letters);
             Screen {
                 surface,
                 config,
@@ -210,38 +230,100 @@ impl Gpu {
             pixels,
             width,
             height,
+            window,
             screen,
             waited: 0.,
             paint,
         }
     }
     fn read(&self) -> Vec<u8> {
+        self.fetch(self.pixels.size(), |e, to| {
+            e.copy_buffer_to_buffer(&self.pixels, 0, to, 0, self.pixels.size())
+        })
+    }
+    fn fetch(&self, size: u64, copy: impl Fn(&mut w::CommandEncoder, &w::Buffer)) -> Vec<u8> {
         let buffer = self.device.create_buffer(&w::BufferDescriptor {
             label: None,
-            size: self.pixels.size(),
+            size,
             usage: w::BufferUsages::COPY_DST | w::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
         let mut e = self.device.create_command_encoder(&Default::default());
-        e.copy_buffer_to_buffer(&self.pixels, 0, &buffer, 0, self.pixels.size());
+        copy(&mut e, &buffer);
         self.queue.submit([e.finish()]);
         buffer.slice(..).map_async(w::MapMode::Read, |r| r.unwrap());
         self.device.poll(w::Maintain::Wait);
         let pixels = buffer.slice(..).get_mapped_range().to_vec();
         pixels
     }
+    fn letters(&self) -> &w::Buffer {
+        self.paint.as_ref().map_or(&self.hud, |p| &p.1)
+    }
+    /// The picture just as the window shows it, with its size.
+    fn shown(&self) -> ([u32; 2], Vec<u8>) {
+        let Some(window) = self.window else {
+            return ([self.width, self.height], self.read());
+        };
+        let [w, h] = fit(window, self.width, self.height);
+        let format = w::TextureFormat::Rgba8Unorm;
+        let size = w::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        let texture = self.device.create_texture(&w::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: w::TextureDimension::D2,
+            format,
+            usage: w::TextureUsages::RENDER_ATTACHMENT | w::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let (pipe, group) = display(&self.device, format, &self.params, &self.pixels, self.letters());
+        // Rows of a copy start at multiples of 256 bytes.
+        let line = (w * 4).next_multiple_of(256);
+        let padded = self.fetch((line * h) as u64, |e, to| {
+            let view = texture.create_view(&Default::default());
+            let mut p = e.begin_render_pass(&w::RenderPassDescriptor {
+                color_attachments: &[Some(w::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: Default::default(),
+                })],
+                ..Default::default()
+            });
+            p.set_pipeline(&pipe);
+            p.set_bind_group(0, &group, &[]);
+            p.draw(0..3, 0..1);
+            drop(p);
+            let layout = w::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(line),
+                rows_per_image: None,
+            };
+            let to = w::TexelCopyBufferInfo { buffer: to, layout };
+            e.copy_texture_to_buffer(texture.as_image_copy(), to, size);
+        });
+        let rows = padded.chunks_exact(line as usize);
+        ([w, h], rows.flat_map(|r| &r[..w as usize * 4]).copied().collect())
+    }
     pub(crate) fn save(&self, path: &str) {
-        let mut enc = png::Encoder::new(
-            std::fs::File::create(path).unwrap(),
-            self.width,
-            self.height,
-        );
+        let ([w, h], pixels) = self.shown();
+        let mut enc = png::Encoder::new(std::fs::File::create(path).unwrap(), w, h);
         enc.set_color(png::ColorType::Rgba);
         enc.set_depth(png::BitDepth::Eight);
         enc.write_header()
             .unwrap()
-            .write_image_data(&self.read())
+            .write_image_data(&pixels)
             .unwrap();
+    }
+}
+/// With a window, its letters are left to display.wgsl.
+fn resolve_source(window: bool) -> String {
+    let all = include_str!("resolve.wgsl");
+    let base = if window { styles::without_letters(all) } else { all.to_owned() };
+    if styles::styled() {
+        styles::resolve(base)
+    } else {
+        base
     }
 }
 // The compact path keeps primary voxel and debris rays and direct sun shadows.
@@ -328,6 +410,7 @@ impl Gpu {
             s.config.width = w.max(1);
             s.config.height = h.max(1);
             s.surface.configure(&self.device, &s.config);
+            self.window = Some([s.config.width, s.config.height]);
         }
     }
 }
@@ -362,17 +445,33 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.frame = 0;
         gpu.screens = hud[5856..].to_vec();
     }
+    let gpu = &mut *gpu;
+    let size = gpu.window.map_or([gpu.width, gpu.height], |s| fit(s, gpu.width, gpu.height));
+    if let Some((p, over, _)) = gpu.paint.as_mut().filter(|p| p.0.size() != size) {
+        p.resize(size);
+        *over = gpu.device.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size: (size[0] * size[1] * 4) as u64,
+            usage: w::BufferUsages::STORAGE | w::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if let Some(s) = &mut gpu.screen {
+            let layout = s.pipe.get_bind_group_layout(0);
+            s.group = bind(&gpu.device, &layout, &[&gpu.params, &gpu.pixels, over]);
+        }
+    }
     if let Some((p, over, pages)) = &mut gpu.paint {
         let mut out = Vec::new();
         for k in p.consoles(&hud) {
             const PAGE: usize = styles::PAGE_W * styles::PAGE_H;
             out.push((k * PAGE, p.pages[k * PAGE..(k + 1) * PAGE].to_vec()));
         }
-        let seen = p.visor(&hud, &game.sim, game.yard.is_some(), game.overlay);
-        let (over, pages) = (over.clone(), pages.clone());
-        gpu.queue.write_buffer(&over, 0, bytemuck::cast_slice(&seen));
+        for new in p.visor(&hud, &game.sim, game.yard.is_some(), game.overlay) {
+            let at = new.start as u64 * 4;
+            gpu.queue.write_buffer(over, at, bytemuck::cast_slice(&p.seen[new]));
+        }
         for (at, words) in out {
-            gpu.queue.write_buffer(&pages, at as u64 * 4, bytemuck::cast_slice(&words));
+            gpu.queue.write_buffer(pages, at as u64 * 4, bytemuck::cast_slice(&words));
         }
     }
     if game.sim.debris.dirty {
@@ -431,7 +530,6 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         p.dispatch_workgroups(gpu.width.div_ceil(8), gpu.height.div_ceil(8), 1);
     }
     let mut present = None;
-    let gpu = &mut *gpu;
     if let Some(s) = &gpu.screen {
         let asked = std::time::Instant::now();
         let frame = s.surface.get_current_texture();
@@ -452,15 +550,11 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
                 });
                 p.set_pipeline(&s.pipe);
                 p.set_bind_group(0, &s.group, &[]);
-                let scale = (s.config.width as f32 / gpu.width as f32)
-                    .min(s.config.height as f32 / gpu.height as f32);
-                let (a, b) = (
-                    (gpu.width as f32 * scale).min(s.config.width as f32),
-                    (gpu.height as f32 * scale).min(s.config.height as f32),
-                );
+                let window = [s.config.width, s.config.height];
+                let [a, b] = fit(window, gpu.width, gpu.height).map(|n| n as f32);
                 p.set_viewport(
-                    ((s.config.width as f32 - a) * 0.5).max(0.),
-                    ((s.config.height as f32 - b) * 0.5).max(0.),
+                    ((s.config.width as f32 - a) * 0.5).floor().max(0.),
+                    ((s.config.height as f32 - b) * 0.5).floor().max(0.),
                     a,
                     b,
                     0.,
@@ -483,11 +577,9 @@ fn display(
     format: w::TextureFormat,
     params: &w::Buffer,
     pixels: &w::Buffer,
+    letters: &w::Buffer,
 ) -> (w::RenderPipeline, w::BindGroup) {
-    let source = include_str!("display.wgsl").replace(
-        "SRGB_TARGET",
-        if format.is_srgb() { "true" } else { "false" },
-    );
+    let source = display_source(format.is_srgb());
     let module = device.create_shader_module(w::ShaderModuleDescriptor {
         label: None,
         source: w::ShaderSource::Wgsl(source.into()),
@@ -513,8 +605,13 @@ fn display(
         multiview: None,
         cache: None,
     });
-    let group = bind(device, &pipe.get_bind_group_layout(0), &[params, pixels]);
+    let group = bind(device, &pipe.get_bind_group_layout(0), &[params, pixels, letters]);
     (pipe, group)
+}
+fn display_source(srgb: bool) -> String {
+    include_str!("display.wgsl")
+        .replace("SRGB_TARGET", if srgb { "true" } else { "false" })
+        .replace("\nLETTERS\n", &format!("\n{}\n", styles::letters()))
 }
 
 #[test]
@@ -527,7 +624,7 @@ fn gameplay_render() {
         w::TextureFormat::Bgra8UnormSrgb,
         w::TextureFormat::Rgba8Unorm,
     ] {
-        let _ = display(&gpu.device, format, &gpu.params, &gpu.pixels);
+        let _ = display(&gpu.device, format, &gpu.params, &gpu.pixels, gpu.letters());
     }
     fn capture(app: &mut App) -> Vec<u8> {
         app.update();
@@ -592,14 +689,11 @@ mod tests {
             front::wgsl::parse_str,
             valid::{Capabilities, ValidationFlags, Validator},
         };
-        let resolve = include_str!("resolve.wgsl").to_owned();
         for look in ["classic", "cassette"] {
             assert!(nominal::dress::choose(look));
             let mut all = vec![super::tracer_source(true), super::tracer_source(false)];
-            all.push(match crate::styles::styled() {
-                true => crate::styles::resolve(resolve.clone()),
-                false => resolve.clone(),
-            });
+            all.extend([true, false].map(super::resolve_source));
+            all.push(super::display_source(true));
             for text in all {
                 let module = parse_str(&text).unwrap_or_else(|e| panic!("{look}: {}", e.emit_to_string(&text)));
                 let mut check = Validator::new(ValidationFlags::all(), Capabilities::all());

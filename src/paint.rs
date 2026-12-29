@@ -93,19 +93,39 @@ struct Canvas {
     w: usize,
     h: usize,
     px: Vec<Rgba>,
+    /// Which parts of each row have anything on them, a bit for every 64 pixels.
+    used: Vec<u128>,
 }
+const PART: usize = 64;
 impl Canvas {
     fn new(w: usize, h: usize, fill: Rgba) -> Self {
         Self {
             w,
             h,
             px: vec![fill; w * h],
+            used: vec![0; h],
+        }
+    }
+    /// The places in a row that the bits of `used` stand for.
+    fn spans(&self, y: usize, bits: u128) -> impl Iterator<Item = std::ops::Range<usize>> {
+        let (w, at) = (self.w, y * self.w);
+        let all = (0..w.div_ceil(PART)).filter(move |k| bits >> k & 1 > 0);
+        all.map(move |k| at + k * PART..at + ((k + 1) * PART).min(w))
+    }
+    /// Empty it again.
+    fn wipe(&mut self) {
+        for y in 0..self.h {
+            for span in self.spans(y, self.used[y]) {
+                self.px[span].fill([0.; 4]);
+            }
+            self.used[y] = 0;
         }
     }
     fn put(&mut self, x: i32, y: i32, c: Rgba, cover: f32) {
         if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 || cover <= 0. {
             return;
         }
+        self.used[y as usize] |= 1 << (x as usize / PART);
         let p = &mut self.px[y as usize * self.w + x as usize];
         let a = c[3] * cover.min(1.);
         for k in 0..3 {
@@ -179,11 +199,12 @@ impl Canvas {
         wide
     }
     fn words(&self) -> impl Iterator<Item = u32> + '_ {
-        self.px.iter().map(|p| {
-            let b = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u32;
-            b(p[0]) | b(p[1]) << 8 | b(p[2]) << 16 | b(p[3]) << 24
-        })
+        self.px.iter().map(pack)
     }
+}
+fn pack(p: &Rgba) -> u32 {
+    let b = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u32;
+    b(p[0]) | b(p[1]) << 8 | b(p[2]) << 16 | b(p[3]) << 24
 }
 #[derive(Clone, Copy)]
 struct Box2 {
@@ -287,15 +308,20 @@ fn key(s: &str) -> bool {
 }
 pub struct Painter {
     fonts: Type,
-    size: [usize; 2],
     pub pages: Vec<u32>,
     old: Vec<Vec<u32>>,
+    /// The visor as it was last drawn, what it was drawn from, and its pixels.
+    canvas: Canvas,
+    from: (Vec<u32>, String),
+    pub seen: Vec<u32>,
 }
 impl Painter {
     pub fn new(w: u32, h: u32) -> Self {
         let mut p = Self {
             fonts: Type::new(),
-            size: [w as usize, h as usize],
+            canvas: Canvas::new(w as usize, h as usize, [0.; 4]),
+            from: Default::default(),
+            seen: vec![0; (w * h) as usize],
             pages: vec![0; PAGE_WORDS],
             old: vec![vec![]; PAGES],
         };
@@ -431,9 +457,55 @@ impl Painter {
             }
         }
     }
-    pub fn visor(&mut self, hud: &[u32], s: &Sim, yard: bool, overlay: bool) -> Vec<u32> {
-        let [w, h] = self.size;
-        let mut c = Canvas::new(w, h, [0.; 4]);
+    pub fn size(&self) -> [u32; 2] {
+        [self.canvas.w as u32, self.canvas.h as u32]
+    }
+    pub fn resize(&mut self, [w, h]: [u32; 2]) {
+        self.canvas = Canvas::new(w as usize, h as usize, [0.; 4]);
+        self.from = Default::default();
+        self.seen = vec![0; (w * h) as usize];
+    }
+    /// Draw the visor into `seen`. Gives the pixels that are new, and nothing at all
+    /// if what it shows is the same as before, since there can be millions of them.
+    pub fn visor(&mut self, hud: &[u32], s: &Sim, yard: bool, overlay: bool) -> Vec<std::ops::Range<usize>> {
+        let rest = (
+            (yard, overlay, s.mode, s.design.is_some(), s.tool, s.belt),
+            s.back.map(|p| p.spec().name.clone()),
+            // As finely as the gauges show it.
+            (s.ship.fuel() / s.ship.tankage().max(0.001) * 200.) as i32,
+            (s.coolant * 4.) as i32,
+        );
+        let from = (hud[256..5856].to_vec(), format!("{rest:?}"));
+        if from == self.from {
+            return Vec::new();
+        }
+        self.from = from;
+        let mut c = std::mem::replace(&mut self.canvas, Canvas::new(0, 0, [0.; 4]));
+        let before = c.used.clone();
+        c.wipe();
+        self.lay_out(&mut c, hud, s, yard, overlay);
+        let mut new: Vec<std::ops::Range<usize>> = Vec::new();
+        for y in 0..c.h {
+            let mut changed = false;
+            for span in c.spans(y, c.used[y] | before[y]) {
+                for k in span {
+                    let now = pack(&c.px[k]);
+                    changed |= self.seen[k] != now;
+                    self.seen[k] = now;
+                }
+            }
+            let row = y * c.w..(y + 1) * c.w;
+            match new.last_mut() {
+                Some(last) if changed && last.end == row.start => last.end = row.end,
+                _ if changed => new.push(row),
+                _ => {}
+            }
+        }
+        self.canvas = c;
+        new
+    }
+    fn lay_out(&mut self, c: &mut Canvas, hud: &[u32], s: &Sim, yard: bool, overlay: bool) {
+        let (w, h) = (c.w, c.h);
         // Everything is laid out for 1600 by 900.
         let u = h as f32 / 900.;
         let t = theme();
@@ -450,11 +522,11 @@ impl Painter {
         let pitch = h as f32 / 56.;
         let cell = w as f32 / 100.;
         if yard {
-            self.yard(&mut c, &all, u, cell, pitch);
-            return c.words().collect();
+            self.yard(c, &all, u, cell, pitch);
+            return;
         }
         if !overlay {
-            return c.words().collect();
+            return;
         }
         let walking = s.mode == Mode::Suit && aim;
         // Gauges stand in for these lines.
@@ -473,15 +545,15 @@ impl Painter {
             } else if from <= 3 {
                 // Beside the gauges, not behind them.
                 let x = if gauges && r.row < 6 { 390. } else { 30. };
-                self.plate(&mut c, r, x * u, y, Align::Left, u);
+                self.plate(c, r, x * u, y, Align::Left, u);
             } else if to >= 97 {
-                self.plate(&mut c, r, w as f32 - 30. * u, y, Align::Right, u);
+                self.plate(c, r, w as f32 - 30. * u, y, Align::Right, u);
             } else if ((from + to) as f32 * 0.5 - 50.).abs() <= 1. || r.row > 41 || r.row < 3 {
                 let x = if from < 20 { 30. * u } else if to > 80 { w as f32 - 30. * u } else { w as f32 * 0.5 };
                 let al = if from < 20 { Align::Left } else if to > 80 { Align::Right } else { Align::Middle };
-                self.plate(&mut c, r, x, y, al, u);
+                self.plate(c, r, x, y, al, u);
             } else {
-                self.tag(&mut c, r, (from + to) as f32 * 0.5 * cell, y, u);
+                self.tag(c, r, (from + to) as f32 * 0.5 * cell, y, u);
             }
         }
         if walking {
@@ -489,21 +561,20 @@ impl Painter {
             let mut y = h as f32 - 104. * u;
             low.sort_by_key(|r| std::cmp::Reverse(r.row));
             for r in &low {
-                self.plate(&mut c, r, 30. * u, y, Align::Left, u);
+                self.plate(c, r, 30. * u, y, Align::Left, u);
                 y -= 33. * u;
             }
-            self.belt(&mut c, s, u);
+            self.belt(c, s, u);
         }
         if gauges {
             let fuel = s.ship.fuel() / s.ship.tankage().max(0.001);
-            self.gauge(&mut c, 0, "FUEL", fuel, &format!("{:.0}", fuel * 100.), fuel < 0.1, u);
+            self.gauge(c, 0, "FUEL", fuel, &format!("{:.0}", fuel * 100.), fuel < 0.1, u);
             let hot = s.coolant;
-            self.gauge(&mut c, 1, "COOLANT", hot / 120., &format!("{hot:.0}"), hot > 90., u);
+            self.gauge(c, 1, "COOLANT", hot / 120., &format!("{hot:.0}"), hot > 90., u);
         }
         if aim {
-            self.crosshair(&mut c, u);
+            self.crosshair(c, u);
         }
-        c.words().collect()
     }
     fn crosshair(&mut self, c: &mut Canvas, u: f32) {
         let (x, y) = (c.w as f32 * 0.5, c.h as f32 * 0.5);

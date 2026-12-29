@@ -189,6 +189,7 @@ fn people(p:vec2u,rgb:vec3f)->vec3f{
     }
     return col;
 }
+// LETTERS START: display.wgsl has them too, to draw them at the size of the window.
 // How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
 // distances to the outlines, after all of the text. `soft` is a pixel, in cells.
 const FONT=290296u;
@@ -204,14 +205,14 @@ fn letter(c:u32,p:vec2f,soft:f32)->f32{
     return clamp(far*.25/max(soft,.01)+.5,0.,1.);
 }
 // Fixed 100 x 56 glyph grid. The CPU sends glyph IDs, not a full image.
-fn overlay(p:vec2u,rgb:vec3f)->vec3f{
-    let offset=abs(vec2f(p)+.5-cam.frame.xy*.5)*450./cam.frame.y;
+fn overlay(p:vec2f,size:vec2f,rgb:vec3f)->vec3f{
+    let offset=abs(p-size*.5)*450./size.y;
     if(hud[256u]==1u && ((min(offset.x,offset.y)<.85 && max(offset.x,offset.y)<6. && max(offset.x,offset.y)>2.)||max(offset.x,offset.y)<.8)){return vec3f(.3,1.,.82);}
-    let xy=(vec2f(p)+.5)*vec2f(100,56)/cam.frame.xy;
+    let xy=min(p/size,vec2f(.9999))*vec2f(100,56);
     let k=u32(xy.x)+u32(xy.y)*100u;
     let cell=hud[256u+k];
     if(cell<=1u){return rgb;}
-    let ink=letter(cell,fract(xy),56./cam.frame.y);
+    let ink=letter(cell,fract(xy),56./size.y);
     var col=vec3f(.88,.94,.97);
     if(cell/256u==2u){col=vec3f(1.,.51,.22);}
     if(cell/256u==3u){col=vec3f(.42,1.,.82);}
@@ -220,6 +221,7 @@ fn overlay(p:vec2u,rgb:vec3f)->vec3f{
     if(cell/256u==7u){return vec3f(.006,.014,.022);}
     return mix(mix(rgb,vec3f(.02,.047,.07),.82),col,ink);
 }
+// LETTERS END
 // Bilateral reconstruction restricted to equal material, face and solar visibility.
 @compute @workgroup_size(8,8)
 fn main(@builtin(global_invocation_id) id:vec3u){
@@ -257,5 +259,5 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let x=(sum/weight+halo*.00074)*cam.sun.w;
     let mapped=clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),vec3f(0),vec3f(1));
     let srgb=select(mapped*12.92,1.055*pow(mapped,vec3f(1./2.4))-.055,mapped>vec3f(.0031308));
-    output_pixels[i]=pack4x8unorm(vec4f(overlay(id.xy,flight_marks(id.xy,people(id.xy,leak_vision(id.xy,glare(id.xy,faint(id.xy,ache(id.xy,srgb))))))),1.));
+    output_pixels[i]=pack4x8unorm(vec4f(overlay(vec2f(id.xy)+.5,cam.frame.xy,flight_marks(id.xy,people(id.xy,leak_vision(id.xy,glare(id.xy,faint(id.xy,ache(id.xy,srgb))))))),1.));
 }
