@@ -17,8 +17,12 @@ const fn rgb(c: u32, a: f32) -> Rgba {
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Face {
+    /// For consoles, which are old tubes.
     Text,
     Head,
+    /// For the visor and the shipyard, which have to be easy to read.
+    Clean,
+    Bold,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Align {
@@ -27,11 +31,11 @@ enum Align {
     Right,
 }
 struct Type {
-    fonts: [Font; 2],
+    fonts: [Font; 4],
     /// What each font is scaled by, and how far its letters are apart.
-    size: [f32; 2],
-    space: [f32; 2],
-    seen: HashMap<(bool, char, u32), (Metrics, Vec<u8>)>,
+    size: [f32; 4],
+    space: [f32; 4],
+    seen: HashMap<(usize, char, u32), (Metrics, Vec<u8>)>,
 }
 impl Type {
     fn new() -> Self {
@@ -42,9 +46,14 @@ impl Type {
             };
         }
         let (fonts, size, space) = (
-            [font!("VT323-Regular"), font!("Michroma-Regular")],
-            [1.26, 0.74],
-            [0.02, 0.05],
+            [
+                font!("VT323-Regular"),
+                font!("Michroma-Regular"),
+                font!("Barlow-Medium"),
+                font!("Barlow-SemiBold"),
+            ],
+            [1.26, 0.74, 1., 1.],
+            [0.02, 0.05, 0.035, 0.045],
         );
         Self {
             fonts,
@@ -57,12 +66,25 @@ impl Type {
         let k = (px * 4.).round() as u32;
         let font = &self.fonts[f as usize];
         self.seen
-            .entry((f == Face::Head, c, k))
+            .entry((f as usize, c, k))
             .or_insert_with(|| font.rasterize(c, k as f32 / 4.))
+    }
+    /// How far it is to the next letter, and from there to where this one is drawn.
+    /// Digits on the visor are all as wide as a 0, so that numbers do not wobble.
+    fn advance(&mut self, f: Face, c: char, px: f32) -> (f32, f32) {
+        let own = self.glyph(f, c, px).0.advance_width;
+        if c == ' ' && matches!(f, Face::Clean | Face::Bold) {
+            return (own * 1.35, 0.);
+        }
+        if !c.is_ascii_digit() || !matches!(f, Face::Clean | Face::Bold) {
+            return (own, 0.);
+        }
+        let wide = self.glyph(f, '0', px).0.advance_width;
+        (wide, (wide - own) * 0.5)
     }
     fn width(&mut self, f: Face, text: &str, px: f32) -> f32 {
         let (px, gap) = (px * self.size[f as usize], px * self.space[f as usize]);
-        let sum: f32 = text.chars().map(|c| self.glyph(f, c, px).0.advance_width + gap).sum();
+        let sum: f32 = text.chars().map(|c| self.advance(f, c, px).0 + gap).sum();
         (sum - gap).max(0.)
     }
 }
@@ -140,8 +162,9 @@ impl Canvas {
         let tall = t.glyph(f, 'H', size).0.height as f32;
         let base = (mid + tall * 0.5).round();
         for ch in s.chars() {
+            let (step, inset) = t.advance(f, ch, size);
             let (m, bits) = t.glyph(f, ch, size);
-            let (gx, gy) = (x + m.xmin as f32, base - m.ymin as f32 - m.height as f32);
+            let (gx, gy) = (x + inset + m.xmin as f32, base - m.ymin as f32 - m.height as f32);
             // Between two columns of pixels, so that spacing stays even.
             let (ix, part) = (gx.floor() as i32, gx.fract().abs());
             for j in 0..m.height {
@@ -151,7 +174,7 @@ impl Canvas {
                     self.put(ix + i as i32, gy as i32 + j as i32, c, a);
                 }
             }
-            x += m.advance_width + gap;
+            x += step + gap;
         }
         wide
     }
@@ -183,6 +206,8 @@ struct Theme {
     plate: Rgba,
     text: Rgba,
     dim: Rgba,
+    /// The quieter kind on the visor, where the view shines through.
+    soft: Rgba,
     /// What can be done now.
     on: Rgba,
     on_text: Rgba,
@@ -194,9 +219,10 @@ struct Theme {
 }
 fn theme() -> Theme {
     Theme {
-        plate: rgb(0x0C0702, 0.72),
+        plate: rgb(0x0C0702, 0.8),
         text: rgb(0xFFC062, 1.),
         dim: rgb(0xC98324, 1.),
+        soft: rgb(0xF0B469, 1.),
         on: rgb(0xFFA826, 1.),
         on_text: rgb(0x1A0D00, 1.),
         bad: rgb(0xE8401C, 1.),
@@ -373,7 +399,7 @@ impl Painter {
     fn set(&mut self, c: &mut Canvas, r: &Run, [cell, left, pad]: [f32; 3], mid: f32, f: Face, px: f32, ink: Rgba, right: f32, wide: usize) {
         let t = theme();
         let mut parts = pieces(r);
-        if f == Face::Head {
+        if matches!(f, Face::Head | Face::Bold) {
             parts.retain(|p| p.1 != "/");
         }
         let n = parts.len();
@@ -445,7 +471,9 @@ impl Painter {
             if from <= 3 && r.row >= 45 && walking {
                 low.push(r.clone());
             } else if from <= 3 {
-                self.plate(&mut c, r, 30. * u, y, Align::Left, u);
+                // Beside the gauges, not behind them.
+                let x = if gauges && r.row < 6 { 390. } else { 30. };
+                self.plate(&mut c, r, x * u, y, Align::Left, u);
             } else if to >= 97 {
                 self.plate(&mut c, r, w as f32 - 30. * u, y, Align::Right, u);
             } else if ((from + to) as f32 * 0.5 - 50.).abs() <= 1. || r.row > 41 || r.row < 3 {
@@ -494,15 +522,10 @@ impl Painter {
         let (fill, ink) = match style {
             2 | 5 => (t.bad, t.bad_text),
             3 => (t.on, t.on_text),
-            4 => (t.plate, t.dim),
+            4 => (t.plate, t.soft),
             _ => (t.plate, t.text),
         };
         c.rect(b, 0., fill);
-        let mut y = b.y;
-        while y < b.y + b.h {
-            c.rect(Box2 { y, h: 1., ..b }, 0., [0., 0., 0., 0.16]);
-            y += 3.;
-        }
         if style != 3 && style != 2 {
             c.rect(Box2 { w: 4. * u, ..b }, 0., t.dim);
         }
@@ -510,11 +533,11 @@ impl Painter {
     }
     /// Cap of a key, `x` being its left side. Gives how wide it is.
     fn cap(&mut self, c: &mut Canvas, s: &str, x: f32, mid: f32, px: f32, ink: Rgba, u: f32) -> f32 {
-        let wide = self.fonts.width(Face::Head, s, px * 0.78);
+        let wide = self.fonts.width(Face::Bold, s, px * 0.78);
         let b = Box2 { x, y: mid - 10. * u, w: (wide + 11. * u).max(20. * u), h: 20. * u };
         c.frame(b, 0., 1.5 * u, ink);
         let inside = [ink[0], ink[1], ink[2], 1.];
-        c.text(&mut self.fonts, Face::Head, s, px * 0.78, b.x + b.w * 0.5, mid, Align::Middle, inside);
+        c.text(&mut self.fonts, Face::Bold, s, px * 0.78, b.x + b.w * 0.5, mid, Align::Middle, inside);
         b.w
     }
     fn plate(&mut self, c: &mut Canvas, r: &Run, x: f32, mid: f32, al: Align, u: f32) {
@@ -541,12 +564,12 @@ impl Painter {
                 bits.push((false, s));
             }
         }
-        let face = if r.style == 3 && !long { Face::Head } else { Face::Text };
-        let size = if face == Face::Head { px * 0.92 } else { px };
+        let face = if r.style == 3 && !long { Face::Bold } else { Face::Clean };
+        let size = if face == Face::Bold { px * 0.92 } else { px };
         let mut wide = pad * 2. - gap;
         for (cap, s) in &bits {
             wide += gap + if *cap {
-                (self.fonts.width(Face::Head, s, px * 0.78) + 11. * u).max(20. * u)
+                (self.fonts.width(Face::Bold, s, px * 0.78) + 11. * u).max(20. * u)
             } else {
                 self.fonts.width(face, s, size)
             };
@@ -578,7 +601,7 @@ impl Painter {
             _ => (text, String::new()),
         };
         let px = 17. * u;
-        let (a, b) = (self.fonts.width(Face::Head, name, px * 0.9), self.fonts.width(Face::Text, &far, px));
+        let (a, b) = (self.fonts.width(Face::Bold, name, px * 0.9), self.fonts.width(Face::Clean, &far, px));
         let gap = if far.is_empty() { 0. } else { 14. * u };
         let wide = a + b + gap + 24. * u;
         let x = x.clamp(wide * 0.5 + 8. * u, c.w as f32 - wide * 0.5 - 8. * u);
@@ -589,9 +612,9 @@ impl Painter {
         c.arc([x, mid + 16. * u], 0.1, 7. * u, 0., 1., line);
         let ink = self.back(c, plate, if r.style == 2 { 2 } else { 1 }, u);
         let m = plate.y + plate.h * 0.5;
-        c.text(&mut self.fonts, Face::Head, name, px * 0.9, plate.x + 12. * u, m, Align::Left, ink);
-        let quiet = if r.style == 2 { ink } else { t.dim };
-        c.text(&mut self.fonts, Face::Text, &far, px, plate.x + wide - 12. * u, m, Align::Right, quiet);
+        c.text(&mut self.fonts, Face::Bold, name, px * 0.9, plate.x + 12. * u, m, Align::Left, ink);
+        let quiet = if r.style == 2 { ink } else { t.soft };
+        c.text(&mut self.fonts, Face::Clean, &far, px, plate.x + wide - 12. * u, m, Align::Right, quiet);
     }
     /// Hands, both loops of the belt and the back.
     fn belt(&mut self, c: &mut Canvas, s: &Sim, u: f32) {
@@ -609,19 +632,19 @@ impl Painter {
             let empty = name.is_empty();
             let (fill, ink) = match (on, empty) {
                 (true, _) => (t.on, t.on_text),
-                (_, true) => ([t.plate[0], t.plate[1], t.plate[2], t.plate[3] * 0.55], t.dim),
+                (_, true) => ([t.plate[0], t.plate[1], t.plate[2], t.plate[3] * 0.55], t.soft),
                 _ => (t.plate, t.text),
             };
             c.rect(b, 0., fill);
             c.frame(b, 0., 1.6 * u, if *on { t.on } else { t.dim });
             let number = (k + 1).to_string();
             let m = b.y + h * 0.5;
-            c.text(&mut self.fonts, Face::Head, &number, 15. * u, b.x + 11. * u, b.y + 14. * u, Align::Left, ink);
+            c.text(&mut self.fonts, Face::Bold, &number, 15. * u, b.x + 11. * u, b.y + 14. * u, Align::Left, ink);
             // Long names are squeezed in.
             let room = w - 22. * u;
-            let wide = self.fonts.width(Face::Text, name, 18. * u);
+            let wide = self.fonts.width(Face::Clean, name, 18. * u);
             let px = 18. * u * (room / wide.max(1.)).min(1.);
-            c.text(&mut self.fonts, Face::Text, name, px, b.x + w - 11. * u, m + 9. * u, Align::Right, ink);
+            c.text(&mut self.fonts, Face::Clean, name, px, b.x + w - 11. * u, m + 9. * u, Align::Right, ink);
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -635,14 +658,14 @@ impl Painter {
         c.rect(b, 0., t.plate);
         c.rect(Box2 { w: 4. * u, ..b }, 0., t.dim);
         let m = b.y + b.h * 0.5;
-        c.text(&mut self.fonts, Face::Text, name, 19. * u, b.x + 14. * u, m, Align::Left, t.text);
+        c.text(&mut self.fonts, Face::Clean, name, 19. * u, b.x + 14. * u, m, Align::Left, t.text);
         for n in 0..20 {
             let lit = (n as f32) < part * 20.;
-            let x = b.x + 98. * u + n as f32 * 9. * u;
+            let x = b.x + 108. * u + n as f32 * 8.6 * u;
             let ink = if lit { hot } else { [t.dim[0], t.dim[1], t.dim[2], 0.25] };
-            c.rect(Box2 { x, y: b.y + 7. * u, w: 6.5 * u, h: 15. * u }, 0., ink);
+            c.rect(Box2 { x, y: b.y + 7. * u, w: 6.2 * u, h: 15. * u }, 0., ink);
         }
-        c.text(&mut self.fonts, Face::Text, &format!("{value} {unit}"), 19. * u, b.x + b.w - 10. * u, m, Align::Right, t.text);
+        c.text(&mut self.fonts, Face::Clean, &format!("{value} {unit}"), 19. * u, b.x + b.w - 10. * u, m, Align::Right, t.text);
     }
     /// The shipyard: lists that belong together go on one sheet.
     fn yard(&mut self, c: &mut Canvas, all: &[Run], u: f32, cell: f32, pitch: f32) {
@@ -697,11 +720,11 @@ impl Painter {
                         c.rect(bar, 0., t.on);
                         t.on_text
                     }
-                    4 => t.dim,
+                    4 => t.soft,
                     _ => t.text,
                 };
-                let face = if r.style == 1 { Face::Head } else { Face::Text };
-                let px = if face == Face::Head { 12.5 } else { 15. } * u;
+                let face = if r.style == 1 { Face::Bold } else { Face::Clean };
+                let px = if face == Face::Bold { 14. } else { 15. } * u;
                 let mut line = (*r).clone();
                 line.col = 0;
                 let wide = line.text.len();
