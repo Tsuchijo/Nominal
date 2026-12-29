@@ -276,7 +276,7 @@ impl Sim {
             let trunk = Frame::new(self.pos, self.head, self.crew.posture).trunk;
             let (mid, turn) = pack::place(self.pos, self.head, trunk, w.out, w.near);
             // Copper comes out of the tool.
-            let tip = self.pos + self.head * Vec3::new(7., -4.7, -14.);
+            let tip = self.pos + self.head * Vec3::new(4.8, -2.4, -16.);
             let mut done = 0;
             for (mut ready, rate, stock) in [(plate, REPAIR_RATE.get(), stock), (copper, REPAIR_WIRING.get(), wire)] {
                 ready.sort_unstable_by_key(|r| (r.0, r.1.to_array()));

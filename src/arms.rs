@@ -391,54 +391,138 @@ pub(crate) fn wounds(s: &Shot) -> (f32, &'static str) {
     }
 }
 
-/// Drawn like people, as models of their own.
-const PROPS: [(Tool, IVec3); 3] = [
-    (Tool::Pistol, IVec3::new(1, 3, 6)),
-    (Tool::Shotgun, IVec3::new(1, 4, 16)),
-    (Tool::Extinguisher, IVec3::new(3, 9, 4)),
+/// Voxels to a cell in tools, as in the hands that hold them.
+pub const FINE: i32 = 3;
+/// Tools have models of their own, in boxes of cells around the middle of their handle.
+/// The muzzle is toward -Z. A closed hand takes up what is within 1.4 of that, so the
+/// rest of a tool is above or below.
+const PROPS: [(Tool, [f32; 3], [f32; 3]); 7] = [
+    (Tool::Pistol, [-0.5, -2., -4.], [0.5, 3., 1.]),
+    (Tool::Shotgun, [-0.5, -2., -13.], [0.5, 3., 6.]),
+    (Tool::Extinguisher, [-1.5, -8., -3.], [1.5, 3., 2.]),
+    (Tool::Laser, [-1.5, -2., -6.], [1.5, 4., 2.]),
+    (Tool::Foam, [-1.5, -2., -7.], [1.5, 4., 2.]),
+    (Tool::Saw, [-1.5, -2., -9.], [1.5, 5., 2.]),
+    (Tool::Weld, [-1.5, -2., -7.], [1.5, 5., 2.]),
 ];
-/// Size of the model of a tool, and where that begins among `props`.
-pub fn prop(tool: Tool) -> Option<(IVec3, usize)> {
+/// Where the other hand goes, from the handle, on tools that take both.
+pub fn under(tool: Tool) -> Option<Vec3> {
+    (tool == Tool::Shotgun).then_some(Vec3::new(0., 0.5, -5.8))
+}
+fn voxels(lo: [f32; 3], hi: [f32; 3]) -> IVec3 {
+    ((Vec3::from(hi) - Vec3::from(lo)) * FINE as f32).round().as_ivec3()
+}
+/// Size of the model of a tool in voxels, where that begins among `props`, and its
+/// middle from the handle.
+pub fn prop(tool: Tool) -> Option<(IVec3, usize, Vec3)> {
     let mut at = 0;
-    for (t, size) in PROPS {
+    for (t, lo, hi) in PROPS {
+        let size = voxels(lo, hi);
         if t == tool {
-            return Some((size, at));
+            return Some((size, at, (Vec3::from(lo) + Vec3::from(hi)) * 0.5));
         }
         at += (size.element_product() as usize).next_multiple_of(4);
     }
     None
 }
+/// Bytes of all of them.
+pub fn bytes() -> usize {
+    let each = PROPS.iter().map(|(_, lo, hi)| voxels(*lo, *hi).element_product() as usize);
+    each.map(|n| n.next_multiple_of(4)).sum()
+}
+/// What a tool is made of at a place, in cells from its handle.
+fn made(tool: Tool, p: Vec3) -> u8 {
+    let on = |x: f32, y: [f32; 2], z: [f32; 2]| p.x.abs() < x && (y[0]..y[1]).contains(&p.y) && (z[0]..z[1]).contains(&p.z);
+    // Bars along the tool, upright, and disks that stand on edge.
+    let along = |y: f32, r: f32, z: [f32; 2]| p.x.hypot(p.y - y) < r && (z[0]..z[1]).contains(&p.z);
+    let post = |z: f32, r: f32, y: [f32; 2]| p.x.hypot(p.z - z) < r && (y[0]..y[1]).contains(&p.y);
+    let disk = |y: f32, z: f32, r: f32| (p.y - y).hypot(p.z - z) < r;
+    let handle = tool != Tool::Extinguisher && on(0.5, [-1.8, 1.4], [-0.5, 0.6]);
+    match tool {
+        _ if handle => 4,
+        Tool::Pistol => match () {
+            _ if on(0.17, [1.9, 2.3], [-4., -3.6]) => 4,
+            _ if on(0.17, [2.6, 3.], [-3.7, -3.3]) || on(0.5, [2.6, 3.], [0.3, 0.7]) => 5,
+            _ if on(0.5, [1.6, 2.6], [-4., 1.]) => 3,
+            _ if on(0.5, [1., 1.6], [-3.3, 0.7]) => 4,
+            _ => 0,
+        },
+        Tool::Shotgun => match () {
+            _ if on(0.17, [2.6, 3.], [-12.7, -12.3]) => 5,
+            _ if on(0.5, [1.6, 2.6], [-13., -2.]) => if p.z < -12.6 && p.x.abs() < 0.17 { 4 } else { 3 },
+            // The pump, with grooves in it.
+            _ if on(0.5, [0.6, 1.6], [-7.6, -4.]) => if (p.z * 1.5).rem_euclid(1.) < 0.45 { 3 } else { 5 },
+            _ if on(0.4, [0.9, 1.6], [-11.6, -2.]) => 4,
+            _ if on(0.5, [1., 2.6], [-2.6, 1.6]) => 3,
+            _ if on(0.5, [2. - p.z * 0.45, 2.3], [1.6, 5.6]) => 5,
+            _ if on(0.5, [-0.6, 2.3], [5.6, 6.]) => 4,
+            _ => 0,
+        },
+        Tool::Extinguisher => match () {
+            _ if post(0., 0.7, [-1.6, 1.4]) => 4,
+            _ if on(0.5, [2.2, 2.6], [-1.4, 2.]) => 2,
+            _ if on(0.5, [1.4, 2.2], [-1., 0.7]) => 3,
+            _ if along(1.8, 0.4, [-3., -1.]) => 4,
+            _ if post(0., 1.5, [-5.6, -4.6]) => 1,
+            _ if post(0., 1.5, [-7.7, -2.3]) => 5,
+            _ if post(0., 1.2, [-8., -1.6]) => 5,
+            _ => 0,
+        },
+        // A dark housing with a lens in front, cooling ribs and an orange stripe.
+        Tool::Laser => match () {
+            _ if along(2.4, 0.55, [-6., -5.3]) => 8,
+            _ if along(2.4, 1.15, [-6., -4.6]) => 2,
+            _ if on(0.5, [3.4, 4.], [-3.7, 0.7]) => 5,
+            _ if on(1.2, [1.4, 3.4], [-4.6, -2.]) => if (p.z * 1.5).rem_euclid(1.) < 0.45 { 4 } else { 3 },
+            _ if on(1.2, [2., 2.6], [-2., 1.4]) => 5,
+            _ if on(1.2, [1.4, 3.4], [-2., 2.]) => 3,
+            _ => 0,
+        },
+        // A canister on a white body, with a wide nozzle.
+        Tool::Foam => match () {
+            _ if along(2., 0.35, [-7., -6.]) => 14,
+            _ if along(2., 0.95, [-7., -6.]) => 3,
+            _ if along(2., 0.5, [-6., -3.6]) => 4,
+            _ if along(3., 1.05, [-3.3, 1.7]) && p.y > 2.4 => if (-1.1..-0.5).contains(&p.z) { 3 } else { 14 },
+            _ if on(1.2, [1.4, 2.4], [-3.6, 2.]) => if p.z > 1.3 { 4 } else { 1 },
+            _ => 0,
+        },
+        // A round blade with teeth, under a guard.
+        Tool::Saw => {
+            let (y, z) = (1.8, -5.8);
+            let teeth = 2.75 + 0.3 * ((p.y - y).atan2(p.z - z) * 9.).sin().signum();
+            match () {
+                _ if p.x.abs() < 0.5 && disk(y, z, 0.7) => 4,
+                _ if p.x.abs() < 0.17 && disk(y, z, teeth) => 2,
+                _ if p.x.abs() < 0.5 && disk(y, z, 3.2) && !disk(y, z, 2.75) && p.y > 1.8 && p.z > -7.6 => 5,
+                _ if on(0.8, [1.4, 2.4], [-3.4, -2.]) || on(0.5, [1.4, 2.2], [-5.6, -3.]) && p.x > 0.17 => 3,
+                _ if on(1.2, [1.4, 3.4], [-2.4, 2.]) => if p.z > 1.3 || p.z < -1.7 { 4 } else { 5 },
+                _ => 0,
+            }
+        }
+        // White, with a spool of copper wire on top and a copper tip.
+        Tool::Weld => match () {
+            _ if along(2.2, 0.35, [-7., -5.6]) => 9,
+            _ if along(2.2, 0.65, [-5.6, -3.]) => 4,
+            _ if p.x.abs() < 0.5 && disk(3.6, -0.3, 0.4) => 4,
+            _ if p.x.abs() < 0.5 && disk(3.6, -0.3, 1.2) && p.y > 3.2 => 9,
+            _ if p.x.abs() < 0.9 && disk(3.6, -0.3, 1.4) && p.y > 3.2 => 3,
+            _ if on(1.2, [1.9, 2.4], [-2.4, 1.4]) => 5,
+            _ if on(1.2, [1.4, 3.2], [-3., 2.]) => if p.z > 1.6 || p.z < -2.4 { 3 } else { 1 },
+            _ => 0,
+        },
+        Tool::Hands => 0,
+    }
+}
 pub fn props() -> Vec<u8> {
-    // The muzzle is toward -Z.
-    let look = |tool, p: IVec3| match tool {
-        Tool::Pistol => match (p.y, p.z) {
-            (2, 0..=4) => 3,
-            (1, 3..=4) => 4,
-            (0, 4..=5) => 4,
-            _ => 0,
-        },
-        Tool::Shotgun => match (p.y, p.z) {
-            (3, 0..=10) => 3,
-            (2, 0..=9) if (3..=7).contains(&p.z) => 5,
-            (2, 0..=9) => 4,
-            (2, 10..=12) | (3, 11) => 3,
-            (1, 11..=15) | (0, 14..=15) => 5,
-            _ => 0,
-        },
-        _ => match (p.y, p.z) {
-            (0..=5, 1..) => 5,
-            (6, 2) if p.x == 1 => 4,
-            (7, 0..=3) if p.x == 1 => 4,
-            (8, 1..=3) if p.x == 1 => 2,
-            _ => 0,
-        },
-    };
     let mut out = Vec::new();
-    for (tool, size) in PROPS {
+    for (tool, lo, hi) in PROPS {
+        let size = voxels(lo, hi);
         for z in 0..size.z {
             for y in 0..size.y {
                 for x in 0..size.x {
-                    out.push(look(tool, IVec3::new(x, y, z)));
+                    let p = (IVec3::new(x, y, z).as_vec3() + 0.5) / FINE as f32;
+                    out.push(made(tool, Vec3::from(lo) + p));
                 }
             }
         }

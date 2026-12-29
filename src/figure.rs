@@ -41,6 +41,53 @@ mod ink {
     pub const BAND: u8 = 20;
 }
 use ink::*;
+/// Voxels to a cell in hands, which have fingers.
+const FINGERS: i32 = 3;
+/// What a hand does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Fist {
+    Loose,
+    /// Closed around a handle.
+    Round,
+    /// Flat against something.
+    Flat,
+}
+/// How somebody has hold of a thing.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Clasp {
+    Loose,
+    /// Around a handle, with the thumb toward this way along it.
+    Round(Vec3),
+    /// With the palm facing this way.
+    Flat(Vec3),
+}
+impl Clasp {
+    fn fist(self) -> Fist {
+        match self {
+            Clasp::Loose => Fist::Loose,
+            Clasp::Round(_) => Fist::Round,
+            Clasp::Flat(_) => Fist::Flat,
+        }
+    }
+    /// From the wrist to what is held, along the forearm and out of the palm.
+    fn at(self) -> Vec3 {
+        match self {
+            Clasp::Round(_) => Vec3::new(0., -1.95, 0.75),
+            _ => Vec3::new(0., -1.5, 0.7),
+        }
+    }
+    /// Turn of a forearm that goes along `way`. The left one is mirrored.
+    fn turn(self, way: Vec3, side: f32) -> Option<Quat> {
+        let y = -way;
+        let x = match self {
+            Clasp::Loose => return None,
+            Clasp::Round(up) => -up * side,
+            Clasp::Flat(palm) => y.cross(palm),
+        };
+        let x = x.reject_from_normalized(y).try_normalize()?;
+        Some(Quat::from_mat3(&glam::Mat3::from_cols(x, y, x.cross(y))).normalize())
+    }
+}
 /// How somebody is dressed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Livery {
@@ -68,8 +115,8 @@ pub enum Piece {
     Tail,
     Upper,
     /// Forearm and hand, one for each side.
-    Fore,
-    ForeLeft,
+    Fore(Fist),
+    ForeLeft(Fist),
     Thigh,
     Shin,
     /// From the ankle, which is off the ground, to the toes.
@@ -78,9 +125,9 @@ pub enum Piece {
 }
 /// Nobody's head at all, for a suit on its rack.
 pub const EMPTY: u8 = HAIRS as u8;
-const PIECES: [Piece; 10 + HAIRS as usize] = {
-    use Piece::*;
-    [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Head(EMPTY), Torso, Tail, Upper, Fore, ForeLeft, Thigh, Shin, Hock, Foot]
+const PIECES: [Piece; 14 + HAIRS as usize] = {
+    use {Fist::*, Piece::*};
+    [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Head(EMPTY), Torso, Tail, Upper, Fore(Loose), Fore(Round), Fore(Flat), ForeLeft(Loose), ForeLeft(Round), ForeLeft(Flat), Thigh, Shin, Hock, Foot]
 };
 /// Pieces that somebody is drawn with.
 pub const COUNT: usize = 15;
@@ -96,7 +143,7 @@ pub const LID: f32 = 1.08;
 pub const OPEN: f32 = 0.42;
 pub const TIP: f32 = 0.16;
 /// Joints, from the eyes, on the right side.
-const SHOULDER: Vec3 = Vec3::new(4.0, -6.4, 0.3);
+pub const SHOULDER: Vec3 = Vec3::new(4.0, -6.4, 0.3);
 const HIP: Vec3 = Vec3::new(1.75, -13.4, 0.3);
 const RUMP: Vec3 = Vec3::new(0., -12.6, 1.6);
 /// Lengths of the limbs, to the wrist and to the ankle, and from there to the toes.
@@ -129,11 +176,18 @@ impl Piece {
             (Piece::Torso, true) => (v(-6, -15, -4), v(6, -4, 7)),
             (Piece::Tail, _) => (v(-2, -2, 0), v(2, 2, 6)),
             (Piece::Upper, _) => (v(-2, -6, -2), v(2, 2, 2)),
-            (Piece::Fore | Piece::ForeLeft, _) => (v(-3, -9, -2), v(3, 2, 2)),
+            (Piece::Fore(_) | Piece::ForeLeft(_), _) => (v(-3, -9, -2), v(3, 2, 3)),
             (Piece::Thigh, _) => (v(-3, -8, -3), v(3, 3, 3)),
             (Piece::Shin, _) => (v(-3, -8, -3), v(3, 3, 3)),
             (Piece::Hock, _) => (v(-2, -6, -2), v(2, 2, 2)),
             (Piece::Foot, _) => (v(-2, -2, -4), v(2, 2, 2)),
+        }
+    }
+    /// Voxels to a cell for somebody of this grain.
+    fn grain(self, grain: i32) -> i32 {
+        match self {
+            Piece::Fore(_) | Piece::ForeLeft(_) if grain != SMOOTH => FINGERS,
+            _ => grain,
         }
     }
     fn look(self, p: Vec3, suited: bool, grain: i32) -> u8 {
@@ -163,23 +217,39 @@ impl Piece {
                 _ if !blob(p, [0., -2.1, 0.], [1.25, 2.9, 1.25], 0.45) => 0,
                 _ => CLOTH,
             },
-            Piece::ForeLeft => Piece::Fore.look(Vec3::new(-p.x, p.y, p.z), suited, grain),
-            Piece::Fore => match suited {
+            Piece::ForeLeft(f) => Piece::Fore(f).look(Vec3::new(-p.x, p.y, p.z), suited, grain),
+            Piece::Fore(f) if grain != SMOOTH => {
+                if let Some(ink) = fingers(p, f, suited) {
+                    return ink;
+                }
+                // The arm itself is as coarse as the rest of the body.
+                let p = ((p * grain as f32).floor() + 0.5) / grain as f32;
+                match suited {
+                    true if p.x.abs().max(p.z.abs()) <= 1.75 && (-4.1..-3.4).contains(&p.y) => METAL,
+                    true if blob(p, [0., -1.6, 0.], [1.6, 2.4, 1.6], 0.5) => SUIT,
+                    true => 0,
+                    _ if blob(p, [0., -0.9, 0.], [1.2, 1.7, 1.2], 0.4) => match p.y < -2. {
+                        true => TRIM,
+                        false => CLOTH,
+                    },
+                    _ if blob(p, [0., -3., 0.], [0.85, 1.2, 0.85], 0.2) => FUR,
+                    _ => 0,
+                }
+            }
+            Piece::Fore(_) => match suited {
                 // Gloves, with a ring at the wrist.
                 true if a.x.max(p.z.abs()) <= 1.75 && (-4.1..-3.4).contains(&p.y) => METAL,
-                true if grain == SMOOTH && hand(p, 0.14).is_some() => BAND,
-                true if grain != SMOOTH && blob(p, [0., -5.6, 0.], [1.5, 1.6, 1.5], 0.5) && p.y < -4. => BAND,
+                true if hand(p, 0.14).is_some() => BAND,
                 true if blob(p, [0., -1.6, 0.], [1.6, 2.4, 1.6], 0.5) => SUIT,
                 true => 0,
                 _ if blob(p, [0., -0.9, 0.], [1.2, 1.7, 1.2], 0.4) => match p.y < -2. {
                     true => TRIM,
                     false => CLOTH,
                 },
-                _ if grain == SMOOTH => match limb(p - Vec3::NEG_Y * 1.5, 2.6, 0.95, 0.72, grain) {
+                _ => match limb(p - Vec3::NEG_Y * 1.5, 2.6, 0.95, 0.72, grain) {
                     true => FUR,
                     false => hand(p, 0.).unwrap_or(0),
                 },
-                _ => paw(p),
             },
             Piece::Thigh => match suited {
                 true if limb(p, LEG.0, 2.1, 1.75, grain) => SUIT,
@@ -213,22 +283,61 @@ impl Piece {
         }
     }
 }
-/// The bare hand at the end of an arm: a palm, three fingers and a thumb. The palm is at
-/// the back, which is below when the arm reaches out.
-fn paw(p: Vec3) -> u8 {
-    if blob(p, [0., -3., 0.], [0.85, 1.2, 0.85], 0.2) {
-        return FUR;
+/// The right hand of the voxel models: a palm, three fingers and a thumb, with gaps in
+/// between. The palm is at the back, which is below when the arm reaches out. Gloves
+/// are thicker, but not on the side that holds something.
+fn fingers(p: Vec3, fist: Fist, glove: bool) -> Option<u8> {
+    let m = if glove { 0.34 } else { 0. };
+    let on = |x: [f32; 2], y: [f32; 2], z: [f32; 2]| {
+        let within = |v: f32, [lo, hi]: [f32; 2]| (lo..=hi).contains(&v);
+        within(p.x, x) && within(p.y, y) && within(p.z, z)
+    };
+    let wide = 1.34 + m;
+    let palm = on([-wide, wide], [-5.68, -4.01], [-0.68 - m, 0.68]);
+    let mut tip = false;
+    let mut finger = false;
+    for c in [-1., 0., 1.] {
+        let x = [c - 0.34, c + 0.34];
+        let long = if c == 0. { 0.34 } else { 0. };
+        match fist {
+            Fist::Loose => {
+                finger |= on(x, [-6.68, -5.68], [-0.68 - m, 0.01]);
+                tip |= on(x, [-7.34 - long, -6.68], [-0.34 - m, 0.34]);
+            }
+            Fist::Flat => {
+                finger |= on(x, [-6.68, -5.68], [-m, 0.68]);
+                tip |= on(x, [-7.34 - long, -6.68], [-m, 0.68]);
+            }
+            Fist::Round => {
+                finger |= on(x, [-6.68, -5.68], [-0.68 - m, 0.01]);
+                finger |= on(x, [-7.34 - m, -6.68], [-0.68 - m, 1.34]);
+                tip |= on(x, [-7.34 - m, -5.99], [1.32, 2.01]);
+            }
+        }
     }
-    let palm = blob(p, [0., -4.8, 0.], [1.25, 1., 0.9], 0.3);
-    // Gaps between the fingers.
-    let finger = p.y > -7. && p.y < -5.6 && p.z.abs() < 0.8 && p.x.abs() < 1.5;
-    let finger = finger && (p.x.abs() < 0.5 || p.x.abs() > 1.) && (p.x.abs() < 0.5 || p.y > -6.5);
-    match (palm, finger) {
-        (true, _) if p.z > 0.5 && p.x.abs() < 0.8 && p.y > -5.4 => PAD,
-        (_, true) if p.z > 0.2 && p.y < -6. => PAD,
-        (false, false) => 0,
+    let side = |from: f32, to: f32| [-to - m, -from - m];
+    let thumb = match fist {
+        Fist::Loose => {
+            on(side(1.32, 2.01), [-5.68, -4.68], [-0.34, 0.34]) || on(side(1.66, 2.34), [-6.34, -5.68], [-0.01, 0.68])
+        }
+        Fist::Flat => {
+            on(side(1.32, 2.01), [-5.34, -4.68], [-0.01, 0.68]) || on(side(1.66, 2.34), [-6.34, -5.34], [-0.01, 0.68])
+        }
+        // Over the ends of the fingers.
+        Fist::Round => {
+            on(side(1.32, 2.01), [-5.68, -4.68], [-0.01, 1.34]) || on([-2.01 - m, 0.01], [-5.68, -5.01], [1.32, 2.01])
+        }
+    };
+    if !(palm || finger || tip || thumb) {
+        return None;
+    }
+    let inner = p.z > 0.01 && fist != Fist::Round;
+    Some(match () {
+        _ if glove => BAND,
+        _ if palm && p.z > 0.34 && on([-0.68, 0.68], [-5.34, -4.68], [0., 1.]) => PAD,
+        _ if tip && inner && p.y < -7.01 => PAD,
         _ => FUR,
-    }
+    })
 }
 /// A part of a limb that hangs down from its joint, with its width at both ends.
 fn limb(p: Vec3, long: f32, top: f32, low: f32, grain: i32) -> bool {
@@ -553,7 +662,7 @@ fn place(piece: Piece, suited: bool, grain: i32) -> (IVec3, usize) {
     for coat in [false, true] {
         for p in PIECES {
             let (lo, hi) = p.bounds(coat);
-            let size = (hi - lo) * if grain == SMOOTH { FINE } else { grain };
+            let size = (hi - lo) * if grain == SMOOTH { FINE } else { p.grain(grain) };
             if (p, coat) == (piece, suited) {
                 return (size, at);
             }
@@ -588,9 +697,9 @@ pub fn atlas(smooth: bool) -> Vec<u8> {
 }
 pub fn models(grain: i32) -> Vec<u8> {
     let mut out = Vec::new();
-    let fine = if grain == SMOOTH { FINE } else { grain };
     for suited in [false, true] {
         for piece in PIECES {
+            let fine = if grain == SMOOTH { FINE } else { piece.grain(grain) };
             let (lo, hi) = piece.bounds(suited);
             let size = (hi - lo) * fine;
             let from = out.len();
@@ -736,6 +845,8 @@ pub struct Act {
     pub hold: [Option<Vec3>; 2],
     /// What the palms are on, and how far they are there already, 0 to 1.
     pub grip: [Option<(Vec3, f32)>; 2],
+    /// And how they hold on to that.
+    pub clasp: [Clasp; 2],
     /// Turn of the feet from the way the trunk faces, and how much they step in place.
     pub twist: f32,
     pub shuffle: f32,
@@ -763,6 +874,7 @@ impl Default for Act {
             open: 0.,
             hold: [None; 2],
             grip: [None; 2],
+            clasp: [Clasp::Loose; 2],
             twist: 0.,
             shuffle: 0.,
             hurt: [0.; 4],
@@ -810,22 +922,31 @@ pub fn shoulder(f: &Frame, side: f32) -> Vec3 {
 /// From the wrist to the palm, and how far from the shoulder that gets.
 const PALM: f32 = 1.9;
 pub const SPAN: f32 = ARM.0 + ARM.1 + PALM;
-/// Where somebody carries a thing so large, and where their hands are on it.
-pub fn cargo(f: &Frame, half: f32) -> (Vec3, [Vec3; 2]) {
-    let at = |x: f32, z: f32| f.eye + f.trunk * Vec3::new(x, -10.8, -z);
-    let wide = (half + 0.4).min(5.8);
-    let deep = 4.4 + half.min(3.2);
-    (at(0., half + 4.4), [at(wide, deep), at(-wide, deep)])
+/// Where somebody carries a thing so large, and where their hands are on it. The one who
+/// looks out over it has it lower and farther away.
+pub fn cargo(f: &Frame, half: f32, own: bool) -> (Vec3, [(Vec3, Clasp); 2]) {
+    let middle = match own {
+        true => Vec3::new(0., -4. - 0.9 * half, -half - 7.5),
+        false => Vec3::new(0., -10.8, -half - 4.4),
+    };
+    let at = |v: Vec3| f.eye + f.trunk * (middle + v);
+    let hand = |side: f32| match half < 5.6 {
+        // On both sides of it.
+        true => (at(Vec3::new(half * side, 0., 0.25 * half)), Clasp::Flat(f.trunk * Vec3::X * -side)),
+        // Or against the front, if that is too wide.
+        false => (at(Vec3::new(5.2 * side, half * 0.6, half)), Clasp::Loose),
+    };
+    (at(Vec3::ZERO), [hand(1.), hand(-1.)])
 }
-/// A piece in place: the middle of its voxels, its turn, its size in voxels and where
-/// its model begins.
-pub type Placed = (Vec3, Quat, IVec3, usize);
+/// A piece in place: the middle of its voxels, its turn, its size in voxels, where its
+/// model begins, and its voxels to a cell.
+pub type Placed = (Vec3, Quat, IVec3, usize, i32);
 /// Every piece of somebody, the head first.
 pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
     let put = |piece: Piece, joint: Vec3, turn: Quat| -> Placed {
         let (lo, hi) = piece.bounds(act.suited);
         let (size, at) = place(piece, act.suited, grain);
-        (joint + turn * ((lo + hi).as_vec3() * 0.5), turn, size, at)
+        (joint + turn * ((lo + hi).as_vec3() * 0.5), turn, size, at, piece.grain(grain))
     };
     let t = f.trunk;
     let world = |p: Vec3| f.eye + t * p;
@@ -954,9 +1075,27 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
             let side = (elbow - shoulder).normalize_or_zero().lerp(bend.normalize(), share);
             (elbow, wrist) = reach(shoulder, wrist.lerp(to, share), ARM, side);
         }
+        // A hand that holds something turns to it, and is put around it exactly.
+        let clasp = act.clasp[k];
+        let held = act.grip[k].filter(|g| g.1 > 0.99 && clasp != Clasp::Loose);
+        let mut turned = None;
+        if let Some((at, _)) = held {
+            for _ in 0..3 {
+                let way = (wrist - elbow).normalize_or(t * Vec3::NEG_Y);
+                let Some(turn) = clasp.turn(way, side) else { break };
+                turned = Some(turn);
+                (elbow, wrist) = reach(shoulder, at - turn * clasp.at(), ARM, bend);
+            }
+            // The rest of the way comes out of the sleeve.
+            if let Some(turn) = turned {
+                let rest = at - turn * (clasp.at() + Vec3::NEG_Y * ARM.1) - elbow;
+                elbow += rest.clamp_length_max(1.8);
+            }
+        }
         out[11 + k] = put(Piece::Upper, shoulder, along(elbow - shoulder, t));
-        let fore = if k == 0 { Piece::Fore } else { Piece::ForeLeft };
-        out[13 + k] = put(fore, elbow, along(wrist - elbow, t));
+        let fist = if turned.is_some() { clasp.fist() } else { Fist::Loose };
+        let fore = if k == 0 { Piece::Fore(fist) } else { Piece::ForeLeft(fist) };
+        out[13 + k] = put(fore, elbow, turned.unwrap_or_else(|| along(wrist - elbow, t)));
     }
     out
 }

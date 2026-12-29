@@ -547,11 +547,13 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
         for(var j=0u;j<u32(info.x);j++){
             let at=handles.people[i].parts[3u*j];let q=handles.people[i].parts[3u*j+1u];
             let size=handles.people[i].parts[3u*j+2u].xyz;
+            // Hands have finer voxels than the rest.
+            let own=handles.people[i].parts[3u*j+2u].w;let fine=select(info.w,own,own>1.5);
             let back=vec4f(-q.xyz,q.w);
             // The ray in voxels, with distances still in cells.
-            let ray=turn(back,d)*info.w;
+            let ray=turn(back,d)*fine;
             let dir=select(ray,vec3f(1e-6),abs(ray)<vec3f(1e-6));
-            let from_=turn(back,o-at.xyz)*info.w+size*.5;
+            let from_=turn(back,o-at.xyz)*fine+size*.5;
             let inv=1./dir;
             let a=-from_*inv;let b=(size-from_)*inv;
             let lo=min(a,b);let hi=max(a,b);
@@ -562,7 +564,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
             // Start close by, where numbers are small enough to be exact.
             let local=from_+dir*start;let sz=vec3i(size);
             var c=clamp(vec3i(floor(local+sign(dir)*.0005)),vec3i(0),sz-1);
-            if(handles.people[i].parts[3u*j+2u].w>.5){
+            if(own>.5&&own<1.5){
                 // A rounded surface: go along until there is more than half.
                 let first=FOLK_BASE+u32(at.w);
                 let soft=first+u32((sz.x*sz.y*sz.z+3)/4);
@@ -730,12 +732,13 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
     for(var j=0u;j<u32(cam.gun.w);j++){
         let item=cam.parts[j];
         let rot=mat3x3f(item.x.xyz,item.y.xyz,item.z.xyz);
-        let ray=transpose(rot)*d;
+        let fine=max(1.,item.x.w);
+        let ray=transpose(rot)*d*fine;
         let dir=select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
         // As above, start close by.
         let skip=max(0.,dot(item.center.xyz-o,d)-length(item.size.xyz)*.5-2.);
         if(skip>=h.t){continue;}
-        let local=transpose(rot)*(o-item.center.xyz)+item.size.xyz*.5+dir*skip;
+        let local=transpose(rot)*(o-item.center.xyz)*fine+item.size.xyz*.5+dir*skip;
         let inv=1./dir;
         let a=-local*inv;
         let b=(item.size.xyz-local)*inv;
