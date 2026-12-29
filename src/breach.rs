@@ -373,7 +373,7 @@ impl Cabin {
         let left: IVec3 = SIDES.iter().filter(here).sum();
         -left.as_vec3().normalize_or_zero()
     }
-    fn lost(&self, p: IVec3) -> bool {
+    pub(crate) fn lost(&self, p: IVec3) -> bool {
         slot(p >> 6).is_some_and(|t| self.gone[t])
     }
     fn missing(&self, hull: &Volume, plan: &[u8], p: IVec3) -> bool {

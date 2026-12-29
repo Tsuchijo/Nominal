@@ -1233,12 +1233,17 @@ impl Sim {
     /// Places to pass on the way from one part of the ship to another. Empty if
     /// there is no way.
     pub fn route(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
+        self.way(from, to, (RADIUS + 0.2, 2), |i| !self.barred(i))
+    }
+    /// The same for something of another size, which looks this many steps around either
+    /// end for a place to be, and gets through the doors that `opens` says.
+    pub(crate) fn way(&self, from: Vec3, to: Vec3, (girth, n): (f32, i32), opens: impl Fn(usize) -> bool) -> Vec<Vec3> {
         let _t = crate::watch::time(crate::watch::Part::Routes);
         let spot = |c: IVec3| (c * STEP + STEP / 2).as_vec3();
         let node = |p: Vec3| (p / STEP as f32).floor().as_ivec3();
         // Those that do not open for them are walls.
         let doors: Vec<_> = (self.hatches.iter().enumerate())
-            .filter(|(i, h)| !h.outer && !h.sealed() && !self.barred(*i))
+            .filter(|(i, h)| !h.outer && !h.sealed() && opens(*i))
             .map(|(_, h)| h)
             .collect();
         let open = |c: IVec3| {
@@ -1247,7 +1252,7 @@ impl Sim {
                 return false;
             }
             // They open hatches as they come to them.
-            !self.hull.solid_at(p, RADIUS + 0.2)
+            !self.hull.solid_at(p, girth)
                 || doors.iter().any(|h| {
                     let d = (p - h.center.as_vec3() - 0.5).abs();
                     let off = d.max_element();
@@ -1257,8 +1262,8 @@ impl Sim {
         let near = |p: Vec3| {
             // The closest free node to where somebody is.
             let c = node(p);
-            let around = (-2..=2).flat_map(move |z| {
-                (-2..=2).flat_map(move |y| (-2..=2).map(move |x| c + IVec3::new(x, y, z)))
+            let around = (-n..=n).flat_map(move |z| {
+                (-n..=n).flat_map(move |y| (-n..=n).map(move |x| c + IVec3::new(x, y, z)))
             });
             around
                 .filter(|c| open(*c))

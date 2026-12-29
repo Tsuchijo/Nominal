@@ -399,25 +399,28 @@ impl Sim {
         let own = (
             (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),
             &self.press,
-            &self.fleet,
+            (&self.fleet, &self.bots),
             (self.slot, self.peace, self.prey),
         );
         let others = self.others().map(|o| {
             (
                 (&o.flight, &o.hull, &o.ship, &o.items, &o.arm),
                 &o.press,
-                &o.fleet,
+                (&o.fleet, &o.bots),
                 (o.slot, o.peace, o.prey),
             )
         });
         let ships: Vec<_> = std::iter::once(own).chain(others).collect();
-        for (_, _, x, (slot, peace, prey)) in &ships {
+        for (_, _, (x, bots), (slot, peace, prey)) in &ships {
             let prey = prey.map_or(-1., |n| n as f32);
             add(&[*slot as f32, *peace as u8 as f32, prey]);
             for d in &x.all {
                 add(&d.digest());
             }
             add(&[x.orders.len() as f32]);
+            for b in bots.digest() {
+                add(&b);
+            }
         }
         for ((f, hull, ship, items, arm), press, ..) in ships {
             add(&[press.tonnes()]);

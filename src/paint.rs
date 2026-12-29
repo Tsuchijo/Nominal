@@ -332,6 +332,8 @@ impl Painter {
                 let at = 5856 + k * 768;
                 let p = if k == 4 { hud.get(10744..10744 + 55296) } else { None };
                 (hud.get(at..at + 768), p)
+            } else if k == 10 {
+                (hud.get(290296..290296 + 768), None)
             } else {
                 let at = 66040 + (k - 6) * 56064;
                 (hud.get(at..at + 768), hud.get(at + 768..at + 56064))

@@ -120,6 +120,8 @@ pub enum Device {
     Crafter,
     /// Chargers and clamps of a drone bay.
     Drones,
+    /// The station of the repair bots.
+    Bots,
 }
 pub struct Circuit {
     pub device: Device,

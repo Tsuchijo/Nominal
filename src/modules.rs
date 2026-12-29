@@ -147,6 +147,8 @@ pub enum System {
     Viewing,
     /// Makes supplies out of metal and water in a hangar.
     Crafter,
+    /// Where the repair bots live. See bots.rs.
+    RepairStation,
     /// A power port on an inner wall, for tools and devices.
     Socket,
     /// What a scan of another ship can tell. See scan.rs.
@@ -185,7 +187,7 @@ impl System {
         match self {
             System::Helm | System::Arm | System::ArmStation => 1,
             System::WeaponsStation => 4,
-            System::DroneStation => 2,
+            System::DroneStation | System::RepairStation => 2,
             // As many as the desk has screens for.
             System::DroneBay => crate::camera::MOST,
             System::Reactor => 3,
@@ -633,9 +635,10 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 29] = [
+pub const FIXTURES: [&str; 30] = [
     "reactor unit",
     "life unit",
+    "repair station",
     "suit lockers",
     "weapons station",
     "helm",

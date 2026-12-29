@@ -282,6 +282,7 @@ pub mod backup;
 pub mod beacon;
 pub mod boarding;
 pub mod body;
+pub mod bots;
 pub mod bounty;
 pub mod breach;
 pub mod bridge;

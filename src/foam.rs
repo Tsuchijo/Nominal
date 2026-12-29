@@ -179,6 +179,19 @@ impl Sim {
         }
         None
     }
+    /// Throw one glob from `from` at the nearest gap around `hole`. False if there is
+    /// none that foam could hold on to.
+    pub(crate) fn puff(&mut self, from: Vec3, hole: Vec3, reach: i32) -> bool {
+        let Some(c) = self.foothold(hole, reach) else { return false };
+        let way = (c.as_vec3() + 0.5 - from).normalize_or(Vec3::Y);
+        self.foam.globs.push(Glob {
+            pos: from,
+            velocity: way * FOAM_SPEED.get(),
+            life: LIFE,
+            missed: false,
+        });
+        true
+    }
     pub(crate) fn spray(&mut self, i: Input) {
         if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Foam || self.foam.wait > 0. {
             return;

@@ -157,6 +157,16 @@ Built, in `src/drone.rs`. A drone bay (one tile) holds one, up to six bays to a 
 - **Open:** point defense ignores drones, and hostile ships do not fly any.
 - **Open:** pairing. Any drone desk flies any drone of the ship.
 
+## Repair bots
+
+Built. `REPAIR_STATION` is an upright device with three bots and a screen. Two fit on a ship, and they share their settings.
+
+- Bots use what is on the shelves: one canister or one hull plate each at a time. Copper is free, as with the repair tool.
+- Leaks first, then welding. Settings: auto deploy, seal, weld, wires first, airless rooms, and 0 to 3 of each kept on the shelves.
+- They stay indoors, but reach through a wall to what is right behind it. Lost rooms are skipped.
+- Nothing can hit or destroy a bot yet.
+- Possible later: going outside through an airlock, taking damage, more bots per station.
+
 ## Viewing room
 
 Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each wall without a door.

@@ -14,7 +14,7 @@ struct Person{ball:vec4f,info:vec4f,visor:vec4f,ahead:vec4f,eyes:vec4f,name:vec4
 struct Handles{info:vec4f,list:array<Handle,48>,people:array<Person,14>}
 // How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
 // distances to the outlines, after all of the text. `soft` is a pixel, in cells.
-const FONT=290296u;
+const FONT=291064u;
 fn letter(c:u32,p:vec2f,soft:f32)->f32{
     let q=clamp(p*32.-.5,vec2f(0),vec2f(30.999));
     let i=vec2u(q);let f=fract(q);

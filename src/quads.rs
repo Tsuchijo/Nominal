@@ -10,12 +10,12 @@ pub type Rgba = [f32; 4];
 const SHEET: usize = 2048;
 /// Dots of a picture on a console, and how many consoles can have one.
 pub const CHART: [usize; 2] = [768, 576];
-const CHARTS: usize = PAGES - 5;
+const CHARTS: usize = PAGES - 6;
 /// Which picture a console has, if any.
 pub fn chart(page: usize) -> Option<usize> {
     match page {
         4 => Some(0),
-        6.. => Some(page - 5),
+        6..=9 => Some(page - 5),
         _ => None,
     }
 }

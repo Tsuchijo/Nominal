@@ -7,7 +7,7 @@ struct View {
     ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
     fleet:vec4f, // number of other ships, slot of this one
-    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,92>, // dimensions, history length, lamps
+    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,104>, // dimensions, history length, lamps
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
@@ -766,14 +766,15 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
 const PICTURE=10744u;
 fn panel(h:Hit)->vec3f{
     if(deck>0u){return vec3f(.01,.05,.06);}
-    var uv=vec2f(0);
+    var uv=vec2f(0);var page=0u;
     for(var i=0u;i<u32(cam.num.x);i++){
         let c=cam.panels[3u*i];let across=cam.panels[3u*i+1u].xyz;let down=cam.panels[3u*i+2u].xyz;
         if(u32(c.w)!=h.m){continue;}
         let d=h.p-c.xyz;let v=vec2f(dot(d,across),dot(d,down));
         let deep=abs(dot(d,cross(across,down)));
-        if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;remark(1.+f32(i),h.p,c.xyz,across,down);break;}
+        if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;page=u32(cam.panels[3u*i+1u].w);remark(1.+f32(i),h.p,c.xyz,across,down);break;}
     }
+    if(page>0u){return glass(uv,page,0u);}
     return glass(uv,5856u+select(h.m-15u,h.m-22u,h.m>=26u)*768u,select(0u,PICTURE,h.m==26u));
 }
 // Text, and a picture over it if there is one. Places are in letters, 32 by 24.

@@ -245,6 +245,10 @@ pub fn assemble(design: &Design) -> Built {
                 add(Device::Crafter, "CRAFTER", 9, 0., true);
                 circuits.last_mut().unwrap().row += 2;
             }
+            System::RepairStation => {
+                add(Device::Bots, "BOTS", 9, draw, true);
+                circuits.last_mut().unwrap().row += 3;
+            }
             System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
             System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
             System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
@@ -2204,6 +2208,27 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
                     m.board = Some(Board { top, wide: 27., tall: 8., columns: 5 });
                 }
             }
+        }
+        "repair station" => {
+            // A screen over three open bays, one for each bot.
+            p.rect([-18, -23, -23], [18, 23, -21], 3);
+            p.rect([-18, -7, -20], [18, 23, -18], 3);
+            p.rect([-18, -5, -17], [18, 22, -17], 4);
+            p.rect([-16, -4, -16], [15, 19, -16], 27);
+            p.rect([-18, 23, -17], [18, 23, -17], 5);
+            p.rect([-18, -7, -17], [18, -6, -13], 1);
+            p.rect([-18, -23, -20], [18, -23, -13], 3);
+            for x in [-18, -6, 6, 18] {
+                p.rect([x, -22, -20], [x, -8, -13], 1);
+                p.rect([x, -22, -13], [x, -8, -13], 5);
+            }
+            for x in [-12, 0, 12] {
+                p.rect([x - 3, -8, -20], [x + 3, -8, -19], 11);
+                p.rect([x - 1, -14, -20], [x + 1, -12, -20], 9);
+            }
+            m.panel = display(p, 27, [-16., 20., -15.], Vec3::X);
+            m.console = Some(p.cell(IVec3::new(0, 8, -18)));
+            m.reach = turned(p, IVec3::new(24, 24, 14));
         }
         "suit lockers" => {
             for (k, x) in [-6, 5].into_iter().enumerate() {

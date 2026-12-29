@@ -29,7 +29,8 @@ fn shape(c:u32,p:vec2u)->f32{
 fn shown(id:u32,at:vec2f)->vec4f{
     if(id<20u){
         let m=u32(cam.panels[3u*(id-1u)].w);
-        return page(select(m-15u,m-22u,m>=26u),at);
+        let own=cam.panels[3u*(id-1u)+1u].w;
+        return page(select(select(m-15u,m-22u,m>=26u),10u,own>0.),at);
     }
     let i=5u*(id-20u);
     let state=cam.monitors[i].w;

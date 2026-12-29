@@ -14,7 +14,9 @@ pub const FONT: &[u8; 128 * 1024] = include_bytes!("font.bin");
 /// If any of its pages are on the walls of a viewing room, all four follow.
 pub const WORDS: usize = RADAR + crate::radar::PICTURE;
 /// Words with a copy of each page, and one of those: text, then its picture.
-pub const MOST: usize = WORDS + 4 * PAGE;
+pub const MOST: usize = BOTS + 768;
+/// The panel of the repair bots, a page after all others.
+pub const BOTS: usize = WORDS + 4 * PAGE;
 const PAGE: usize = 768 + crate::radar::PICTURE;
 /// Text on the sensor station.
 const GLASS: usize = 5856 + crate::radar::ID * 768;
@@ -22,7 +24,7 @@ const GLASS: usize = 5856 + crate::radar::ID * 768;
 const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
 // The shader has the same number.
-const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && MOST == 290296);
+const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && BOTS == 290296);
 const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
 pub enum Kind {
     /// On a room of the plans.
@@ -890,6 +892,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     );
     h.screen(3, 8, 3, " <<    ENGAGE FIRE CONTROL");
     valves(&mut h, s);
+    if !s.bots.all.is_empty() {
+        bots(&mut h, s);
+    }
     station(&mut h, s);
     if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
         for page in s.wall_pages() {
@@ -1298,6 +1303,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     26 if s.radar_aim().is_some() => " LOCK ON ",
                     26 if s.nav_aim().is_some() => " TOUCH SCREEN ",
                     16 | 17 => " TOUCH CIRCUIT ",
+                    27 if s.point().is_some_and(|p| s.bot_panel(p.1).is_some()) => " TOUCH SETTING ",
                     27 => " TOUCH VALVE ",
                     18 if s.focus() == Some(Role::Arm) => " TAKE ARM ",
                     18 if s.focus() == Some(Role::Drone) => " TAKE DRONES ",
@@ -2106,6 +2112,55 @@ fn shop(h: &mut Hud, s: &Sim, bank: f32) {
     let of = STOCK.len().div_ceil(PAGE);
     h.screen(4, TURN, 3, &format!(" MORE  >        PAGE {page} OF {of}"));
     h.screen(4, TURN + 1, 3, "");
+}
+/// The panel of the repair bots. The rows to touch are in bots.rs.
+fn bots(h: &mut Hud, s: &Sim) {
+    use nominal::bots::{Task, ROWS};
+    h.grid.resize(MOST, 0);
+    let mut line = |row: usize, style: u32, text: &str| {
+        for (k, c) in text.bytes().chain(std::iter::repeat(b' ')).take(32).enumerate() {
+            h.grid[BOTS + 32 * row + k] = c as u32 + style * 256;
+        }
+    };
+    let (b, o) = (&s.bots, s.bots.orders);
+    let live = |home: usize| {
+        let p = &s.ship.pods[home];
+        p.terminal && s.ship.live_at(nominal::ship::Device::Bots, p.spec.id)
+    };
+    line(0, 3, " 07   REPAIR BOTS");
+    let (all, far) = b.damage();
+    let (style, text) = match () {
+        _ if !live(b.all[0].home) => (5, " NO POWER".into()),
+        _ if all == 0 => (1, " NO DAMAGE".into()),
+        _ if far == all => (5, format!(" {far} SPOTS OUT OF REACH")),
+        _ => (5, format!(" DAMAGE IN {all} SPOTS")),
+    };
+    line(2, style, &text);
+    let on = |b: bool| if b { "ON" } else { "OFF" };
+    let rows = [
+        ("AUTO DEPLOY", on(o.auto).to_string(), o.auto),
+        ("SEAL LEAKS", on(o.foam).into(), o.foam),
+        ("WELD DAMAGE", on(o.weld).into(), o.weld),
+        ("WIRES FIRST", on(o.wires).into(), o.wires),
+        ("AIRLESS ROOMS", on(o.vacuum).into(), o.vacuum),
+        ("KEEP ON SHELVES", format!("{} OF EACH", o.keep), o.keep > 0),
+    ];
+    for (row, (name, text, lit)) in ROWS.into_iter().zip(rows) {
+        line(row, if lit { 4 } else { 1 }, &format!(" {name:19}{text:>10}"));
+    }
+    let call = if o.auto || b.sent { " CALL THEM BACK" } else { " SEND THEM OUT" };
+    line(ROWS[6], 3, call);
+    for (k, bot) in b.all.iter().take(3).enumerate() {
+        let load = match (bot.load, bot.percent()) {
+            (Some(l), Some(n)) => format!("{} {n:3} %", if l.spec().foam { "FOAM" } else { "PLATE" }),
+            _ => String::new(),
+        };
+        let style = if matches!(bot.task, Task::Docked) { 1 } else { 4 };
+        line(18 + k, style, &format!(" {}  {:13}{load:>13}", k + 1, bot.doing()));
+    }
+    let stock = [false, true].map(|f| s.bot_stock(f));
+    let style = if stock.contains(&0) { 5 } else { 1 };
+    line(22, style, &format!(" STORES  {} PLATES  {} FOAM", stock[0], stock[1]));
 }
 /// The valve panel.
 fn valves(h: &mut Hud, s: &Sim) {

@@ -106,6 +106,7 @@ impl Default for Debris {
                 crate::arms::props(),
                 crate::pack::model(),
                 crate::bridge::models(),
+                crate::bots::model(),
             ]
             .concat(),
             dirty: true,

@@ -161,6 +161,7 @@ pub struct Sim {
     pub keys: crate::auth::Side,
     /// The drones, if the ship has a bay for them.
     pub fleet: crate::drone::Fleet,
+    pub bots: crate::bots::Bots,
     pub slots: Vec<crate::items::Slot>,
     /// Item in the player's hands.
     pub carry: Option<usize>,
@@ -352,6 +353,7 @@ impl Sim {
             nav: Default::default(),
             keys: Default::default(),
             fleet: Default::default(),
+            bots: Default::default(),
             slots: Vec::new(),
             carry: None,
             cabin: None,
@@ -792,7 +794,12 @@ impl Sim {
             27 => {
                 let row = self.panel_at(m, p).and_then(|q| q.locate(p));
                 let whole = self.facing().is_some_and(|i| self.ship.pods[i].terminal);
-                if let Some((_, v)) = row.filter(|_| whole) {
+                if let Some(pod) = self.bot_panel(p) {
+                    let v = self.ship.pods[pod].mount.panel.and_then(|q| q.locate(p));
+                    if let Some((_, v)) = v.filter(|_| self.ship.pods[pod].terminal) {
+                        self.touch_bots(v.max(0.) as usize);
+                    }
+                } else if let Some((_, v)) = row.filter(|_| whole) {
                     self.touch_valve(v.max(0.) as usize);
                 }
             }
@@ -1229,12 +1236,14 @@ impl Sim {
         let mut jam = false;
         let crowd: Vec<Vec3> = self.crowd().collect();
         self.step_doors(&crowd);
+        // Doors wait for bots as well.
+        let around = [crowd, self.bots.places()].concat();
         for i in 0..self.hatches.len() {
             // Pressure throws a door open.
             let n = if self.blown(i) { FLING } else { 1 };
             for _ in 0..n {
                 let h = &mut self.hatches[i];
-                jam |= h.advance(&mut self.hull, &mut self.blueprint, &crowd);
+                jam |= h.advance(&mut self.hull, &mut self.blueprint, &around);
             }
         }
         if jam {
@@ -1342,6 +1351,7 @@ impl Sim {
         }
         self.carry_pieces();
         self.step_drones();
+        self.step_bots();
         self.step_arm();
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);

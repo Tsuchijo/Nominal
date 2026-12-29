@@ -45,7 +45,24 @@ pub struct Chip {
     /// What it becomes.
     pub material: u8,
 }
+/// Damage around a place, each cell with how far it is from there, squared.
+#[derive(Default)]
+pub(crate) struct Found {
+    /// Cells that have sound metal to start from.
+    pub plate: Vec<(i32, IVec3)>,
+    pub copper: Vec<(i32, IVec3)>,
+    /// Foam where there never was any hull.
+    pub foam: Vec<(i32, IVec3)>,
+    /// All that is missing, and how much of that is copper.
+    pub todo: u32,
+    pub cut: u32,
+    /// Somebody or something is in the way.
+    pub blocked: bool,
+}
 impl Chip {
+    pub(crate) fn new(to: IVec3, from: Vec3, material: u8) -> Self {
+        Self { to, from, t: 0., material }
+    }
     /// How far along it is, from 0 to 1.
     pub fn along(&self) -> f32 {
         (self.t / FLIGHT).min(1.)
@@ -147,21 +164,79 @@ impl Sim {
     }
     /// Cells that get there become part of the ship.
     fn land(&mut self, w: &mut Weld) {
-        for k in (0..w.chips.len()).rev() {
-            w.chips[k].t += DT;
-            if w.chips[k].t < FLIGHT {
+        let (back, worked) = self.land_chips(&mut w.chips);
+        w.worked |= worked;
+        for c in back {
+            self.recover(w, c);
+        }
+    }
+    /// Those that found their place taken, and whether any did get there.
+    pub(crate) fn land_chips(&mut self, chips: &mut Vec<Chip>) -> (Vec<Chip>, bool) {
+        let (mut back, mut worked) = (Vec::new(), false);
+        for k in (0..chips.len()).rev() {
+            chips[k].t += DT;
+            if chips[k].t < FLIGHT {
                 continue;
             }
-            let c = w.chips.remove(k);
+            let c = chips.remove(k);
             if !self.broken(c.to) || self.occupied(c.to) {
-                self.recover(w, c);
+                back.push(c);
                 continue;
             }
             self.hull.set(c.to, c.material);
             self.ship.mend(c.to);
-            w.worked = true;
             self.patched();
+            worked = true;
         }
+        (back, worked)
+    }
+    /// What there is to do within `work` cells of a place, leaving out what `taken`
+    /// says is on its way.
+    pub(crate) fn damage_near(&self, at: IVec3, work: i32, taken: impl Fn(IVec3) -> bool) -> Found {
+        let mut f = Found::default();
+        for z in -work..=work {
+            for y in -work..=work {
+                for x in -work..=work {
+                    let d = IVec3::new(x, y, z);
+                    let c = at + d;
+                    let far = d.length_squared();
+                    if far > work * work || !crate::inside(c) {
+                        continue;
+                    }
+                    let (plan, now) = (self.blueprint[index(c)], self.hull.get(c));
+                    if plan == 0 {
+                        if now == 14 {
+                            f.foam.push((far, c));
+                        }
+                    } else if self.broken(c) {
+                        let wire = matches!(plan, 9 | 13);
+                        f.todo += 1;
+                        f.cut += wire as u32;
+                        // Foam and grips are nothing to weld to.
+                        let sound = |d: &IVec3| !matches!(self.hull.get(c + *d), 0 | 14 | 19..=21);
+                        if taken(c) {
+                            // Already taken care of.
+                        } else if self.occupied(c) {
+                            f.blocked = true;
+                        } else if SIDES.iter().any(sound) {
+                            if wire { &mut f.copper } else { &mut f.plate }.push((far, c));
+                        }
+                    }
+                }
+            }
+        }
+        f
+    }
+    /// Take foam that still covers a gap off the list of what to clean away.
+    pub(crate) fn keep_seals(&self, foam: &mut Vec<(i32, IVec3)>) {
+        foam.retain(|&(_, c)| {
+            SIDES.iter().all(|d| {
+                let q = c + *d;
+                !crate::inside(q)
+                    || matches!(self.blueprint[index(q)], 0 | 19..=21)
+                    || !matches!(self.hull.get(q), 0 | 14)
+            })
+        });
     }
     /// Take back a cell that has nowhere to go.
     fn recover(&mut self, w: &mut Weld, c: Chip) {
@@ -191,40 +266,8 @@ impl Sim {
             self.hint("MOVE CLOSER TO THE DAMAGE");
             return;
         };
-        let (mut plate, mut copper) = (Vec::new(), Vec::new());
-        let mut foam = Vec::new();
-        let (mut todo, mut cut, mut blocked) = (0, 0, false);
-        for z in -WORK..=WORK {
-            for y in -WORK..=WORK {
-                for x in -WORK..=WORK {
-                    let d = IVec3::new(x, y, z);
-                    let c = at + d;
-                    let far = d.length_squared();
-                    if far > WORK * WORK || !crate::inside(c) {
-                        continue;
-                    }
-                    let (plan, now) = (self.blueprint[index(c)], self.hull.get(c));
-                    if plan == 0 {
-                        if now == 14 {
-                            foam.push((far, c));
-                        }
-                    } else if self.broken(c) {
-                        let wire = matches!(plan, 9 | 13);
-                        todo += 1;
-                        cut += wire as u32;
-                        // Foam and grips are nothing to weld to.
-                        let sound = |d: &IVec3| !matches!(self.hull.get(c + *d), 0 | 14 | 19..=21);
-                        if w.chips.iter().any(|p| p.to == c) {
-                            // Already taken care of.
-                        } else if self.occupied(c) {
-                            blocked = true;
-                        } else if SIDES.iter().any(sound) {
-                            if wire { &mut copper } else { &mut plate }.push((far, c));
-                        }
-                    }
-                }
-            }
-        }
+        let taken = |c: IVec3| w.chips.iter().any(|p| p.to == c);
+        let Found { plate, copper, mut foam, todo, cut, blocked } = self.damage_near(at, WORK, taken);
         (w.todo, w.cut) = (todo, cut);
         if !plate.is_empty() || !copper.is_empty() {
             // Running out of one does not hold up the other.
@@ -247,12 +290,7 @@ impl Sim {
                         from = mid + turn * pack::edge(p.left);
                         p.left -= 1;
                     }
-                    w.chips.push(Chip {
-                        to: c,
-                        from,
-                        t: 0.,
-                        material,
-                    });
+                    w.chips.push(Chip::new(c, from, material));
                     w.arc = Some(c.as_vec3() + 0.5);
                     done += 1;
                 }
@@ -275,15 +313,7 @@ impl Sim {
             w.arc = Some(c.to.as_vec3() + 0.5);
             return;
         }
-        // Leave foam that still covers a gap.
-        foam.retain(|&(_, c)| {
-            SIDES.iter().all(|d| {
-                let q = c + *d;
-                !crate::inside(q)
-                    || matches!(self.blueprint[index(q)], 0 | 19..=21)
-                    || !matches!(self.hull.get(q), 0 | 14)
-            })
-        });
+        self.keep_seals(&mut foam);
         if !foam.is_empty() {
             foam.sort_unstable_by_key(|f| (f.0, f.1.to_array()));
             for &(_, c) in foam.iter().take((CLEAN * PASS) as usize) {

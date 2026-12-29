@@ -276,6 +276,7 @@ impl Sim {
                     | System::Floodlight
                     | System::Socket
                     | System::Crafter
+                    | System::RepairStation
             );
             if plain && p.price <= 0. {
                 continue;

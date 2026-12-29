@@ -661,7 +661,7 @@ impl Design {
         let rank = |g: &&Gear| match g.module.system {
             System::Reactor => 0,
             System::LifeSupport => 1,
-            System::WeaponsStation | System::ArmStation | System::DroneStation => 2,
+            System::WeaponsStation | System::ArmStation | System::DroneStation | System::RepairStation => 2,
             System::Magazine => 3,
             System::Battery => 4,
             System::Tank => 5,

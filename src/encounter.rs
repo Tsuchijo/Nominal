@@ -75,6 +75,8 @@ vessel! {
     keys: crate::auth::Side,
     /// The drones, if the ship has a bay for them.
     fleet: crate::drone::Fleet,
+    /// The repair bots, if there is a station for them.
+    bots: crate::bots::Bots,
     /// Built into rock that no weapon gets through.
     stone: bool,
     /// Its people do the players no harm.
