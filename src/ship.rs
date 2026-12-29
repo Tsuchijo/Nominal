@@ -177,6 +177,10 @@ pub struct Mount {
     pub reach: Vec3,
     pub panel: Option<Panel>,
     pub lever: Option<Lever>,
+    /// Switches above the screens at the helm.
+    pub knobs: Option<crate::switches::Board>,
+    /// Hand controllers on the desk: the left one moves the ship, the right one turns it.
+    pub sticks: Option<[Plate; 2]>,
     /// Where the switches for the lines of the panel are, if they have a board of
     /// their own beside it: the middle of its top edge.
     pub board: Option<crate::switches::Board>,

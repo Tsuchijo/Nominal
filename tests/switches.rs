@@ -6,9 +6,9 @@ use nominal::{
     flight::Input,
     modules::{Stat, System},
     parts::{Design, HULLS},
-    ship::{Device, START},
-    sim::Sim,
-    switches::{Switch, Work},
+    ship::{Device, Role, START},
+    sim::{Mode, Sim},
+    switches::{Knob, Switch, Work},
 };
 fn ship(name: &str) -> Sim {
     let text = HULLS.iter().find(|p| p.0 == name).unwrap().1;
@@ -147,4 +147,97 @@ fn drives_make_power_as_they_push() {
     assert!(gives > 3. && s.ship.capacity > idle + 3.);
     run(&mut s, 6., Input::default());
     assert!(s.ship.capacity < idle + 1., "it stops with the thrust");
+}
+#[test]
+fn the_controllers_follow_the_pilot() {
+    let mut s = Sim::from_design(&nominal::parts::Design::from_text(include_str!("../ships/tug.txt")).unwrap());
+    let at_rest = |s: &Sim| s.sticks().iter().all(|w| w.way == [0.; 4]);
+    assert_eq!(s.sticks().len(), 2);
+    let pushed = Input {
+        axes: Vec3::new(1., 0., -1.),
+        turn: [0.03, 0.],
+        ..Default::default()
+    };
+    // Nobody is flying yet.
+    s.step(pushed);
+    assert!(at_rest(&s));
+    let deck = s.ship.pods.iter().position(|p| p.mount.sticks.is_some()).unwrap();
+    s.pos = s.ship.pods[deck].mount.seat;
+    s.mode = Mode::Console(Role::Bridge);
+    s.step(pushed);
+    let way = |turns| s.sticks().iter().find(|w| w.turns == turns).unwrap().way;
+    assert_eq!(way(false), [1., 1., 0., 0.]);
+    assert!(way(true)[0] > 0.9 && way(true)[1] == 0.);
+    s.step(Input::default());
+    assert!(at_rest(&s));
+    // They stand on the desk, and go with it.
+    let at = s.sticks()[0].plate.at.as_ivec3();
+    for d in 1..4 {
+        s.hull.set(at - glam::IVec3::Y * d, 0);
+    }
+    assert_eq!(s.sticks().len(), 1);
+}
+/// In the captain's seat of a ship with another one ahead.
+fn captain() -> Sim {
+    let mut s = Sim::from_design(&Design::from_text(include_str!("../ships/tug.txt")).unwrap()).with_raider();
+    let deck = s.ship.pods.iter().position(|p| p.mount.knobs.is_some()).unwrap();
+    s.pos = s.ship.pods[deck].mount.seat;
+    s.mode = Mode::Console(Role::Bridge);
+    s
+}
+/// Turn the eyes to a place, with hands off the stick.
+fn glance(s: &mut Sim, at: Vec3) {
+    for _ in 0..3 {
+        let to = s.head.inverse() * (at - s.pos).normalize();
+        let turn = [to.x.atan2(-to.z), -to.y.atan2(-to.z)];
+        s.step(Input { look: true, turn, ..Default::default() });
+    }
+}
+#[test]
+fn the_captain_can_throw_what_the_keys_do() {
+    let mut s = captain();
+    let knob = |s: &Sim, k| find(s, |w| w.work == Work::Helm(k));
+    for k in [Knob::Spin, Knob::Damp, Knob::Stop, Knob::Lock] {
+        let w = knob(&s, k);
+        glance(&mut s, w.plate.at);
+        assert_eq!(s.aimed_handle().map(|a| a.work), Some(w.work), "{k:?}");
+        s.click();
+        assert_ne!(knob(&s, k).on, w.on, "{k:?}");
+    }
+    assert!(s.flight.free && s.lock.is_some() && s.autopilot);
+    // Moving the controls ends a full stop. Looking around does not.
+    glance(&mut s, Vec3::ZERO);
+    assert!(s.autopilot);
+    s.step(Input { axes: Vec3::X, ..Default::default() });
+    assert!(!s.autopilot);
+}
+#[test]
+fn looking_at_a_ship_and_clicking_locks_onto_it() {
+    let mut s = captain();
+    let nose = s.flight.attitude;
+    // Off to one side of the picture from the bow camera.
+    let (eye, turn, lens) = s.sight().unwrap();
+    let way = turn * Vec3::new(0.6 * lens, -0.3 * lens, -1.).normalize();
+    let middle = s.ship.pods[0].mount.monitors.unwrap()[0];
+    let half = middle.size * 0.5;
+    let at = middle.corner + middle.across * (half.x + 0.6 * half.y) + middle.down * 1.3 * half.y;
+    let place = s.flight.pos + s.flight.attitude * ((eye + way * 4000. - s.flight.pivot) * 0.05);
+    let far = s.other.as_mut().unwrap();
+    far.flight.pos = place;
+    far.flight.velocity = s.flight.velocity;
+    s.step(Input::default());
+    glance(&mut s, at);
+    let seen = s.aimed_contact().expect("the ship");
+    assert_eq!(seen.target, nominal::track::Target::Ship);
+    s.click();
+    assert_eq!(s.lock, Some(seen.target));
+    assert!(s.flight.attitude.angle_between(nose) < 0.02);
+    // Again lets go, and a small screen changes the camera.
+    glance(&mut s, at);
+    s.click();
+    assert_eq!(s.lock, None);
+    let small = s.ship.pods[0].mount.monitors.unwrap()[2];
+    glance(&mut s, small.corner + small.across * 4. + small.down * 2.);
+    s.click();
+    assert_eq!(s.camera, 1);
 }

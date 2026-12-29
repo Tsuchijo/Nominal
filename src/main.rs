@@ -35,6 +35,8 @@ struct Game {
     build: Option<std::thread::JoinHandle<Sim>>,
     /// How far each switch nearby is thrown, by ship, pod and number. Only for show.
     thrown: std::collections::HashMap<(usize, usize, usize), f32>,
+    /// The same for the hand controllers at the helm.
+    leaning: std::collections::HashMap<(usize, usize, bool), [f32; 4]>,
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
 }
@@ -280,15 +282,49 @@ impl Game {
         let far = |w: &nominal::switches::Switch| w.plate.at.distance(s.pos);
         near.retain(|(_, w)| far(w) < SEEN);
         near.sort_by(|a, b| far(&a.1).total_cmp(&far(&b.1)));
-        near.truncate(HANDLES);
+        let mut sticks: Vec<_> = s.sticks().into_iter().map(|w| (s.slot, w)).collect();
+        if let Some(l) = link {
+            sticks.extend(s.far_sticks().into_iter().map(|mut w| {
+                let p = &mut w.plate;
+                let back = l.turn.inverse();
+                (p.at, p.right, p.up) = (l.back(p.at), back * p.right, back * p.up);
+                (1 - s.slot, w)
+            }));
+        }
+        sticks.retain(|(_, w)| w.plate.at.distance(s.pos) < SEEN);
+        sticks.truncate(4);
+        near.truncate(HANDLES - sticks.len());
         let mut rows = vec![[0; 4]; HANDLE_ROWS];
-        rows[0][0] = (near.len() as f32).to_bits();
+        rows[0][0] = ((near.len() + sticks.len()) as f32).to_bits();
+        let mut leaning = std::collections::HashMap::new();
+        for (i, (slot, w)) in sticks.iter().enumerate() {
+            let key = (*slot, w.pod, w.turns);
+            let mut now = self.leaning.get(&key).copied().unwrap_or(w.way);
+            // Hands follow within a tenth of a second or so, and springs do the rest.
+            let share = dt.map_or(1., |dt| 1. - (-14. * dt).exp());
+            for (a, b) in now.iter_mut().zip(w.way) {
+                *a += (b - *a) * share;
+                // At rest nothing is drawn again.
+                if (b - *a).abs() < 0.01 {
+                    *a = b;
+                }
+            }
+            leaning.insert(key, now);
+            let a = &mut rows[1 + 6 * (near.len() + i)..];
+            let p = &w.plate;
+            a[0] = p.at.extend(3.).to_array().map(f32::to_bits);
+            a[1] = p.right.extend(w.turns as u8 as f32).to_array().map(f32::to_bits);
+            a[2] = p.up.extend(0.).to_array().map(f32::to_bits);
+            a[3] = now.map(f32::to_bits);
+        }
+        self.leaning = leaning;
         let mut thrown = std::collections::HashMap::new();
         for (i, (slot, w)) in near.iter().enumerate() {
             let key = (*slot, w.pod, w.number);
             let goal = w.on as u8 as f32;
             let was = self.thrown.get(&key).copied().unwrap_or(goal);
-            let lever = !matches!(w.work, nominal::switches::Work::Circuit(_));
+            use nominal::switches::Work;
+            let lever = !matches!(w.work, Work::Circuit(_) | Work::Helm(_));
             let time = if lever { HEAVE } else { THROW };
             let now = match dt {
                 Some(dt) => was + (goal - was).clamp(-dt / time, dt / time),
@@ -296,9 +332,9 @@ impl Game {
             };
             thrown.insert(key, now);
             let kind = match w.work {
-                nominal::switches::Work::Circuit(_) => 0.,
-                nominal::switches::Work::Breaker => 1.,
-                nominal::switches::Work::Airlock => 2.,
+                Work::Circuit(_) | Work::Helm(_) => 0.,
+                Work::Breaker => 1.,
+                Work::Airlock => 2.,
             };
             let text = |t: &str, most: usize, first: usize, row: &mut [u32; 4]| {
                 for (k, c) in t.bytes().take(most).enumerate() {
@@ -933,6 +969,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, mut sim: Sim) -> App 
         yard: None,
         build: None,
         thrown: Default::default(),
+        leaning: Default::default(),
         notes: Vec::new(),
     })
     .insert_resource(gpu)
@@ -1766,6 +1803,32 @@ fn custom_view(
         "helm" => {
             s.pos = s.ship.pods[0].mount.seat;
             s.mode = Mode::Console(Role::Bridge);
+        }
+        // Looking up at the switches, or at a ship on the screen.
+        "switches" | "pick" => {
+            let mut next = Sim::from_design(&design).with_raider();
+            std::mem::swap(s, &mut next);
+            s.hull.refresh();
+            s.other.as_mut().unwrap().hull.refresh();
+            s.other.as_mut().unwrap().flight.pos = Vec3::new(6., 3., -60.);
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            let turn = if view == "pick" { [0.075, 0.] } else { [-0.03, -0.5] };
+            s.step(nominal::flight::Input {
+                look: true,
+                turn,
+                ..Default::default()
+            });
+        }
+        // Pushed ahead and to starboard, with the nose going up and around.
+        "stick" => {
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            s.step(nominal::flight::Input {
+                axes: Vec3::new(1., 0., -1.),
+                turn: [0.03, -0.03],
+                ..Default::default()
+            });
         }
         "nav" => {
             let nav = s.ship.pods[0].mount.nav.expect("a radar");

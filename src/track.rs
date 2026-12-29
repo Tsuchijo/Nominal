@@ -199,8 +199,12 @@ impl Sim {
     }
     /// Contact nearest the middle of the view, if any is close to it.
     pub fn sighted(&self) -> Option<Blip> {
-        let (eye, turn, _) = self.sight()?;
-        let ahead = turn * Vec3::NEG_Z;
+        let turn = self.sight()?.1;
+        self.along(turn * Vec3::NEG_Z)
+    }
+    /// The same for any other direction from there, in ship axes.
+    pub(crate) fn along(&self, ahead: Vec3) -> Option<Blip> {
+        let eye = self.sight()?.0;
         let off = |b: &Blip| {
             let to = self.local(b.pos) - eye;
             // Anything large only has to be touched.
@@ -243,6 +247,21 @@ impl Sim {
         let at = all.iter().position(|b| Some(b.target) == self.lock);
         let next = at.map_or(0, |i| (i as i32 + by).rem_euclid(all.len() as i32));
         self.set_lock(Some(all[next as usize].target));
+    }
+    pub(crate) fn toggle_damping(&mut self) {
+        self.flight.damp = !self.flight.damp;
+        let on = if self.flight.damp { "ON" } else { "OFF" };
+        self.notify(format!("DRIFT DAMPING   /   {on}"));
+    }
+    pub(crate) fn toggle_spin(&mut self) {
+        let free = !self.flight.free;
+        self.flight.set_free(free);
+        self.follow = false;
+        self.notify(if free {
+            "FREE SPIN   /   THE SHIP KEEPS TURNING"
+        } else {
+            "POINT TO STEER"
+        });
     }
     /// Turn the nose toward the lock and keep it there.
     pub fn toggle_follow(&mut self) {

@@ -375,7 +375,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | Shift, Z | Faster suit movement, toggle suit stabilization. At the helm, Z toggles drift damping |
 | T, H | At a console: lock on or let go, keep the nose on the lock |
 | R | At the helm: free spin. On foot: put the tool in hand, or with empty hands what is on your back, into the empty slot ahead |
-| Alt | Hold to look around from the helm |
+| Alt | At the helm, a short press takes your hands off the stick, and another puts them back. In between the mouse looks around, and a click locks onto a ship on the large screen, picks a camera or throws a switch. Hold it for a quick look |
 | 1 / 2 / 3 | Empty hands / first tool on the belt / second tool |
 | 4 | Use what is on your back: set the charge, fit life support to a port, or get out the repair tool for a hull plate |
 | Left click | Touch, shoot, launch or detonate. Hold to cut with the laser, saw, spray foam, weld, fire the chain gun or cut with the beam |

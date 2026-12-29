@@ -701,7 +701,9 @@ impl Sim {
             }
             // Getting up from the helm takes F, so a stray click is harmless.
             Mode::Console(Role::Bridge) => {
-                if self.on_screens() {
+                if self.looking() {
+                    self.touch_helm();
+                } else if self.on_screens() {
                     self.next_camera();
                 }
                 return;
@@ -1215,6 +1217,15 @@ impl Sim {
                 stick = Some((s.input, s.power, s.outlook()));
             }
         });
+        // Full stop, until somebody moves the controls.
+        if let Some((i, ..)) = stick.as_mut().filter(|_| self.autopilot) {
+            let steers = !i.look && i.turn != [0.; 2];
+            if steers || i.axes != Vec3::ZERO || i.roll != 0. {
+                self.autopilot = false;
+            } else {
+                i.brake |= self.slip().length() > 0.03 || self.flight.omega.length() > 0.004;
+            }
+        }
         if let Some(i) = self.enemy_helm() {
             stick = Some((i, 1., Quat::IDENTITY));
         }

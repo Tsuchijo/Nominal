@@ -215,22 +215,9 @@ impl Sim {
             Action::Interact => self.use_station(),
             Action::Hatch if drone => self.dock(),
             Action::Hatch => self.hatch(),
-            Action::Assist if helm => {
-                self.flight.damp = !self.flight.damp;
-                let on = if self.flight.damp { "ON" } else { "OFF" };
-                self.notify(format!("DRIFT DAMPING   /   {on}"));
-            }
+            Action::Assist if helm => self.toggle_damping(),
             Action::Assist => self.assist = !self.assist,
-            Action::Spin if helm => {
-                let free = !self.flight.free;
-                self.flight.set_free(free);
-                self.follow = false;
-                self.notify(if free {
-                    "FREE SPIN   /   THE SHIP KEEPS TURNING"
-                } else {
-                    "POINT TO STEER"
-                });
-            }
+            Action::Spin if helm => self.toggle_spin(),
             Action::Spin if screen => self.join_screens(),
             Action::Spin if seated => {}
             Action::Spin if drone => self.work_bay(),

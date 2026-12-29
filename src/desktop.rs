@@ -35,6 +35,8 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool) {
         accum: 0.,
         grab: false,
         held: false,
+        loose: false,
+        tapped: None,
         mouse: [0.; 2],
         drag: None,
         wheel: 0.,
@@ -106,6 +108,10 @@ struct Client {
     /// The window is covered or minimized, and Command is held.
     hidden: bool,
     command: bool,
+    /// Hands off the stick at the helm: a short press of Alt turns that on and off,
+    /// and a long one only lasts as long as it is held.
+    loose: bool,
+    tapped: Option<Instant>,
 }
 /// Position in the letterboxed 16:9 image, 0 to 1 each way.
 fn place(w: &Window, [x, y]: [f32; 2]) -> Option<[f32; 2]> {
@@ -350,6 +356,8 @@ impl Client {
         let key = |k| self.keys.contains(&k) as i32 as f32;
         let trigger = self.grab && (self.held || key(K::KeyF) > 0.);
         let button = self.grab && self.held;
+        self.loose &= s.mode == Mode::Console(Role::Bridge);
+        let loose = self.loose;
         let controls = |s: &Sim, a: [f32; 2]| Input {
             axes: Vec3::new(
                 key(K::KeyD) - key(K::KeyA),
@@ -359,7 +367,7 @@ impl Client {
             roll: key(K::KeyQ) - key(K::KeyE),
             brake: key(K::KeyX) > 0.,
             fast: key(K::ShiftLeft) > 0.,
-            look: key(K::AltLeft) + key(K::AltRight) > 0.,
+            look: loose || key(K::AltLeft) + key(K::AltRight) > 0.,
             // F also takes a gun, so it only works tools on foot.
             trigger: if s.mode == Mode::Suit {
                 trigger
@@ -892,6 +900,15 @@ impl ApplicationHandler for Client {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(k) = event.physical_key {
+                    let alt = matches!(k, K::AltLeft | K::AltRight);
+                    if alt && !event.repeat {
+                        let short = |t: Instant| t.elapsed().as_secs_f32() < 0.3;
+                        if event.state.is_pressed() {
+                            self.tapped = Some(Instant::now());
+                        } else if self.tapped.take().is_some_and(short) && self.grab {
+                            self.loose = !self.loose;
+                        }
+                    }
                     if !event.state.is_pressed() {
                         self.keys.remove(&k);
                         return;

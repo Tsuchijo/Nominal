@@ -1412,11 +1412,27 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 (_, Some(_)) => "UNLOCK",
                 _ => "LOCK ON",
             };
-            h.center(
-                53,
-                4,
-                &format!(" 1-6 CAMERA   X {x}   T {t}   H FACE TARGET   Z DAMPING   R FREE SPIN   F LEAVE "),
-            );
+            if s.looking() {
+                let text = if let Some(w) = s.aimed_handle() {
+                    let [on, off] = w.words();
+                    format!(" {}   /   TURN {} ", &w.label[2..], if w.on { off } else { on })
+                } else if let Some(k) = s.aimed_picture() {
+                    format!(" WATCH CAMERA {} ", k + 1)
+                } else if let Some(b) = s.aimed_contact() {
+                    let act = if s.lock == Some(b.target) { "LET GO OF" } else { "LOCK ONTO" };
+                    format!(" {act} {} ", b.name)
+                } else {
+                    String::new()
+                };
+                h.center(50, 3, &text);
+                h.center(53, 4, " ALT BACK TO STEERING   CLICK SHIPS, SCREENS AND SWITCHES   F LEAVE ");
+            } else {
+                h.center(
+                    53,
+                    4,
+                    &format!(" 1-6 CAMERA   X {x}   T {t}   H FACE TARGET   Z DAMPING   R FREE SPIN   ALT LOOK   F LEAVE "),
+                );
+            }
             let modes = [
                 (f.free, "FREE SPIN"),
                 (f.damp, "DRIFT DAMPING"),

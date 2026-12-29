@@ -230,7 +230,7 @@ fn key(s: &str) -> bool {
     let one = s.len() == 1 && s.as_bytes()[0].is_ascii_uppercase();
     one || matches!(
         s,
-        "CLICK" | "RIGHT CLICK" | "WASD" | "SPACE" | "WHEEL" | "ENTER" | "ESC" | "BKSP" | "1-6" | "SPACE C" | "SPACE / C" | "Q / E"
+        "ALT" | "CLICK" | "RIGHT CLICK" | "WASD" | "SPACE" | "WHEEL" | "ENTER" | "ESC" | "BKSP" | "1-6" | "SPACE C" | "SPACE / C" | "Q / E"
     )
 }
 pub struct Painter {

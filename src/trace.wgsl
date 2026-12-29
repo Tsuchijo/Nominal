@@ -191,10 +191,50 @@ fn slab(o:vec3f,inv:vec3f,lo:vec3f,hi:vec3f)->vec4f{
 var<private> pixel:f32=.05;
 // The handle whose front was hit last.
 var<private> held:u32=0u;
+// One of the two at the helm: a stick that turns the ship, or a crossbar that pushes it.
+fn controller(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
+    var h=nearest;
+    let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
+    let to=w.at.xyz+basis[2]*2.5-o;let along=dot(to,d);
+    if(along<-5.||along-5.>h.t||dot(to,to)-along*along>25.){return h;}
+    // Drawn a little larger than it is.
+    let small=.72;
+    let ray=transpose(basis)*d;let eye=transpose(basis)*(o-w.at.xyz)/small;
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    var best=slab(eye,inv,vec3f(-1.6,-1.6,-.2),vec3f(1.6,1.6,.45));
+    if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*best.xyz,94u,best.w*small);}
+    best=slab(eye,inv,vec3f(-1.05,-1.05,.4),vec3f(1.05,1.05,.95));
+    if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*best.xyz,92u,best.w*small);}
+    // Lean about the boot, and twist about its own axis.
+    let turns=w.right.w>.5;
+    let a=w.size.x*.38;let b=w.size.y*.38;let c=-w.size.z*.55;
+    let up=normalize(vec3f(sin(a),sin(b),1.));
+    let side=normalize(cross(vec3f(-sin(c),cos(c),0.),up));
+    let own=mat3x3f(side,cross(up,side),up);
+    let r2=transpose(own)*ray;
+    let e2=transpose(own)*(eye-vec3f(0.,0.,.7+w.size.w*.45));
+    let i2=1./select(r2,vec3f(1e-7),abs(r2)<vec3f(1e-7));
+    for(var k=0;k<4;k++){
+        var lo=vec3f(-.3,-.3,-.4);var hi=vec3f(.3,.3,2.6);var m=94u;
+        if(turns){
+            if(k==1){lo=vec3f(-.55,-.7,1.3);hi=vec3f(.55,.6,4.3);m=90u;}
+            if(k==2){lo=vec3f(-.3,-.35,4.3);hi=vec3f(.3,.3,4.6);m=93u;}
+            if(k==3){lo=vec3f(-.22,.6,2.9);hi=vec3f(.22,.95,3.7);m=93u;}
+        }else{
+            if(k==1){lo=vec3f(-1.4,-.42,2.4);hi=vec3f(1.4,.42,3.25);m=90u;}
+            if(k==2){lo=vec3f(-1.8,-.5,2.3);hi=vec3f(-1.4,.5,3.35);m=93u;}
+            if(k==3){lo=vec3f(1.4,-.5,2.3);hi=vec3f(1.8,.5,3.35);m=93u;}
+        }
+        best=slab(e2,i2,lo,hi);
+        if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*(own*best.xyz),m,best.w*small);}
+    }
+    return h;
+}
 fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
     for(var i=0u;i<u32(handles.info.x);i++){
         let w=handles.list[i];
+        if(w.at.w>2.5){h=controller(h,o,d,w);continue;}
         let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
         let wide=length(w.size.xy)+2.6;
         if(along<-wide||along-wide>h.t||dot(off,off)>wide*wide){continue;}
