@@ -8,7 +8,7 @@ If you refuse, do not answer, or attack at any time, they fight.
 
 [start]
 kind = "ambush"
-chance = 0.3
+chance = 0.15
 after = 1
 repeat = true
 

@@ -8,8 +8,8 @@ use crate::{
     parts::{Design, HULLS},
     salvage::{Job, Worth},
     ship::Role,
-    sim::{Mode, Sim, DT},
-    station::{Contract, Dock, Place},
+    sim::{Sim, DT},
+    station::Contract,
 };
 use glam::{Quat, Vec3};
 /// A hostile ship, how many are aboard, how good they are, what she pays, and how
@@ -34,12 +34,9 @@ const OWN: [(&str, &str); 3] = [
 /// Contracts for a fight are numbered from here, so as not to be taken for
 /// wrecks, and those for a hard one from further on.
 const FIRST: u32 = 1 << 20;
-const HARD: u32 = FIRST + (1 << 19);
+pub(crate) const HARD: u32 = FIRST + (1 << 19);
 /// Where it waits, in metres from the ship.
 const POST: Vec3 = Vec3::new(60., 14., -300.);
-/// What a tow costs, and the seconds until it comes.
-const TOW: f32 = 4000.;
-const WAIT: f32 = 6.;
 /// Seconds that all of them have to be down for.
 pub(crate) const QUIET: f32 = 3.;
 /// A fight that is on.
@@ -92,6 +89,7 @@ pub(crate) fn offer(round: u32, hard: bool) -> Contract {
         loot: gold as f32 * ORES[GOLD].load * ORES[GOLD].pay,
         freight: 0,
         metals: Default::default(),
+        fee: 0.,
     }
 }
 pub(crate) fn hunted(number: u32) -> bool {
@@ -167,7 +165,7 @@ impl Sim {
         self.fights().any(|f| !f.won)
     }
     /// Whether the crew's ship can still take them home, or be made to.
-    fn seaworthy(&self, slot: usize) -> bool {
+    pub(crate) fn seaworthy(&self, slot: usize) -> bool {
         let Some(ship) = self.ship_in(slot) else {
             return false;
         };
@@ -221,20 +219,6 @@ impl Sim {
                 self.win(fight);
             }
         }
-        let lost = !self.seaworthy(0);
-        let job = self.job.as_mut().unwrap();
-        // Seconds since the ship was beyond help.
-        job.adrift = if lost { job.adrift + DT } else { 0. };
-        let adrift = job.adrift;
-        if lost && adrift <= DT * 1.5 {
-            self.each_crew(|s| {
-                s.notify("YOUR SHIP IS LOST   /   A TUG IS ON ITS WAY");
-                s.remaining = WAIT;
-            });
-        }
-        if adrift > WAIT {
-            self.tow();
-        }
     }
     fn win(&mut self, fight: Fight) {
         let Fight { slot, bounty, .. } = fight;
@@ -283,51 +267,6 @@ impl Sim {
             };
             s.notify(format!("THEIR CREW IS BEATEN{paid}   /   {prize}"));
             s.remaining = 8.;
-        });
-    }
-    /// Back to the station with a ship like the one that was lost.
-    fn tow(&mut self) {
-        self.each_crew(|s| {
-            s.mode = Mode::Suit;
-            s.carry = None;
-            s.grab = None;
-            if s.slot != 0 {
-                s.board();
-            }
-            s.crew = Default::default();
-            s.velocity = Vec3::ZERO;
-        });
-        // Whoever rode along went down with the ship.
-        self.foes.clear();
-        self.leave_wreck();
-        self.debris.bodies.clear();
-        self.debris.dirty = true;
-        self.debris.packed.truncate(crate::fracture::models());
-        self.ordnance.clear();
-        self.lock = None;
-        let design = self.design.clone().expect("a ship from the yard");
-        self.replace_ship(&design);
-        self.moor();
-        let job = self.job.as_mut().unwrap();
-        job.dock = Dock::Held;
-        job.fees += TOW;
-        job.adrift = 0.;
-        debug_assert!(job.place == Place::Station);
-        self.exchange(1);
-        let hall = self.ship.pods[0].mount.spawn.unwrap_or(self.pos);
-        let slot = self.slot;
-        if let Some(m) = &mut self.mate {
-            m.slot = slot;
-        }
-        self.each_crew(|s| {
-            s.pos = hall + Vec3::X * 16. * s.id as f32;
-            s.velocity = Vec3::ZERO;
-            s.head = Quat::IDENTITY;
-            s.footing.reset();
-            s.notify(format!(
-                "TOWED HOME   /   A NEW SHIP IS IN YOUR BERTH   /   {TOW:.0} CR"
-            ));
-            s.remaining = 9.;
         });
     }
 }

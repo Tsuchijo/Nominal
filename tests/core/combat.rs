@@ -1,6 +1,7 @@
 //! Boarding, wounds, fire, wrecks and the crews that fight back. These check how
 //! things work, not how strong they are.
 use nominal::{
+    journey::End,
     flight::Input,
     parts::{Design, HULLS},
     ship::Role,
@@ -54,18 +55,13 @@ fn a_beaten_crew_leaves_a_wreck() {
     assert!(s.job.as_ref().unwrap().bank > bank);
 }
 #[test]
-fn a_lost_ship_is_towed_home() {
+fn a_lost_ship_ends_the_run() {
     let mut s = calm();
     for p in &mut s.ship.pods {
         p.wrecked |= p.spec.role == Role::Bridge;
     }
-    assert!(until(&mut s, Input::default(), 30, |s| s.at_station()));
-    assert!(s.enemies() == 0 && !s.fighting());
-    assert!(!s.crew.lost);
-    step(&mut s, 60);
-    let o = s.other.as_ref().unwrap();
-    let own = if s.mine { &s.ship } else { &o.ship };
-    assert!(own.pods.iter().all(|p| !p.wrecked), "a new one");
+    let over = |s: &Sim| s.run().unwrap().over == Some(End::Sunk);
+    assert!(until(&mut s, Input::default(), 30, over));
 }
 /// Both computers have to see the same fight.
 #[test]

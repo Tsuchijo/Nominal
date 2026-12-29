@@ -100,7 +100,7 @@ impl Sim {
     }
     /// Fill the sprayer from canister `i`, which keeps what does not fit. True if that
     /// is empty now, and gone.
-    pub(crate) fn top_up(&mut self, i: usize) -> bool {
+    pub(crate) fn top_up_foam(&mut self, i: usize) -> bool {
         let has = self.items[i].fill.unwrap_or(FULL);
         let used = has.min(FULL - self.foam.left);
         self.foam.left += used;
@@ -122,7 +122,7 @@ impl Sim {
     pub(crate) fn tap_canister(&mut self) -> bool {
         let Some(i) = self.aimed_canister() else { return false };
         if !self.maimed() {
-            self.top_up(i);
+            self.top_up_foam(i);
         }
         true
     }

@@ -4,7 +4,6 @@ use common::supplied;
 use glam::{Quat, Vec3};
 use nominal::{
     asteroid::{self, tonnes, value, Metals, ORES},
-    coop::Action,
     flight::Input,
     parts::{Design, HULLS},
     press::cube,
@@ -43,9 +42,9 @@ fn half(s: &mut Sim) -> usize {
     let all = 0..s.debris.bodies.len();
     all.max_by_key(|i| s.debris.bodies[*i].cells).expect("half")
 }
-/// From the board to the rock, home with the metal and over to the buyer.
+/// Out to the rock, home with the metal and over to the buyer.
 #[test]
-fn a_contract_leads_to_metal_and_back() {
+fn a_rock_leads_to_metal_and_back() {
     let mut s = supplied(Sim::station(&ship("SALVAGE TUG", ""), 5, false));
     let place = |s: &Sim| s.job.as_ref().unwrap().place;
     let travel = |s: &mut Sim| {
@@ -62,20 +61,9 @@ fn a_contract_leads_to_metal_and_back() {
         }
         panic!("{}", s.message);
     };
-    let offers = &s.job.as_ref().unwrap().offers;
-    let k = offers.iter().position(|c| c.rock()).expect("a rock");
-    let deal = offers[k];
-    let p = s.ship.pods.iter().find(|p| p.spec.name == "CONTRACTS");
-    let p = p.unwrap();
-    let panel = p.mount.panel.unwrap();
-    let (first, tall) = nominal::station::BOARD;
-    let row = (first + k * tall) as f32 + 1.5;
-    let to = panel.corner + panel.across * 12. + panel.down * row;
-    let out = panel.normal() * (p.center - to).dot(panel.normal()).signum();
-    s.pos = to + out * 26.;
-    s.head = Quat::from_rotation_arc(Vec3::NEG_Z, -out);
-    s.act(Action::Primary);
-    assert_eq!(s.job.as_ref().unwrap().chosen, Some(k), "{}", s.message);
+    common::lead(&mut s, nominal::journey::Kind::Rock);
+    let run = s.run().unwrap();
+    let deal = run.stops[run.dest.unwrap()].offer.unwrap();
     s.board();
     let deck = s.ship.pods.iter().position(|p| p.spec.role == Role::Bridge);
     s.station = deck.unwrap();
@@ -96,6 +84,8 @@ fn a_contract_leads_to_metal_and_back() {
     s.debris.bodies[i].rest = Some((0, middle, Quat::IDENTITY));
     let (id, price) = (s.debris.bodies[i].id, s.takings().1);
     assert!(price > 0. && s.metal_aboard() > 0.);
+    let before = s.job.as_ref().unwrap().bank;
+    common::lead(&mut s, nominal::journey::Kind::Station);
     travel(&mut s);
     assert!(place(&s) == Place::Station && !s.mining_here());
     // Looked at again, it is still a piece of that rock.
@@ -114,6 +104,6 @@ fn a_contract_leads_to_metal_and_back() {
     s.sell();
     let j = s.job.as_ref().unwrap();
     let r = j.report.as_ref().expect("a sale");
-    assert!((j.bank - price - 0.25 * PAY).abs() < 1., "{}", j.bank);
+    assert!((j.bank - before - price - 0.25 * PAY).abs() < 1., "{}", j.bank);
     assert!(r.scrap.abs() < 1. && value(&r.metals) > 0. && r.rock > tonnes(&r.metals));
 }

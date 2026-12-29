@@ -48,7 +48,7 @@ text = "Nothing, thanks"
 [[talk]]
 id = "dock_ring"
 who = "dock"
-text = "Pick a contract here, or open the TASKS page at your sensor station and touch what you want to do. The ring takes you to whatever is marked there."
+text = "On the MAP page of your sensor station. Click where you want to end up and the ring takes you there, stop by stop. Contracts from the board are marked on it. Watch your fuel, tankers are not cheap."
 
 [[talk.option]]
 text = "What if somebody calls us out there?"

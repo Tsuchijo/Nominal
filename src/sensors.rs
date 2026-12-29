@@ -63,11 +63,14 @@ pub const PAGES: [(Page, &str); 6] = [
     (Page::Rooms, "ROOMS"),
     (Page::Camera, "CAM"),
     (Page::Scan, "SCAN"),
-    (Page::Tasks, "TASKS"),
+    (Page::Tasks, "MAP"),
     (Page::Comms, "COMM"),
 ];
-/// First row of the list on the task board, and rows for each entry.
-pub const BOARD: (usize, usize) = (2, 2);
+/// Rows of the map page: the switch between its two maps, the first row of the map
+/// itself, and the button under it.
+pub const VIEWS: usize = 1;
+pub const CHART: usize = 2;
+pub const DEPART: usize = 22;
 /// The same for the answers on the radio.
 pub const ANSWERS: (usize, usize) = (14, 2);
 /// Break a text into lines.
@@ -117,8 +120,14 @@ pub enum Key {
     Next(i32),
     /// A line in the list of a ship's parts.
     Entry(usize),
-    /// A task on the board, or the contract.
-    Task(Option<u32>),
+    /// A place on the map of the system.
+    Course(usize),
+    /// A system on the map of the galaxy.
+    System(usize),
+    /// To the map of the galaxy, or back.
+    Galaxy(bool),
+    /// Through the gate that they are at.
+    Warp,
     /// Give up the chosen one.
     Drop,
     /// One of the answers on the radio.
@@ -127,6 +136,8 @@ pub enum Key {
 #[derive(Clone, Default)]
 pub struct Station {
     pub page: Page,
+    /// The map shows the galaxy, and not the system.
+    pub galaxy: bool,
     /// Pod of the chosen room.
     room: usize,
     /// Hatch of the chosen door.
@@ -700,10 +711,22 @@ impl Sim {
                 let at = at + self.listed_part().1;
                 (at < n).then_some(Key::Entry(at))
             }
-            Page::Tasks if row >= 23 => self.story()?.tracked.map(|_| Key::Drop),
+            Page::Tasks if row == VIEWS => Some(Key::Galaxy(u >= 16.)),
+            Page::Tasks if row == DEPART => match self.gate_ahead() {
+                Some(_) => Some(Key::Warp),
+                None => self.story()?.tracked.map(|_| Key::Drop),
+            },
             Page::Tasks => {
-                let at = row.checked_sub(BOARD.0)? / BOARD.1;
-                self.agenda().get(at).map(|e| Key::Task(*e))
+                let (run, at) = (self.run()?, Vec2::new(u, v - CHART as f32));
+                let near = |all: &mut dyn Iterator<Item = (usize, Vec2)>| {
+                    let all = all.map(|(k, p)| (k, p.distance(at))).filter(|p| p.1 < 1.6);
+                    all.min_by(|a, b| a.1.total_cmp(&b.1)).map(|p| p.0)
+                };
+                if self.nav.galaxy {
+                    near(&mut run.systems.iter().map(|s| s.pos).enumerate()).map(Key::System)
+                } else {
+                    near(&mut run.stops.iter().map(|s| s.pos).enumerate()).map(Key::Course)
+                }
             }
             Page::Comms => {
                 let at = row.checked_sub(ANSWERS.0)? / ANSWERS.1;
@@ -714,12 +737,6 @@ impl Sim {
                 (at < most).then_some(Key::Answer(at))
             }
         }
-    }
-    /// The entries of the task board: the contract if there is one, then every task.
-    pub fn agenda(&self) -> Vec<Option<u32>> {
-        let contract = self.contract().map(|_| None);
-        let tasks = self.story().into_iter().flat_map(|s| s.listed());
-        contract.into_iter().chain(tasks.map(|t| Some(t.uid))).collect()
     }
     /// The same for whatever is under the crosshair.
     pub fn nav_aim(&self) -> Option<Key> {
@@ -739,11 +756,12 @@ impl Sim {
         }
         if matches!(self.nav.page, Page::Tasks | Page::Comms) {
             if self.nav.page == Page::Tasks {
-                let all = self.agenda();
-                let now = self.story().and_then(|s| s.tracked);
-                let at = all.iter().position(|e| *e == now).map_or(0, |i| i as i32 + by);
-                if let Some(e) = all.get(at.rem_euclid(all.len().max(1) as i32) as usize) {
-                    self.track(*e);
+                let Some(run) = self.run() else { return };
+                let n = run.stops.len() as i32;
+                let at = run.dest.unwrap_or(run.at) as i32;
+                let mut all = (1..n).map(|k| (at + by.signum() * k).rem_euclid(n) as usize);
+                if let Some(k) = all.find(|k| run.open(*k)) {
+                    self.chart(k);
                 }
             }
             return;
@@ -871,7 +889,10 @@ impl Sim {
             }
             Key::Next(by) => self.leaf(by),
             Key::Entry(n) => self.nav.pick = n,
-            Key::Task(uid) => self.track(uid),
+            Key::Course(k) => self.chart(k),
+            Key::System(n) => self.chart_system(n),
+            Key::Galaxy(on) => self.nav.galaxy = on,
+            Key::Warp => self.set_warp(),
             Key::Answer(n) => self.answer_call(n),
             Key::Drop => {
                 let Some(uid) = self.story().and_then(|s| s.tracked) else {

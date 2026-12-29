@@ -43,7 +43,8 @@ fn the_last_of_a_wreck_comes_loose() {
     assert!(s.other.is_none() && s.mine, "{}", s.message);
     assert_eq!(s.wreck_left(), 0.);
     assert!(s.debris.bodies.iter().any(|b| b.owner == 1));
-    // The way home does not need it.
+    // The way on does not need it.
+    crate::common::lead(&mut s, nominal::journey::Kind::Station);
     sit(&mut s, Role::Bridge);
     s.flight.pos = s.job.as_ref().unwrap().gate;
     rest(&mut s, 30.);

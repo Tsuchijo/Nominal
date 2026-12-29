@@ -397,7 +397,7 @@ impl Sim {
                 self.load(g, case.spec());
             }
             Offer::Refill => {
-                if !self.top_up(i) {
+                if !self.top_up_foam(i) {
                     self.carry = Some(i);
                 }
             }

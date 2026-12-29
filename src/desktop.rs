@@ -6,6 +6,7 @@ use nominal::{
     editor::{Act, Hit, Line, PALETTE_WIDTH, PALETTE_X},
     flight::Input,
     net::{Event, Net, PORT},
+    parts::starter,
     sim::DT,
     wardrobe::Look,
 };
@@ -24,7 +25,7 @@ use winit::{
 };
 /// What the window opens with.
 pub enum Open {
-    /// At the station, as everyone else does.
+    /// The choice of a ship, and then a run through the galaxy.
     Game,
     /// In the middle of a scenario, at a stage or from the beginning.
     Scenario(String, Option<String>),
@@ -40,14 +41,14 @@ impl Open {
             return s.unwrap_or_else(|why| panic!("{why}")).0;
         }
         let Open::Scenario(id, stage) = self else {
-            return arrive(design);
+            return Sim::station(design, seed(), false);
         };
         let s = Sim::scenario(design, seed(), id, stage.as_deref(), false);
         s.unwrap_or_else(|why| panic!("{why}"))
     }
 }
-/// `lobby` opens the shipyard as a host, or as a guest of some address. `ready`
-/// flies the last ship as soon as the other side is there.
+/// `lobby` begins as a host, or as a guest of some address. `ready` flies the first
+/// ship as soon as the other side is there.
 pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool, open: Open) {
     let mut client = Client {
         width,
@@ -73,6 +74,7 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool, open: Open
         leaving: None,
         done: false,
         lobby,
+        greeted: false,
         open,
         eager: ready,
         record: Record::default(),
@@ -107,27 +109,9 @@ fn range_key(k: K, shift: bool) -> Option<(nominal::range::Key, bool)> {
         _ => return None,
     })
 }
-/// The ship everyone starts with.
-fn tug() -> nominal::parts::Design {
-    let text = nominal::parts::HULLS.iter().find(|p| p.0 == "SALVAGE TUG");
-    let design = text.and_then(|p| nominal::parts::Design::from_text(p.1));
-    design.expect("the tug")
-}
-/// At the station alone.
-fn arrive(design: &nominal::parts::Design) -> Sim {
-    Sim::station(design, seed(), false)
-}
 fn seed() -> u32 {
     let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     clock.map_or(1, |t| t.as_millis() as u32)
-}
-/// The ship from last time, if it flies.
-fn last() -> nominal::parts::Design {
-    let saved = editor::load();
-    match saved.ready() {
-        Ok(()) => saved,
-        Err(_) => tug(),
-    }
 }
 struct Client {
     width: u32,
@@ -160,6 +144,8 @@ struct Client {
     done: bool,
     /// When F2 was pressed. A second press means it.
     leaving: Option<Instant>,
+    /// The help was on the screen once.
+    greeted: bool,
     /// What the command line asked for.
     lobby: Option<Option<String>>,
     eager: bool,
@@ -249,11 +235,11 @@ fn act_on(s: &mut Sim, a: Action, queue: Option<&mut Vec<Action>>) {
 }
 impl Client {
     fn open_yard(&mut self) {
-        let Some((window, app)) = &mut self.session else {
+        let Some((_, app)) = &mut self.session else {
             return;
         };
-        let mut game = app.world_mut().resource_mut::<Game>();
-        let design = game.sim.home().0.cloned().unwrap_or_else(editor::load);
+        let game = app.world().resource::<Game>();
+        let design = game.sim.home().0.cloned().unwrap_or_else(|| starter(0));
         let mut e = Editor::new(design);
         if let Open::Yard(path) = &self.open {
             let text = std::fs::read_to_string(path).unwrap_or_default();
@@ -262,11 +248,20 @@ impl Client {
             }
             e.message = "ENTER SAVES THIS SHIP   /   ESC CLOSES".into();
         }
+        self.show(e, true);
+    }
+    /// The choice of a ship for the next run. The last one is gone.
+    fn open_start(&mut self) {
+        self.show(Editor::start(), false);
+    }
+    fn show(&mut self, e: Editor, go_on: bool) {
+        let Some((window, app)) = &mut self.session else {
+            return;
+        };
+        let mut game = app.world_mut().resource_mut::<Game>();
         game.sim.help = false;
         game.sim.paused = false;
         game.sim.desk = false;
-        // Whoever has just lost a friend starts over from here.
-        let go_on = game.sim.mate.is_none() || self.net.as_ref().is_some_and(Net::playing);
         let sim = game.replace(e.preview());
         self.shelf = go_on.then_some(sim);
         game.yard = Some(e);
@@ -302,11 +297,6 @@ impl Client {
         }
     }
     fn open_lobby(&mut self, host: bool) {
-        // The scenarios here come from files that a friend may not have.
-        if !matches!(self.open, Open::Game) {
-            self.say("NOT WHILE YOU TRY OUT A SCENARIO");
-            return;
-        }
         // The same key again gives up.
         if self.net.take().is_some() {
             self.say("LEFT THE CREW");
@@ -345,12 +335,6 @@ impl Client {
             match e {
                 Event::Begin(design, seed) => {
                     diagnostics::note("Shift begins");
-                    // Only the host's own ship is worth keeping.
-                    if net.me() == 0 {
-                        if let Err(why) = editor::save(&design) {
-                            diagnostics::note(&format!("Could not save the ship: {why}"));
-                        }
-                    }
                     let mut sim = Sim::station(&design, seed, true);
                     if net.me() == 1 {
                         sim.swap_crew();
@@ -382,7 +366,7 @@ impl Client {
             if net.me() == 1 {
                 // A guest comes along on whatever the host flies.
                 if !net.is_ready() {
-                    net.set_ready(Some(&tug()));
+                    net.set_ready(Some(&starter(0)));
                 }
             } else if self.eager && !net.is_ready() && e.design.ready().is_ok() {
                 self.eager = false;
@@ -407,13 +391,10 @@ impl Client {
         let together = game.sim.mate.is_some() && game.yard.is_none();
         if let Some(why) = back {
             // The shift cannot go on alone.
-            if self.shelf.as_ref().is_some_and(|s| s.mate.is_some()) {
-                self.shelf = None;
-            }
+            let ordering = self.shelf.as_ref().is_some_and(|s| s.mate.is_some());
             self.actions.clear();
-            if together {
-                self.open_yard();
-                self.shelf = None;
+            if together || ordering {
+                self.open_start();
             }
             self.say(why);
         }
@@ -429,6 +410,15 @@ impl Client {
         };
         let mut game = app.world_mut().resource_mut::<Game>();
         if game.yard.is_some() {
+            // It all has a price.
+            if let Some(s) = self.shelf.as_ref().filter(|s| s.job.is_some()) {
+                let bank = s.job.as_ref().map_or(0., |j| j.bank);
+                let bill = game.yard.as_ref().map_or(0., |e| s.quote(&e.design));
+                let style = if bill > bank { 5 } else { 3 };
+                let text = format!("ENTER ORDERS THIS FOR {bill:.0} CR   /   YOU HAVE {bank:.0}");
+                game.notes.retain(|n| !n.1.starts_with("ENTER ORDERS"));
+                game.notes.push((style, text));
+            }
             drop(game);
             // The other player does not wait.
             let now = Instant::now();
@@ -506,12 +496,20 @@ impl Client {
             self.record.pause();
             return;
         }
+        // The dead look over the shoulder of whoever is left.
+        let haunting = s.haunting();
         // This side's own controls show at once, however long they take to come back.
         let ahead = self.net.as_ref().filter(|n| n.playing());
         let ahead = ahead.map(|n| s.foresee(n.pending()));
+        if haunting {
+            s.swap_crew();
+        }
         drop(game);
         let begun = Instant::now();
         app.update();
+        if haunting {
+            app.world_mut().resource_mut::<Game>().sim.swap_crew();
+        }
         if let Some(now) = ahead {
             app.world_mut().resource_mut::<Game>().sim.recall(now);
         }
@@ -552,7 +550,7 @@ impl Client {
                         let k = 5. / window.inner_size().height.max(1) as f32;
                         e.orbit(d[0] * k, d[1] * k);
                     }
-                } else {
+                } else if e.first.is_none() {
                     let spot = place(window, now);
                     let over = spot.is_some_and(|p| {
                         let (x, y) = glyph(p);
@@ -581,6 +579,7 @@ impl Client {
                         (MouseButton::Left, Some(Hit::Line(Line::Group(g)))) => e.unfold(g),
                         (MouseButton::Left, Some(Hit::Search)) => e.typing = true,
                         (MouseButton::Left, Some(Hit::Act(a))) => after = act(e, a, work),
+                        _ if e.first.is_some() => {}
                         (MouseButton::Left, None) => e.place(),
                         (MouseButton::Right, None) => e.remove(),
                         _ => {}
@@ -594,6 +593,7 @@ impl Client {
                 };
                 let list = PALETTE_X..PALETTE_X + PALETTE_WIDTH;
                 let over = place(window, self.mouse).is_some_and(|p| list.contains(&glyph(p).0));
+                let over = over && e.first.is_none();
                 // Trackpads send many small steps. Save them up for the list.
                 self.wheel = if over { self.wheel + n } else { 0. };
                 if over {
@@ -651,6 +651,22 @@ impl Client {
                     }
                 }
                 match k {
+                    // Before a run there is only a ship to pick.
+                    _ if e.first.is_some() => match k {
+                        _ if event.repeat => {}
+                        K::ArrowLeft | K::ArrowUp => e.browse(-1),
+                        K::ArrowRight | K::ArrowDown => e.browse(1),
+                        K::Digit1 => e.act(Act::Ship(0)),
+                        K::Digit2 => e.act(Act::Ship(1)),
+                        K::Digit3 => e.act(Act::Ship(2)),
+                        K::KeyH => after = After::Host,
+                        K::KeyJ => after = After::Join,
+                        K::Enter | K::NumpadEnter => after = act(e, Act::Launch, work),
+                        K::Escape if self.net.take().is_some() => {
+                            e.message = "LEFT THE CREW".into();
+                        }
+                        _ => {}
+                    },
                     K::ArrowDown => e.walk(1),
                     K::ArrowUp => e.walk(-1),
                     // Typing a filter takes every other key.
@@ -671,8 +687,6 @@ impl Client {
                     K::KeyZ => e.act(Act::Undo),
                     K::KeyV => e.act(Act::Cut),
                     _ if event.repeat => {}
-                    K::KeyH => after = act(e, Act::Host, work),
-                    K::KeyJ => after = act(e, Act::Join, work),
                     K::KeyN => e.act(Act::Preset),
                     K::KeyG => e.act(Act::Run),
                     K::KeyF => e.act(Act::Factory),
@@ -694,7 +708,7 @@ impl Client {
             match after {
                 After::Stay => {}
                 After::Stock => self.done = true,
-                After::Host | After::Join => e.message = "NOT WHILE YOU WORK ON A FILE".into(),
+                After::Host | After::Join => {}
                 After::Fly => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
                     e.message = match crate::workshop::put(path, &e.design.to_text()) {
@@ -710,10 +724,6 @@ impl Client {
         }
         let next = match after {
             After::Stay => return,
-            After::Host | After::Join if self.net.as_ref().is_some_and(Net::playing) => {
-                e.message = "YOU ARE IN A CREW ALREADY".into();
-                return;
-            }
             After::Host | After::Join => {
                 let host = matches!(after, After::Host);
                 drop(game);
@@ -724,7 +734,6 @@ impl Client {
             After::Fly | After::Stock if self.net.as_ref().is_some_and(Net::playing) => {
                 let Some(sim) = self.shelf.take() else { return };
                 if matches!(after, After::Fly) {
-                    save(&e.design);
                     let text = e.design.to_text();
                     self.actions.extend(text.as_bytes().chunks(4).map(|c| {
                         let mut four = [0; 4];
@@ -747,7 +756,7 @@ impl Client {
                 net.set_ready(offer);
                 return;
             }
-            After::Fly | After::Stock if self.net.is_some() => {
+            After::Fly if self.net.is_some() => {
                 self.net = None;
                 e.message = "LEFT THE CREW   /   AGAIN TO GO ON ALONE".into();
                 return;
@@ -761,16 +770,17 @@ impl Client {
                         return;
                     }
                 },
-                None => arrive(&e.design),
+                None => {
+                    let mut sim = self.open.sim(&e.design);
+                    sim.help = !std::mem::replace(&mut self.greeted, true);
+                    sim
+                }
             },
             After::Stock => match self.shelf.take() {
                 Some(sim) => sim,
-                None => arrive(&last()),
+                None => return,
             },
         };
-        if matches!(after, After::Fly) {
-            save(&e.design);
-        }
         self.close_yard(next);
     }
 }
@@ -837,11 +847,6 @@ fn stay_awake() {
         // It lasts for as long as this is kept.
         // SAFETY: both arguments are valid, and nothing ends the activity.
         std::mem::forget(unsafe { info.beginActivityWithOptions_reason(how, &why) });
-    }
-}
-fn save(design: &nominal::parts::Design) {
-    if let Err(why) = editor::save(design) {
-        diagnostics::note(&format!("Could not save the ship: {why}"));
     }
 }
 fn cursor(w: &Window, grab: bool) {
@@ -912,7 +917,7 @@ impl ApplicationHandler for Client {
         if self.pending.is_some() && !self.failed && matches!(event, WindowEvent::RedrawRequested) {
             let w = self.pending.as_ref().unwrap().clone();
             let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut app = setup(Some(w.clone()), self.width, 0, self.open.sim(&last()));
+                let mut app = setup(Some(w.clone()), self.width, 0, self.open.sim(&starter(0)));
                 app.world_mut().resource_mut::<Game>().sim.help = true;
                 diagnostics::note("Submitting first frame");
                 app.update();
@@ -927,11 +932,12 @@ impl ApplicationHandler for Client {
                     self.session = Some((w.clone(), app));
                     if matches!(self.open, Open::Yard(_)) {
                         self.open_yard();
-                    } else if let Some(to) = self.lobby.take() {
-                        self.open_yard();
-                        match to {
-                            Some(a) if !a.is_empty() => self.net = Some(Net::join(&a)),
-                            to => self.open_lobby(to.is_none()),
+                    } else if matches!(self.open, Open::Game) {
+                        self.open_start();
+                        match self.lobby.take() {
+                            Some(Some(a)) if !a.is_empty() => self.net = Some(Net::join(&a)),
+                            Some(to) => self.open_lobby(to.is_none()),
+                            None => {}
                         }
                     }
                     w.request_redraw();
@@ -992,7 +998,7 @@ impl ApplicationHandler for Client {
                             game.sim.notify(if together {
                                 "PRESS F2 AGAIN TO END THE SHIFT FOR BOTH"
                             } else {
-                                "PRESS F2 AGAIN TO START OVER AT THE STATION"
+                                "PRESS F2 AGAIN TO START OVER"
                             });
                             return;
                         }
@@ -1001,8 +1007,13 @@ impl ApplicationHandler for Client {
                             self.net.as_mut().unwrap().leave();
                             return;
                         }
+                        if matches!(self.open, Open::Game) {
+                            drop(game);
+                            self.open_start();
+                            return;
+                        }
                         let design = game.sim.home().0.cloned();
-                        game.replace(self.open.sim(&design.unwrap_or_else(last)));
+                        game.replace(self.open.sim(&design.unwrap_or_else(|| starter(0))));
                         return;
                     }
                     _ => {}
@@ -1080,9 +1091,9 @@ impl ApplicationHandler for Client {
                                 let on = if game.leak_vision { "ON" } else { "OFF" };
                                 game.sim.notify(format!("LEAK VISION   /   {on}"));
                             }
-                            K::F5 if !together => {
+                            K::F5 if !together && !matches!(self.open, Open::Game) => {
                                 let design = s.home().0.cloned();
-                                game.replace(self.open.sim(&design.unwrap_or_else(last)));
+                                game.replace(self.open.sim(&design.unwrap_or_else(|| starter(0))));
                             }
                             K::KeyP => {
                                 let shift = [K::ShiftLeft, K::ShiftRight];

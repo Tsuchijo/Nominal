@@ -1014,11 +1014,19 @@ pub fn tray(center: IVec3, size: crate::modules::Size) -> Bounds {
         center + IVec3::new(h, -h - 1, h),
     )
 }
-/// Ships that the yard sells.
-pub const PRESETS: [(&str, &str); 4] = [HULLS[6], HULLS[2], HULLS[7], HULLS[3]];
+/// Ships that a run begins with, and what each is good for.
+pub const STARTERS: [(&str, &str, &str); 3] = [
+    ("SALVAGER", "TAKES WRECKS APART AND SELLS THE PIECES", HULLS[6].1),
+    ("MILITARY SHIP", "FOUR KINDS OF GUNS. LIVES OFF BOUNTIES", HULLS[2].1),
+    ("EXPLORER", "A LARGE HOLD, AND A DRONE TO SEND AHEAD", HULLS[8].1),
+];
+/// The plan of one of them.
+pub fn starter(n: usize) -> Design {
+    Design::from_text(STARTERS[n % STARTERS.len()].2).expect("a ship to begin with")
+}
 /// Every ship there is a plan of. The ones nobody sells any more still turn up as
 /// wrecks.
-pub const HULLS: [(&str, &str); 8] = [
+pub const HULLS: [(&str, &str); 9] = [
     ("SCOUT", include_str!("../ships/scout.txt")),
     ("RING RUNNER", include_str!("../ships/ring_runner.txt")),
     ("GUNSHIP", include_str!("../ships/gunship.txt")),
@@ -1027,4 +1035,5 @@ pub const HULLS: [(&str, &str); 8] = [
     ("RAIDER", include_str!("../ships/raider.txt")),
     ("SALVAGE TUG", include_str!("../ships/tug.txt")),
     ("DRONE SHIP", include_str!("../ships/drone_ship.txt")),
+    ("EXPLORER", include_str!("../ships/explorer.txt")),
 ];

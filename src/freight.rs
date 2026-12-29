@@ -48,6 +48,7 @@ pub(crate) fn offer(round: u32) -> Contract {
         loot: 0.,
         freight: count,
         metals: Default::default(),
+        fee: 0.,
     }
 }
 pub(crate) fn booked(number: u32) -> bool {
@@ -86,7 +87,7 @@ impl Sim {
         a.job = Some(Job::new(seed));
         a.find_depot(FIRST + round);
         a.each_crew(|s| {
-            s.notify("FREIGHT DEPOT AHEAD   /   LOAD THE CONTAINERS WITH THE ARM");
+            s.notify("FREIGHT DEPOT AHEAD   /   LOAD THE CONTAINERS WITH AN ARM OR A DRONE");
             s.remaining = 9.;
         });
         a
@@ -207,7 +208,7 @@ impl Sim {
         job.bank += pay;
         let left = h.crates.len() - h.paid.len();
         let text = match left {
-            0 => format!("ALL DELIVERED   /   {pay:.0} CR   /   THE RING LEADS HOME"),
+            0 => format!("ALL DELIVERED   /   {pay:.0} CR   /   THE RING LEADS ON FROM HERE"),
             _ => format!("DELIVERED   /   {pay:.0} CR   /   {left} TO GO"),
         };
         self.each_crew(|s| {

@@ -116,6 +116,61 @@ impl Hud {
         }
     }
 }
+/// The ships to begin with, around a view of the one that is chosen.
+fn start(h: &mut Hud, s: &Sim, e: &Editor, chosen: usize) {
+    use nominal::{
+        editor::{Act, CHOICE, PALETTE_X, SHIPS, START},
+        parts::STARTERS,
+        sensors::wrap,
+    };
+    h.line(2, 2, 3, " NOMINAL   /   PICK A SHIP ");
+    for (n, (name, note, _)) in STARTERS.iter().enumerate() {
+        let row = SHIPS.0 + n * SHIPS.1;
+        let on = n == chosen;
+        let put = |h: &mut Hud, k: usize, style, text: &str| {
+            h.line(PALETTE_X, row + k, style, &format!(" {text:0$.0$} ", CHOICE - 2));
+        };
+        put(h, 0, if on { 3 } else { 4 }, &format!("{} {name}", n + 1));
+        for (k, l) in wrap(note, CHOICE - 2).iter().take(3).enumerate() {
+            put(h, k + 1, if on { 1 } else { 4 }, l);
+        }
+    }
+    let mut row = SHIPS.0;
+    let mut side = |h: &mut Hud, style, text: String| {
+        h.line(73, row, style, &format!("{text:25.25}"));
+        row += 1;
+    };
+    // What sets her apart, and how much of it.
+    let known = ["ROBOT_ARM", "HANGAR", "CARGO_BAY", "DRONE_BAY", "POINT_DEFENSE"];
+    let mut all: Vec<(&str, u32)> = Vec::new();
+    for m in e.design.modules() {
+        if !m.system.weapon() && !known.contains(&m.id) {
+            continue;
+        }
+        match all.iter_mut().find(|a| a.0 == m.name) {
+            Some(a) => a.1 += 1,
+            None => all.push((m.name, 1)),
+        }
+    }
+    side(h, 1, " SHE CARRIES".into());
+    for (name, n) in all {
+        side(h, 4, format!(" {name:19}{n:4}"));
+    }
+    side(h, 1, " THE SHIP".into());
+    let thirst = s.mass * nominal::tune::RUN_JUMP.get();
+    let fuel = s.ship.tankage();
+    side(h, 4, format!(" MASS       {:9.0} T", s.mass));
+    side(h, 4, format!(" FUEL       {fuel:9.0} T"));
+    side(h, 4, format!(" JUMP RANGE {:8.0} AU", fuel / thirst.max(0.01)));
+    side(h, 4, format!(" PLACES FOR ITEMS {:5}", s.slots.len()));
+    for (x, y, label, act) in START {
+        h.line(x, y, if act == Act::Launch { 3 } else { 4 }, label);
+    }
+    if !e.message.is_empty() {
+        h.center(48, 4, &format!(" {} ", e.message));
+    }
+    h.center(53, 4, " 1 2 3  OR  LEFT / RIGHT  PICK A SHIP    DRAG  LOOK AROUND    WHEEL  ZOOM ");
+}
 /// Parts list, statistics and buttons around the ship view.
 fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     use nominal::{
@@ -910,7 +965,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         crate::radar::draw(&mut h, s, s.nav.page);
     }
     if let Some(e) = editor {
-        yard(&mut h, s, e);
+        match e.first {
+            Some(n) => start(&mut h, s, e, n),
+            None => yard(&mut h, s, e),
+        }
         for (i, (style, text)) in notes.iter().enumerate() {
             h.center(4 + 2 * i, *style, &format!(" {text} "));
         }
@@ -922,7 +980,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     for (i, (style, text)) in notes.iter().enumerate() {
         h.center(20 + 2 * i, *style, &format!(" {text} "));
     }
-    if job(&mut h, s) {
+    if ending(&mut h, s) || job(&mut h, s) {
         return h;
     }
     let gun = s.gunner().map(|k| &s.guns[k]);
@@ -951,12 +1009,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if s.mate.is_some() {
                 " THE GAME GOES ON WHILE THIS IS OPEN    /    F2 TWICE LEAVES "
             } else {
-                " SHIPS, AND PLAYING WITH A FRIEND: SHIPYARD DESK ON THE STATION, OR B    F2 TWICE STARTS OVER "
+                " THE SHIPYARD IS AT THE DESK ON A STATION, OR PRESS B    F2 TWICE ENDS THE RUN "
             },
         );
         if s.job.is_some() {
             for (k, line) in [
-                " PICK A CONTRACT, BOARD YOUR SHIP, AND FLY HER INTO THE EXIT RING WITH EVERYONE SEATED ",
+                " CHART A COURSE, BOARD YOUR SHIP, AND FLY HER INTO THE EXIT RING WITH EVERYONE SEATED ",
                 " CUT THE WRECK OR ROCK UP, BRING THE CHUNKS IN WITH THE ARM, AND BREAK THEM DOWN IN THE HANGAR ",
                 " FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER ",
                 " A BOUNTY PAYS ONCE THE CREW IS BEATEN: SHOOT THEM OUT, OR BOARD WITH CHARGES AND GUNS ",
@@ -1886,7 +1944,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
                 Err(why) => h.center(20, 2, &format!(" EXIT   /   {why} ")),
                 Ok(()) => h.center(20, 3, " EXIT   /   FLY INTO THE RING "),
             }
-        } else if j.place == Place::Station && j.chosen.is_none() {
+        } else if j.place == Place::Station && s.goal().is_none() {
             let far = s.flight.pos.distance(j.berth.0);
             if s.mode == Mode::Console(Role::Bridge) && far < 120. {
                 h.center(20, 4, " THE CLAMPS TAKE OVER CLOSE TO YOUR BERTH ");
@@ -1917,6 +1975,13 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         Place::Station => format!(" ABOARD {tonnes:.1} T   {value:.0} CR "),
     };
     h.line(98 - text.len(), 6, 3, &text);
+    let toll = j.run.toll();
+    let text = format!(" {:.0} CR   TOLL {toll:.0} ", j.bank);
+    h.line(98 - text.len(), 8, if j.bank >= toll { 3 } else { 4 }, &text);
+    let dead = s.crew.lost || s.mate.as_ref().is_some_and(|m| m.crew.lost);
+    if dead && s.mate.is_some() {
+        h.center(14, 2, " ONE OF YOU IS DEAD   /   BACK AT THE NEXT STATION ");
+    }
     if s.mode == Mode::Suit {
         let (now, most) = s.hoppers();
         if most > 0. && s.in_hangar() {
@@ -1953,6 +2018,49 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     }
     false
 }
+/// How a run ended. True once it has.
+fn ending(h: &mut Hud, s: &Sim) -> bool {
+    use nominal::journey::End;
+    let Some((run, end)) = s.run().and_then(|r| Some((r, r.over?))) else {
+        return false;
+    };
+    let (style, title) = match end {
+        End::Won => (3, " YOU MADE IT TO THE END OF THE LINE "),
+        End::Died => (2, " NOBODY IS LEFT ALIVE   /   THE RUN IS OVER "),
+        End::Sunk => (2, " YOUR SHIP IS LOST   /   THE RUN IS OVER "),
+    };
+    h.center(22, style, title);
+    let (jobs, warps) = (run.jobs, run.systems[run.here].depth);
+    let bank = s.job.as_ref().map_or(0., |j| j.bank);
+    h.center(26, 1, &format!(" WARPS {warps}      PLACES VISITED {jobs}      CREDITS LEFT {bank:.0} "));
+    let next = if s.mate.is_some() { " F2 TWICE ENDS THE SHIFT. THE HOST BEGINS THE NEXT RUN WITH ENTER " } else { " F2 TWICE TO PICK A SHIP AND BEGIN AGAIN " };
+    h.center(30, 4, next);
+    true
+}
+/// What a contract is about and what it pays, in two lines.
+pub fn terms(c: &nominal::station::Contract) -> [String; 2] {
+    if c.fee > 0. {
+        [format!("  {:.0} T OF ANY SCRAP FROM IT", c.quota()), format!("  PAYS {:.0} CR ON TOP", c.fee)]
+    } else if c.bounty > 0. {
+        let gold = match c.loot > 0. {
+            true => format!("  HER GOLD {:8.0} CR", c.loot),
+            false => format!("  HER PARTS {:7.0} CR", c.value),
+        };
+        [format!("  THE CREW {:8.0} CR", c.bounty), gold]
+    } else if c.freight > 0 {
+        [
+            format!("  {} CONTAINERS. ARM OR DRONE", c.freight),
+            format!("  ALL DELIVERED {:9.0} CR", c.value),
+        ]
+    } else if c.rock() {
+        [ores(&c.metals), format!("  IF YOU GET IT ALL {:7.0} CR", c.value)]
+    } else {
+        [
+            format!("  PARTS THAT MAY WORK  {:7}", c.parts),
+            format!("  IF ALL OF THEM DO {:7.0} CR", c.value),
+        ]
+    }
+}
 /// What is in an asteroid, on one line of the board. Without the tonnes if there is
 /// no room for them.
 fn ores(m: &nominal::asteroid::Metals) -> String {
@@ -1983,7 +2091,7 @@ fn station(h: &mut Hud, s: &Sim) {
     h.screen(2, 0, 3, " CONTRACTS     /   TOUCH ONE");
     for (k, c) in j.offers.iter().enumerate() {
         let row = BOARD.0 + k * BOARD.1;
-        let mine = j.chosen == Some(k);
+        let mine = j.run.find(c).is_some();
         let what = match mine {
             true => format!(">>{}", c.title()),
             false => format!(" {}", c.title()),
@@ -1994,36 +2102,21 @@ fn station(h: &mut Hud, s: &Sim) {
             false => 4,
         };
         h.screen(2, row, style, &what);
-        let (first, second) = if c.bounty > 0. {
-            let gold = match c.loot > 0. {
-                true => format!("  HER GOLD {:8.0} CR", c.loot),
-                false => format!("  HER PARTS {:7.0} CR", c.value),
-            };
-            (format!("  THE CREW {:8.0} CR", c.bounty), gold)
-        } else if c.freight > 0 {
-            (
-                format!("  {} CONTAINERS. BRING AN ARM", c.freight),
-                format!("  ALL DELIVERED {:9.0} CR", c.value),
-            )
-        } else if c.rock() {
-            (
-                ores(&c.metals),
-                format!("  IF YOU GET IT ALL {:7.0} CR", c.value),
-            )
-        } else {
-            (
-                format!("  PARTS THAT MAY WORK  {:7}", c.parts),
-                format!("  IF ALL OF THEM DO {:7.0} CR", c.value),
-            )
-        };
-        h.screen(2, row + 1, 1, &first);
-        h.screen(2, row + 2, 1, &second);
+        for (n, l) in terms(c).iter().enumerate() {
+            h.screen(2, row + 1 + n, 1, l);
+        }
     }
-    let foot = match j.chosen {
-        Some(_) => (3, " TAKEN. FLY TO THE EXIT RING"),
-        None => (1, " SCRAP PAYS THE SAME ANYWHERE"),
-    };
-    h.screen(2, 22, foot.0, foot.1);
+    let row = BOARD.0 + nominal::station::OFFERS * BOARD.1 + 1;
+    if let Some(to) = s.gate_ahead() {
+        h.screen(2, row, if j.run.warp { 3 } else { 4 }, &format!(" WARP TO {}", j.run.systems[to].name));
+        let toll = j.run.toll();
+        let short = j.bank < toll;
+        h.screen(2, row + 1, if short { 5 } else { 1 }, &format!("  THE TOLL {toll:8.0} CR"));
+        h.screen(2, row + 2, if short { 5 } else { 1 }, &format!("  YOU HAVE {:8.0} CR", j.bank));
+    }
+    h.screen(2, 20, 1, " TAKE AS MANY AS YOU LIKE.");
+    h.screen(2, 21, 1, " THEY GO ON THE MAP OF YOUR");
+    h.screen(2, 22, 1, " SHIP, AT THE SENSOR STATION.");
     shop(h, s, j.bank);
     h.screen(0, 0, 3, " SHIPYARD      /    BERTH 1");
     let (parts, mass) = s.other.as_ref().map_or((0, 0.), |o| {
@@ -2033,13 +2126,17 @@ fn station(h: &mut Hud, s: &Sim) {
     h.screen(0, 2, 1, &format!(" YOUR SHIP  {parts} PARTS  {mass:.0} T"));
     match s.berthed() {
         Ok(()) => {
-            h.screen(0, 4, 4, " TOUCH TO CHOOSE A SHIP");
-            h.screen(0, 5, 4, " OR REBUILD THIS ONE");
+            h.screen(0, 4, 4, " TOUCH TO REBUILD YOUR SHIP");
+            h.screen(0, 5, 4, " OR TRADE HER IN");
         }
         Err(why) => h.screen(0, 4, 5, &format!(" {why}")),
     }
-    h.screen(0, 7, 1, " A REFIT ALSO REPAIRS AND");
-    h.screen(0, 8, 1, " RESTOCKS HER. NO CHARGE.");
+    if let Some(d) = s.home().0 {
+        h.screen(0, 7, 1, " REPAIRS, FUEL AND SUPPLIES");
+        h.screen(0, 8, 1, &format!(" FOR HER AS SHE IS {:.0} CR", s.quote(d)));
+        h.screen(0, 10, 1, " NEW PARTS COST THEIR PRICE.");
+        h.screen(0, 11, 1, " OLD ONES PAY A SHARE OF IT.");
+    }
     h.screen(3, 0, 3, " SCRAP BUYER");
     let (tonnes, value) = s.on_offer();
     h.screen(3, 2, 1, &format!(" IN THE BAY  {tonnes:15.1} T"));
@@ -2085,9 +2182,6 @@ fn station(h: &mut Hud, s: &Sim) {
         let rest = r.parts[most..].iter().map(|p| p.2).sum();
         line(h, 1, "OTHER PARTS", rest);
     }
-    if r.fees > 0. {
-        line(h, 5, "RESCUES", -r.fees);
-    }
     line(h, 3, "TOTAL", r.total);
     if r.buried > 0 {
         h.screen(3, 23, 5, &format!(" {} PAID A THIRD. CUT CLOSER", r.buried));
@@ -2095,7 +2189,7 @@ fn station(h: &mut Hud, s: &Sim) {
 }
 /// The price list of the supply shop.
 fn shop(h: &mut Hud, s: &Sim, bank: f32) {
-    use nominal::shop::{LIST, PAGE, STOCK, TURN};
+    use nominal::shop::{LIST, TURN};
     h.screen(4, 0, 3, &format!(" SUPPLIES  /  YOU HAVE {bank:.0} CR"));
     for (n, (_, name, price)) in s.price_list().enumerate() {
         let row = LIST.0 + n * LIST.1;
@@ -2109,7 +2203,7 @@ fn shop(h: &mut Hud, s: &Sim, bank: f32) {
         h.screen(4, row + 1, if price <= bank { 4 } else { 1 }, text);
     }
     let page = s.job.as_ref().map_or(0, |j| j.page) + 1;
-    let of = STOCK.len().div_ceil(PAGE);
+    let of = s.price_pages();
     h.screen(4, TURN, 3, &format!(" MORE  >        PAGE {page} OF {of}"));
     h.screen(4, TURN + 1, 3, "");
 }

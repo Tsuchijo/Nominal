@@ -109,6 +109,7 @@ pub(crate) fn offer(round: u32) -> Contract {
         loot: 0.,
         freight: 0,
         metals,
+        fee: 0.,
     }
 }
 pub(crate) fn mined(number: u32) -> bool {

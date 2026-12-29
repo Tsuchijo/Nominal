@@ -28,9 +28,6 @@ const POST: Vec3 = Vec3::new(9., -6., -95.);
 const HUSK: u32 = 220_000;
 /// Pieces of ships that are not here any more are numbered from here.
 const LOTS: usize = 64;
-/// Seconds to get somebody back aboard who blacked out, and what that costs.
-const RESCUE: f32 = 4.;
-const FEE: f32 = 1500.;
 /// Wrecks in the order they come up, smallest first.
 pub(crate) const WRECKS: [&str; 6] = [
     "SCOUT",
@@ -126,7 +123,6 @@ pub struct Report {
     /// Name, how many, and what they fetched together.
     pub parts: Vec<(&'static str, u32, f32)>,
     pub buried: u32,
-    pub fees: f32,
     pub total: f32,
 }
 pub struct Job {
@@ -145,15 +141,13 @@ pub struct Job {
     pub metals: Metals,
     /// Owners of pieces that came off asteroids.
     pub rocks: Vec<usize>,
-    /// Credits earned so far, and rescues still to be paid for.
+    /// Credits.
     pub bank: f32,
-    pub fees: f32,
     /// The last sale.
     pub report: Option<Report>,
     pub place: Place,
-    /// The board at the station, and which one was taken.
+    /// The board at the station.
     pub offers: Vec<Contract>,
-    pub chosen: Option<usize>,
     /// Wrecks left behind.
     pub round: u32,
     pub dock: Dock,
@@ -170,8 +164,6 @@ pub struct Job {
     pub(crate) locker: Option<Vec<crate::items::Item>>,
     /// One for each ship here that is hostile, or was.
     pub fights: Vec<crate::bounty::Fight>,
-    /// Seconds since the crew's ship was beyond help.
-    pub(crate) adrift: f32,
     /// Ships so far that had pieces left behind.
     lots: usize,
     /// A delivery that is under way.
@@ -181,9 +173,12 @@ pub struct Job {
     pub page: usize,
     /// Scenarios that are going on.
     pub story: crate::story::Story,
+    /// The way through the galaxy.
+    pub run: crate::journey::Run,
 }
 impl Job {
     pub(crate) fn new(seed: u32) -> Self {
+        let run = crate::journey::Run::new(seed);
         Self {
             number: 0,
             seed,
@@ -193,12 +188,10 @@ impl Job {
             tonnes: 0.,
             metals: Default::default(),
             rocks: Vec::new(),
-            bank: 0.,
-            fees: 0.,
+            bank: crate::tune::RUN_START.get(),
             report: None,
             place: Place::Station,
             offers: Vec::new(),
-            chosen: None,
             round: 0,
             dock: Dock::Away,
             bridge: Default::default(),
@@ -208,12 +201,12 @@ impl Job {
             hush: 0.,
             locker: None,
             fights: Vec::new(),
-            adrift: 0.,
             lots: 0,
             haul: None,
             cart: Default::default(),
             page: 0,
             story: Default::default(),
+            run,
         }
     }
 }
@@ -364,7 +357,6 @@ impl Sim {
         let job = self.job.as_mut().expect("a job");
         job.mounts.clear();
         job.fights.clear();
-        job.adrift = 0.;
         job.tonnes = weight(&b.hull);
         job.metals = Default::default();
         job.number = number;
@@ -394,8 +386,7 @@ impl Sim {
         self.charges.clear();
         if let Some(job) = &mut self.job {
             job.fights.clear();
-            job.adrift = 0.;
-            job.round += 1;
+                job.round += 1;
         }
         for slot in 1..crate::encounter::SHIPS {
             self.retire(slot);
@@ -572,13 +563,10 @@ impl Sim {
         let all = self.secured();
         all.iter().map(Worth::metal).fold(0., |a, b| a + b)
     }
-    /// What a load would fetch, less what is owed for rescues.
+    /// What a load would fetch.
     pub(crate) fn tally(&self, load: &[Worth]) -> Option<Report> {
         let job = self.job.as_ref()?;
-        let mut r = Report {
-            fees: job.fees,
-            ..Default::default()
-        };
+        let mut r = Report::default();
         for w in load {
             r.tonnes += w.tonnes;
             for (a, b) in r.metals.iter_mut().zip(w.metals) {
@@ -600,8 +588,7 @@ impl Sim {
             }
         }
         r.parts.sort_by(|a, b| b.2.total_cmp(&a.2));
-        r.total = r.scrap + asteroid::value(&r.metals) + r.parts.iter().map(|p| p.2).sum::<f32>()
-            - r.fees;
+        r.total = r.scrap + asteroid::value(&r.metals) + r.parts.iter().map(|p| p.2).sum::<f32>();
         Some(r)
     }
     /// One tick of the job itself. The first crew member has to be in front.
@@ -612,22 +599,17 @@ impl Sim {
         self.each_crew(|s| {
             if s.crew.lost {
                 s.crew.out += DT;
-                if s.crew.out >= RESCUE {
-                    s.rescue();
-                }
             }
         });
         self.crumble();
         self.step_fight();
         self.step_freight();
         self.step_story();
+        self.step_run();
     }
-    /// Bring somebody who blacked out back to the deck of their own ship.
-    fn rescue(&mut self) {
-        if !self.mine {
-            self.board();
-        }
-        let cause = self.crew.health.cause;
+    /// Somebody who died, back on the deck of their own ship.
+    pub(crate) fn revive(&mut self) {
+        self.lay_down();
         if !self.crew.suited {
             self.spend_suit();
         }
@@ -635,6 +617,12 @@ impl Sim {
             suited: true,
             ..Default::default()
         };
+    }
+    /// Onto the deck of the crew's own ship.
+    pub(crate) fn lay_down(&mut self) {
+        if self.slot != 0 {
+            self.board_ship(0);
+        }
         self.mode = Mode::Suit;
         self.grab = None;
         self.carry = None;
@@ -645,12 +633,6 @@ impl Sim {
             self.pos = p.mount.spawn.unwrap_or(p.center + 0.5);
         }
         self.footing.reset();
-        if let Some(j) = &mut self.job {
-            j.fees += FEE;
-        }
-        let what = if cause.is_empty() { "NO OXYGEN" } else { cause };
-        self.notify(format!("{what}   /   REVIVED ABOARD FOR {FEE:.0} CR"));
-        self.remaining = 6.;
     }
     /// Once little is left of a wreck it becomes a loose piece like the others.
     fn crumble(&mut self) {
