@@ -4,7 +4,7 @@ use glam::Vec3;
 use nominal::{
     editor::{self, Editor},
     encounter::Link,
-    figure::{self, Act, Livery, Mood},
+    figure::{self, Act, Eyes, Livery, Mood},
     items::Offer,
     modules::{slot_half, System},
     ship::{Device, Role},
@@ -347,7 +347,7 @@ impl Game {
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
-            put(3, ahead.extend(p.act.mood as usize as f32));
+            put(3, ahead.extend((p.act.mood as usize + 4 * p.act.eyes as usize) as f32));
         }
     }
     /// Where everybody is and what they are doing.
@@ -453,6 +453,7 @@ impl Game {
                     Livery::Raider => Mood::Angry,
                     _ => Mood::Calm,
                 },
+                eyes: figure::eyes(),
                 idle: !desk,
                 hold,
                 limp,
@@ -1787,6 +1788,26 @@ fn figures_view(game: &mut Game, view: &str) {
                 out.push(stand(6. + 13. * k as f32, 48., front, act, Livery::First, figure::GRAIN));
             }
             (at, to) = (Vec3::new(32., 1., 79.), Vec3::new(32., 0., 48.));
+        }
+        // Eyes of voxels, painted and on domes, for one kind of body.
+        _ if view.starts_with("figures-eyes") => {
+            let grain = match view {
+                _ if view.contains("cells") => 1,
+                _ if view.contains("smooth") => figure::SMOOTH,
+                _ => figure::GRAIN,
+            };
+            let turn = if view.ends_with("side") { 1.85 } else { front - 0.4 };
+            for (k, eyes) in [Eyes::Voxel, Eyes::Painted, Eyes::Dome].into_iter().enumerate() {
+                if grain == figure::SMOOTH && eyes == Eyes::Voxel {
+                    continue;
+                }
+                let act = Act { eyes, ..plain };
+                // Turned the same way as seen from the eye.
+                let x = 16. + 16. * k as f32;
+                let turn = turn - ((x - 32.) / 21.).atan();
+                out.push(stand(x, 48., turn, act, Livery::First, grain));
+            }
+            (at, to) = (Vec3::new(32., 2., 69.), Vec3::new(32., 0., 48.));
         }
         // Hands, and legs from the side.
         "figures-legs" => {

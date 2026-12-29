@@ -337,44 +337,29 @@ fn dense(first:u32,sz:vec3i,p:vec3f)->f32{
     }
     return sum/255.;
 }
-// Eyes and mouths are drawn on whatever the head is made of, as sharp as the picture is.
-// `at` is where the ray met it, and `m` what is there.
-fn expression(i:u32,at:vec3f,m:u32)->u32{
-    if(m!=1u&&m!=2u&&m!=7u){return m;}
-    let info=handles.people[i].info;let q=handles.people[i].parts[1u];
-    // From between the eyes, in cells.
-    let p=turn(vec4f(-q.xyz,q.w),at-handles.people[i].parts[0].xyz)+select(HEAD_BARE,HEAD_SUITED,info.z>.5);
-    // Not on the sides of voxels far back, where it would be drawn out long.
-    let coarse=info.w<1.5;
-    if(p.z>select(-1.3,-.1,info.w>2.5)){return m;}
-    let a=abs(p.x);
-    if(p.z<-3.&&p.y<-.6){
-        // A smile that runs back along the snout.
-        let back=4.1+p.z;let line=-2.45+.05*a+.2*max(0.,back);
-        if(back<1.05&&abs(p.y-line)<.1){return 10u;}
-        if(a<.08&&p.y<-1.6&&p.y>line&&back<.6){return 10u;}
-        return m;
-    }
-    let x=a-2.05;let y=p.y-.25;
-    if(coarse&&p.y>1.){return m;}
+// What there is at a place on an eye, from its middle: `x` is outward, and `m` is fur.
+// `flip` is 1 on the side that is x in the head, and -1 on the other.
+fn eye_at(i:u32,x:f32,y:f32,flip:f32,m:u32,coarse:bool)->u32{
     let whole=x*x/2.56+y*y/3.8;
     if(whole>1.){return m;}
-    let shut=fract(info.x)/.9;let mood=handles.people[i].ahead.w;
+    let shut=fract(handles.people[i].info.x)/.9;let mood=u32(handles.people[i].ahead.w)%4u;
     if(shut>.92){
         // Closed: a line that hangs down.
         return select(m,4u,abs(y+.75-.2*x*x)<.16);
     }
     // The edge of the lid, which leans one way in anger and the other in pain.
     var lid=2.2;
-    if(mood>1.5){lid=.75-.42*x;}else if(mood>.5){lid=.75+.5*x;}
+    if(mood==2u){lid=.75-.42*x;}else if(mood==1u){lid=.75+.5*x;}
     lid=mix(lid,-1.05,shut);
     if(y>lid+.3){return m;}
     if(y>lid){return 4u;}
     // A dark line over the eye, thickest at the outside.
     let u=x+.1;let v=y+.32;
-    if(u*u/2.3+v*v/3.5>1.&&y>-.7){return 4u;}
+    // On a dome it would go around the side, so there it is thinner and ends higher.
+    let dome=u32(handles.people[i].ahead.w)/4u==1u;
+    if(u*u/select(2.3,2.75,dome)+v*v/3.5>1.&&y>select(-.7,.1,dome)){return 4u;}
     // Light in them, on the same side of both.
-    let g=vec2f(p.x-sign(p.x)*2.05,y+select(0.,.3,coarse));
+    let g=vec2f(x*flip,y+select(0.,.3,coarse));
     if(length(g-vec2f(-.3,.62))<.33||length(g-vec2f(.32,-.5))<.15){return 5u;}
     let c=x+.05;let w=y+.05;
     if(c*c/.6+w*w/1.6<1.){return 4u;}
@@ -382,6 +367,70 @@ fn expression(i:u32,at:vec3f,m:u32)->u32{
     if(whole>.86||w>1.15){return 12u;}
     return 3u;
 }
+// From between the eyes, in cells, with the axes of the head.
+fn in_head(i:u32,at:vec3f)->vec3f{
+    let q=handles.people[i].parts[1u];
+    return turn(vec4f(-q.xyz,q.w),at-handles.people[i].parts[0].xyz)+select(HEAD_BARE,HEAD_SUITED,handles.people[i].info.z>.5);
+}
+// Eyes and mouths are drawn on whatever the head is made of, as sharp as the picture is.
+// `p` is where the ray met it, and `m` what is there. Eyes of voxels ask for the middle
+// of each voxel instead.
+fn expression(i:u32,p:vec3f,m:u32)->u32{
+    if(m!=1u&&m!=2u&&m!=7u){return m;}
+    let info=handles.people[i].info;
+    let made=u32(handles.people[i].ahead.w)/4u;
+    let coarse=info.w<1.5;let a=abs(p.x);
+    if(made==2u&&p.z<-3.&&p.y<-.6){return select(m,10u,p.z<-3.3&&a<.6&&p.y<-2.&&p.y>-2.6);}
+    // Not on the sides of voxels far back, where it would be drawn out long.
+    if(p.z>select(-1.3,-.1,info.w>2.5||made==2u)){return m;}
+    if(p.z<-3.&&p.y<-.6){
+        // A smile that runs back along the snout.
+        let back=4.1+p.z;let line=-2.45+.05*a+.2*max(0.,back);
+        if(back<1.05&&abs(p.y-line)<.1){return 10u;}
+        if(a<.08&&p.y<-1.6&&p.y>line&&back<.6){return 10u;}
+        return m;
+    }
+    if(made==1u){return m;}
+    if(made==2u&&coarse){
+        // There are only a few voxels for them.
+        if(a<1.||a>4.||p.y>1.||p.y<-1.){return m;}
+        if(fract(info.x)>.45){return select(m,4u,p.y<0.);}
+        return select(3u,4u,a>2.&&a<3.);
+    }
+    if(coarse&&p.y>1.){return m;}
+    if(made==2u&&fract(info.x)<.2&&u32(handles.people[i].ahead.w)%4u==0u){
+        // A plain pattern, since most of the drawing is finer than these.
+        let x=a-2.05;let y=p.y-.25;
+        if(x*x/2.56+y*y/3.8>1.){return m;}
+        if(y>1.2){return 4u;}
+        if(abs(x+.05)>.3||y>.8||y<-1.2){return 3u;}
+        return select(4u,5u,x*sign(p.x)<0.&&y>.2);
+    }
+    return eye_at(i,a-2.05,p.y-.25,sign(p.x),m,coarse);
+}
+// Eyes on domes, which look a little to the sides. `o` and `d` are in the head.
+fn domes(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
+    var best=vec4f(0.,0.,0.,most);
+    let size=vec3f(1.75,2.05,1.85);
+    for(var k=0;k<2;k++){
+        let s=select(-1.,1.,k==1);
+        // Outward, up and to the front.
+        let way=vec3f(.14*s,0.,-.99);let side=vec3f(.99*s,0.,.14);
+        let from_=o-vec3f(2.1*s,.25,-1.95);
+        let e=vec3f(dot(from_,side),from_.y,dot(from_,way))/size;
+        let r=vec3f(dot(d,side),d.y,dot(d,way))/size;
+        let a=dot(r,r);let b=dot(e,r);let c=b*b-a*(dot(e,e)-1.);
+        if(c<=0.){continue;}
+        let t=(-b-sqrt(c))/a;
+        let u=e+r*t;
+        if(t<=0.||t>=best.w||u.z<0.){continue;}
+        let n=normalize(u/size);
+        eye_seen=vec3f(u.xy,s);
+        best=vec4f(side*n.x+vec3f(0.,n.y,0.)+way*n.z,t);
+    }
+    return best;
+}
+var<private> eye_seen:vec3f;
 // People, in voxels that are finer than cells. See figure.rs.
 fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
@@ -390,6 +439,18 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
         let to=ball.xyz-o;let ahead=dot(to,d);
         if(ahead<-ball.w||ahead-ball.w>h.t||dot(to,to)-ahead*ahead>ball.w*ball.w){continue;}
         let info=handles.people[i].info;
+        if(u32(handles.people[i].ahead.w)/4u==1u){
+            let q=handles.people[i].parts[1u];
+            let e=domes(i,in_head(i,o),turn(vec4f(-q.xyz,q.w),d),h.t);
+            if(e.w<h.t){
+                // Lids are fur, and in whole cells they have thick lashes.
+                var m=eye_at(i,eye_seen.x*1.66,eye_seen.y*2.02,eye_seen.z,1u,info.w<1.5);
+                if(dot(eye_seen.xy,eye_seen.xy)>.975){m=12u;}
+                if(info.w<1.5&&eye_seen.y>.38){m=4u;}
+                let n=turn(q,e.xyz);
+                h=Hit(o+e.w*d+n*.02,n,2000u+32u*u32(info.y)+m+select(0u,128u,info.z>.5),e.w);
+            }
+        }
         for(var j=0u;j<u32(info.x);j++){
             let at=handles.people[i].parts[3u*j];let q=handles.people[i].parts[3u*j+1u];
             let size=handles.people[i].parts[3u*j+2u].xyz;
@@ -433,7 +494,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                             let v=u32(g.x+sz.x*(g.y+sz.y*g.z));
                             m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
                         }
-                        if(j==0u){m=expression(i,o+(start+s)*d,m);}
+                        if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
                         let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u));
                         let n=turn(q,up);
                         h=Hit(o+(start+s)*d+n*.08,n,2000u+32u*u32(info.y)+m+lamp,start+s);
@@ -451,7 +512,13 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 let v=u32(c.x+sz.x*(c.y+sz.y*c.z));
                 var m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
                 if(m!=0u){
-                    if(j==0u){m=expression(i,o+(start+t)*d,m);}
+                    if(j==0u){
+                        var p=in_head(i,o+(start+t)*d);
+                        if(handles.people[i].ahead.w>7.5){
+                            p=(vec3f(c)+.5-size*.5)/info.w+select(HEAD_BARE,HEAD_SUITED,info.z>.5);
+                        }
+                        m=expression(i,p,m);
+                    }
                     // The helmet has a lamp for the face in it.
                     let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u));
                     h=Hit(o+(start+t)*d,turn(q,n),2000u+32u*u32(info.y)+m+lamp,start+t);break;

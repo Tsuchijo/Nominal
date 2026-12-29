@@ -536,6 +536,22 @@ fn soften(cells: &[u8], size: IVec3) -> Vec<u8> {
     }
     now.into_iter().map(|v| (v * 255.) as u8).collect()
 }
+/// How eyes are made: of voxels, drawn flat on the head, or drawn on domes that stand
+/// out of it. NOMINAL_EYES can be voxel, painted or dome, to compare them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Eyes {
+    Painted,
+    Dome,
+    Voxel,
+}
+pub fn eyes() -> Eyes {
+    static CHOICE: std::sync::OnceLock<Eyes> = std::sync::OnceLock::new();
+    *CHOICE.get_or_init(|| match std::env::var("NOMINAL_EYES").as_deref() {
+        Ok("dome") => Eyes::Dome,
+        Ok("voxel") => Eyes::Voxel,
+        _ => Eyes::Painted,
+    })
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mood {
     Calm,
@@ -569,6 +585,7 @@ pub struct Act {
     /// How far the eyes are closed, and what is on their mind.
     pub shut: f32,
     pub mood: Mood,
+    pub eyes: Eyes,
     /// Where the right hand holds something, and the left one.
     pub hold: [Option<Vec3>; 2],
     pub limp: bool,
@@ -585,6 +602,7 @@ impl Default for Act {
             idle: false,
             shut: 0.,
             mood: Mood::Calm,
+            eyes: eyes(),
             hold: [None; 2],
             limp: false,
             suited: false,
