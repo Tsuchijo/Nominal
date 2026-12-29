@@ -55,6 +55,18 @@ fn sharpen(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
     if(note.x>=0.){return rgb;}
     let id=u32(-note.x);
     let d=sight(p);
+    if(id>=200u){
+        // The badge or the tag of somebody.
+        let j=(id-200u)/2u;let tag=id%2u==1u;
+        let info=handles.people[j].info;let eyes=handles.people[j].eyes;
+        let q=handles.people[j].parts[4u];let back=vec4f(-q.xyz,q.w);
+        let e=onto(spun(back,cam.eye.xyz-eyes.xyz),plate(tag,info.z>.5,info.w));
+        let ray=along_plate(spun(back,d));
+        let t=-e.z/ray.z;
+        let wide=2.*cam.forward.w/screen.y*t/max(.3,abs(ray.z));
+        let ink=printed((e+ray*t).xy,tag,u32(info.y)%4u,handles.people[j].name,eyes.w,wide);
+        return mix(rgb,grade(i,note.yzw),ink);
+    }
     if(id>=100u){
         let w=handles.list[id-100u];
         let out=cross(w.right.xyz,w.up.xyz);

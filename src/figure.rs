@@ -37,7 +37,6 @@ mod ink {
     pub const LAMP: u8 = 11;
     pub const CLOTH: u8 = 16;
     pub const TRIM: u8 = 17;
-    pub const BADGE: u8 = 18;
     pub const SUIT: u8 = 19;
     pub const BAND: u8 = 20;
 }
@@ -309,7 +308,6 @@ fn jumpsuit(a: Vec3, p: Vec3) -> u8 {
     }
     let front = p.z < -1.2;
     match p.y {
-        _ if front && boxed(p, [-2.6, -7.7, -3.], [-1., -6.2, 0.]) => BADGE,
         y if (-12.6..-11.6).contains(&y) => match front && a.x < 0.6 {
             true => METAL,
             false => TRIM,
@@ -347,7 +345,6 @@ fn pack(a: Vec3, p: Vec3) -> u8 {
         return 0;
     }
     match p.y {
-        _ if p.z < -1.6 && boxed(p, [-3.2, -7.6, -4.], [-1.9, -6.5, 0.]) => BADGE,
         y if (-12.9..-12.).contains(&y) => BAND,
         _ => SUIT,
     }
@@ -563,6 +560,48 @@ pub fn middle(suited: bool) -> Vec3 {
 pub fn speak(time: f32) -> f32 {
     let word = 0.55 + 0.45 * (time * 2.3).sin();
     (time * 9.).sin().abs() * word
+}
+/// Colors of fur: red, orange, brown, grey, black and white. Each comes in three shades.
+/// They are in trace.wgsl.
+pub const FURS: u32 = 6;
+/// Light brown.
+pub const TAWNY: u32 = 2 * 3 + 2;
+fn mixed(mut x: u32) -> u32 {
+    x = (x ^ (x >> 16)).wrapping_mul(0x7fea_b52d);
+    x = (x ^ (x >> 15)).wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+/// The fur of somebody without a name. It is the same on every screen.
+pub fn fur(seed: u32, id: u32) -> u32 {
+    mixed(mixed(seed) ^ id.wrapping_mul(104_729)) % (3 * FURS)
+}
+/// The fur of either player. They never have the same color.
+pub fn fur_of_player(seed: u32, id: u32) -> u32 {
+    let first = fur(seed, 0);
+    if id % 2 == 0 {
+        return first;
+    }
+    let other = mixed(seed ^ 0x5eed);
+    let color = (first / 3 + 1 + other % (FURS - 1)) % FURS;
+    3 * color + (other >> 8) % 3
+}
+/// Somebody with a name always looks the same.
+pub fn fur_of_name(name: &str) -> u32 {
+    let sum = name.bytes().fold(7, |k: u32, b| mixed(k ^ b as u32));
+    sum % (3 * FURS)
+}
+/// What is on the tag of somebody called this: the last of their names.
+pub fn tag(name: &str) -> &str {
+    let last = name.split_whitespace().last().unwrap_or("");
+    last.get(..12).unwrap_or(last)
+}
+/// What station people are called whom no scenario has named.
+pub fn stand_in(seed: u32, id: u32) -> &'static str {
+    const NAMES: [&str; 16] = [
+        "ABARA", "BECK", "CORTEZ", "DUNN", "EKLUND", "FARROW", "GRIGG", "HOLT", "IMAI", "JOSHI",
+        "KOVAC", "LINDE", "MORROW", "NKOSI", "ORTIZ", "REYES",
+    ];
+    NAMES[(mixed(seed ^ 0x7a6) as usize).wrapping_add(id as usize) % NAMES.len()]
 }
 /// What somebody is doing, as far as it shows.
 #[derive(Clone, Copy, Debug)]
@@ -796,6 +835,20 @@ mod tests {
             assert!((mid.length() - ARM.0).abs() < 0.01, "{to}");
             assert!((mid.distance(end) - ARM.1).abs() < 0.01, "{to}");
         }
+    }
+    #[test]
+    fn fur_comes_in_every_color_and_players_differ() {
+        let mut seen = [0; FURS as usize];
+        for seed in 0..600 {
+            let (a, b) = (fur_of_player(seed, 0), fur_of_player(seed, 1));
+            assert_ne!(a / 3, b / 3, "seed {seed}");
+            for f in [a, b, fur(seed, 100)] {
+                seen[(f / 3) as usize] += 1;
+            }
+        }
+        assert!(seen.iter().all(|n| (200..400).contains(n)), "{seen:?}");
+        assert_eq!(fur_of_name("Pell"), fur_of_name("Pell"));
+        assert_eq!(tag("Dockmaster Oyelaran"), "Oyelaran");
     }
     #[test]
     fn feet_stand_on_the_floor() {

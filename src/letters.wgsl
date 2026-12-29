@@ -5,9 +5,10 @@
 // the length of its label, that text, and the words at both ends of its throw.
 struct Handle{at:vec4f,right:vec4f,up:vec4f,size:vec4f,label:vec4u,words:vec4u}
 // Then people: a ball around all of them; the number of pieces, clothes, whether there
-// is a visor, and voxels to a cell; the visor; and the way it faces, and their mood. Three rows for each
-// piece: its middle and model, turn, and size in voxels.
-struct Person{ball:vec4f,info:vec4f,visor:vec4f,ahead:vec4f,parts:array<vec4f,45>}
+// is a visor, and voxels to a cell; the visor; and the way it faces, and their mood; where the eyes are and the length of
+// their name; and that. Clothes have four times the fur added. Three rows for each piece:
+// its middle and model, turn, and size in voxels.
+struct Person{ball:vec4f,info:vec4f,visor:vec4f,ahead:vec4f,eyes:vec4f,name:vec4u,parts:array<vec4f,45>}
 struct Handles{info:vec4f,list:array<Handle,48>,people:array<Person,9>}
 // How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
 // distances to the outlines, after all of the text. `soft` is a pixel, in cells.
@@ -66,4 +67,69 @@ fn inked(p:vec2f,w:Handle,soft:f32)->f32{
     let u=min(.6,(2.*half.x-.5)/max(on,away));
     return max(engraved((p-vec2f(0.,half.y-.62))/s,w.label,0u,w.size.z,soft/s),
         max(engraved((p-vec2f(0.,half.y-1.5))/u,w.words,0u,on,soft/u),engraved((p-vec2f(0.,.55-half.y))/u,w.words,8u,away,soft/u)));
+}
+
+// Badges and name tags are plates on the chest. Places on them are from their middle, to
+// the right and up for whoever reads them, and out.
+fn spun(q:vec4f,v:vec3f)->vec3f{return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+const TAG=vec2f(1.06,.42);
+// Its middle from the eyes, with the front as Z. That is just in front of the clothes.
+fn plate(tag:bool,suited:bool,grain:f32)->vec3f{
+    if(suited){return vec3f(select(-2.55,2.35,tag),-6.9,select(2.14,2.26,grain>2.5));}
+    let out=select(select(1.66,2.14,grain<1.5),1.86,grain>2.5);
+    return vec3f(select(-1.8,1.8,tag),-7.1,out);
+}
+// From the axes of a chest to those of a plate, for a place and a way.
+fn onto(p:vec3f,at:vec3f)->vec3f{return vec3f(at.x-p.x,p.y-at.y,-p.z-at.z);}
+fn along_plate(d:vec3f)->vec3f{return vec3f(-d.x,d.y,-d.z);}
+// How far a place is outside of a badge: a disc for the crew, a jagged piece of metal for
+// raiders, and a shield for station staff.
+fn crest(p:vec2f,who:u32)->f32{
+    if(who<2u){return length(p)-.82;}
+    let a=abs(p.x);
+    if(who==2u){return max(max(a*.86+p.y*.5-.5,-p.y-.72+.12*abs(fract(p.x*2.6)-.5)),p.y-.8);}
+    let low=.74*sqrt(max(0.,1.-max(0.,-p.y)*max(0.,-p.y)/.86));
+    return max(a-low,p.y-.78+.16*a*(1.4-a));
+}
+fn star(p0:vec2f,r:f32)->f32{
+    // Five points: fold everything onto one half of one of them.
+    let turn_=6.2831853/5.;
+    var a=atan2(p0.x,p0.y);
+    a=abs(a-turn_*round(a/turn_));
+    let q=length(p0)*vec2f(sin(a),cos(a));
+    let inner=r*.42*vec2f(sin(.5*turn_),cos(.5*turn_));
+    let side=normalize(vec2f(r-inner.y,inner.x));
+    return dot(q-vec2f(0.,r),side);
+}
+// What is on it, in one color.
+fn emblem(p:vec2f,who:u32)->f32{
+    if(who<2u){
+        // A planet with a ring, and a star, in a border.
+        let border=abs(length(p)-.7)-.045;
+        let q=vec2f(.9*p.x+.436*p.y,.9*p.y-.436*p.x);
+        let oval=length(q*vec2f(1.,3.4));
+        let ring=(abs(oval-.56)-.07)*.45;
+        let globe=length(p)-.3;
+        let behind=(abs(oval-.56)-.17)*.45;
+        let ball=select(max(globe,-behind),globe,q.y>0.);
+        let hidden=select(ring,max(ring,-globe),q.y>0.);
+        return min(min(border,min(ball,hidden)),star(p-vec2f(-.3,.42),.15));
+    }
+    if(who==2u){
+        // Claw marks.
+        let q=vec2f(p.x+.3*p.y,p.y-.12);
+        var d=9.;
+        for(var k=-1;k<2;k++){
+            let y=q.y+.1*f32(k*k);
+            d=min(d,abs(q.x-.27*f32(k))-.085*(1.-y*y/.24));
+        }
+        return d;
+    }
+    return min(abs(crest(p,3u)+.12)-.028,star(p-vec2f(0.,-.02),.44));
+}
+// How much ink there is at p. `soft` is a pixel, in cells.
+fn printed(p:vec2f,tag:bool,who:u32,name:vec4u,n:f32,soft:f32)->f32{
+    if(!tag){return clamp(.5-emblem(p,who)/max(soft,.004),0.,1.);}
+    let w=min(.3,1.9/max(n,1.));let h=min(.56,2.3*w);
+    return engraved((p+vec2f(0.,.09))/vec2f(w,h),name,0u,n,soft/h);
 }

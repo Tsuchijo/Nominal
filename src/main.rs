@@ -70,7 +70,7 @@ const HANDLES: usize = 48;
 const FOLK_AT: usize = 1 + 6 * HANDLES;
 const HANDLE_ROWS: usize = FOLK_AT + PEOPLE * FOLK_ROWS;
 /// Rows for each of the people, who come after the switches.
-const FOLK_ROWS: usize = 4 + 3 * figure::COUNT;
+const FOLK_ROWS: usize = 6 + 3 * figure::COUNT;
 const SEEN: f32 = 220.;
 /// Seconds that a switch takes to go over.
 const THROW: f32 = 0.16;
@@ -172,6 +172,9 @@ struct Posed {
     act: Act,
     livery: Livery,
     grain: i32,
+    fur: u32,
+    /// On their tag, if they have one.
+    name: &'static str,
 }
 /// Where somebody else holds a weapon or a tool, from their eyes: its near end.
 const GRIP: Vec3 = Vec3::new(1.6, -5.6, -5.);
@@ -340,20 +343,24 @@ impl Game {
             for (k, (at, turn, size, offset)) in parts.into_iter().enumerate() {
                 let half = size.as_vec3().length() * 0.5 / fine;
                 round = round.max(at.distance(middle) + half);
-                put(4 + 3 * k, at.extend(((first + offset) / 4) as f32));
-                put(5 + 3 * k, turn.into());
-                put(6 + 3 * k, size.as_vec3().extend(smooth as u8 as f32));
+                put(6 + 3 * k, at.extend(((first + offset) / 4) as f32));
+                put(7 + 3 * k, turn.into());
+                put(8 + 3 * k, size.as_vec3().extend(smooth as u8 as f32));
             }
             // The part after the point is how far the mouth is open.
             let visor = p.act.suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
             let count = parts.len() as f32 + 0.9 * p.act.shut;
-            put(1, glam::Vec4::new(count, p.livery as usize as f32, visor, fine));
+            put(1, glam::Vec4::new(count, (p.livery as u32 + 4 * p.fur) as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
             put(3, ahead.extend(p.act.mood));
+            put(4, p.frame.eye.extend(p.name.len().min(16) as f32));
+            for (k, b) in p.name.bytes().take(16).enumerate() {
+                a[5][k / 4] |= (b.to_ascii_uppercase() as u32) << (8 * (k % 4));
+            }
         }
     }
     /// Where everybody is and what they are doing.
@@ -366,13 +373,14 @@ impl Game {
         let watched = s.nav_view().map(|w| w.0);
         let mates = s.mate.iter().map(|m| {
             let livery = if m.id % 2 == 0 { Livery::First } else { Livery::Second };
-            (livery, &**m)
+            (livery, &**m, None)
         });
         let foes = s.foes.iter().map(|f| {
             let livery = if f.friend { Livery::Staff } else { Livery::Raider };
-            (livery, &f.person)
+            (livery, &f.person, Some(f))
         });
-        for (livery, m) in mates.chain(foes) {
+        let seed = s.job.as_ref().map_or(0, |j| j.seed);
+        for (livery, m, f) in mates.chain(foes) {
             let link = links.iter().find(|l| l.0 == m.slot).map(|l| l.1);
             if m.slot != s.slot && link.is_none() {
                 continue;
@@ -489,7 +497,18 @@ impl Game {
                 limp,
                 suited: m.crew.suited,
             };
-            out.push(Posed { frame, head, act, livery, grain: figure::grain() });
+            let id = m.id as u32;
+            let known = f.and_then(|f| s.name_of(f));
+            let fur = match (known, f) {
+                (Some(name), _) => figure::fur_of_name(name),
+                (_, Some(f)) => figure::fur(seed ^ f.uid.wrapping_mul(7919), id),
+                _ => figure::fur_of_player(seed, id),
+            };
+            let name = match livery {
+                Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
+                _ => "",
+            };
+            out.push(Posed { frame, head, act, livery, grain: figure::grain(), fur, name });
         }
         self.gaits = gaits;
         out
@@ -1790,7 +1809,9 @@ fn figures_view(game: &mut Game, view: &str) {
         let head = Quat::from_rotation_y(turn);
         let eye = Vec3::new(hall.x + x - 20., floor + 26., hall.z + z);
         let act = Act { floor: act.sit.is_none().then_some(26.), ..act };
-        Posed { frame: Frame::new(eye, head, Posture::default()), head, act, livery, grain }
+        let frame = Frame::new(eye, head, Posture::default());
+        let name = if livery == Livery::Staff { "OYELARAN" } else { "" };
+        Posed { frame, head, act, livery, grain, fur: figure::TAWNY, name }
     };
     let plain = Act { time: 1., ..Default::default() };
     let suited = Act { suited: true, ..plain };
@@ -1858,6 +1879,39 @@ fn figures_view(game: &mut Game, view: &str) {
             }
             (at, to) = (Vec3::new(32., 2., 73.), Vec3::new(32., -1., 48.));
         }
+        // Every color of fur, or its shades.
+        "figures-furs" | "figures-shades" => {
+            for k in 0..6 {
+                let x = 2. + 12. * k as f32;
+                let mut p = stand(x, 48., front - ((x - 32.) / 36.).atan(), plain, Livery::First, figure::GRAIN);
+                p.fur = if view == "figures-furs" { 3 * k + 1 } else { 2 * (k % 3) + 6 * (k / 3) };
+                out.push(p);
+            }
+            (at, to) = (Vec3::new(32., 1., 84.), Vec3::new(32., -2., 48.));
+        }
+        // Badges and tags.
+        "figures-badges" | "figures-badges-fine" | "figures-badges-smooth" => {
+            let grain = match view {
+                "figures-badges-fine" => figure::HALF,
+                "figures-badges-smooth" => figure::SMOOTH,
+                _ => figure::GRAIN,
+            };
+            for (k, (livery, act)) in [
+                (Livery::Staff, plain),
+                (Livery::First, plain),
+                (Livery::Staff, suited),
+                (Livery::Second, suited),
+                (Livery::Raider, suited),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let mut p = stand(8. + 12. * k as f32, 48., front, act, livery, grain);
+                p.fur = [16, 4, 1, 10, 13][k];
+                out.push(p);
+            }
+            (at, to) = (Vec3::new(32., -4., 74.), Vec3::new(32., -5., 48.));
+        }
         // Everybody's clothes, walking, afloat and seated.
         _ => {
             let grain = if view == "figures-smooth" { figure::SMOOTH } else { figure::GRAIN };
@@ -1884,6 +1938,9 @@ fn figures_view(game: &mut Game, view: &str) {
             }
             let sit = Act { sit: Some([0.3, 0.2, 0., 0.]), ..plain };
             out.push(stand(67., 46., 2.2, sit, Livery::Second, grain));
+            for (p, fur) in out.iter_mut().zip([4, 16, 1, 10, 13, 8]) {
+                p.fur = fur;
+            }
         }
     }
     let base = Vec3::new(hall.x - 20., floor + 26., hall.z);

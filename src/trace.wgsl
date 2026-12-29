@@ -426,7 +426,7 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
             if(tb>0.){brow=vec4f(normalize((b1+b2*tb)/(half*half)),tb);}
         }
         if(brow.w>0.&&brow.w<best.w){
-            eye_seen=10u;
+            eye_seen=14u;
             best=vec4f(long*brow.x+over*brow.y+way*brow.z,brow.w);
         }
         let from_=o-EYE_AT*vec3f(s,1.,1.);
@@ -463,6 +463,50 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     }
     return best;
 }
+// The badge and the tag of somebody, which are far finer than voxels.
+fn plates(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
+    var h=nearest;
+    let info=handles.people[i].info;let eyes=handles.people[i].eyes;
+    let who=u32(info.y)%4u;let q=handles.people[i].parts[4u];
+    let back=vec4f(-q.xyz,q.w);
+    let ray=along_plate(turn(back,d));
+    if(ray.z>=0.){return h;}
+    for(var k=0u;k<2u;k++){
+        let tag=k==1u;
+        if(tag&&eyes.w<.5){continue;}
+        let e=onto(turn(back,o-eyes.xyz),plate(tag,info.z>.5,info.w));
+        var n=vec3f(0.,0.,1.);var t=-1.;var m=18u;
+        if(tag){
+            let best=slab(e,1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7)),vec3f(-TAG,-.4),vec3f(TAG,0.));
+            if(best.w<=0.||best.w>=h.t){continue;}
+            n=best.xyz;t=best.w;m=22u;
+        }else{
+            // Look at one depth after another, so that it has sides.
+            for(var j=0;j<6;j++){
+                let at=(-.06*f32(j)-e.z)/ray.z;
+                let p=(e+ray*at).xy;
+                if(at<=0.||crest(p,who)>0.){continue;}
+                t=at;
+                if(j>0){n=normalize(vec3f(p,.2));}
+                break;
+            }
+            if(t<=0.||t>=h.t){continue;}
+        }
+        let p=(e+ray*t).xy;
+        if(n.z>.9){
+            if(tag&&p.y>TAG.y-.17){m=17u;}
+            else if(!SHARP&&printed(p,tag,who,handles.people[i].name,eyes.w,.02)>.5){m=select(21u,23u,tag);}
+        }
+        let out=turn(q,along_plate(n));
+        h=Hit(o+t*d+out*.02,out,clad(i)+m,t);held=2u*i+k;
+    }
+    return h;
+}
+// The number of what somebody is made of, before the ink of figure.rs is added.
+fn clad(i:u32)->u32{
+    let k=u32(handles.people[i].info.y);
+    return 2000u+32u*(k%4u)+256u*(k/4u);
+}
 // People, in voxels that are finer than cells. See figure.rs.
 fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
@@ -475,8 +519,9 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
         let eye=eyeballs(i,in_head(i,o),turn(vec4f(-turned.xyz,turned.w),d),h.t);
         if(eye.w<h.t){
             let n=turn(turned,eye.xyz);
-            h=Hit(o+eye.w*d+n*.02,n,2000u+32u*u32(info.y)+eye_seen+select(0u,128u,info.z>.5),eye.w);
+            h=Hit(o+eye.w*d+n*.02,n,clad(i)+eye_seen+select(0u,128u,info.z>.5),eye.w);
         }
+        h=plates(i,o,d,h);
         for(var j=0u;j<u32(info.x);j++){
             let at=handles.people[i].parts[3u*j];let q=handles.people[i].parts[3u*j+1u];
             let size=handles.people[i].parts[3u*j+2u].xyz;
@@ -523,7 +568,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                         if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
                         let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
                         let n=turn(q,up);
-                        h=Hit(o+(start+s)*d+n*.08,n,2000u+32u*u32(info.y)+m+lamp,start+s);
+                        h=Hit(o+(start+s)*d+n*.08,n,clad(i)+m+lamp,start+s);
                         break;
                     }
                     last=s;
@@ -541,7 +586,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                     if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
                     // The helmet has a lamp for the face in it.
                     let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
-                    h=Hit(o+(start+t)*d,turn(q,n),2000u+32u*u32(info.y)+m+lamp,start+t);break;
+                    h=Hit(o+(start+t)*d,turn(q,n),clad(i)+m+lamp,start+t);break;
                 }
                 t=min(next.x,min(next.y,next.z));
                 if(start+t>=far){break;}
@@ -555,29 +600,46 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     }
     return h;
 }
+fn badge_ink(who:u32)->vec3f{
+    let inks=array<vec3f,4>(vec3f(.75,.16,.01),vec3f(.01,.2,.36),vec3f(.8,.77,.7),vec3f(.015,.09,.06));
+    return inks[who];
+}
 // What people and their clothes are colored.
 fn coat(m:u32)->vec3f{
     let k=m%32u;let who=(m/32u)%4u;
+    // Red, orange, brown, grey, black and white fur: most of it, paler parts, and brows.
+    let furs=array<vec3f,18>(
+        vec3f(.4,.1,.035),vec3f(.78,.58,.43),vec3f(.12,.027,.013),
+        vec3f(.7,.27,.055),vec3f(.86,.7,.52),vec3f(.2,.065,.018),
+        vec3f(.36,.21,.11),vec3f(.7,.54,.38),vec3f(.1,.05,.028),
+        vec3f(.23,.235,.25),vec3f(.6,.6,.6),vec3f(.055,.055,.06),
+        vec3f(.03,.027,.029),vec3f(.2,.19,.19),vec3f(.11,.1,.1),
+        vec3f(.8,.78,.74),vec3f(.9,.89,.86),vec3f(.3,.27,.25));
+    let f=min(m/768u,5u);let tone=.72+.35*f32((m/256u)%3u);
     // Accents, suits, and bands on those, of both players, raiders and station staff.
     let trims=array<vec3f,4>(vec3f(.95,.3,.02),vec3f(.02,.5,.72),vec3f(.5,.03,.02),vec3f(.03,.42,.27));
     let suits=array<vec3f,4>(vec3f(.92,.27,.015),vec3f(.02,.4,.68),vec3f(.06,.058,.06),vec3f(.03,.45,.3));
     switch k{
-        case 1u:{return vec3f(.52,.32,.17);}
-        case 2u:{return vec3f(.8,.64,.47);}
+        case 1u:{return min(furs[3u*f]*tone,vec3f(.9));}
+        case 2u:{return min(furs[3u*f+1u]*(.6+.4*tone),vec3f(.92));}
         case 3u:{return vec3f(.98,.6,.03);}
         case 4u:{return vec3f(.018,.013,.015);}
         case 5u:{return vec3f(.92,.9,.9);}
-        case 6u:{return vec3f(.82,.36,.37);}
-        case 7u:{return vec3f(.485,.295,.155);}
+        case 6u:{return vec3f(.82,.36,.37)*select(1.,.6,f==4u);}
+        case 7u:{return min(furs[3u*f]*tone*.93,vec3f(.86));}
         case 8u:{return select(vec3f(.84,.84,.81),vec3f(.09,.088,.09),who==2u);}
         case 9u:{return vec3f(.4,.41,.43);}
-        case 10u:{return vec3f(.17,.085,.045);}
+        case 10u:{return select(vec3f(.12,.06,.035),vec3f(.012),f==4u);}
+        case 14u:{return furs[3u*f+2u];}
         case 11u:{return vec3f(.95,.16,.36);}
         case 13u:{return vec3f(.11,.022,.024);}
         case 12u:{return vec3f(.8,.34,.015);}
         case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
         case 17u:{return trims[who];}
         case 18u:{return select(select(vec3f(.85,.85,.8),vec3f(.5,.03,.02),who==2u),vec3f(.95,.6,.07),who==3u);}
+        case 21u:{return badge_ink(who);}
+        case 22u:{return vec3f(.86,.86,.82);}
+        case 23u:{return vec3f(.012,.014,.02);}
         case 19u:{return suits[who];}
         case 20u:{return select(vec3f(.84,.84,.8),vec3f(.45,.03,.02),who==2u);}
         default:{return vec3f(1.,0.,1.);}
@@ -784,7 +846,7 @@ fn alert(p:vec3f)->f32{
 }
 fn emission(h:Hit)->vec3f{
     let m=h.m;
-    if(m>=2128u){return coat(m-2000u)*vec3f(.27,.255,.23);}
+    if(m>=2000u&&((m-2000u)&128u)!=0u){return coat(m-2000u)*vec3f(.27,.255,.23);}
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
     if(m>=90u&&m<100u){
         // The words can be read in the dark.

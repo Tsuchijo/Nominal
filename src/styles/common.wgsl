@@ -265,6 +265,7 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
             stair=1.;front=r;lift=up;flat_.n=main_side(r);
         }
     }
+    let mine=held;
     var s=surf(flat_);
     s.n=normalize(s.n+front-flat_.n);
     if(small){s=handle_surf(h);}
@@ -289,8 +290,16 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
         else{fill+=BOUNCE*usual(h,front,gap);}
     }
     if(h.m==1090u||h.m==1092u){
-        mark=100.5+f32(held);
+        mark=100.5+f32(mine);
         extra=HANDLE_INK*(light.sun+light.lamp+fill*gap+.3);
+    }
+    // Badges and tags are printed on by sharp.wgsl.
+    if(h.m>=2000u){
+        let k=(h.m-2000u)%32u;
+        if(k==18u||k==22u){
+            mark=200.5+f32(mine);
+            extra=select(vec3f(.012,.014,.02),badge_ink(((h.m-2000u)/32u)%4u),k==18u)*(light.sun+light.lamp+fill*gap);
+        }
     }
     var mirror=vec3f(0);
     let f=mix(.04,1.,s.m)+(1.-mix(.04,1.,s.m))*pow(1.-max(0.,dot(s.n,v)),5.);
