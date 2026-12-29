@@ -1814,7 +1814,7 @@ fn figures_view(game: &mut Game, view: &str) {
         // the same from the side.
         _ if view.starts_with("figures-moods") => {
             let grain = match view {
-                _ if view.contains("cells") => 1,
+                _ if view.contains("fine") => figure::HALF,
                 _ if view.contains("smooth") => figure::SMOOTH,
                 _ => figure::GRAIN,
             };

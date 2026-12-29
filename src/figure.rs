@@ -6,18 +6,20 @@
 use crate::body::Frame;
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
-/// Voxels to a cell, each way, or SMOOTH.
-pub const GRAIN: i32 = 2;
+/// Voxels to a cell, each way, or SMOOTH. People are made of whole cells, like ships.
+pub const GRAIN: i32 = 1;
+/// Of half the size.
+pub const HALF: i32 = 2;
 /// Not in voxels at all, but as a rounded surface through a finer grid.
 pub const SMOOTH: i32 = 0;
 /// Points of that grid to a cell.
 pub const FINE: i32 = 6;
-/// How people are drawn in the game. NOMINAL_FIGURES can be cells, fine or smooth, to
-/// compare them.
+/// How people are drawn in the game. NOMINAL_FIGURES can be fine or smooth, for
+/// the other bodies.
 pub fn grain() -> i32 {
     static CHOICE: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     *CHOICE.get_or_init(|| match std::env::var("NOMINAL_FIGURES").as_deref() {
-        Ok("cells") => 1,
+        Ok("fine") => HALF,
         Ok("smooth") => SMOOTH,
         _ => GRAIN,
     })
