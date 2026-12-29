@@ -176,9 +176,13 @@ impl Game {
         }
         if s.arms.spraying {
             let [d, r, u] = s.basis();
-            for k in 0..5 {
-                let t = (s.timer * 3. + k as f32 * 0.2).fract();
-                let at = s.pos + r * 3. - u * 3. + d * (8. + 60. * t);
+            for k in 0..12 {
+                // All over the cone, from the nozzle on.
+                let t = (s.timer * 3. + k as f32 / 12.).fract();
+                let a = k as f32 * 2.4;
+                let wide = nominal::tune::SPRAY_WIDTH.get().min(1.2).tan() * (k as f32 / 12.).sqrt() * 0.8;
+                let way = (d + (r * a.cos() + u * a.sin()) * wide).normalize();
+                let at = s.pos + (r * 3. - u * 3.) * (1. - t) + d * 8. + way * 60. * t;
                 let at = s.global(at);
                 add(at, at, 0.05 + 0.3 * t, -0.7 * (1. - t));
             }

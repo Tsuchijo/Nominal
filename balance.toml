@@ -110,8 +110,8 @@ core = 200              # Fragments in the middle of the cloud
 core_spread = 0.12      # How wide those go, in radians
 halo = 220              # Fragments all around, for people
 halo_spread = 0.32      # How wide those go, in radians
-hole = 1.8              # Radius of the hole one makes, in cells
-depth = 3.5             # Cells. A plain wall is 7 thick
+hole = 0.5              # Radius of the hole one makes. 0.5 is one cell wide
+depth = 1.0             # Cells. A plain wall is 7 thick
 harm = 5.0              # To whoever one hits
 swath = 8.0             # Cells from somebody that still count as a hit
 
@@ -173,7 +173,8 @@ time = 0.8              # Seconds to free a piece of equipment
 [extinguisher]
 time = 14               # Seconds of spray in a full one
 reach = 75              # Cells
-width = 0.3             # Half the angle of the cone, in radians
+width = 0.7             # Half the angle of the cone, in radians
+through = 10            # Solid cells it gets past. A bunk is 5, two rooms are 14 apart
 strength = 1.1          # How much of a fire goes out each second
 
 [repair]
@@ -192,6 +193,7 @@ layer = 8               # Punch lost on breaking into each layer
 ruin = 0.3              # Share of a module torn out before it comes apart
 cracks = 2.0            # What each cell torn out counts for in that
 spark = 0.35            # Chance that a hole through wiring starts a fire
+scratch = 4             # Holes of fewer cells than this never start one
 splinter_harm = 0.16    # To whoever one off a wall hits
 splinter_speed = 55     # Metres per second
 splinter_life = 0.35    # Seconds in flight

@@ -52,7 +52,7 @@ impl Sim {
         p.scars += n as f32 * HULL_CRACKS.get();
         let machine = !matches!(p.system, System::None) && gear.is_none();
         p.doomed |= !p.wrecked && p.built > 0 && p.scars > p.built as f32 * HULL_RUIN.get();
-        if lit && (wired || machine) {
+        if lit && n >= HULL_SCRATCH.count() && (wired || machine) {
             let chance = if wired { HULL_SPARK.get() } else { HULL_SPARK.get() * 0.5 };
             if noise(self.ordnance.roll()) < chance {
                 let way = (b - a).normalize_or(Vec3::X);

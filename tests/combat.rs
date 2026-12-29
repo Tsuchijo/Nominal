@@ -1,6 +1,6 @@
 //! Boarding, wounds, fire, wrecks and the crews that fight back. These check how
 //! things work, not how strong they are.
-use glam::{Quat, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use nominal::{
     arms::{Charge, Rounds},
     body::{Around, Frame, Health, Part, Posture, FOE, PARTS, STAND},
@@ -360,6 +360,46 @@ fn an_extinguisher_puts_it_out() {
     };
     assert!((0..60 * 8).any(|_| seen(&mut s)), "{}", s.fires.len());
     assert!(s.arms.bottle < nominal::tune::SPRAY_TIME.get());
+}
+/// A fire under a bunk goes out from the middle of the room, though the bunk is in the
+/// way and nobody looks straight at it. One behind a thick wall does not.
+#[test]
+fn an_extinguisher_reaches_around_things() {
+    let out = |thick: i32| {
+        let mut s = calm();
+        let at = alight(&mut s);
+        // Slabs to every side of the fire but down.
+        let c = at.floor().as_ivec3();
+        for x in -16..=16 {
+            for z in -16..=16 {
+                for y in -2..=16 {
+                    let far = IVec3::new(x, y, z).abs().max_element();
+                    let p = c + IVec3::new(x, y, z);
+                    if (4..4 + thick).contains(&far) && s.hull.get(p) == 0 {
+                        s.hull.set(p, 3);
+                    }
+                }
+            }
+        }
+        s.pos = at + Vec3::new(0., 24., 24.);
+        s.belt[0] = Some(Tool::Extinguisher);
+        s.tool = Tool::Extinguisher;
+        s.arms.bottle = nominal::tune::SPRAY_TIME.get();
+        let place = s.pos;
+        (0..60 * 5).any(|_| {
+            // Half a cone off to the side.
+            face(&mut s, at);
+            s.head *= Quat::from_rotation_y(nominal::tune::SPRAY_WIDTH.get() * 0.5);
+            s.pos = place;
+            s.velocity = Vec3::ZERO;
+            s.step(PULL);
+            s.fires.iter().all(|f| f.pos.distance(at) > 2.)
+        })
+    };
+    assert!(out(0), "in the open");
+    assert!(out(1), "behind something thin");
+    let most = nominal::tune::SPRAY_THROUGH.count() as i32;
+    assert!(!out(most + 2), "behind something thick");
 }
 /// Whoever is behind a wall that a slug goes through has the splinters to fear.
 #[test]

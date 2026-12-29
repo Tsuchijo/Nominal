@@ -291,9 +291,13 @@ impl Sim {
         let hull = &self.hull;
         for f in &mut self.fires {
             let to = f.pos - eye;
-            let near = to.length() < SPRAY_REACH.get() && to.angle_between(ahead) < SPRAY_WIDTH.get().max(6. / to.length());
-            let wall = hull.pick_within(eye, to.normalize_or_zero(), to.length() - 7.);
-            if near && wall.is_none() {
+            let far = to.length();
+            // Right at one's feet the cone would be too thin.
+            let near = far < SPRAY_REACH.get() && to.angle_between(ahead) < SPRAY_WIDTH.get().max(6. / far);
+            // It gets around and under furniture, but not through a wall.
+            let solid = |n: &i32| hull.get((eye + to * (*n as f32 / far)).floor().as_ivec3()) != 0;
+            let thick = || (0..(far - 4.) as i32).filter(solid).count();
+            if near && thick() <= SPRAY_THROUGH.count() {
                 f.size -= SPRAY_STRENGTH.get() * DT;
             }
         }

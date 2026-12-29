@@ -385,7 +385,7 @@ Click with a MEDKIT in hand to patch yourself up, or look at your friend to patc
 
 ### Fire
 
-A hit on wiring or machinery can start a fire. It uses up the room's oxygen, heats everything in it, burns through wiring and consoles, and spreads. Hold an EXTINGUISHER on it, or take its air away: shut the valve, or open the room to space.
+A hit on wiring or machinery can start a fire. It uses up the room's oxygen, heats everything in it, burns through wiring and consoles, and spreads. Hold an EXTINGUISHER on it: the spray goes out in a wide cone and gets around bunks and other furniture, but not through the walls between rooms. Or take its air away: shut the valve, or open the room to space.
 
 ### Loose objects
 
@@ -407,7 +407,7 @@ Guns go on the outside of the hull, on any medium or large hardpoint, and the HE
 | TORPEDO LAUNCHER | TORPEDO, 4 | You steer it by its camera |
 | BEAM CUTTER | nothing | Cuts anything within 30 m |
 | PULSE LASER | nothing | Hold for two pulses a second, out to 400 m. Each burns off a patch of the surface and never makes a hole, so go for the equipment on the hull. Huge draw, very hot |
-| FRAG CANNON | SHELLS, 10 | A cloud of small fragments. It tears a ship open from close by and does next to nothing from far away. Anybody outside in front of it is dead |
+| FRAG CANNON | SHELLS, 10 | A cloud of small fragments. Each one only takes a single cell off a hull, so it wears down thin equipment and does not get through walls. Anybody outside in front of it is dead |
 
 Guns are loaded by hand. Look for the orange hatch on the inside of the wall the gun stands on. Carry a case there, aim at the hatch and click. Torpedoes and heavy shells go in one at a time. Looking at the hatch with empty hands shows how many rounds are left. Where shelves or screens cover the wall there is no hatch, and a click anywhere in the room loads the gun. The beam cutter and the pulse laser need no ammunition, so they can also stand on a truss.
 

@@ -565,7 +565,7 @@ draw = [
 id = "FRAG_CANNON"
 like = "RAIL_TURRET"
 name = "FRAG CANNON"
-note = "A CLOUD OF FRAGMENTS. DEADLY CLOSE BY AND TO ANYONE OUTSIDE. LOAD SHELLS"
+note = "A CLOUD OF FRAGMENTS. SCRATCHES A HULL, KILLS ANYONE OUTSIDE. LOAD SHELLS"
 system = "fragcannon"
 price = 6000
 stats = { mass = 4, shot = 0, draw = 0.5, rounds = 10, heat = 5 }

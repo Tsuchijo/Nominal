@@ -471,7 +471,7 @@ impl Sim {
             let far = hit.map_or(1., |h| h.range / way.length().max(1e-3));
             // Drones are small, but in the open there is no cover.
             let from = f.pos - f.velocity * DT;
-            if self.hit_drone(from, f.pos, if f.splinter { (3., 0.8) } else { (8., 1.8) }) {
+            if self.hit_drone(from, f.pos, if f.splinter { (3., 0.8) } else { (f.bite.0.min(8.), f.bite.1.min(1.8)) }) {
                 return false;
             }
             let near = folk

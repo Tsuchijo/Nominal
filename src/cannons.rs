@@ -306,7 +306,8 @@ impl Sim {
                     punch: 1,
                     splinter: false,
                     by: self.id,
-                    bite: (FRAG_DEPTH.get(), FRAG_HOLE.get()),
+                    // The cell that it hits is the first.
+                    bite: ((FRAG_DEPTH.get() - 1.).max(0.), FRAG_HOLE.get()),
                     harm: FRAG_HARM.get(),
                     swath: FRAG_SWATH.get(),
                 });

@@ -297,7 +297,20 @@ fn the_frag_cannon_clears_the_outside() {
         assert!(s.crew.lost, "{off} m off");
     }
 }
-/// Far away it does not get through anything.
+/// Fragments only scratch: a cell each at the most, and none gets through a wall.
+#[test]
+fn the_frag_cannon_scratches_the_hull() {
+    let mut s = armed("FRAG_CANNON", 12.);
+    let before = theirs(&s);
+    s.fire();
+    let all = s.ordnance.frags.len();
+    step(&mut s, 60);
+    let lost = before - theirs(&s);
+    println!("{lost} cells for {all} fragments");
+    assert!(lost > 0 && lost as usize <= all);
+    assert!(s.other.as_ref().unwrap().fires.is_empty(), "nor does it set fire to the inside");
+}
+/// Far away it hits less.
 #[test]
 fn the_frag_cannon_fades_with_distance() {
     let hurt = |range: f32| {
