@@ -71,6 +71,8 @@ const FOLK_AT: usize = 1 + 6 * HANDLES;
 const HANDLE_ROWS: usize = FOLK_AT + PEOPLE * FOLK_ROWS;
 /// Rows for each of the people, who come after the switches.
 const FOLK_ROWS: usize = 7 + 3 * figure::COUNT;
+/// How far somebody in a seat turns their head at most, in radians.
+const NECK: f32 = 1.4;
 const SEEN: f32 = 220.;
 /// Seconds that a switch takes to go over.
 const THROW: f32 = 0.16;
@@ -446,17 +448,41 @@ impl Game {
             }
             let ship = if link.is_none() { Some(&s.ship) } else { s.vessel(m.slot).map(|o| &o.ship) };
             // Not everybody took their seat by walking up to it.
-            let fits = |p: &nominal::ship::Pod| m.mode == Mode::Console(p.spec.role);
+            let radar = m.mode == Mode::Console(Role::Nav);
+            let fits = |p: &nominal::ship::Pod| match radar {
+                true => p.mount.nav.is_some(),
+                false => m.mode == Mode::Console(p.spec.role),
+            };
             let post = ship.and_then(|s| {
                 let here = s.pods.get(m.station).filter(|p| fits(p)).map(|_| m.station);
                 Some((here.or_else(|| s.pods.iter().position(fits))?, s))
             });
-            // Only the head turns away from a desk.
-            let ahead = post.map_or(m.head, |(at, s)| s.pods[at].mount.facing);
-            let own = nominal::body::Frame::new(m.pos, ahead, m.crew.posture);
+            // Only the head turns away from a desk. The rest is strapped to the seat,
+            // whichever way anything pulls.
+            let ahead = post.map_or(m.head, |(at, s)| {
+                let mount = &s.pods[at].mount;
+                mount.nav.filter(|_| radar).map_or(mount.facing, |n| n.facing)
+            });
+            let posture = match post {
+                Some(_) => nominal::body::Posture { spine: ahead * Vec3::NEG_Y, tuck: 1. },
+                None => m.crew.posture,
+            };
+            let own = nominal::body::Frame::new(m.pos, ahead, posture);
+            // A gunner turns with the gun, but looks at the screen.
+            let screens = post.is_some_and(|(at, s)| s.pods[at].mount.monitors.is_some());
+            let gazes = match m.mode {
+                Mode::Console(Role::Weapons) if screens => ahead,
+                _ => m.head,
+            };
+            // Nobody's neck goes all the way around.
+            let turned = gazes.angle_between(ahead);
+            let gazes = match post {
+                Some(_) if turned > NECK => ahead.slerp(gazes, NECK / turned),
+                _ => gazes,
+            };
             let mut frame = link.map_or(own, |l| own.moved(l, true));
             let back = link.map_or(glam::Quat::IDENTITY, |l| l.turn.inverse());
-            let mut head = (back * m.head).normalize();
+            let mut head = (back * gazes).normalize();
             let near = |p: Vec3| frame.eye.distance(p) < NEAR;
             if !near(s.pos) && !watched.is_some_and(|w| near(w)) {
                 continue;
@@ -609,7 +635,7 @@ impl Game {
                 [push[0], push[1], turn[0], turn[1]]
             });
             let desk = ship.and_then(|s| s.pods.get(m.station));
-            let desk = desk.is_some_and(|p| p.mount.sticks[0].is_some());
+            let desk = !radar && desk.is_some_and(|p| p.mount.sticks[0].is_some());
             let armed = !seated && !limp;
             let at = |p: Vec3| Some(frame.eye + head * p);
             let hold = if !armed || m.tool == nominal::sim::Tool::Hands {
@@ -632,7 +658,7 @@ impl Game {
             // unless they really turn it.
             let arms = seated && m.slot == s.slot && m.id == s.id;
             let works = post.is_some() && !limp && m.mode != Mode::Console(Role::Passenger);
-            let away = m.head.angle_between(ahead);
+            let away = gazes.angle_between(ahead);
             let ease = |rate: f32| if dt.is_none() { 1. } else { 1. - (-rate * step).exp() };
             let mut to = glam::Vec2::ZERO;
             if works && !arms && away < 0.1 {
@@ -659,11 +685,11 @@ impl Game {
             let pupils = ((g.eyes - g.neck) * 0.9).clamp_length_max(0.3);
             let mut grip = [None; 2];
             // Hands on the controllers, as long as those are within reach.
-            if let Some((at, ship)) = post.filter(|_| seated && !limp) {
+            if let Some((at, ship)) = post.filter(|_| seated && !limp && !radar) {
                 for (k, turns) in [(0, true), (1, false)] {
                     let way = self.leaning.iter().find(|(k, _)| **k == (m.slot, at, turns));
                     let way = way.map_or([0.; 4], |w| *w.1);
-                    let plate = ship.pods[at].mount.sticks[turns as usize];
+                    let plate = ship.pods[at].mount.sticks[turns as usize].filter(|p| p.held(hull));
                     let to = plate.map(|p| nominal::switches::grip(&p, way));
                     let to = to.map(|p| link.map_or(p, |l| l.back(p)));
                     let from = figure::shoulder(&frame, 1. - 2. * k as f32);
@@ -1789,7 +1815,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         design,
         7,
         1,
-        matches!(view, "mate" | "mate-seat" | "mate-desk" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
+        matches!(view, "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
             || view.starts_with("mate-jump-"),
     );
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
@@ -1885,6 +1911,36 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
                 _ => side * 24. + Vec3::new(0., 5., -3.),
             };
             look(s, mount.seat + from, mount.seat - Vec3::Y * if view == "mate-desk" { 3. } else { 7. });
+        }
+        // The same without any weight, looking up, down and aside, with the controllers
+        // all the way over, and somebody at the radar.
+        "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" => {
+            use glam::Quat;
+            let mount = s.ship.pods[0].mount;
+            let m = s.mate.as_mut().unwrap();
+            let (mut seat, mut facing) = (mount.seat, mount.facing);
+            m.mode = Mode::Console(Role::Bridge);
+            if view == "seat-nav" {
+                let nav = mount.nav.expect("a radar");
+                (seat, facing) = (nav.seat, nav.facing);
+                m.mode = Mode::Console(Role::Nav);
+            }
+            let turn = match view {
+                "seat-up" => Quat::from_rotation_x(0.9),
+                "seat-down" => Quat::from_rotation_x(-0.9),
+                "seat-aside" | "seat-nav" => Quat::from_rotation_y(-0.9) * Quat::from_rotation_x(-0.3),
+                _ => Quat::IDENTITY,
+            };
+            (m.pos, m.head, m.station) = (seat, facing * turn, 0);
+            m.crew.posture = nominal::body::Posture { spine: m.head * Vec3::NEG_Y, tuck: 1. };
+            let over = match view {
+                "seat-push" => 1.,
+                "seat-pull" => -1.,
+                _ => 0.,
+            };
+            m.input.axes = Vec3::new(over, over, -over);
+            m.input.turn = [over, -over];
+            look(s, seat + facing * Vec3::new(19., 6., -13.), seat - Vec3::Y * 5.);
         }
         "mate-eva" => {
             let c = s.ship.pods[0].center + Vec3::new(0., 120., 0.);
@@ -2991,7 +3047,7 @@ fn custom_view(
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
-        "job" | "mate" | "mate-seat" | "mate-desk" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
+        "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"
         | "button" | "cage" | "cage-full" => job_view(s, &design, view),
         // Small asteroids on the way to a hostile ship.

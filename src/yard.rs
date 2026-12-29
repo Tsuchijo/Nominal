@@ -1775,7 +1775,7 @@ fn display(p: &Pen, material: u8, corner: [f32; 3], across: Vec3) -> Option<Pane
 /// `eye`, just below the view of the screen and where hands get to them. `desk` is the
 /// top of the desk and how far back it goes.
 fn controllers(p: &mut Pen, x: [Option<i32>; 2], [desk, back]: [i32; 2], eye: f32) -> [Option<Plate>; 2] {
-    let z = (eye - 9.).floor() as i32;
+    let z = (eye - 8.).floor() as i32;
     x.map(|x| {
         let x = x?;
         p.rect([x - 1, desk, back - 2], [x + 1, -7, back], 3);

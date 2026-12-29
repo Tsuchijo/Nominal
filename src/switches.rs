@@ -37,7 +37,7 @@ impl Plate {
         self.right.cross(self.up)
     }
     /// Whether the wall it is on is still there.
-    pub(crate) fn held(&self, hull: &Volume) -> bool {
+    pub fn held(&self, hull: &Volume) -> bool {
         let behind = |d: f32| hull.get((self.at - self.out() * d).floor().as_ivec3());
         [0.5, 1.5, 2.5]
             .iter()
