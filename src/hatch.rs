@@ -49,6 +49,8 @@ pub struct Hatch {
     /// What the lamp shows, on doors that have one.
     lamp: u8,
     cells: Vec<LeafCell>,
+    /// Cells of the seal that boards it up, if there is one.
+    pub(crate) boards: Vec<IVec3>,
     class: Class,
 }
 impl Hatch {
@@ -96,6 +98,7 @@ impl Hatch {
             lit: false,
             lamp: 0,
             cells,
+            boards: Vec::new(),
             class,
         }
     }
@@ -113,7 +116,7 @@ impl Hatch {
         self.center + Self::map(self.axis, 0, self.stroke() - self.travel)
     }
     /// Leaf (across, along travel) to hull axes. Deck hatches slide fore and aft.
-    fn map(axis: usize, x: i32, y: i32) -> IVec3 {
+    pub(crate) fn map(axis: usize, x: i32, y: i32) -> IVec3 {
         match axis {
             0 => IVec3::new(0, y, x),
             1 => IVec3::new(x, 0, y),
@@ -129,9 +132,9 @@ impl Hatch {
         }
         self
     }
-    /// Whether it is all the way shut.
+    /// Whether it is all the way shut, or boarded up.
     pub(crate) fn shut_now(&self) -> bool {
-        self.closing && self.travel == self.stroke()
+        self.closing && self.travel == self.stroke() || self.sealed()
     }
     /// Travel that hides the leaf completely.
     fn stroke(&self) -> i32 {
@@ -203,6 +206,7 @@ impl Hatch {
     }
     /// The frame goes, and the leaf with it.
     pub(crate) fn wreck(&mut self, hull: &mut Volume, original: &mut [u8]) {
+        self.unboard(hull);
         let at = self.anchor();
         for c in &self.cells {
             let p = at + c.offset;
@@ -217,7 +221,7 @@ impl Hatch {
     }
     pub fn advance(&mut self, hull: &mut Volume, original: &mut [u8], eyes: &[Vec3]) -> bool {
         let goal = if self.closing { self.stroke() } else { 0 };
-        if self.dead || self.travel == goal {
+        if self.dead || self.sealed() || self.travel == goal {
             return false;
         }
         if self.closing

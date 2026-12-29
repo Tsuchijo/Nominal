@@ -129,7 +129,7 @@ impl Side<'_> {
         let gone = |i: usize| {
             self.ship.pods[i].wrecked || self.cabin.is_some_and(|c| !c.air.holds(i) || c.open(i))
         };
-        if h.dead || pod.is_none_or(gone) {
+        if h.dead || h.sealed() || pod.is_none_or(gone) {
             return false;
         }
         let across = |a: i32, b: i32| match h.axis {

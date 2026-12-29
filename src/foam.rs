@@ -145,7 +145,7 @@ impl Sim {
                 .any(|i| (p - i.pos).abs().max_element() < i.half() + 1.)
             && !self.hatches.iter().any(|h| {
                 let d = (c - h.center).abs();
-                d[h.axis] <= 1 && d.max_element() <= 20
+                !h.sealed() && d[h.axis] <= 1 && d.max_element() <= 20
             })
             // Keep screens and grips clear.
             && !SIDES

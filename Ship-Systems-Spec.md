@@ -221,7 +221,17 @@ Built. The crew start without a suit, and suit racks are on the command deck, in
 
 ## Back slot
 
-Built, in `src/pack.rs`. Besides two tools and an object in hand, the crew carry one thing on the back: a hull plate, a breaching charge or emergency life support. 4 uses it. R with empty hands puts it away.
+Built, in `src/pack.rs`. Besides two tools and an object in hand, the crew carry one thing on the back: a hull plate, a breaching charge, a door seal or emergency life support. 4 uses it. R with empty hands puts it away.
+
+## Door seals
+
+Built, in `src/seal.rs`. They close a doorway for good when the room behind it is lost, since its door goes with it.
+
+- Worn on the back. 4 boards up the doorway in view from within 3 m, in 2 seconds.
+- Airtight, and fills what is missing of the frame. It works on any doorway with a gap, also on outer hatches.
+- G takes it down in 2 seconds. It can be used again if at least 80 % of it is left.
+- Two on every ship. 250 in the shop, or 100 kg of metal in the crafter.
+- Holding on with X keeps the crew from being moved by pressure at all, within 70 cm of a wall or standing on the floor.
 
 ## Heavy repairs
 

@@ -1238,7 +1238,7 @@ impl Sim {
         let node = |p: Vec3| (p / STEP as f32).floor().as_ivec3();
         // Those that do not open for them are walls.
         let doors: Vec<_> = (self.hatches.iter().enumerate())
-            .filter(|(i, h)| !h.outer && !self.barred(*i))
+            .filter(|(i, h)| !h.outer && !h.sealed() && !self.barred(*i))
             .map(|(_, h)| h)
             .collect();
         let open = |c: IVec3| {

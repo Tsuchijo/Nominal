@@ -47,7 +47,7 @@ There can be 40 loose pieces at once. The visor warns you when it gets close to 
 
 Money lasts until you close the game. The yard does not charge, but the shop does.
 
-The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line on its price list to buy one: foam, hull plates, metal for the crafter, ammunition, torpedoes, heavy shells, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy lands on the shelves beside you, and you carry it to your ship from there. The shelves hold eight things.
+The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line on its price list to buy one: foam, hull plates, door seals, metal for the crafter, ammunition, torpedoes, heavy shells, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy lands on the shelves beside you, and you carry it to your ship from there. The shelves hold eight things.
 
 ## Shipyard
 
@@ -241,11 +241,15 @@ The cabin lights show how the power is doing. They dim while a railgun, laser or
 
 Every room has a red emergency light. All of them flash during a fire, when the main breaker trips or when life support goes down, and a single one when its room leaks or runs low on air. They need no power, but can be shot away.
 
-Airlocks and loading bays have a pressure switch in the corner by the inner hatch, and another outside each of the hatches, so you can get a lock ready before you reach it. The lever, with an arm on either side of the box, points at AIR or VACUUM. Click it to pump the air out, and again to let it back in. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. The rim of each switch and a lamp on each hatch show from afar what is behind it: orange for air, green for none. Nothing stops you from opening the outer hatch at full pressure. It flies open, the lock is empty in less than half a second, and whoever is inside goes out with the air at about 9 m/s. Somebody in front of it is blown away too. Hold X at a wall to stay put.
+Airlocks and loading bays have a pressure switch in the corner by the inner hatch, and another outside each of the hatches, so you can get a lock ready before you reach it. The lever, with an arm on either side of the box, points at AIR or VACUUM. Click it to pump the air out, and again to let it back in. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. The rim of each switch and a lamp on each hatch show from afar what is behind it: orange for air, green for none. Nothing stops you from opening the outer hatch at full pressure. It flies open, the lock is empty in less than half a second, and whoever is inside goes out with the air at about 9 m/s. Somebody in front of it is blown away too. Hold X within reach of a wall, or on your feet, and no rush of air can move you.
 
 Foam only keeps the air in. To rebuild what was there, take a REPAIR TOOL in hand, stay within 2.5 m and hold the mouse button on the damage. It works inward from sound metal, replaces foam as it goes and brings back consoles, machinery, air pipes and cut copper. Copper is free. Structure comes off a HULL PLATE, which you wear on your back. While you work it hangs beside you, and its cells fly over and become the ship one by one. A hole 90 cm across takes about 20 seconds and half a plate. Take another from a shelf when it is used up.
 
 To cross a room without your jets, hold X at a wall, look where you want to go and press Space. You drift in a straight line until you touch something, press a move key or press X again. In spin gravity Space jumps instead.
+
+### Door seals
+
+When a whole room is gone there is no door left to shut. Take a DOOR SEAL from a shelf onto your back, look at the doorway from within 3 m and press 4. It takes 2 seconds to board it up, and the seal is airtight, even if part of the frame is missing. Hold X meanwhile so that the air does not take you along. Nobody may stand in the doorway. A seal stays until someone presses G at it, which takes another 2 seconds and gives it back, or cuts through it. Every ship leaves port with two. The supply shop sells more, and the crafter makes them from metal.
 
 ### Emergency life support
 
@@ -255,7 +259,7 @@ For when the plant is out, or a room is cut off from it. Take EMERGENCY LIFE SUP
 
 You start with nothing on you. Every tool is an object that lies in a storage slot somewhere: LASER CUTTER, MOUNT SAW, FOAM SPRAYER, REPAIR TOOL, FIRE EXTINGUISHER, PISTOL and SHOTGUN. The lockers of the command deck, behind the bridge, have two sprayers and two repair tools along with foam and hull plates. A TOOL RACK in the hangar has two lasers and two saws. Every ship leaves port with at least one of each tool.
 
-- Your back holds one more thing: a hull plate, a breaching charge or emergency life support. Click one to put it on. Press 4 to use it, whatever is in your hands. With empty hands, R puts it in the slot ahead, or lets go of it.
+- Your back holds one more thing: a hull plate, a breaching charge, a door seal or emergency life support. Click one to put it on. Press 4 to use it, whatever is in your hands. With empty hands, R puts it in the slot ahead, or lets go of it.
 - Your belt holds two tools. With empty hands, click a tool to put it on your belt.
 - Press 2 or 3 to take one of the two in hand, and 1 or right click to empty your hands. You use one at a time.
 - To change tools, put one back first. With it in hand, face an empty slot and press R. Any free slot will do, so it can take the place of a box.

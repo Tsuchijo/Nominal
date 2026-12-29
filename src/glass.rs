@@ -55,6 +55,7 @@ pub fn plain(h: &mut Hud, s: &Sim, page: Page) {
                 put(MORE, &format!(" {}", life(s, pod)));
                 for (k, w) in s.ways(pod).iter().take(23 - DOOR + 1).enumerate() {
                     let state = match (w.dead, w.locked, w.open) {
+                        _ if w.sealed => "SEALED",
                         (true, ..) => "WRECKED",
                         (_, true, _) => "LOCKED",
                         (.., true) => "OPEN",
@@ -351,6 +352,7 @@ fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
     let door = s.door();
     if let Some(w) = &door {
         let (leaf, style) = match (s.unsure(Key::Door(w.hatch)), w.dead, w.open) {
+            _ if w.sealed => ("BOARDED UP", 4),
             (true, ..) => ("SURE? CLICK", 2),
             (_, true, _) => ("WRECKED", 5),
             (.., true) => ("SHUT DOOR", 4),

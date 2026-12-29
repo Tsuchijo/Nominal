@@ -866,7 +866,7 @@ impl Sim {
     }
     pub fn bay_open(&self, pod: usize) -> bool {
         let door = self.bay_doors(pod).0;
-        door.is_some_and(|h| !self.hatches[h].closing || self.hatches[h].dead)
+        door.map(|h| &self.hatches[h]).is_some_and(|h| !h.sealed() && (!h.closing || h.dead))
     }
     /// Whether anybody without a suit is in a room.
     fn exposed(&self, pod: usize) -> bool {

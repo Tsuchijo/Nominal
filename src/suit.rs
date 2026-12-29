@@ -10,6 +10,8 @@ use glam::{Mat3, Quat, Vec3};
 pub const JETS: f32 = 150.;
 /// Holding on to a nearby surface with X. 3 g.
 const GRIP: f32 = 600.;
+/// Farthest from the eyes that a hand finds something to hold on to, in cells.
+const ARM: f32 = 14.;
 /// Fastest ship rotation the suit can follow, in radians per second.
 const FOLLOW: f32 = 1.5;
 /// Share of the push into a wall that resists sliding along it.
@@ -87,6 +89,10 @@ fn upright(head: Quat, up: Vec3) -> Quat {
     let level = Quat::from_mat3(&Mat3::from_cols(flat.cross(up), up, -flat));
     let pitch = crate::maths::asin(rise.clamp(-1., 1.)).clamp(-TILT, TILT);
     (level * Quat::from_rotation_x(pitch)).normalize()
+}
+/// Whether somebody at `pos` holds on to a wall, or to the floor they stand on.
+pub(crate) fn grips(hull: &crate::Volume, i: &Input, pos: Vec3, f: &Footing) -> bool {
+    i.brake && f.coast.is_none() && (f.grounded || hull.solid_at(pos, ARM))
 }
 impl Sim {
     /// Pull toward the outside that a spinning ship causes here, in g.
@@ -167,7 +173,7 @@ impl Sim {
                 .slerp(goal, (0.12f32).min(3.5 * DT / angle))
                 .normalize()
         };
-        if i.brake && self.hull.solid_at(self.pos, RADIUS + 6.) {
+        if i.brake && self.hull.solid_at(self.pos, ARM) {
             // Hand over hand, toward wherever the crew member looks.
             let goal =
                 (self.head * i.axes).clamp_length_max(1.) * CLIMB + self.stay(i.axes == Vec3::ZERO);
@@ -234,8 +240,12 @@ impl Sim {
         }
         self.travel(ship);
     }
+    /// Whether they hold on, so that no rush of air can move them.
+    pub(crate) fn gripping(&self) -> bool {
+        grips(&self.hull, &self.input, self.pos, &self.footing)
+    }
     fn at_wall(&self) -> bool {
-        self.hull.solid_at(self.pos, RADIUS + 6.)
+        self.hull.solid_at(self.pos, ARM)
     }
     /// Whether the crew member holds on to something they could push off from.
     pub fn braced(&self) -> bool {

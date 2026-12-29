@@ -202,6 +202,7 @@ impl Volume {
 pub mod scene;
 pub mod flight;
 pub mod scan;
+pub mod seal;
 pub mod sensors;
 pub mod ship;
 pub mod sim;

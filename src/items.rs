@@ -101,6 +101,8 @@ pub enum Offer {
     Breathe,
     /// Stick a charge to the wall ahead.
     Plant,
+    /// Board up a doorway.
+    Seal,
     LetGo,
 }
 /// Whether the leading face of a box at `p` would touch the hull.
@@ -268,6 +270,12 @@ impl Sim {
         if let Some(u) = self.aimed_unit().filter(|_| item.spec().tank) {
             return Some(Offer::Swap(u));
         }
+        if item.spec().seal {
+            let door = self.aimed_doorway();
+            if door.is_some_and(|h| self.sealable(h).is_ok()) {
+                return Some(Offer::Seal);
+            }
+        }
         if let Some(k) = self.crafter_wants(item) {
             return Some(Offer::Feed(k));
         }
@@ -430,6 +438,11 @@ impl Sim {
             Offer::Plant => {
                 self.remove_item(i);
                 self.plant();
+            }
+            Offer::Seal => {
+                // It stays in hand until the work is done.
+                self.carry = Some(i);
+                self.seal();
             }
             Offer::LetGo => {
                 let push = self.basis()[0] * 8.;

@@ -225,6 +225,17 @@ color = [0.62, 0.2, 0.02]
 charge = true
 issue = 2
 
+# Boards up a doorway when the room behind it is gone. Worn on the back.
+[[item]]
+id = "DOOR_SEAL"
+name = "DOOR SEAL"
+size = "small"
+width = 10
+mass = 0.1
+color = [0.74, 0.16, 0.02]
+seal = true
+issue = 2
+
 # Worn on the back, and fitted to a power port. A tank lasts one room ten minutes.
 [[item]]
 id = "BREATHER"

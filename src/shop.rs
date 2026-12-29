@@ -3,9 +3,10 @@
 use crate::{asteroid::ORES, items::Item, modules::catalog, salvage::Worth, sim::Sim};
 /// What there is to buy, by item id, and the price of each. A metal always costs
 /// more than the buyer next door pays for it.
-pub const STOCK: [(&str, f32); 19] = [
+pub const STOCK: [(&str, f32); 20] = [
     ("FOAM", 150.),
     ("PLATES", 300.),
+    ("DOOR_SEAL", 250.),
     ("METAL_CUBE", 2600.),
     ("AMMO", 400.),
     ("SHELLS", 700.),

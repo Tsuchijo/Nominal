@@ -199,6 +199,8 @@ pub struct Way {
     pub to: String,
     pub open: bool,
     pub dead: bool,
+    /// Boarded up.
+    pub sealed: bool,
     pub locked: bool,
     /// Straight into space.
     pub space: bool,
@@ -463,7 +465,8 @@ impl Sim {
                 hatch,
                 side: crate::camera::short(side.map_or("", |s| s.0)),
                 to: next.map_or("SPACE".into(), |p| self.room_name(p)),
-                open: !h.closing,
+                open: !h.closing && !h.sealed(),
+                sealed: h.sealed(),
                 dead: h.dead,
                 locked: h.locked,
                 space: to.is_none(),
@@ -913,6 +916,10 @@ impl Sim {
         if !self.reached(pod) {
             return;
         }
+        if way.sealed {
+            self.notify("THAT DOOR IS BOARDED UP");
+            return;
+        }
         if way.dead {
             self.notify("THAT DOOR IS WRECKED");
             return;
@@ -976,6 +983,10 @@ impl Sim {
             return;
         };
         if !self.reached(pod) {
+            return;
+        }
+        if way.sealed {
+            self.notify("THAT DOOR IS BOARDED UP");
             return;
         }
         if way.dead {

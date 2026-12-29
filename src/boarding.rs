@@ -97,7 +97,8 @@ impl Sim {
             let out = d.out.as_vec3();
             let pod = self.ship.tile_pod(d.at - out * 12.)?;
             let locks = self.cabin.as_ref().map(|c| c.locks[pod].is_some());
-            (locks == Some(true) && !self.ship.pods[pod].wrecked).then(|| Way {
+            let open = !self.hatches[d.hatch].sealed();
+            (locks == Some(true) && open && !self.ship.pods[pod].wrecked).then(|| Way {
                 hatch: d.hatch,
                 pod,
                 inside: d.at - out * 30.,

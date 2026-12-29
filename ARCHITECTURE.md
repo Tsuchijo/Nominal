@@ -124,6 +124,8 @@ People who are not players are all Foe, with numbers from FOE up. Sim::peace kee
 
 talk.rs has dialogue. Story::call is the one over the radio and Sim::talk the one each player has face to face. Both lead through the same talks, and answers are Actions.
 
+seal.rs boards up doorways. Hatch::boards has the cells of the seal, and a hatch that has any neither moves nor lets air through, whatever became of its leaf.
+
 fortress.rs digs a design into rock. Sim::stone then keeps shots, torpedoes and beams from doing anything to it, while breaching charges still open doors.
 
 tune.rs has the numbers of balance.toml, one Num for each. The game is built with them, and Num::get reads the present value. Both computers of a shared game have to agree on all of them, so nothing may change one outside the gun range, which only one person can be at. build.rs counts the file into the number of the build. To add a number, put it in the file with a remark and name it in tune.rs. range.rs has the range: Sim::begin_range puts a small ship with the chosen weapon, which is one line in the design at the top, in front of the target. Sim::range_key does what the keys are for, Sim::step_range keeps both ships in place after every tick, and Sim::look_over takes stock of the damage. Dummies are Foes whose Mind does nothing. The view `range:WEAPON:inside:SECONDS` renders it after holding the trigger for that long.

@@ -6,6 +6,7 @@
 //! counts when it joins remembered air to the outside. Its size is that of its
 //! narrowest part, so a wide crater with a pinhole is a pinhole, and so is a hole
 //! that is nearly foamed shut.
+use crate::suit::grips;
 use crate::{
     index,
     modules::Class,
@@ -490,10 +491,11 @@ impl Cabin {
     ) {
         for d in &mut self.doors {
             let h = &hatches[d.hatch];
-            if !all && h.travel == d.travel {
+            let travel = if h.sealed() { -2 } else { h.travel };
+            if !all && travel == d.travel {
                 continue;
             }
-            d.travel = h.travel;
+            d.travel = travel;
             d.area = h
                 .plane(d.class)
                 // A cut through a shut airlock is found as an ordinary hole.
@@ -904,7 +906,7 @@ impl Sim {
             f.velocity += f.attitude * kick / self.mass.max(1.);
             f.omega += f.attitude * (f.inertia.inverse() * twist);
         }
-        let suit = self.mode == Mode::Suit;
+        let suit = self.mode == Mode::Suit && !self.gripping();
         let push = |at: Vec3, v: &mut Vec3| {
             *v += cabin.pull(hatches, at) * DT;
             let Some(b) = cabin
@@ -923,12 +925,13 @@ impl Sim {
         }
         let slot = self.slot;
         if let Some(m) = self.mate.as_mut().filter(|m| m.slot == slot) {
-            if m.mode == Mode::Suit {
+            if m.mode == Mode::Suit && !grips(&self.hull, &m.input, m.pos, &m.footing) {
                 push(m.pos, &mut m.velocity);
             }
         }
         for m in self.foes.iter_mut().map(|f| &mut f.person) {
-            if m.slot == slot && m.mode == Mode::Suit {
+            let grips = grips(&self.hull, &m.input, m.pos, &m.footing);
+            if m.slot == slot && m.mode == Mode::Suit && !grips {
                 push(m.pos, &mut m.velocity);
             }
         }

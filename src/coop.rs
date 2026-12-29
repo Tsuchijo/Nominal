@@ -330,7 +330,7 @@ impl Sim {
         add(&[self.keys as u8 as f32]);
         add(&self.turned());
         for h in &self.hatches {
-            add(&[h.locked as u8 as f32, h.closing as u8 as f32, h.idle]);
+            add(&[h.locked as u8 as f32, h.closing as u8 as f32, h.idle, h.boards.len() as f32]);
         }
         let other = self.others().flat_map(|o| &o.ship.pods);
         for p in self.ship.pods.iter().chain(other) {
@@ -386,6 +386,7 @@ impl Sim {
             add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);
             add(&s.crew.health.parts);
+            add(&[s.crew.sealing.map_or(-1., |w| w.t)]);
             add(&[s.crew.mask, s.arms.bottle, s.arms.pistol.all() as f32]);
             add(&[s.crew.health.strain, s.arms.shotgun.all() as f32]);
             add(&[s.pressure().unwrap_or(-1.)]);

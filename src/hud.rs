@@ -1032,6 +1032,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             let used = s.back.is_some_and(|p| match p.spec() {
                 i if i.plate => s.tool == Tool::Weld,
                 i if i.breather => s.free_socket().is_some(),
+                i if i.seal => s.aimed_doorway().is_some_and(|h| s.sealable(h).is_ok()),
                 _ => s.aimed_wall().is_some(),
             });
             h.line(x, 54, if used { 3 } else { 4 }, &text);
@@ -1136,6 +1137,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         }
                         Offer::Heal => " PATCH THEM UP ".to_owned(),
                         Offer::Breathe => " PUT IT ON   /   2 MINUTES OF AIR ".to_owned(),
+                        Offer::Seal => " BOARD UP THE DOORWAY   /   2 S ".to_owned(),
                         Offer::Plant => {
                             format!(" SET THE CHARGE   /   {:.0} S FUSE ", nominal::tune::CHARGE_FUSE.get())
                         }
@@ -1360,10 +1362,21 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     },
                 );
             }
-            if let Some(i) = s.near_hatch() {
+            let lost = s.aimed_doorway().filter(|h| s.hatches[*h].dead);
+            if let Some(i) = lost.or(s.near_hatch()) {
                 let hatch = &s.hatches[i];
                 let act = if hatch.closing { "OPEN" } else { "CLOSE" };
-                if s.barred(i) {
+                if s.crew.sealing.is_some() {
+                } else if hatch.sealed() {
+                    h.center(49, 5, " G   TAKE DOWN THE DOOR SEAL ")
+                } else if hatch.dead {
+                    let ready = s.back.is_some_and(|p| p.spec().seal);
+                    let text = match ready && s.aimed_doorway().is_some() {
+                        true => " 4   BOARD UP THE DOORWAY ",
+                        false => " DOOR LOST   /   A DOOR SEAL CLOSES IT ",
+                    };
+                    h.center(49, 5, text)
+                } else if s.barred(i) {
                     h.center(49, 5, " LOCKED ")
                 } else if hatch.outer {
                     h.center(49, 2, &format!(" G   {act} OUTER HATCH "))
@@ -1641,6 +1654,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     if let Some((t, _)) = s.crew.changing {
         let left = (nominal::locker::CHANGE - t).ceil();
         h.center(44, 3, &format!(" CHANGING   {left:.0} S "));
+    }
+    if let Some(w) = s.crew.sealing {
+        let done = (w.t / nominal::seal::TIME * 10.) as usize;
+        let bar = format!("{}{}", "=".repeat(done), "-".repeat(10 - done.min(10)));
+        let what = if w.down { "TAKING DOWN THE SEAL" } else { "SEALING THE DOORWAY" };
+        h.center(44, 3, &format!(" {what}   {bar} "));
     }
     if let Some(left) = s.crew.left() {
         let what = if s.breathable() || s.crew.suited && s.crew.tank > 0. {

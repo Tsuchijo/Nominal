@@ -439,6 +439,12 @@ impl Sim {
     }
     pub fn hatch(&mut self) {
         if let Some(i) = self.near_hatch() {
+            if self.hatches[i].sealed() {
+                return self.unseal(i);
+            }
+            if self.hatches[i].dead {
+                return self.notify("DOOR LOST   /   A DOOR SEAL CLOSES IT");
+            }
             if self.barred(i) {
                 self.notify("LOCKED   /   BREAK IT, CUT ITS POWER OR TAKE THE SENSOR STATION");
                 return;

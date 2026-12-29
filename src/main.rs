@@ -3646,6 +3646,59 @@ fn custom_view(
             s.remaining = 0.;
         }
         // Emergency life support on a port, in a room with a leak and no plant.
+        // A doorway to a room that is gone, before and after it is boarded up, and from outside.
+        "seal-open" | "seal-half" | "seal" | "seal-out" => {
+            s.step(nominal::flight::Input::default());
+            let rooms = (0..s.hatches.len()).find_map(|h| {
+                let b = s.beside(h);
+                let holds = |p: &usize| s.cabin.as_ref().is_some_and(|c| c.air.holds(*p));
+                (!s.hatches[h].outer && b.len() == 2 && b.iter().all(holds)).then_some((h, b))
+            });
+            let (h, b) = rooms.expect("no door between rooms");
+            let lost = if b[0] == 0 { b[1] } else { b[0] };
+            s.ship.pods[lost].doomed = true;
+            s.fracture_now();
+            s.fires.clear();
+            s.debris.bodies.clear();
+            s.items.retain(|i| i.slot.is_some());
+            let at = s.hatches[h].center.as_vec3() + 0.5;
+            let mut way = Vec3::ZERO;
+            let axis = s.hatches[h].axis;
+            way[axis] = (s.ship.pods[lost].center - at)[axis].signum();
+            let aside = if axis == 1 { Vec3::X } else { Vec3::Y.cross(way) };
+            let look = |from: Vec3| {
+                let d = (at - from).normalize();
+                glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                    * glam::Quat::from_rotation_x(d.y.asin())
+            };
+            s.crew.suited = true;
+            s.crew.health = Default::default();
+            // Beside the frame, with a hand on it.
+            let mut spots = (14..40).flat_map(|k| (8..30).map(move |j| (k as f32, j as f32)));
+            let near = |(k, j): (f32, f32)| {
+                let p = at - way * k + aside * j;
+                (s.hull.solid_at(p, 13.) && !s.hull.solid_at(p, 8.)).then_some(p)
+            };
+            s.pos = spots.find_map(near).expect("something to hold on to");
+            s.velocity = Vec3::ZERO;
+            s.head = look(s.pos);
+            let kind = nominal::modules::item("DOOR_SEAL").unwrap();
+            s.back = Some(nominal::pack::Pack { kind, left: 0 });
+            if view != "seal-open" {
+                s.act(nominal::coop::Action::Draw(4));
+            }
+            let ticks = if view == "seal-half" { 65 } else { 150 };
+            for _ in 0..ticks {
+                s.step(nominal::flight::Input { brake: true, ..Default::default() });
+            }
+            s.items.retain(|i| i.slot.is_some());
+            s.pos = at - way * 46. + aside * 8.;
+            s.head = look(s.pos);
+            if view == "seal-out" {
+                s.pos = at + way * 75. + aside * 25. + Vec3::Y * 15.;
+                s.head = look(s.pos);
+            }
+        }
         "breather" | "breather-worn" => {
             let ports = s.ship.pods.iter();
             let port = ports.clone().position(|p| p.system == System::Socket);

@@ -545,6 +545,9 @@ pub struct ItemSpec {
     /// Blows a way through a wall.
     #[serde(default)]
     pub charge: bool,
+    /// Boards up a doorway.
+    #[serde(default)]
+    pub seal: bool,
     /// Every ship leaves port with this many, if there is room.
     #[serde(default)]
     pub issue: usize,

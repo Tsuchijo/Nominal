@@ -60,6 +60,8 @@ pub struct Crew {
     pub tank: f32,
     /// Seconds spent changing, and the middle of the rack being used.
     pub changing: Option<(f32, Vec3)>,
+    /// The doorway they are boarding up.
+    pub sealing: Option<crate::seal::Work>,
     /// Seconds without air.
     pub gasping: f32,
     /// Blacked out. The scene should start over.
@@ -80,6 +82,7 @@ impl Default for Crew {
             suited: false,
             tank: TANK,
             changing: None,
+            sealing: None,
             gasping: 0.,
             lost: false,
             out: 0.,
@@ -257,6 +260,7 @@ impl Sim {
         ((v - ship.carry(r, v, DT).1) / DT).length() / 196.2
     }
     pub(crate) fn step_crew(&mut self, ship: &crate::flight::Motion) {
+        self.step_seal();
         if let Some((t, at)) = self.crew.changing {
             if self.mode != Mode::Suit || self.pos.distance(at) > REACH {
                 self.crew.changing = None;

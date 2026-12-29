@@ -1,5 +1,5 @@
 //! What people carry on their backs: a hull plate that the repair tool takes apart
-//! cell by cell, a breaching charge, or emergency life support. There is room for
+//! cell by cell, a breaching charge, a door seal, or emergency life support. There is room for
 //! one thing.
 use crate::{
     items::Item,
@@ -120,7 +120,7 @@ pub fn place(eye: Vec3, head: Quat, trunk: Quat, out: f32, near: f32) -> (Vec3, 
 impl Sim {
     /// Whether an item goes on the back when it is taken.
     pub fn fits_back(&self, spec: &ItemSpec) -> bool {
-        self.back.is_none() && (spec.plate || spec.charge || spec.breather)
+        self.back.is_none() && (spec.plate || spec.charge || spec.seal || spec.breather)
     }
     pub(crate) fn wear(&mut self, i: usize) {
         let item = self.remove_item(i);
@@ -132,6 +132,8 @@ impl Sim {
         });
         let how = if spec.charge {
             "4 SETS IT ON THE WALL AHEAD"
+        } else if spec.seal {
+            "4 BOARDS UP THE DOORWAY AHEAD"
         } else if spec.breather {
             "4 FITS IT TO A POWER PORT"
         } else {
@@ -165,7 +167,7 @@ impl Sim {
     pub(crate) fn use_back(&mut self) {
         let Some(p) = self.back else {
             return self
-                .notify("NOTHING ON YOUR BACK   /   PLATES, CHARGES AND LIFE SUPPORT GO THERE");
+                .notify("NOTHING ON YOUR BACK   /   PLATES, CHARGES, DOOR SEALS AND LIFE SUPPORT GO THERE");
         };
         if p.spec().plate {
             if self.has(Tool::Weld) {
@@ -174,6 +176,10 @@ impl Sim {
                 self.notify("YOU NEED A REPAIR TOOL TO USE IT");
             }
         } else if self.maimed() {
+        } else if p.spec().seal {
+            if !self.seal() {
+                self.notify("AIM AT A DOORWAY TO SEAL IT");
+            }
         } else if p.spec().breather {
             if let Some(port) = self.free_socket() {
                 if self.fit_unit(port, p.left as f32) {
