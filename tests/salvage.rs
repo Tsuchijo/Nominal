@@ -472,7 +472,7 @@ fn the_saw_frees_equipment_whole() {
                 continue;
             }
             let n = s.debris.bodies.len();
-            let ticks = (nominal::sim::SAWING / DT) as usize + 3;
+            let ticks = (nominal::tune::SAW_TIME.get() / DT) as usize + 3;
             work(&mut s, Tool::Saw, ticks, [0.; 2]);
             assert!(s.message.contains("IS FREE"), "{}", s.message);
             assert!(s.debris.bodies.len() > n);
@@ -516,7 +516,7 @@ fn the_saw_works_on_loose_pieces() {
                 continue;
             }
             let cells = s.debris.bodies[i].cells;
-            let ticks = (nominal::sim::SAWING / DT) as usize + 3;
+            let ticks = (nominal::tune::SAW_TIME.get() / DT) as usize + 3;
             work(&mut s, Tool::Saw, ticks, [0.; 2]);
             assert!(s.message.contains("IS FREE"), "{}", s.message);
             let left = s.debris.bodies[s.debris.find(id).unwrap()].cells;

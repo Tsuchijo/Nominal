@@ -6,44 +6,18 @@ use crate::{
     ship::Device,
     sim::{Sim, DT},
     torpedo::{noise, Flash},
+    tune::*,
 };
 use glam::{Quat, Vec3};
 pub const SEAT: Vec3 = Vec3::new(213., 66., 150.);
-/// Muzzle speeds in metres per second.
-pub const SLUG: f32 = 600.;
-pub const SHELL: f32 = 400.;
-/// Cells of plain hull each can go through. A room's wall is seven thick.
-const SLUG_PUNCH: f32 = 60.;
-const SHELL_PUNCH: f32 = 12.;
-/// Shells that one spot of plain hull, 40 cm across, shrugs off before a chip
-/// breaks out. A wall is about three chips deep.
-const CHIP: f32 = 25.;
-/// Extra lost on breaking into each layer, so thin doors count for something.
-const LAYER: f32 = 8.;
-/// Seconds between shots.
-const RAIL_CYCLE: f32 = 1.8;
-const CHAIN_CYCLE: f32 = 0.05;
-/// Reach of the beam cutter, in cells. 30 m.
-pub const BEAM_REACH: f32 = 600.;
-/// Plain hull the beam gets through in one go, and how far beyond the surface it
-/// reaches, in cells. Enough for the widest room and its contents.
-const SLICE: f32 = 120.;
-const SLICE_REACH: f32 = 140.;
-const SLICE_RADIUS: f32 = 2.4;
 /// Cells between one slice and the next. Any wider, and the last slice before the
 /// beam leaves a hull can miss the outermost cells. At one a tick, a cut crosses a
 /// room in under half a second, however fast the gunner turns.
 const SLICE_STEP: f32 = 2.5;
-/// Seconds of holding still before it burns on into whatever is behind.
-const DWELL: f32 = 0.3;
-/// Harm to somebody that a slice goes through, wall and all, and for each second
-/// in the open beam.
-const SLASH: f32 = 1.2;
-const SCORCH: f32 = 4.;
+/// Seconds before a shell is spent.
+pub const SHELL_LIFE: f32 = 2.5;
 /// How far from a torpedo a round still kills it, in metres.
 const NEAR_MISS: f32 = 0.5;
-/// The same for the small shells of point defense.
-const GUARD_MISS: f32 = 0.3;
 /// Height of the gimbal of a weapon on the hull over the skin, and where shots
 /// leave the barrel, in cells.
 pub const DOME: i32 = 9;
@@ -82,13 +56,17 @@ pub struct Turret {
     pub pitch: f32,
     pub cooldown: f32,
     pub pulse: f32,
-    /// Railgun, Chaingun, Beam or Torpedo.
+    /// Any `System::weapon`.
     pub kind: System,
     /// Where the beam last cut: a line in the axes of the ship it is cutting.
     line: Option<(usize, Vec3, Vec3)>,
     pub arc: Arc,
     /// On the hull, and worked from a weapons station.
     pub outside: bool,
+    /// Slugs of a volley still to come, seconds until the next, and who fired it.
+    pub(crate) left: u8,
+    pub(crate) gap: f32,
+    pub(crate) gunner: usize,
 }
 impl Turret {
     /// A weapon in a dome on the hull, on the side that faces `out`.
@@ -118,6 +96,10 @@ impl Turret {
         let along = match self.kind {
             System::Torpedo => 26.,
             System::Beam => 31.,
+            System::Pulse => 40.,
+            System::Burstrail => 50.,
+            // Beyond the muzzle, or every shot would blind it.
+            System::Autocannon | System::Artillery | System::Fragcannon => TIP + 4.,
             _ => 14.,
         };
         (self.pivot + self.ahead() * along, self.orientation())
@@ -132,6 +114,11 @@ impl Turret {
             System::Chaingun => (44., 1.),
             System::Beam => (34., 2.),
             System::Torpedo => (24., 3.),
+            System::Autocannon => (50., 4.),
+            System::Artillery => (52., 5.),
+            System::Pulse => (38., 6.),
+            System::Burstrail => (48., 7.),
+            System::Fragcannon => (30., 8.),
             _ => (56., 0.),
         };
         [self.pulse, 2., end, shape]
@@ -142,6 +129,11 @@ impl Turret {
             System::Torpedo => "TORP",
             System::Chaingun => "CHAIN",
             System::Beam => "BEAM",
+            System::Autocannon => "AUTO",
+            System::Artillery => "HEAVY",
+            System::Pulse => "PULSE",
+            System::Burstrail => "BURST",
+            System::Fragcannon => "FRAG",
             _ => "RAIL",
         }
     }
@@ -158,6 +150,9 @@ impl Turret {
             line: None,
             arc: Arc::ROOM,
             outside: false,
+            left: 0,
+            gap: 0.,
+            gunner: 0,
         }
     }
     pub fn orientation(&self) -> Quat {
@@ -171,12 +166,24 @@ impl Turret {
             System::Torpedo => Device::Tube,
             System::Chaingun => Device::Chain,
             System::Beam => Device::Beam,
+            System::Pulse => Device::Pulse,
+            System::Autocannon | System::Artillery | System::Fragcannon => Device::Cannon,
             _ => Device::Rail,
         }
     }
     /// Fires for as long as the trigger is held.
     pub fn automatic(&self) -> bool {
-        matches!(self.kind, System::Chaingun | System::Beam)
+        matches!(
+            self.kind,
+            System::Chaingun | System::Beam | System::Autocannon | System::Pulse
+        )
+    }
+    /// Draws its power in pulses, straight from the trunk, rather than all the time.
+    pub fn pulsed(&self) -> bool {
+        matches!(
+            self.kind,
+            System::Railgun | System::Burstrail | System::Beam | System::Pulse
+        )
     }
 }
 /// A round in flight.
@@ -192,25 +199,31 @@ pub struct Shot {
     /// Crew member who hears where it went.
     pub gunner: usize,
     pub slug: bool,
+    /// Goes off when it hits something.
+    pub bomb: bool,
     /// From point defense. Bursts against a hull without harming it.
     pub quiet: bool,
+    /// Glanced off a hull. All that is left of it is the tracer.
+    pub spent: bool,
     /// From a hand weapon, and what it does to people. No harm to a hull.
     pub harm: Option<f32>,
     /// Rooms it has gone through.
     pub seen: Vec<&'static str>,
 }
 impl Shot {
-    fn slug(pos: Vec3, velocity: Vec3, owner: usize) -> Self {
+    pub(crate) fn slug(pos: Vec3, velocity: Vec3, owner: usize) -> Self {
         Self {
             pos,
             velocity,
             life: 3.,
-            punch: SLUG_PUNCH,
-            radius: 2.6,
+            punch: RAIL_PUNCH.get(),
+            radius: RAIL_HOLE.get(),
             owner,
             gunner: owner,
             slug: true,
+            bomb: false,
             quiet: false,
+            spent: false,
             harm: None,
             seen: Vec::new(),
         }
@@ -221,14 +234,15 @@ impl Shot {
             Some(h) if h > 0.2 => (6., 1.),
             Some(_) => (4., 0.8),
             None if self.slug => (60., 4.),
+            None if self.bomb => (10., 7.),
             None => (10., 3.),
         }
     }
     pub fn shell(pos: Vec3, velocity: Vec3, owner: usize) -> Self {
         Self {
-            life: 2.5,
-            punch: SHELL_PUNCH,
-            radius: 1.6,
+            life: SHELL_LIFE,
+            punch: CHAIN_PUNCH.get(),
+            radius: CHAIN_HOLE.get(),
             slug: false,
             ..Self::slug(pos, velocity, owner)
         }
@@ -248,6 +262,11 @@ impl Sim {
             System::Torpedo => self.launch(k),
             System::Chaingun => self.rattle(k),
             System::Beam => self.burn(k),
+            System::Autocannon => self.pound(k),
+            System::Artillery => self.lob(k),
+            System::Pulse => self.zap(k),
+            System::Burstrail => self.volley(k),
+            System::Fragcannon => self.shred(k),
             _ => self.rail(k),
         }
     }
@@ -257,10 +276,10 @@ impl Sim {
             self.fire();
         }
     }
-    fn ready(&mut self, k: usize) -> bool {
+    pub(crate) fn ready(&mut self, k: usize) -> bool {
         let g = &self.guns[k];
         let pod = &self.ship.pods[g.pod];
-        let pulsed = g.kind != System::Chaingun;
+        let pulsed = g.pulsed();
         let fed = self.ship.live_at(g.device(), pod.spec.id)
             && (!pulsed || !self.ship.tripped && self.ship.supply && pod.connected);
         if !fed {
@@ -268,7 +287,7 @@ impl Sim {
         }
         fed
     }
-    fn loaded(&mut self, k: usize) -> bool {
+    pub(crate) fn loaded(&mut self, k: usize) -> bool {
         let pod = &self.ship.pods[self.guns[k].pod];
         if pod.rounds >= 1. {
             return true;
@@ -285,7 +304,7 @@ impl Sim {
     }
     /// End of the barrel, if the room ahead of it is clear. It passes through the
     /// armor, and the gunner aims by the screen.
-    fn muzzle(&mut self, k: usize) -> Option<Vec3> {
+    pub(crate) fn muzzle(&mut self, k: usize) -> Option<Vec3> {
         let g = &self.guns[k];
         let (dir, seat, out) = (g.ahead(), g.pivot, g.base * Vec3::NEG_Z);
         let (pod, outside) = (g.pod, g.outside);
@@ -341,8 +360,9 @@ impl Sim {
         let Some(muzzle) = self.muzzle(k) else {
             return;
         };
+        self.count_shot();
         let g = &mut self.guns[k];
-        g.cooldown = RAIL_CYCLE;
+        g.cooldown = RAIL_CYCLE.get();
         g.pulse = 0.65;
         let pod = &mut self.ship.pods[g.pod];
         pod.rounds -= 1.;
@@ -356,7 +376,7 @@ impl Sim {
         let o = self.flight.pos + arm;
         let d = self.flight.attitude * dir;
         let from = self.global(muzzle);
-        let velocity = self.drift(from) + d * SLUG;
+        let velocity = self.drift(from) + d * RAIL_SPEED.get();
         if self.design.is_some() {
             // About what 0.16 m/s takes on a 60 T ship.
             self.shove(o, d * -10.);
@@ -386,14 +406,15 @@ impl Sim {
         let Some(muzzle) = self.muzzle(k) else {
             return;
         };
+        self.count_shot();
         let g = &mut self.guns[k];
-        g.cooldown = CHAIN_CYCLE;
+        g.cooldown = CHAIN_CYCLE.get();
         g.pulse = 0.15;
         self.ship.pods[g.pod].rounds -= 1.;
         let d = self.flight.attitude * self.guns[k].ahead();
         let from = self.global(muzzle);
-        let aim = self.scatter(d, 0.005);
-        let velocity = self.drift(from) + aim * SHELL;
+        let aim = self.scatter(d, CHAIN_SPREAD.get());
+        let velocity = self.drift(from) + aim * CHAIN_SPEED.get();
         self.shove(from, d * -0.3);
         self.ordnance.shots.push(Shot {
             gunner: self.id,
@@ -411,9 +432,13 @@ impl Sim {
         let dir = g.ahead();
         let clear = if g.outside { 2. } else { 55. };
         // A cut only carries on from the last one while the trigger is held.
+        let fresh = g.pulse <= 0.;
         let line = g.line.take().filter(|_| g.pulse > 0.);
         g.pulse = 0.1;
-        let pod = &self.ship.pods[g.pod];
+        if fresh {
+            self.count_shot();
+        }
+        let pod = &self.ship.pods[self.guns[k].pod];
         let (id, draw) = (pod.spec.id, pod.stats.get(Stat::Shot));
         self.ship.set_load(Device::Beam, id, draw);
         // In the axes of what it cuts, which may move and turn.
@@ -423,8 +448,8 @@ impl Sim {
         });
         let old = line.map(|l| l.0);
         let (line, hit) = self.sweep(k, last, (muzzle, dir));
-        let far = hit.map_or(BEAM_REACH, |h| h.range);
-        self.scorch(line, far, SCORCH * DT);
+        let far = hit.map_or(BEAM_REACH.get(), |h| h.range);
+        self.scorch(line, far, BEAM_SCORCH.get() * DT);
         let there = hit.map(|h| h.ship).filter(|n| *n != self.slot);
         let there = there.or(old).or(self.subject().map(|o| o.slot));
         self.guns[k].line = there.and_then(|n| {
@@ -432,7 +457,7 @@ impl Sim {
             Some((n, l.point(line.0), l.turn * line.1))
         });
         let way = hit.map_or(dir, |h| (line.0 + line.1 * h.range - muzzle).normalize());
-        let far = hit.map_or(BEAM_REACH, |h| (line.0 + line.1 * h.range).distance(muzzle));
+        let far = hit.map_or(BEAM_REACH.get(), |h| (line.0 + line.1 * h.range).distance(muzzle));
         let end = self.global(muzzle + way * far);
         // Clear of the gunner's eyes, but never past what it hits.
         let start = self.global(muzzle + way * (far * 0.5).min(clear));
@@ -449,7 +474,7 @@ impl Sim {
         };
         glow(start, end, 0.07, false);
         let Some(hit) = hit else {
-            self.notify("BEAM  /  NOTHING WITHIN 30 M");
+            self.notify(format!("BEAM  /  NOTHING WITHIN {:.0} M", BEAM_REACH.get() * 0.05));
             return;
         };
         glow(end, end, 0.35, true);
@@ -479,14 +504,14 @@ impl Sim {
         let Some(last) = last else {
             if let Some(hit) = now {
                 self.slice(hit);
-                self.guns[k].cooldown = DWELL;
+                self.guns[k].cooldown = BEAM_DWELL.get();
             }
             return (aim, now);
         };
         // Half way through the cut, so slices still overlap at the far end.
         // The gunner may have swung past the ship by now, so with nothing in line
         // go by the full reach.
-        let deep = now.or(old).map_or(BEAM_REACH, |h| h.range) + SLICE_REACH * 0.5;
+        let deep = now.or(old).map_or(BEAM_REACH.get(), |h| h.range) + BEAM_DEPTH.get() * 0.5;
         // The cut stays where it was, but the beam comes out of the muzzle, wherever
         // that is by now. From where it was, it could pass through this ship.
         let cut = last.0 + last.1 * deep;
@@ -496,8 +521,8 @@ impl Sim {
         if gap < SLICE_STEP {
             if let Some(hit) = now.filter(|_| self.guns[k].cooldown <= 0.) {
                 let deep = self.slice(hit);
-                self.scorch(aim, hit.range + deep, SLASH);
-                self.guns[k].cooldown = DWELL;
+                self.scorch(aim, hit.range + deep, BEAM_SLASH.get());
+                self.guns[k].cooldown = BEAM_DWELL.get();
                 return (aim, now);
             }
             return (last, old);
@@ -508,8 +533,8 @@ impl Sim {
             let line = (last.0.lerp(aim.0, t), last.1.lerp(aim.1, t).normalize());
             if let Some(hit) = self.beam_hit(line) {
                 let deep = self.slice(hit);
-                self.scorch(line, hit.range + deep, SLASH);
-                self.guns[k].cooldown = DWELL;
+                self.scorch(line, hit.range + deep, BEAM_SLASH.get());
+                self.guns[k].cooldown = BEAM_DWELL.get();
                 return (line, Some(hit));
             }
         }
@@ -517,11 +542,11 @@ impl Sim {
     }
     /// What the beam meets along a line. Never the ship that it is mounted on.
     fn beam_hit(&self, line: (Vec3, Vec3)) -> Option<Strike> {
-        let hit = self.reach(line.0, line.1, BEAM_REACH)?;
+        let hit = self.reach(line.0, line.1, BEAM_REACH.get())?;
         (hit.ship != self.slot || hit.body.is_some()).then_some(hit)
     }
     /// What a shot at some place in this ship hits, as the gunner is told.
-    fn name_at(&self, p: Vec3) -> &'static str {
+    pub(crate) fn name_at(&self, p: Vec3) -> &'static str {
         match self.ship.tile_pod(p) {
             Some(i) => self.ship.pods[i].spec.name,
             None if self.ship.pods.is_empty() => "ROCK",
@@ -531,7 +556,7 @@ impl Sim {
     /// Burn everyone in the way of the beam except whoever aims it.
     fn scorch(&mut self, line: (Vec3, Vec3), far: f32, harm: f32) {
         let end = line.0 + line.1 * far;
-        for (who, part, _) in self.people_on(line.0, end, SLICE_RADIUS) {
+        for (who, part, _) in self.people_on(line.0, end, BEAM_WIDTH.get()) {
             if who == self.id {
                 continue;
             }
@@ -546,9 +571,9 @@ impl Sim {
         // Begin a little early, or slivers are left standing on rounded edges.
         let edge = hit.at - hit.dir * 8.;
         if let Some(i) = hit.body.and_then(|id| self.debris.find(id)) {
-            let mut left = SLICE;
+            let mut left = BEAM_BURN.get();
             let mut end = hit.at;
-            for n in 0..=SLICE_REACH as usize {
+            for n in 0..=BEAM_DEPTH.count() {
                 end = hit.at + hit.dir * n as f32;
                 let b = &self.debris.bodies[i];
                 left -= (self.debris.cell(b, end.floor().as_ivec3()) != 0) as u8 as f32;
@@ -556,7 +581,7 @@ impl Sim {
                     break;
                 }
             }
-            self.debris.cut(i, edge, end, SLICE_RADIUS);
+            self.debris.cut(i, edge, end, BEAM_WIDTH.get());
             return end.distance(hit.at);
         }
         self.aboard(hit.ship, |s| {
@@ -564,10 +589,10 @@ impl Sim {
             if s.stone {
                 return 1.;
             }
-            let mut left = SLICE;
+            let mut left = BEAM_BURN.get();
             let mut run = Some(edge);
             let mut last = hit.at;
-            for n in 0..=SLICE_REACH as usize {
+            for n in 0..=BEAM_DEPTH.count() {
                 let p = hit.at + hit.dir * n as f32;
                 let solid = s.hull.get(p.floor().as_ivec3()) != 0;
                 if solid {
@@ -576,7 +601,7 @@ impl Sim {
                 // A piece at a time, which is quicker than one long cut.
                 let from = *run.get_or_insert(p);
                 if from.distance(p) > 14. {
-                    s.hull.cut(from, p, SLICE_RADIUS);
+                    s.hull.cut(from, p, BEAM_WIDTH.get());
                     run = Some(p);
                 }
                 last = p;
@@ -585,7 +610,7 @@ impl Sim {
                 }
             }
             if let Some(from) = run {
-                s.hull.cut(from, last, SLICE_RADIUS);
+                s.hull.cut(from, last, BEAM_WIDTH.get());
             }
             s.crack();
             last.distance(hit.at)
@@ -606,6 +631,11 @@ impl Sim {
             s.life -= DT;
             let from = s.pos;
             s.pos += s.velocity * DT;
+            if s.spent {
+                let a = self.local(from);
+                let way = self.local(s.pos) - a;
+                return s.life > 0. && self.strike(a, way.normalize_or_zero(), way.length()).is_none();
+            }
             let kill = self.ordnance.torpedoes.iter().position(|t| {
                 if t.owner == s.owner {
                     return false;
@@ -613,7 +643,7 @@ impl Sim {
                 // Closest approach during this tick.
                 let (p, v) = (from - t.pos, s.velocity - t.velocity);
                 let when = (-p.dot(v) / v.length_squared().max(1e-6)).clamp(0., DT);
-                (p + v * when).length() < if s.quiet { GUARD_MISS } else { NEAR_MISS }
+                (p + v * when).length() < if s.quiet { GUARD_NEAR.get() } else { NEAR_MISS }
             });
             if let Some(i) = kill {
                 self.shoot_down(i);
@@ -651,6 +681,9 @@ impl Sim {
                 if s.gunner < crate::body::FOE && s.harm.is_some() {
                     self.tell(s.gunner, "HIT");
                 }
+                if s.bomb {
+                    self.go_off(from + (s.pos - from) * t, None);
+                }
                 s.punch = 0.;
                 return;
             }
@@ -660,7 +693,7 @@ impl Sim {
             // No farther than it got.
             let end = match s.punch > 0. {
                 true => 1.,
-                false => wall + SLUG_PUNCH / far.max(1e-3),
+                false => wall + RAIL_PUNCH.get() / far.max(1e-3),
             };
             for (id, part, t) in met {
                 if t <= end {
@@ -672,7 +705,7 @@ impl Sim {
     /// One shell against the hull. True when a chip breaks out.
     fn wear_down(&mut self, p: Vec3, dir: Vec3) -> bool {
         let spot = crate::index(p.floor().as_ivec3()) / crate::CELLS;
-        let need = CHIP * self.ship.toughness(p);
+        let need = CHAIN_CHIP.get() * self.ship.toughness(p);
         let wear = self.wear.entry(spot).or_default();
         *wear += 1.;
         if *wear < need {
@@ -681,6 +714,32 @@ impl Sim {
         *wear = 0.;
         self.gouge(p, p + dir * 1.5, 1.6);
         true
+    }
+    /// Send a shell that did not get through off to some side, `at` being in front of
+    /// where it hit this ship.
+    fn glance(&mut self, shot: &mut Shot, at: Vec3, dir: Vec3) {
+        // Out of the hull is where most of the empty cells around are.
+        let c = at.floor().as_ivec3();
+        let mut out = Vec3::ZERO;
+        for n in 0..343 {
+            let d = glam::IVec3::new(n % 7, n / 7 % 7, n / 49) - 3;
+            if self.hull.get(c + d) == 0 {
+                out += d.as_vec3();
+            }
+        }
+        let out = out.normalize_or(-dir);
+        let n = self.ordnance.roll();
+        let r = |k: u32| noise(n ^ (k * 0x5bd1e995));
+        let (x, y) = out.any_orthonormal_pair();
+        let round = r(0) * std::f32::consts::TAU;
+        let side = x * crate::maths::cos(round) + y * crate::maths::sin(round);
+        let way = (side + out * (0.05 + 0.6 * r(1))).normalize();
+        shot.pos = self.global(at);
+        let speed = shot.velocity.length() * (0.1 + 0.2 * r(2));
+        shot.velocity = self.drift(shot.pos) + self.flight.attitude * way * speed;
+        shot.life = 0.3 + 0.5 * r(3);
+        shot.punch = 1.;
+        shot.spent = true;
     }
     /// Drill through whatever is between `from` and where the shot is now.
     fn pierce(&mut self, shot: &mut Shot, from: Vec3) {
@@ -719,6 +778,29 @@ impl Sim {
             });
             return;
         }
+        if shot.bomb {
+            shot.punch = 0.;
+            let at = self.global(a + way.normalize_or_zero() * (hit.range - 1.));
+            let own = hit.ship == shot.owner;
+            let name = self.aboard(hit.ship, |s| s.name_at(hit.at + hit.dir * 0.5));
+            self.go_off(at, Some(hit));
+            self.tell(
+                shot.gunner,
+                if own {
+                    "YOU HIT YOUR OWN SHIP".to_owned()
+                } else {
+                    format!("HIT   /   {name}")
+                },
+            );
+            if self.mate.is_some() && !own {
+                self.each_crew(|s| {
+                    if s.id != shot.gunner && s.slot == hit.ship {
+                        s.notify(format!("HULL HIT   /   {name}"));
+                    }
+                });
+            }
+            return;
+        }
         let start = shot.punch;
         let mut stopped = false;
         let struck = self.aboard(hit.ship, |s| {
@@ -733,9 +815,9 @@ impl Sim {
                 if !s.indoors(p) {
                     return;
                 }
-                s.spall(p, hit.dir, if big { 16 } else { 4 });
+                s.spall(p, hit.dir, if big { RAIL_SPLINTERS } else { CHAIN_SPLINTERS }.count());
                 if big {
-                    s.concuss(p, 26., 0.7, "A RAILGUN SLUG");
+                    s.concuss(p, RAIL_SHOCK_REACH.get(), RAIL_SHOCK.get(), "A RAILGUN SLUG");
                 }
             };
             for n in 0..=(far - hit.range).ceil() as usize {
@@ -760,7 +842,7 @@ impl Sim {
                 }
                 match run {
                     None if solid => {
-                        shot.punch -= LAYER;
+                        shot.punch -= HULL_LAYER.get();
                         run = Some(p);
                     }
                     Some(begun) if !solid => {
@@ -787,9 +869,12 @@ impl Sim {
                 s.crack();
             }
             if shot.slug {
-                let kick = 10. * (start - shot.punch.max(0.)) / SLUG_PUNCH;
+                let kick = 10. * (start - shot.punch.max(0.)) / RAIL_PUNCH.get();
                 let at = s.global(hit.at);
                 s.shove(at, shot.velocity.normalize_or_zero() * kick);
+            }
+            if stopped {
+                s.glance(shot, last, hit.dir);
             }
             s.slot
         });

@@ -47,12 +47,15 @@ pub struct Tag {
 pub struct Hud {
     grid: Vec<u32>,
     pub tags: Vec<Tag>,
+    /// Lists at the left and at the right, with small letters: style, name and value.
+    pub lists: [Vec<(u32, String, String)>; 2],
 }
 impl Hud {
     fn new() -> Self {
         Self {
             grid: vec![0; WORDS],
             tags: Vec::new(),
+            lists: Default::default(),
         }
     }
     /// All text on the grids, and pictures.
@@ -378,7 +381,7 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     }
     if let Some(p) = e.magazine() {
         side(h, 1, " KEYS CHANGE STOCK".into());
-        for (k, (n, name)) in p.iter().zip(["SLUG", "SHELL", "TORPEDO"]).enumerate() {
+        for (k, (n, name)) in p.iter().zip(["SLUG", "SHELL", "TORPEDO", "HEAVY"]).enumerate() {
             side(h, 3, format!(" {}  {name:8} CASES {n:3}", k + 1));
         }
     }
@@ -565,6 +568,94 @@ fn cart_keys(s: &Sim) -> &'static str {
         Some(false) => "   /   R  UNLOAD IT",
         None => "",
     }
+}
+/// The gun range: what has become of the target on the left, and the numbers that
+/// can be changed on the right.
+fn range(h: &mut Hud, r: &nominal::range::Range) {
+    const TALL: usize = 24;
+    let bad = |b: bool| if b { 2 } else { 4 };
+    let plain = |t: &str| t.replace('_', " ").to_uppercase();
+    let t = &r.toll;
+    let mut left: Vec<(u32, String, String)> = Vec::new();
+    let mut add = |style: u32, name: &str, value: String| left.push((style, name.to_owned(), value));
+    add(3, &plain(&r.setup.target), format!("{:.0} M", r.setup.far));
+    add(4, "ITS POINT DEFENSE", if r.setup.guard { "ON" } else { "OFF" }.into());
+    add(4, "SHOTS FIRED", r.shots.to_string());
+    add(4, "SECONDS SINCE THE FIRST", format!("{:.1}", r.time));
+    let share = t.cells as f32 / t.whole.max(1) as f32 * 100.;
+    add(4, "CELLS LOST", format!("{}   {share:.1} %", t.cells));
+    add(4, "SINCE THE TRIGGER", t.cells.saturating_sub(t.last).to_string());
+    add(bad(t.airless > 0), "ROOMS WITHOUT AIR", format!("{} / {}", t.airless, t.rooms));
+    add(bad(t.fires > 0), "FIRES", t.fires.to_string());
+    add(3, "MODULES HIT", t.modules.len().to_string());
+    for (name, hurt) in t.modules.iter().take(7) {
+        let gone = *hurt >= 1.;
+        add(bad(gone), name, if gone { "GONE".into() } else { format!("{:.0} %", hurt * 100.) });
+    }
+    let dead = r.dummies.iter().filter(|d| d.dead.is_some()).count();
+    add(3, "PEOPLE DEAD", format!("{dead} / {}", r.dummies.len()));
+    // Whoever is worst off first, since there may not be space for all of them.
+    let mut all: Vec<_> = r.dummies.iter().collect();
+    let state = |d: &nominal::range::Dummy| match d.dead {
+        Some((_, _, t)) => t - 1e6,
+        None => d.left - 0.1 * d.limbs as f32,
+    };
+    all.sort_by(|a, b| state(a).total_cmp(&state(b)));
+    for d in all.iter().take(12) {
+        let name = format!("{}{}", d.room, if d.suited { ", SUIT" } else { "" });
+        let value = match d.dead {
+            Some((why, n, t)) => format!("{why}, SHOT {n}, {t:.1} S"),
+            None => {
+                let mut v = format!("{:.0} %", d.left * 100.);
+                if d.limbs > 0 {
+                    v = format!("{} LIMBS OUT, {v}", d.limbs);
+                }
+                if d.out {
+                    v = format!("OUT COLD, {v}");
+                } else if d.bleeds {
+                    v = format!("BLEEDS, {v}");
+                }
+                v
+            }
+        };
+        let hurt = d.dead.is_some() || d.left < 0.999 || d.limbs > 0;
+        add(bad(hurt), &name, value);
+    }
+    let mut right = vec![(3, r.setup.arm.name().to_owned(), String::new())];
+    // The row in use stays in sight.
+    let from = r.row.saturating_sub(TALL / 2).min(r.rows.len().saturating_sub(TALL));
+    let mut part = "";
+    for (k, row) in r.rows.iter().enumerate().skip(from).take(TALL) {
+        let (own, key, value, changed, _) = r.read(*row);
+        if own != part {
+            part = own;
+            if k > 0 {
+                right.push((1, plain(part), String::new()));
+            }
+        }
+        let star = if changed { "* " } else { "" };
+        right.push((if k == r.row { 3 } else { 4 }, plain(key), format!("{star}{value}")));
+    }
+    let there = if r.firing { "TO THE TARGET" } else { "TO THE WEAPON" };
+    let save = if r.unsaved { "SAVE *" } else { "SAVE" };
+    for (key, does) in [
+        ("ARROWS", "CHANGE NUMBERS"),
+        ("BACKSPACE", "AS BUILT"),
+        ("F12", save),
+        ("F3", there),
+        ("F4", "WEAPON"),
+        ("F5", "RESET"),
+        ("F6", "TARGET SHIP"),
+        ("F7", "DISTANCE"),
+        ("F8", "POINT DEFENSE"),
+        ("K", "TURN THE TARGET"),
+    ] {
+        right.push((1, key.to_owned(), does.to_owned()));
+    }
+    if let Some(row) = r.rows.get(r.row) {
+        h.center(4, 4, &format!(" {} ", r.read(*row).4.to_uppercase()));
+    }
+    h.lists = [left, right];
 }
 pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, String)]) -> Hud {
     use nominal::sim::Tool;
@@ -874,6 +965,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         return h;
     }
 
+    if let Some(r) = &s.range {
+        range(&mut h, r);
+    }
     h.grid[256] = 1;
     if s.design.is_some() && !s.on_station_deck() {
         let glass = on_glass(s);
@@ -980,7 +1074,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         h.center(51, 4, " V   RELOAD ");
                     }
                 } else if s.tool == Tool::Extinguisher {
-                    let n = s.arms.bottle / nominal::arms::BOTTLE * 100.;
+                    let n = s.arms.bottle / nominal::tune::SPRAY_TIME.get() * 100.;
                     let style = if n < 20. { 2 } else { 4 };
                     h.line(78, 53, style, &format!(" SPRAY {n:.0} % "));
                     h.center(51, 4, " HOLD ON THE BASE OF A FIRE ");
@@ -989,10 +1083,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     if s.scrap_ahead(s.torch()).is_some() {
                         h.center(51, 3, " HOLD AND SWEEP TO CUT ");
                     } else {
-                        h.center(51, 4, " THE LASER ONLY CUTS SCRAP, UP TO 3 M AWAY ");
+                        let far = s.torch() * 0.05;
+                        h.center(51, 4, &format!(" THE LASER ONLY CUTS SCRAP, UP TO {far:.0} M AWAY "));
                     }
                 } else if let Some((_, k)) = s.aimed_mount() {
-                    let name = s.job.as_ref().map_or("", |j| j.mounts[k].name);
+                    let name = s.mounts()[k].name;
                     let text = if s.sawn() > 0. {
                         format!(" FREEING {name}   {:.0} % ", s.sawn() * 100.)
                     } else {
@@ -1039,18 +1134,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Heal => " PATCH THEM UP ".to_owned(),
                         Offer::Breathe => " PUT IT ON   /   2 MINUTES OF AIR ".to_owned(),
                         Offer::Plant => {
-                            format!(" SET THE CHARGE   /   {:.0} S FUSE ", nominal::arms::FUSE)
+                            format!(" SET THE CHARGE   /   {:.0} S FUSE ", nominal::tune::CHARGE_FUSE.get())
                         }
                     },
                 );
             } else if let Some(i) = s.aimed_port().filter(|_| s.aimed_item().is_none()) {
                 let p = &grid.pods[i];
                 let most = p.stats.get(Stat::Rounds).floor();
-                let case = match p.system {
-                    System::Torpedo => "TORPEDOES",
-                    System::Chaingun => "SHELLS",
-                    _ => "SLUGS",
-                };
+                let case = p.system.ammo().unwrap_or("SLUGS");
                 let text = if p.rounds < most {
                     format!("BRING {case} HERE")
                 } else {
@@ -1270,7 +1361,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             }
         }
         Mode::Console(Role::Weapons) if s.guiding().is_some() => {
-            use nominal::torpedo::{ARM, MOTOR};
+            let arm = nominal::tune::TORPEDO_ARM.get();
+            let motor = nominal::tune::TORPEDO_MOTOR.get();
             let t = s.guiding().unwrap();
             h.center(2, 3, " TV LINK ");
             let range = s.subject().map_or(String::new(), |o| {
@@ -1280,17 +1372,17 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     o.flight.pos.distance(t.pos)
                 )
             });
-            let state = if t.age < ARM {
+            let state = if t.age < arm {
                 "ARMING"
-            } else if t.age > MOTOR {
+            } else if t.age > motor {
                 "MOTOR OUT"
             } else {
                 "ARMED"
             };
-            let motor = (MOTOR - t.age).max(0.);
+            let motor = (motor - t.age).max(0.);
             h.center(
                 51,
-                if t.age < ARM { 2 } else { 3 },
+                if t.age < arm { 2 } else { 3 },
                 &format!(" {range}{state}    MOTOR {motor:4.1} S "),
             );
             h.center(
@@ -1333,7 +1425,17 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     let packs: f32 = grid.pods.iter().map(|p| p.charge).sum();
                     format!(" BEAM  30 M    {hot:.0} C    BUS {bus:02.0} MW    PACKS {packs:.0} MJ    HOLD TO CUT    F RELEASE ")
                 }
-                System::Chaingun => {
+                System::Pulse => {
+                    let packs: f32 = grid.pods.iter().map(|p| p.charge).sum();
+                    let far = nominal::tune::PULSE_REACH.get() * 0.05;
+                    format!(" PULSE  {far:.0} M    {hot:.0} C    BUS {bus:02.0} MW    PACKS {packs:.0} MJ    HOLD TO FIRE    F RELEASE ")
+                }
+                System::Artillery | System::Fragcannon => format!(
+                    " {} {left:.0}    CASES {more}    {:04.1} S    F RELEASE ",
+                    g.kind.ammo().unwrap(),
+                    g.cooldown
+                ),
+                System::Chaingun | System::Autocannon => {
                     format!(" SHELLS {left:3.0}    CASES {more}    {hot:.0} C    HOLD TO FIRE    F RELEASE ")
                 }
                 _ => format!(
@@ -1347,7 +1449,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 2,
                 if !fed {
                     " OFFLINE "
-                } else if g.kind != System::Beam && left < 1. {
+                } else if g.kind.ammo().is_some() && left < 1. {
                     if pod.loading > 0. {
                         " LOADING "
                     } else {

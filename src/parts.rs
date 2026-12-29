@@ -3,7 +3,7 @@
 pub use crate::modules::{across, TILE};
 use crate::modules::{
     at_spot, find, slot_half, Class, Hardpoint, Module, Port, Shape, Size, Stat, Store, System,
-    CASES, WALL,
+    CASES, KINDS, WALL,
 };
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::collections::HashMap;
@@ -78,7 +78,7 @@ pub struct Part {
     /// Which run it was built in, deciding its stats. 0 is factory spec.
     pub run: u32,
     /// Cases of each kind in `CASES`. None is what the module comes with.
-    pub stock: Option<[u8; 3]>,
+    pub stock: Option<[u8; KINDS]>,
 }
 impl Part {
     pub fn new(id: &str, at: [i32; 3], rot: u8) -> Self {
@@ -91,7 +91,7 @@ impl Part {
         }
     }
     /// How many cases of each kind a magazine carries.
-    pub fn cases(&self) -> [u8; 3] {
+    pub fn cases(&self) -> [u8; KINDS] {
         cases(self.module, self.stock)
     }
     /// One more case of kind `k`, in place of whatever there is most of.
@@ -188,10 +188,10 @@ pub struct Gear {
     pub turn: u8,
     pub run: u32,
     /// Cases of each kind, for a magazine.
-    pub stock: Option<[u8; 3]>,
+    pub stock: Option<[u8; KINDS]>,
 }
 /// How many cases of each kind a magazine carries.
-pub fn cases(module: Module, stock: Option<[u8; 3]>) -> [u8; 3] {
+pub fn cases(module: Module, stock: Option<[u8; KINDS]>) -> [u8; KINDS] {
     stock.unwrap_or_else(|| {
         let held = |id: &str| {
             let holds = module.store.iter().flat_map(|s| &s.holds);
@@ -200,11 +200,11 @@ pub fn cases(module: Module, stock: Option<[u8; 3]>) -> [u8; 3] {
         CASES.map(held)
     })
 }
-fn restocked(module: Module, stock: Option<[u8; 3]>, k: usize) -> Option<[u8; 3]> {
+fn restocked(module: Module, stock: Option<[u8; KINDS]>, k: usize) -> Option<[u8; KINDS]> {
     let mut n = cases(module, stock);
     let room: i32 = module.store.iter().map(Store::places).sum();
     if n.iter().map(|n| *n as i32).sum::<i32>() >= room {
-        let most = (0..3).filter(|i| *i != k).max_by_key(|&i| n[i]).unwrap();
+        let most = (0..KINDS).filter(|i| *i != k).max_by_key(|&i| n[i]).unwrap();
         if n[most] == 0 {
             return stock;
         }
@@ -214,18 +214,31 @@ fn restocked(module: Module, stock: Option<[u8; 3]>, k: usize) -> Option<[u8; 3]
     Some(n)
 }
 /// Whether a magazine can carry what is written down for it.
-pub fn sound_stock(module: Module, stock: Option<[u8; 3]>) -> bool {
+pub fn sound_stock(module: Module, stock: Option<[u8; KINDS]>) -> bool {
     let room: i32 = module.store.iter().map(Store::places).sum();
     let held: i32 = cases(module, stock).iter().map(|n| *n as i32).sum();
     stock.is_none() || module.system == System::Magazine && held <= room
 }
-/// "slugs,shells,torpedoes", if there is any.
-fn read_stock(text: Option<&&str>) -> Option<Option<[u8; 3]>> {
+/// "slugs,shells,torpedoes,heavy shells", if there is any.
+fn read_stock(text: Option<&&str>) -> Option<Option<[u8; KINDS]>> {
     let Some(text) = text else {
         return Some(None);
     };
     let n: Option<Vec<u8>> = text.split(',').map(|n| n.parse().ok()).collect();
-    Some(Some(<[u8; 3]>::try_from(n?).ok()?))
+    let mut n = n?;
+    // Older files have no heavy shells.
+    if n.len() == KINDS - 1 {
+        n.push(0);
+    }
+    Some(Some(<[u8; KINDS]>::try_from(n).ok()?))
+}
+/// The same back again, after a space. Heavy shells are left out if there are none.
+fn write_stock(stock: Option<[u8; KINDS]>) -> String {
+    match stock {
+        None => String::new(),
+        Some([a, b, c, 0]) => format!(" {a},{b},{c}"),
+        Some([a, b, c, d]) => format!(" {a},{b},{c},{d}"),
+    }
 }
 /// Quarter turns that put the top of something on a wall towards the ceiling.
 pub fn upright(dir: IVec3) -> u8 {
@@ -865,7 +878,7 @@ impl Design {
         Ok(())
     }
     /// One line per module: id, tile, orientation, run, and for a magazine its
-    /// cases of slugs, shells and torpedoes. Equipment follows as
+    /// cases as in `read_stock`. Equipment follows as
     /// @id, tile, side, slot, quarter turns, run.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
@@ -875,9 +888,7 @@ impl Design {
                 "{} {} {} {} {} {}",
                 p.module.id, t.x, t.y, t.z, p.rot, p.run
             );
-            if let Some([a, b, c]) = p.stock {
-                out += &format!(" {a},{b},{c}");
-            }
+            out += &write_stock(p.stock);
             out.push('\n');
         }
         for g in &self.gear {
@@ -887,9 +898,7 @@ impl Design {
                 "@{} {} {} {} {side} {} {} {}",
                 g.module.id, t.x, t.y, t.z, g.slot, g.turn, g.run
             );
-            if let Some([a, b, c]) = g.stock {
-                out += &format!(" {a},{b},{c}");
-            }
+            out += &write_stock(g.stock);
             out.push('\n');
         }
         out

@@ -6,17 +6,9 @@ use crate::{
     parts::TILE,
     sim::Sim,
     torpedo::{noise, Flash, Frag},
+    tune::*,
 };
 use glam::{IVec3, Vec3, Vec3Swizzles};
-/// Share of a module's cells that may be shot out of it before it comes apart.
-pub const RUIN: f32 = 0.3;
-/// Every cell torn out counts as this many, for the cracks around it.
-const CRACKS: f32 = 2.;
-/// Chance that a hole through wiring or through a machine starts a fire.
-const SPARK: f32 = 0.35;
-/// Splinters: metres per second, and seconds in flight.
-const SPLINTER: f32 = 55.;
-const SPLINTER_LIFE: f32 = 0.35;
 impl Sim {
     /// Count what every module is made of, once it is built.
     pub(crate) fn tally_cells(&mut self) {
@@ -36,6 +28,9 @@ impl Sim {
     /// through, and may set it on fire.
     pub fn gouge(&mut self, a: Vec3, b: Vec3, r: f32) -> usize {
         self.provoke();
+        if self.range.is_some() {
+            self.note_hole(a, b);
+        }
         let mid = ((a + b) * 0.5).floor().as_ivec3();
         let gear = self.ship.gear_at(mid);
         let pod = gear.or_else(|| self.ship.tile_pod(mid.as_vec3() + 0.5));
@@ -54,11 +49,11 @@ impl Sim {
             return n;
         };
         let p = &mut self.ship.pods[i];
-        p.scars += n as f32 * CRACKS;
+        p.scars += n as f32 * HULL_CRACKS.get();
         let machine = !matches!(p.system, System::None) && gear.is_none();
-        p.doomed |= !p.wrecked && p.built > 0 && p.scars > p.built as f32 * RUIN;
+        p.doomed |= !p.wrecked && p.built > 0 && p.scars > p.built as f32 * HULL_RUIN.get();
         if lit && (wired || machine) {
-            let chance = if wired { SPARK } else { SPARK * 0.5 };
+            let chance = if wired { HULL_SPARK.get() } else { HULL_SPARK.get() * 0.5 };
             if noise(self.ordnance.roll()) < chance {
                 let way = (b - a).normalize_or(Vec3::X);
                 // On whichever side there is air.
@@ -92,10 +87,13 @@ impl Sim {
             self.ordnance.frags.push(Frag {
                 by: self.doer,
                 pos,
-                velocity: own + d * SPLINTER * fast,
-                life: SPLINTER_LIFE,
+                velocity: own + d * SPLINTER_SPEED.get() * fast,
+                life: SPLINTER_LIFE.get(),
                 punch: 1,
                 splinter: true,
+                bite: (3., 0.8),
+                harm: SPLINTER_HARM.get(),
+                swath: 0.5,
             });
         }
     }
@@ -134,7 +132,7 @@ impl Sim {
         p.charge = 0.;
         let (center, gear, normal) = (p.center, p.bounds, p.normal);
         let bang = match p.system {
-            System::Reactor | System::Tank | System::Torpedo | System::Magazine => 1.6,
+            System::Reactor | System::Tank | System::Torpedo | System::Artillery | System::Magazine => 1.6,
             _ if gear.is_some() => 0.4,
             _ => 1.,
         };

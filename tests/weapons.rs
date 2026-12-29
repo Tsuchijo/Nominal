@@ -126,6 +126,9 @@ fn loaded_by_hand_through_the_wall() {
         ("RAIL_TURRET", "SLUGS"),
         ("CHAIN_TURRET", "SHELLS"),
         ("TORPEDO_LAUNCHER", "TORPEDO"),
+        ("AUTOCANNON", "SHELLS"),
+        ("BURST_TURRET", "SLUGS"),
+        ("FRAG_CANNON", "SHELLS"),
     ] {
         for (side, dir) in SIDES {
             let mut d = plain();

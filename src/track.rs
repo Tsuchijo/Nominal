@@ -119,7 +119,7 @@ impl Sim {
             }
         }
         for t in &self.ordnance.torpedoes {
-            add(Target::Torpedo(t.id), "TORPEDO", t.pos, t.velocity, 1.);
+            add(Target::Torpedo(t.id), t.name(), t.pos, t.velocity, 1.);
         }
         for b in &self.debris.bodies {
             if b.drone && b.rest.is_some() {

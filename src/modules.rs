@@ -115,6 +115,16 @@ pub enum System {
     Chaingun,
     Beam,
     Torpedo,
+    /// High explosive rounds, one at a time.
+    Autocannon,
+    /// Heavy shells that burst into fragments. See torpedo.rs.
+    Artillery,
+    /// Burns off the surface from far away.
+    Pulse,
+    /// Slugs in volleys.
+    Burstrail,
+    /// A cloud of fragments for close by.
+    Fragcannon,
     Magazine,
     Tank,
     Rcs,
@@ -149,8 +159,26 @@ impl System {
     pub fn weapon(self) -> bool {
         matches!(
             self,
-            System::Railgun | System::Chaingun | System::Beam | System::Torpedo
+            System::Railgun
+                | System::Chaingun
+                | System::Beam
+                | System::Torpedo
+                | System::Autocannon
+                | System::Artillery
+                | System::Pulse
+                | System::Burstrail
+                | System::Fragcannon
         )
+    }
+    /// What a weapon is loaded with. None if it needs nothing.
+    pub fn ammo(self) -> Option<&'static str> {
+        match self {
+            System::Railgun | System::Burstrail => Some("SLUGS"),
+            System::Chaingun | System::Autocannon | System::Fragcannon => Some("SHELLS"),
+            System::Torpedo => Some("TORPEDOES"),
+            System::Artillery => Some("HEAVY SHELLS"),
+            _ => None,
+        }
     }
     /// Screens, guns and lamps have a fixed amount of room in the shader.
     pub fn limit(self) -> usize {
@@ -165,7 +193,8 @@ impl System {
             System::Railgun | System::Floodlight => 4,
             // Shares its console screen with the guns.
             System::Torpedo | System::Beam => 2,
-            System::Chaingun => 4,
+            System::Chaingun | System::Autocannon | System::Burstrail => 4,
+            System::Artillery | System::Pulse | System::Fragcannon => 2,
             // As many as the helm can show, and some for the inside of a hangar.
             System::Camera => crate::camera::MOST + 4,
             _ => usize::MAX,
@@ -523,7 +552,8 @@ pub struct ItemSpec {
     pub tool: Option<crate::sim::Tool>,
 }
 /// What a magazine can be stocked with, by item id.
-pub const CASES: [&str; 3] = ["SLUGS", "SHELLS", "TORPEDO"];
+pub const CASES: [&str; KINDS] = ["SLUGS", "SHELLS", "TORPEDO", "HEAVY_SHELL"];
+pub const KINDS: usize = 4;
 pub struct Catalog {
     pub specs: Vec<Spec>,
     pub items: Vec<ItemSpec>,

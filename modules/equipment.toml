@@ -496,3 +496,82 @@ draw = [
   { drum = [0, 8, 0, 6], axis = "y", r = [8, 6], m = "white" },
   { drum = [0, 5, 0, 1], axis = "y", r = [10, 10], m = "orange" },
 ]
+
+[[module]]
+id = "AUTOCANNON"
+like = "RAIL_TURRET"
+name = "AUTOCANNON"
+note = "EXPLOSIVE ROUNDS, 100 A MINUTE. WRECKS WHAT IS ON THE HULL. LOAD SHELLS"
+system = "autocannon"
+price = 7000
+stats = { mass = 4, shot = 0, draw = 0.8, rounds = 40, heat = 7 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [13, 13], m = "dark" },
+  { box = [-9, 3, -9, 9, 10, 10], m = "grey" },
+  { box = [-10, 5, -5, 10, 8, 6], m = "white" },
+  { box = [-10, 4, 7, 10, 9, 8], m = "orange" },
+  { drum = [0, 11, 0, 3], axis = "y", r = [8, 5], m = "white" },
+]
+
+[[module]]
+id = "ARTILLERY"
+like = "RAIL_TURRET"
+name = "HEAVY ARTILLERY"
+note = "TWO FAST SHELLS FULL OF FRAGMENTS, THEN LOAD MORE BY HAND. A FINISHER"
+system = "artillery"
+mount = "large"
+price = 11000
+stats = { mass = 9, toughness = 1.8, shot = 0, draw = 0.8, rounds = 2, heat = 6 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [19, 19], m = "dark" },
+  { drum = [0, 3, 0, 5], axis = "y", r = [17, 16], m = "white" },
+  { drum = [0, 4, 0, 2], axis = "y", r = [17.6, 17.6], m = "orange" },
+  { box = [-12, 8, -10, 12, 12, 14], m = "grey" },
+  { box = [-8, 13, -6, 8, 15, 11], m = "white" },
+]
+
+[[module]]
+id = "PULSE_TURRET"
+like = "RAIL_TURRET"
+name = "PULSE LASER"
+note = "BURNS OFF THE SURFACE FROM 400 M. HUGE DRAW, VERY HOT. NEEDS NO AMMUNITION"
+system = "pulse"
+price = 9000
+stats = { mass = 4.5, shot = 20, rounds = 0, heat = 30 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [13, 13], m = "dark" },
+  { drum = [0, 3, 0, 9], axis = "y", r = [9, 9], m = "grey" },
+  { drum = [0, 4, 0, 1], axis = "y", r = [11, 11], m = "copper", repeat = [4, 0, 2, 0] },
+  { drum = [0, 12, 0, 3], axis = "y", r = [7, 4], m = "mint" },
+]
+
+[[module]]
+id = "BURST_TURRET"
+like = "RAIL_TURRET"
+name = "BURST RAILGUN"
+note = "THREE LIGHT SLUGS AT A TIME. HUNGRY FOR AMMUNITION. LOAD SLUGS"
+system = "burstrail"
+price = 9500
+stats = { mass = 4.5, shot = 20, rounds = 12, heat = 16 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [13, 13], m = "dark" },
+  { box = [-10, 3, -10, 10, 9, 10], m = "white" },
+  { box = [-11, 4, -7, 11, 5, 7], m = "orange" },
+  { box = [-9, 10, -8, 9, 12, 9], m = "grey" },
+  { box = [-6, 13, -5, 6, 14, 6], m = "copper" },
+]
+
+[[module]]
+id = "FRAG_CANNON"
+like = "RAIL_TURRET"
+name = "FRAG CANNON"
+note = "A CLOUD OF FRAGMENTS. DEADLY CLOSE BY AND TO ANYONE OUTSIDE. LOAD SHELLS"
+system = "fragcannon"
+price = 6000
+stats = { mass = 4, shot = 0, draw = 0.5, rounds = 10, heat = 5 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [13, 13], m = "dark" },
+  { drum = [0, 3, 0, 7], axis = "y", r = [12, 10], m = "grey" },
+  { box = [-12, 4, -3, 12, 6, 3], m = "orange" },
+  { drum = [0, 10, 0, 4], axis = "y", r = [9, 6], m = "dark" },
+]

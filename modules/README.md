@@ -17,6 +17,8 @@ stats = { power = 13, heat = 11 }
 
 To try modules without rebuilding, put them in any folder and run with `NOMINAL_MODULES=/path/to/folder`. A module with an existing `id` replaces the built-in one. Mistakes are skipped and shown in orange at the bottom of the shipyard, with the file and module name.
 
+To try a weapon, run `cargo run --release --locked -- --range NAME`. How hard each kind of weapon hits is in `balance.toml`, and is the same for all weapons of one `system`. The stats here are for each module.
+
 After adding one, run `cargo test --release`, and for a room add `-- --include-ignored`. The tests dock every hull module and mount every piece of equipment, then check that nothing floats free.
 
 ## Fields
@@ -86,6 +88,9 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `railgun` | `shot`, `rounds`, `heat` |
 | `chaingun` | `draw`, `rounds`, `heat` |
 | `beam` | `shot` (draw while cutting), `heat` |
+| `burstrail` | `shot`, `rounds` (one for each slug), `heat` |
+| `autocannon`, `artillery`, `fragcannon` | `rounds`, `draw`, `heat`. They share a circuit, CANNONS |
+| `pulse` | `shot` (draw during a pulse), `heat` |
 | `magazine` | Its store feeds point defense on the same trunk |
 | `torpedo` | `rounds`, `draw`, `heat` |
 | `pointdefense` | `rounds`, `draw`, `heat` |

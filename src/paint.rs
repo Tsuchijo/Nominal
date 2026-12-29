@@ -472,6 +472,9 @@ impl Painter {
                 // Below the last line of text there.
                 self.figure(&mut c, s, [30. * u, 252. * u], u);
             }
+            if overlay && !yard {
+                self.lists(&mut c, hud, u);
+            }
             return c;
         }
         // The first word says whether there is a crosshair.
@@ -497,9 +500,13 @@ impl Painter {
         if !overlay {
             return c;
         }
+        // Lists take the place of everything at the upper left.
+        let lists = !hud.lists[0].is_empty();
+        all.retain(|r| !lists || r.col > 3 || r.row >= 45);
         // What moves goes below what does not.
         self.tags(&mut c, &hud.tags, cell, pitch, u);
-        let figure = aim && !covered;
+        self.lists(&mut c, hud, u);
+        let figure = aim && !covered && !lists;
         let show = self.vitals.show;
         let aside = if figure { show * show * (3. - 2. * show) * ASIDE * u } else { 0. };
         let walking = s.mode == Mode::Suit && aim;
@@ -555,6 +562,36 @@ impl Painter {
             self.crosshair(&mut c, u);
         }
         c
+    }
+    /// Small print at both sides, a name and a value on every line.
+    fn lists(&mut self, c: &mut Canvas, hud: &Hud, u: f32) {
+        const TALL: f32 = 18.4;
+        let t = theme();
+        for (k, list) in hud.lists.iter().enumerate() {
+            let w = [330., 250.][k] * u;
+            let x = if k == 0 { 30. * u } else { c.w - 30. * u - w };
+            for (n, (style, name, value)) in list.iter().enumerate() {
+                let b = Box2 { x: c.snap(x), y: c.snap(([30., 102.][k] + n as f32 * TALL) * u), w, h: (TALL * u).ceil() };
+                let (fill, ink) = match style {
+                    2 => (t.plate, t.bad),
+                    3 => (t.on, t.on_text),
+                    1 => (t.plate, t.dim),
+                    _ => (t.plate, t.text),
+                };
+                c.rect(b, 0., fill);
+                let (px, mid) = (14. * u, b.y + b.h * 0.5);
+                let left = c.text(&mut self.fonts, Face::Clean, name, px, x + 10. * u, mid, Align::Left, ink);
+                // As much of a long value as there is space for.
+                let room = w - left - 30. * u;
+                let mut value = value.as_str();
+                while !value.is_empty() && self.fonts.width(Face::Clean, value, px) > room {
+                    let mut all = value.chars();
+                    all.next_back();
+                    value = all.as_str();
+                }
+                c.text(&mut self.fonts, Face::Clean, value, px, x + w - 10. * u, mid, Align::Right, ink);
+            }
+        }
     }
     fn tags(&mut self, c: &mut Canvas, tags: &[Tag], cell: f32, pitch: f32, u: f32) {
         c.loose = true;

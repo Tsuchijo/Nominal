@@ -105,6 +105,9 @@ pub enum Device {
     Rail,
     Chain,
     Beam,
+    Pulse,
+    /// Autocannons, artillery and frag cannons.
+    Cannon,
     Tube,
     Rcs,
     Radiator,
@@ -959,7 +962,7 @@ impl Ship {
             for c in self.circuits.iter_mut().filter(|c| c.pod == p.spec.id) {
                 let allowed = match c.device {
                     Device::Propulsion => p.terminal,
-                    Device::Rail | Device::Beam => p.terminal && !local,
+                    Device::Rail | Device::Beam | Device::Pulse => p.terminal && !local,
                     Device::Boost => p.terminal && drive_live,
                     Device::Light(_) | Device::Guidance => true,
                     _ => p.terminal,

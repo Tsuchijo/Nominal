@@ -1,7 +1,8 @@
 //! Fuel, heat and maneuvering for yard-built ships. Everything here is driven
 //! by module stats, so new modules rarely need changes in this file.
 use crate::{
-    gunnery::{Shot, SHELL},
+    gunnery::Shot,
+    tune::*,
     modules::{Stat, System},
     ship::{Device, Ship},
     sim::{Sim, DT},
@@ -138,7 +139,8 @@ impl Ship {
             out.0 += match p.system {
                 System::Reactor => h * (0.15 + 0.85 * busy),
                 // Guns only heat up while firing.
-                System::Railgun | System::Chaingun | System::Beam | System::Crafter => 0.,
+                System::Crafter => 0.,
+                s if s.weapon() && s != System::Torpedo => 0.,
                 System::Engine => {
                     let k = (0..3).find(|&k| p.facing[k] != 0).unwrap_or(2);
                     ways[2 * k + (p.facing[k] > 0) as usize] += h;
@@ -154,27 +156,9 @@ impl Ship {
         out
     }
 }
-/// Point defense: how fast the turret swings in radians per second, how closely
-/// it must bear before it counts as on target, and how long it then takes to
-/// open fire.
-const SWING: f32 = 1.1;
+/// How closely point defense must bear before it counts as on target. The rest
+/// about it is in balance.toml.
 const BEARING: f32 = 0.05;
-const SETTLE: f32 = 0.6;
-/// Seconds it has to follow each torpedo before it may fire. At this many, one
-/// launched from within about 50 m gets there first, and one from 60 m does not.
-const LOCK_ON: f32 = 1.4;
-/// Turrets on one ship follow torpedoes together. Each other one that works takes
-/// this much off, down to the least it can be.
-const SHARED: f32 = 0.07;
-const QUICKEST: f32 = 0.3;
-/// Seconds it takes to notice a change of course. Weaving stays ahead of it.
-const NOTICE: f32 = 0.6;
-/// How much wider it shoots, in radians, for each metre per second sideways by
-/// which its guess is out.
-const DODGE: f32 = 0.01;
-/// Seconds between shots, and how far off one may go in radians.
-const GUARD_CYCLE: f32 = 0.08;
-const GUARD_SPREAD: f32 = 0.014;
 impl Sim {
     /// Direction of the sun in ship axes.
     pub fn sun(&self) -> Vec3 {
@@ -315,7 +299,7 @@ impl Sim {
                     reject += p.stats.get(Stat::Cooling) * (self.coolant / 80.).clamp(0., 1.6);
                     0.
                 }
-                System::Railgun | System::Chaingun | System::Beam => {
+                s if s.weapon() && s != System::Torpedo => {
                     (self.guns.iter().any(|g| g.pod == i && g.pulse > 0.)) as u8 as f32
                 }
                 System::Battery => (-p.net).max(0.) / p.stats.get(Stat::Discharge).max(0.1),
@@ -397,7 +381,7 @@ impl Sim {
                 && self.ship.live_at(Device::PointDefense, p.spec.id)
         });
         let others = others.count().saturating_sub(1);
-        let lock_on = (LOCK_ON - SHARED * others as f32).max(QUICKEST);
+        let lock_on = (GUARD_LOCK_ON.get() - GUARD_SHARED.get() * others as f32).max(GUARD_QUICKEST.get());
         for i in 0..self.ship.pods.len() {
             let p = &self.ship.pods[i];
             if p.system != System::PointDefense {
@@ -411,11 +395,11 @@ impl Sim {
             .flatten();
             let swing = |aim: Vec3, to: Vec3| {
                 let d = to - aim;
-                (aim + d.clamp_length_max(SWING * DT)).normalize_or(to)
+                (aim + d.clamp_length_max(GUARD_SWING.get() * DT)).normalize_or(to)
             };
             let Some(j) = target else {
                 let p = &mut self.ship.pods[i];
-                p.timer = SETTLE;
+                p.timer = GUARD_SETTLE.get();
                 p.mark = None;
                 p.aim = swing(p.aim, normal);
                 continue;
@@ -425,25 +409,27 @@ impl Sim {
             let turn = self.flight.attitude;
             let t = &self.ordnance.torpedoes[j];
             let (serial, seen, to) = (t.id, t.velocity, t.pos - from);
+            let share = if t.shell { HEAVY_GUARD_SHARE.get() } else { 1. };
             taken.push(serial);
             let p = &mut self.ship.pods[i];
             let course = match p.mark {
-                Some((n, v)) if n == serial => v + (seen - v) * (DT / NOTICE),
+                Some((n, v)) if n == serial => v + (seen - v) * (DT / GUARD_NOTICE.get()),
                 _ => seen,
             };
             if p.mark.is_none_or(|m| m.0 != serial) {
-                p.lock = lock_on;
+                p.lock = lock_on * share;
+                p.timer = p.timer.min(GUARD_SETTLE.get() * share);
             }
             p.lock -= DT;
             p.mark = Some((serial, course));
             let mut lead = to;
             for _ in 0..2 {
-                lead = to + (course - own) * (lead.length() / SHELL);
+                lead = to + (course - own) * (lead.length() / GUARD_SPEED.get());
             }
             let way = turn.inverse() * lead.normalize_or_zero();
             p.aim = swing(p.aim, way);
             if p.aim.distance(way) > BEARING {
-                p.timer = SETTLE;
+                p.timer = GUARD_SETTLE.get() * share;
                 continue;
             }
             let fooled = (seen - course).reject_from(to).length();
@@ -451,15 +437,15 @@ impl Sim {
             if p.timer > 0. || p.lock > 0. {
                 continue;
             }
-            p.timer += GUARD_CYCLE;
+            p.timer += GUARD_CYCLE.get();
             p.rounds -= 1.;
             let dry = p.rounds < 1.;
             let aim = turn * p.aim;
-            let aim = self.scatter(aim, GUARD_SPREAD + DODGE * fooled);
-            let mut shot = Shot::shell(from, own + aim * SHELL, self.slot);
+            let aim = self.scatter(aim, GUARD_SPREAD.get() + GUARD_DODGE.get() * fooled);
+            let mut shot = Shot::shell(from, own + aim * GUARD_SPEED.get(), self.slot);
             shot.quiet = true;
             // Shells burst just past the target, so strays do not travel on.
-            shot.life = lead.length() / SHELL * 1.1 + 2. * DT;
+            shot.life = lead.length() / GUARD_SPEED.get() * 1.1 + 2. * DT;
             self.ordnance.shots.push(shot);
             self.announce(if dry {
                 "POINT DEFENSE EMPTY"

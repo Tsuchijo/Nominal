@@ -13,6 +13,7 @@ use crate::{
     sim::{Mode, Sim, Tool, DT, RADIUS},
     story::Errand,
     torpedo::noise,
+    tune::{AUTO_SPEED, BURST_SPEED, CHAIN_SPEED, FRAG_SPEED, HEAVY_SPEED, PULSE_REACH, RAIL_SPEED},
 };
 use glam::{IVec3, Quat, Vec3};
 use std::collections::{HashMap, VecDeque};
@@ -183,10 +184,15 @@ pub struct Mind {
     told: Option<Order>,
     /// The people of their ship are at peace with the players.
     peace: bool,
+    /// Only there to be shot at, on the range.
+    dummy: bool,
 }
 /// How few have to be left for all of them to go after boarders.
 const LAST: usize = 2;
 impl Mind {
+    pub(crate) fn dummy() -> Self {
+        Self { dummy: true, ..Default::default() }
+    }
     /// Nobody expects them back at their station for now.
     pub(crate) fn leave_post(&mut self) {
         self.post = None;
@@ -298,7 +304,7 @@ impl Sim {
         last.unwrap_or(FOE).max(FOE)
     }
     /// Somebody new on the ship in front, with nothing in hand.
-    fn stranger(&self, id: usize) -> Crew {
+    pub(crate) fn stranger(&self, id: usize) -> Crew {
         let mut person = Crew::from(self);
         person.id = id;
         person.slot = self.slot;
@@ -533,7 +539,7 @@ impl Sim {
         if !self.foes.iter().any(|f| f.person.slot == slot) {
             return;
         }
-        let home = slot != 0 && !self.at_station();
+        let home = slot != 0 && !self.at_station() && self.range.is_none();
         // Not all ships at once.
         let turn = self.timer + 0.37 * slot.saturating_sub(1) as f32;
         let there = self.prey.is_some_and(|n| self.vessel(n).is_some_and(|o| !o.derelict));
@@ -610,7 +616,12 @@ impl Sim {
         if !self.ship.tripped || self.prey.is_none() || noise(self.ordnance.roll()) < 0.6 {
             return;
         }
-        for device in [Device::Floodlight, Device::Beam, Device::PointDefense] {
+        for device in [
+            Device::Floodlight,
+            Device::Beam,
+            Device::Pulse,
+            Device::PointDefense,
+        ] {
             for i in 0..self.ship.circuits.len() {
                 let wanted = self.ship.circuits.iter().filter(|c| c.requested);
                 let load: f32 = wanted.map(|c| c.mw).sum();
@@ -766,6 +777,8 @@ impl Sim {
                 self.mode = Mode::Suit;
             }
             Input::default()
+        } else if f.dummy {
+            Input { brake: true, ..Default::default() }
         } else {
             self.keep_alive(f);
             match self.obey(f, calm, prey) {
@@ -1316,9 +1329,13 @@ impl Sim {
             let g = &s.guns[k];
             let from = s.global(g.pivot);
             let fast = match g.kind {
-                System::Chaingun => crate::gunnery::SHELL,
-                System::Torpedo | System::Beam => 1e6,
-                _ => crate::gunnery::SLUG,
+                System::Chaingun => CHAIN_SPEED.get(),
+                System::Autocannon => AUTO_SPEED.get(),
+                System::Artillery => HEAVY_SPEED.get(),
+                System::Fragcannon => FRAG_SPEED.get(),
+                System::Burstrail => BURST_SPEED.get(),
+                System::Torpedo | System::Beam | System::Pulse => 1e6,
+                _ => RAIL_SPEED.get(),
             };
             let to = target + f.miss - from;
             let lead = to + (speed - s.drift(from)) * (to.length() / fast);
@@ -1330,6 +1347,10 @@ impl Sim {
         };
         let range = |s: &Sim, k: usize| match s.guns[k].kind {
             System::Chaingun => 260.,
+            System::Autocannon => 320.,
+            System::Artillery => 400.,
+            System::Pulse => PULSE_REACH.get() * 0.05,
+            System::Fragcannon => 35.,
             System::Beam => 27.,
             System::Torpedo => 420.,
             _ => 900.,
@@ -1342,7 +1363,7 @@ impl Sim {
             let (yaw, pitch, far, bears) = aim(s, k);
             let turn = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch);
             let way = g.base * turn * Vec3::NEG_Z;
-            let fed = g.kind == System::Beam || p.rounds >= 1.;
+            let fed = g.kind.ammo().is_none() || p.rounds >= 1.;
             let ready = g.kind != System::Torpedo || f.tubes <= 0.;
             let up = s.ship.live_at(g.device(), p.spec.id);
             up && fed && ready && bears && far < range(s, k) && s.clear_shot(k, way)
@@ -1384,7 +1405,7 @@ impl Sim {
         }
         match kind {
             // In bursts.
-            System::Chaingun | System::Beam => {
+            System::Chaingun | System::Beam | System::Autocannon | System::Pulse => {
                 if f.burst < 1.4 {
                     self.fire();
                 }

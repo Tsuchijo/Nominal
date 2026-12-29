@@ -1,0 +1,210 @@
+# How strong weapons and tools are, and how much people and ships take. The game is
+# built with these numbers. Try them out on the gun range, which reads this file and
+# writes it: cargo run --release --locked -- --range
+#
+# One number on each line, with a remark that the range shows. A cell is 5 cm. Harm
+# is a share of somebody's torso, so 1 kills with a hit there.
+
+[railgun]
+speed = 600             # Metres per second
+punch = 60              # Cells of hull it goes through. A wall is 7 thick
+hole = 2.6              # Radius of the hole, in cells
+cycle = 1.8             # Seconds between shots
+harm = 3.0              # To whoever is in the way
+splinters = 16          # Off the inside of every wall it goes through
+shock = 0.7             # Force of the blast at every wall
+shock_reach = 26        # Cells at which that has fallen to half
+
+[chaingun]
+speed = 400             # Metres per second
+punch = 12              # Cells of equipment it goes through
+hole = 1.6              # Radius of the hole, in cells
+cycle = 0.05            # Seconds between shots
+spread = 0.005          # How far shells stray, in radians
+harm = 0.7              # To whoever is in the way
+chip = 25               # Shells on one spot of plain hull to break a chip out
+splinters = 4           # When one comes through a wall
+
+[beam]
+reach = 600             # Cells. 20 to a metre
+burn = 120              # Cells of plain hull it gets through in one go
+depth = 140             # How far past the surface it cuts, in cells
+width = 2.4             # Radius of the cut, in cells
+dwell = 0.3             # Seconds held still until it burns on deeper
+slash = 1.2             # Harm to whoever a cut goes through
+scorch = 4.0            # Harm each second in the open beam
+
+[torpedo]
+speed = 45              # Metres per second, over that of the ship
+push = 30               # How hard the motor corrects, in m/s2
+eject = 14              # Speed out of the tube, in metres per second
+turn = 1.5              # Radians per second
+motor = 10              # Seconds that the motor burns
+life = 14               # Seconds until it blows itself up
+arm = 0.7               # Seconds until the warhead is live
+reload = 4.0            # Seconds between launches
+fuse = 60               # Goes off this many cells short of a hull
+crater = 6              # Radius of the dent from the blast, in cells
+crater_depth = 6        # Cells
+fragments = 260         # Thrown by one warhead
+fragment_harm = 0.4     # To whoever one hits
+fragment_hole = 2.0     # Radius of the hole one makes, in cells
+fragment_depth = 9.0    # Cells. A plain wall is 7 thick
+shock = 1.4             # Force of the blast
+shock_reach = 45        # Cells at which that has fallen to half
+
+[autocannon]
+speed = 400             # Metres per second
+cycle = 0.6             # Seconds between shots
+spread = 0.003          # How far rounds stray, in radians
+dish = 11.0             # Radius of the ball that strips the surface of a hull
+dish_depth = 3.0        # Cells that it goes into the surface
+hole = 1.5              # Radius of the hole in the middle, in cells
+hole_depth = 11.0       # Cells. A wall is 7 thick
+gear_hole = 6.5         # Radius of what it tears out of equipment, in cells
+gear_depth = 5.0        # Cells into equipment
+harm = 1.5              # To whoever one hits
+splinters = 8           # Off the inside of a wall
+shock = 0.9             # Force of the blast
+shock_reach = 20        # Cells at which that has fallen to half
+
+[artillery]
+speed = 140             # Metres per second, over that of the ship
+cycle = 0.9             # Seconds between its two shots
+arm = 0.15              # Seconds until the warhead is live
+life = 7.0              # Seconds until it blows itself up
+fuse = 45               # Goes off this many cells short of a hull
+fragments = 320         # Thrown by one shell
+fragment_harm = 0.4     # To whoever one hits
+fragment_hole = 2.0     # Radius of the hole one makes, in cells
+fragment_depth = 9.0    # Cells. A plain wall is 7 thick
+shock = 1.4             # Force of the blast
+shock_reach = 45        # Cells at which that has fallen to half
+guard_range = 230       # Metres from which point defense goes for it
+guard_share = 0.35      # Share of the time that point defense needs for a torpedo
+
+[pulse_laser]
+reach = 8000            # Cells. 20 to a metre
+cycle = 0.5             # Seconds between pulses
+time = 0.3              # Seconds that each draws power and makes heat
+width = 9.0             # Radius of the ball that burns off the surface
+depth = 2.2             # Cells that it goes into the surface
+cloud = 1.8             # Cells deep a pit in a hull is when pulses get half as far
+cloud_gear = 6.0        # The same in equipment
+harm = 1.2              # To whoever is in the way
+
+[burst_railgun]
+speed = 600             # Metres per second
+volley = 3              # Slugs for each click
+gap = 0.08              # Seconds between those
+cycle = 3.0             # Seconds between volleys
+spread = 0.006          # How far slugs stray, in radians
+punch = 45              # Cells of hull one goes through. A wall is 7 thick
+hole = 2.3              # Radius of the hole, in cells
+
+[frag_cannon]
+speed = 240             # Metres per second
+cycle = 1.6             # Seconds between shots
+life = 0.6              # Seconds that fragments fly
+core = 200              # Fragments in the middle of the cloud
+core_spread = 0.12      # How wide those go, in radians
+halo = 220              # Fragments all around, for people
+halo_spread = 0.32      # How wide those go, in radians
+hole = 1.8              # Radius of the hole one makes, in cells
+depth = 3.5             # Cells. A plain wall is 7 thick
+harm = 5.0              # To whoever one hits
+swath = 8.0             # Cells from somebody that still count as a hit
+
+[point_defense]
+range = 90              # Metres
+swing = 1.1             # Radians per second
+settle = 0.6            # Seconds on target before it opens fire
+lock_on = 1.4           # Seconds it has to follow each torpedo first
+shared = 0.07           # Taken off that for every other turret
+quickest = 0.3          # The least that can leave, in seconds
+notice = 0.6            # Seconds to notice a change of course
+dodge = 0.01            # Radians it is off for each m/s of a swerve
+cycle = 0.08            # Seconds between shots
+spread = 0.014          # How far shells stray, in radians
+speed = 400             # Metres per second
+near = 0.3              # Metres from a torpedo that still kill it
+
+[pistol]
+harm = 0.3              # A suit takes part of it
+pellets = 1             # In one shot
+clip = 12               # Rounds in a magazine
+most = 60               # Rounds that somebody carries
+cycle = 0.22            # Seconds between shots
+reload = 1.4            # Seconds
+spread = 0.008          # How far rounds stray, in radians
+speed = 280             # Metres per second
+life = 0.8              # Seconds until a round is spent
+kick = 4.0              # Push on whoever fires, in cells per second
+
+[shotgun]
+harm = 0.14             # Of one pellet. A suit takes part of it
+pellets = 9             # In one shot
+clip = 6                # Rounds in a magazine
+most = 30               # Rounds that somebody carries
+cycle = 0.85            # Seconds between shots
+reload = 2.4            # Seconds
+spread = 0.06           # How far pellets stray, in radians
+speed = 280             # Metres per second
+life = 0.8              # Seconds until a pellet is spent
+kick = 22.0             # Push on whoever fires, in cells per second
+
+[charge]
+fuse = 5.0              # Seconds
+hole = 21               # Radius, in cells. A drone is 16 wide
+depth = 26              # Cells. A docked wall is about 20 thick
+shock = 1.1             # Force of the blast on the side it is stuck to
+shock_reach = 26        # Cells at which that has fallen to half
+shock_inside = 0.8      # Force on the far side of the wall
+splinters = 26          # Thrown out on the far side
+
+[laser]
+reach = 60              # Cells
+depth = 50              # Cells into whatever it hits
+
+[saw]
+reach = 60              # Cells
+time = 0.8              # Seconds to free a piece of equipment
+
+[extinguisher]
+time = 14               # Seconds of spray in a full one
+reach = 75              # Cells
+width = 0.3             # Half the angle of the cone, in radians
+strength = 1.1          # How much of a fire goes out each second
+
+[repair]
+rate = 60               # Cells of hull laid per second
+wiring = 30             # Cells of copper laid per second
+reach = 50              # Cells
+
+[foam]
+rate = 20               # Globs per second
+swell = 55              # Cells that one glob grows to
+speed = 170             # Cells per second
+spread = 0.035          # How far globs stray, in radians
+
+[hull]
+layer = 8               # Punch lost on breaking into each layer
+ruin = 0.3              # Share of a module torn out before it comes apart
+cracks = 2.0            # What each cell torn out counts for in that
+spark = 0.35            # Chance that a hole through wiring starts a fire
+splinter_harm = 0.16    # To whoever one off a wall hits
+splinter_speed = 55     # Metres per second
+splinter_life = 0.35    # Seconds in flight
+
+[people]
+head = 2.5              # How much worse a hit in the head is
+armor = 0.5             # Share of a bullet that gets through a suit
+helmet = 0.3            # Share that gets through its helmet
+crippled = 0.35         # A limb with less than this left is of no use
+bleed = 0.03            # Torso lost each second for each unit of harm
+clot = 0.0006           # How much bleeding lets up each second
+exposure = 0.05         # Lost each second in space without a suit
+flame = 0.16            # Lost each second in a fire
+insulated = 0.3         # Share of heat that a suit lets by
+blast_suited = 0.6      # Share of a blast that a suit lets by
+muffled = 0.35          # Share of a blast that comes through a wall

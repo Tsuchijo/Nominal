@@ -7,7 +7,8 @@ use nominal::{
     sensors::VIDEO,
     ship::Role,
     sim::{Mode, Sim},
-    torpedo::{open, COVER, GUARD},
+    torpedo::{open, COVER},
+    tune::GUARD_RANGE,
 };
 use std::f32::consts::TAU;
 /// Rounded bars that can be drawn at once, six to a person.
@@ -184,7 +185,7 @@ fn cover(s: &Sim) -> Vec<(Vec3, Vec3, f32)> {
         return Vec::new();
     };
     let mut out = Vec::new();
-    let far = GUARD * 20.;
+    let far = GUARD_RANGE.get() * 20.;
     for p in s.guards() {
         let (from, up) = (p.muzzle(), p.normal.as_vec3());
         let (side, front) = up.any_orthonormal_pair();

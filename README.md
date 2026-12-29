@@ -47,7 +47,7 @@ There can be 40 loose pieces at once. The visor warns you when it gets close to 
 
 Money lasts until you close the game. The yard does not charge, but the shop does.
 
-The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line on its price list to buy one: foam, hull plates, metal for the crafter, ammunition, torpedoes, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy lands on the shelves beside you, and you carry it to your ship from there. The shelves hold eight things.
+The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line on its price list to buy one: foam, hull plates, metal for the crafter, ammunition, torpedoes, heavy shells, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy lands on the shelves beside you, and you carry it to your ship from there. The shelves hold eight things.
 
 ## Shipyard
 
@@ -237,7 +237,7 @@ Life support fills one empty room in about 20 seconds, or several more slowly, a
 
 You start without a suit. Click a white locker to put one on or take it off, which takes 5 seconds. They are on the command deck, in airlocks and wherever you put SUIT LOCKERS. Ship controls do not work in a suit, but tools do. Without a suit you last 30 seconds where there is no air, then black out and are pulled back aboard, for a fee. Getting back into air restores your breath. A suit holds four minutes of oxygen, shown on the visor. It is used only where there is no air to breathe, and refills in about ten seconds where there is. When it runs out you have the same 30 seconds.
 
-The cabin lights show how the power is doing. They dim while a railgun, beam cutter or crafter draws its power, and flicker when the load nears all that the reactors and batteries can deliver. That is rare below 95 % and constant just before the breaker trips.
+The cabin lights show how the power is doing. They dim while a railgun, laser or crafter draws its power, and flicker when the load nears all that the reactors and batteries can deliver. That is rare below 95 % and constant just before the breaker trips.
 
 Every room has a red emergency light. All of them flash during a fire, when the main breaker trips or when life support goes down, and a single one when its room leaks or runs low on air. They need no power, but can be shot away.
 
@@ -276,6 +276,26 @@ What comes of it is a task. The TASKS page lists them, along with your contract,
 - **Maydays** come from ships in trouble. If they are honest, the people come over in their suits and ride along to the station, which pays a reward.
 - **A red beacon** aboard some raiders shows where they come from. Pick it up if you want to go there. Their home is dug into an asteroid, and nothing you can shoot gets through the rock. Fly up to the tunnel, board it and clear it by hand.
 
+### Gun range
+
+`cargo run --release --locked -- --range` opens a place to try out weapons and tools and to change how strong they are. In front of you is a ship that stays where it is, with a dummy in every room, every other one in a suit. Name a weapon and a ship to begin with those: `--range shotgun --target gunship`.
+
+| Key | |
+| --- | --- |
+| F3 | Go aboard the target, next to the last hole, and back to the weapon |
+| F4 | Next weapon or tool. New ones in modules/ are there by themselves |
+| F5 | A whole target again. Your changes stay |
+| F6, F7, K | Another ship, another distance, turn the target |
+| F8 | Give the target's point defense ammunition, or take it away |
+| Up, down | Pick a number |
+| Left, right | Change it. With Shift in larger steps |
+| Backspace | That number as the game was built |
+| F12 | Save |
+
+With Shift, F4, F6 and F7 go back. The list on the left shows what the target has lost, which modules are hit, how every dummy is, and for the dead what killed them, after how many shots and how long. You cannot be hurt and do not run out of ammunition. Set charges with 4.
+
+Changes work at once. Saving writes them to [balance.toml](balance.toml), and the stats of a ship weapon to its file in modules/, so everyone gets them with the next build. Two people need the same build to play together. You can also edit balance.toml by hand.
+
 To make encounters of your own, see [scenarios/README.md](scenarios/README.md). `--workshop` opens an editor for them in your browser.
 
 ### Bounties
@@ -306,6 +326,7 @@ Every hangar has a CRAFTER, in the corner beside the doors. Click it with a cube
 | SLUG CASE of 6 railgun rounds | 600 kg of metal | 20 s | 14 MW |
 | SHELL CASE | 500 kg of metal | 15 s | 8 MW |
 | TORPEDO CASE | 400 kg of metal | 20 s | 8 MW |
+| HEAVY SHELL | 400 kg of metal | 20 s | 8 MW |
 | SHIP FUEL, 250 kg | 250 kg of water | 5 s | 8 MW |
 | FOAM CANISTER | 60 kg of water | 5 s | 3 MW |
 | OXYGEN PACK | 10 kg of water | 5 s | 3 MW |
@@ -372,13 +393,25 @@ Ammunition, foam, hull plates, tools, scrap cubes and crates of parts are real o
 
 Inside rooms, a SHELF has 9 small slots, a SMALL SHELF 3, a MEDIUM SHELF 2 medium ones, and a CARGO STACK takes 12 items on top of each other. Racks, cages and outside lockers go on the hull or in a hangar. The loading bay has a wide outer door and cargo ports are wider than the rest.
 
-Point defense is on from the start. It fires by itself at torpedoes from other ships within 90 m, inside a cone that reaches 60 degrees to each side of straight out from its mount, and only if its own hull is not in the way. The turret has to follow each torpedo for 1.4 seconds to lock on, and swing around and steady, before it opens fire. A torpedo launched from within about 50 m gets there first. A second torpedo needs a lock of its own. From farther out it stops one that flies straight at it, but one that keeps turning throws its aim off, and one from outside the cone meets no fire at all. Cover each side you care about with its own turret. It cannot stop slugs. The turret is delicate: one hit from anything, even a single chain gun shell, puts it out, and a few tear it off. The repair tool can rebuild it.
+Point defense is on from the start. It fires by itself at torpedoes from other ships within 90 m, inside a cone that reaches 60 degrees to each side of straight out from its mount, and only if its own hull is not in the way. The turret has to follow each torpedo for 1.4 seconds to lock on, and swing around and steady, before it opens fire. A torpedo launched from within about 50 m gets there first. A second torpedo needs a lock of its own. From farther out it stops one that flies straight at it, but one that keeps turning throws its aim off, and one from outside the cone meets no fire at all. Cover each side you care about with its own turret. It sees heavy shells coming from 230 m and locks onto them faster, since they fly straight. From far away one turret stops nearly all of them, and from within about 60 m they get through. It cannot stop slugs. The turret is delicate: one hit from anything, even a single chain gun shell, puts it out, and a few tear it off. The repair tool can rebuild it.
 
-Guns go on the outside of the hull, on any medium or large hardpoint: RAILGUN, CHAIN GUN, BEAM CUTTER and TORPEDO LAUNCHER. Each one brings its own camera. A WEAPONS STATION in any room on the same copper trunk works all of them, up to six. Its large screen shows the gun you are aiming, and the small ones show the rest. Press 1 to 6 to change guns. A ship can have up to four stations, so several people can work different guns at once. A gun on the roof or belly turns all the way around and starts out facing the way T turned it in the yard. One on a side covers everything on that side. A torpedo's camera takes over the large screen while you steer it, and changing guns lets go of it.
+Guns go on the outside of the hull, on any medium or large hardpoint, and the HEAVY ARTILLERY only on a large one. Each one brings its own camera. A WEAPONS STATION in any room on the same copper trunk works all of them, up to six. Its large screen shows the gun you are aiming, and the small ones show the rest. Press 1 to 6 to change guns. A ship can have up to four stations, so several people can work different guns at once. A gun on the roof or belly turns all the way around and starts out facing the way T turned it in the yard. One on a side covers everything on that side. A torpedo's camera takes over the large screen while you steer it, and changing guns lets go of it.
 
-Guns are loaded by hand. Look for the orange hatch on the inside of the wall the gun stands on. Carry a case there, aim at the hatch and click. The railgun takes SLUGS, the chain gun SHELLS or AMMO, and the launcher TORPEDOES, one at a time. Looking at the hatch with empty hands shows how many rounds are left. Where shelves or screens cover the wall there is no hatch, and a click anywhere in the room loads the gun. The beam cutter needs no ammunition, so it can also stand on a truss.
+| Weapon | Takes | What it does |
+| --- | --- | --- |
+| RAILGUN | SLUGS, 6 | One narrow hole through several walls |
+| BURST RAILGUN | SLUGS, 12 | Three lighter slugs with each click, close together. More damage on the target and more ammunition gone, and none of them gets as deep |
+| CHAIN GUN | SHELLS or AMMO, 240 | Hold to fire. Shreds equipment, but a hull takes a while |
+| AUTOCANNON | SHELLS, 40 | Hold to fire explosive rounds, 100 a minute. A hit on equipment tears a big piece out. A hit on a hull strips the surface around it and makes one small hole through the wall |
+| HEAVY ARTILLERY | HEAVY SHELL, 2 | Two fast shells, then somebody has to load it. They burst into fragments like a torpedo, only heavier, and cannot be steered. Lead your target. They are live after about 20 m |
+| TORPEDO LAUNCHER | TORPEDO, 4 | You steer it by its camera |
+| BEAM CUTTER | nothing | Cuts anything within 30 m |
+| PULSE LASER | nothing | Hold for two pulses a second, out to 400 m. Each burns off a patch of the surface and never makes a hole, so go for the equipment on the hull. Huge draw, very hot |
+| FRAG CANNON | SHELLS, 10 | A cloud of small fragments. It tears a ship open from close by and does next to nothing from far away. Anybody outside in front of it is dead |
 
-Point defense reloads by itself from any MAGAZINE on the same copper trunk, one case every 4 seconds. A magazine is also the best place to keep cases for the guns, so put it close to them. In the yard, point at a magazine, or pick one from the list, and press 1, 2 or 3 to add a case of slugs, shells or torpedoes. It holds four, so a new case replaces one of whatever there is most of. Without a magazine, carry a case to the room under the turret and click. Ammo boxes also refill it. Point defense holds 120 rounds, and every console shows how many are left.
+Guns are loaded by hand. Look for the orange hatch on the inside of the wall the gun stands on. Carry a case there, aim at the hatch and click. Torpedoes and heavy shells go in one at a time. Looking at the hatch with empty hands shows how many rounds are left. Where shelves or screens cover the wall there is no hatch, and a click anywhere in the room loads the gun. The beam cutter and the pulse laser need no ammunition, so they can also stand on a truss.
+
+Point defense reloads by itself from any MAGAZINE on the same copper trunk, one case every 4 seconds. A magazine is also the best place to keep cases for the guns, so put it close to them. In the yard, point at a magazine, or pick one from the list, and press 1, 2, 3 or 4 to add a case of slugs, shells, torpedoes or heavy shells. It holds four, so a new case replaces one of whatever there is most of. Without a magazine, carry a case to the room under the turret and click. Ammo boxes also refill it. Point defense holds 120 rounds, and every console shows how many are left.
 
 The helm and the weapons station have no windows. Their screens work as long as the room has power and its console is whole. A gun stops working, and its screen goes dark, once about a third of it is shot away. The repair tool can rebuild one. Ships saved with the older gun rooms still load, and those reload from a magazine as before. Cupolas, galleries and hatches still have glass.
 
@@ -426,7 +459,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 
