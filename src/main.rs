@@ -16,6 +16,7 @@ mod glass;
 mod hud;
 mod outline;
 mod paint;
+mod quads;
 mod radar;
 mod record;
 mod renderer;
@@ -916,8 +917,9 @@ impl Game {
         a
     }
 }
-fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
-    let gpu = pollster::block_on(Gpu::new(win, width, width * 9 / 16));
+/// `width` is that of the world, and `sheet` that of the picture if there is no window.
+fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, mut sim: Sim) -> App {
+    let gpu = pollster::block_on(Gpu::new(win, width, width * 9 / 16, sheet));
     sim.hull.refresh();
     if let Some(o) = &mut sim.other {
         o.hull.refresh();
@@ -2139,6 +2141,16 @@ fn custom_view(
             s.head = nominal::camera::level(way);
         }
         // Equipment inside rooms, from across the room.
+        // Somebody in a bad way, for the figure at the top left.
+        "hurt" => {
+            use nominal::body::Part;
+            let h = &mut s.crew.health;
+            h.parts[Part::Head as usize] = 0.8;
+            h.parts[Part::Torso as usize] = 0.55;
+            h.parts[Part::LeftArm as usize] = 0.2;
+            h.parts[Part::RightLeg as usize] = 0.;
+            h.bleed = 0.01;
+        }
         "in-reactor" | "in-life" | "in-guns" | "in-drones" | "in-arm" | "in-magazine"
         | "in-tank" | "in-lockers" => {
             let kind = match view {
@@ -2695,7 +2707,12 @@ fn main() {
             nominal::parts::Design::from_text(&text).expect("not a valid ship")
         });
         let sim = design.as_ref().map_or_else(Sim::default, Sim::from_design);
-        let mut app = setup(None, arg(3, 960).clamp(160, 3840), sim);
+        // --window sets how wide the picture is. The world is stretched to it, as in a
+        // window, and everything over it is not.
+        let wide = arg(3, 960).clamp(160, 3840);
+        let sheet = a.iter().position(|s| s == "--window");
+        let sheet = sheet.map_or(wide, |i| arg(i + 1, wide).clamp(160, 3840));
+        let mut app = setup(None, wide, sheet, sim);
         {
             let mut game = app.world_mut().resource_mut::<Game>();
             game.overlay = !a.iter().any(|s| s == "--clean");

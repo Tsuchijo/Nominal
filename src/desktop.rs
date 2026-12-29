@@ -775,7 +775,7 @@ impl ApplicationHandler for Client {
         if self.pending.is_some() && !self.failed && matches!(event, WindowEvent::RedrawRequested) {
             let w = self.pending.as_ref().unwrap().clone();
             let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let mut app = setup(Some(w.clone()), self.width, arrive(&last()));
+                let mut app = setup(Some(w.clone()), self.width, 0, arrive(&last()));
                 app.world_mut().resource_mut::<Game>().sim.help = true;
                 diagnostics::note("Submitting first frame");
                 app.update();

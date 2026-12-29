@@ -2,11 +2,17 @@
 //! letters. This reads the grid back as lines and lists, and sets them in type,
 //! with plates, key caps, gauges and a belt of their own. Consoles on the walls are
 //! done the same way, a row to a row, so a touch still lands where it should.
-use crate::styles::{LETTER, PAGES, PAGE_H, PAGE_W, PAGE_WORDS};
+use crate::{
+    hud::{Hud, Kind, Tag},
+    quads::{chart, Box2, Canvas, Page, Rgba, Sheet, CHART},
+    styles::{LETTER, PAGES, PAGE_H, PAGE_W},
+};
 use fontdue::{Font, FontSettings, Metrics};
-use nominal::sim::{Mode, Sim, Tool};
+use nominal::{
+    body::{self, Part},
+    sim::{Mode, Sim, Tool},
+};
 use std::collections::HashMap;
-type Rgba = [f32; 4];
 const fn rgb(c: u32, a: f32) -> Rgba {
     [
         (c >> 16 & 255) as f32 / 255.,
@@ -35,7 +41,9 @@ struct Type {
     /// What each font is scaled by, and how far its letters are apart.
     size: [f32; 4],
     space: [f32; 4],
-    seen: HashMap<(usize, char, u32), (Metrics, Vec<u8>)>,
+    /// Letters on the sheet, and where. None had no more space.
+    seen: HashMap<(usize, char, u32), (Metrics, Option<[u32; 2]>)>,
+    sheet: Sheet,
 }
 impl Type {
     fn new() -> Self {
@@ -60,14 +68,18 @@ impl Type {
             size,
             space,
             seen: HashMap::new(),
+            sheet: Sheet::default(),
         }
     }
-    fn glyph(&mut self, f: Face, c: char, px: f32) -> &(Metrics, Vec<u8>) {
+    fn glyph(&mut self, f: Face, c: char, px: f32) -> &(Metrics, Option<[u32; 2]>) {
         let k = (px * 4.).round() as u32;
-        let font = &self.fonts[f as usize];
+        let (font, sheet) = (&self.fonts[f as usize], &mut self.sheet);
         self.seen
             .entry((f as usize, c, k))
-            .or_insert_with(|| font.rasterize(c, k as f32 / 4.))
+            .or_insert_with(|| {
+                let (m, bits) = font.rasterize(c, k as f32 / 4.);
+                (m, sheet.add(&m, bits))
+            })
     }
     /// How far it is to the next letter, and from there to where this one is drawn.
     /// Digits on the visor are all as wide as a 0, so that numbers do not wobble.
@@ -88,89 +100,8 @@ impl Type {
         (sum - gap).max(0.)
     }
 }
-/// Colors with their alpha multiplied in.
-struct Canvas {
-    w: usize,
-    h: usize,
-    px: Vec<Rgba>,
-    /// Which parts of each row have anything on them, a bit for every 64 pixels.
-    used: Vec<u128>,
-}
-const PART: usize = 64;
 impl Canvas {
-    fn new(w: usize, h: usize, fill: Rgba) -> Self {
-        Self {
-            w,
-            h,
-            px: vec![fill; w * h],
-            used: vec![0; h],
-        }
-    }
-    /// The places in a row that the bits of `used` stand for.
-    fn spans(&self, y: usize, bits: u128) -> impl Iterator<Item = std::ops::Range<usize>> {
-        let (w, at) = (self.w, y * self.w);
-        let all = (0..w.div_ceil(PART)).filter(move |k| bits >> k & 1 > 0);
-        all.map(move |k| at + k * PART..at + ((k + 1) * PART).min(w))
-    }
-    /// Empty it again.
-    fn wipe(&mut self) {
-        for y in 0..self.h {
-            for span in self.spans(y, self.used[y]) {
-                self.px[span].fill([0.; 4]);
-            }
-            self.used[y] = 0;
-        }
-    }
-    fn put(&mut self, x: i32, y: i32, c: Rgba, cover: f32) {
-        if x < 0 || y < 0 || x >= self.w as i32 || y >= self.h as i32 || cover <= 0. {
-            return;
-        }
-        self.used[y as usize] |= 1 << (x as usize / PART);
-        let p = &mut self.px[y as usize * self.w + x as usize];
-        let a = c[3] * cover.min(1.);
-        for k in 0..3 {
-            p[k] = p[k] * (1. - a) + c[k] * a;
-        }
-        p[3] = p[3] * (1. - a) + a;
-    }
-    /// Everything whose distance from a shape is below 0.
-    fn shape(&mut self, lo: [f32; 2], hi: [f32; 2], c: Rgba, d: impl Fn(f32, f32) -> f32) {
-        for y in (lo[1].floor() as i32 - 1).max(0)..=(hi[1].ceil() as i32 + 1).min(self.h as i32) {
-            for x in (lo[0].floor() as i32 - 1).max(0)..=(hi[0].ceil() as i32 + 1).min(self.w as i32) {
-                self.put(x, y, c, 0.5 - d(x as f32 + 0.5, y as f32 + 0.5));
-            }
-        }
-    }
-    fn rect(&mut self, b: Box2, r: f32, c: Rgba) {
-        self.shape([b.x, b.y], [b.x + b.w, b.y + b.h], c, |x, y| b.away(x, y, r));
-    }
-    fn frame(&mut self, b: Box2, r: f32, wide: f32, c: Rgba) {
-        self.shape([b.x, b.y], [b.x + b.w, b.y + b.h], c, |x, y| {
-            let d = b.away(x, y, r);
-            d.max(-d - wide)
-        });
-    }
-    fn line(&mut self, a: [f32; 2], b: [f32; 2], wide: f32, c: Rgba) {
-        let lo = [a[0].min(b[0]) - wide, a[1].min(b[1]) - wide];
-        let hi = [a[0].max(b[0]) + wide, a[1].max(b[1]) + wide];
-        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-        self.shape(lo, hi, c, |x, y| {
-            let t = ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy).max(1e-6);
-            let t = t.clamp(0., 1.);
-            (x - a[0] - t * dx).hypot(y - a[1] - t * dy) - wide * 0.5
-        });
-    }
-    /// Part of a ring. Turns go clockwise from the top, 1 all the way around.
-    fn arc(&mut self, m: [f32; 2], r: f32, wide: f32, from: f32, to: f32, c: Rgba) {
-        self.shape([m[0] - r - wide, m[1] - r - wide], [m[0] + r + wide, m[1] + r + wide], c, |x, y| {
-            let (dx, dy) = (x - m[0], y - m[1]);
-            let d = dx.hypot(dy);
-            let t = (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.);
-            let t = if t < from - 1e-3 { t + 1. } else { t };
-            let past = if (from..=to).contains(&t) { -1. } else { 1. };
-            ((d - r).abs() - wide * 0.5).max(past)
-        });
-    }
+    #[allow(clippy::too_many_arguments)]
     fn text(&mut self, t: &mut Type, f: Face, s: &str, px: f32, x: f32, mid: f32, al: Align, c: Rgba) -> f32 {
         let wide = t.width(f, s, px);
         let mut x = match al {
@@ -180,45 +111,26 @@ impl Canvas {
         };
         let (size, gap) = (px * t.size[f as usize], px * t.space[f as usize]);
         let tall = t.glyph(f, 'H', size).0.height as f32;
-        let base = (mid + tall * 0.5).round();
+        let base = mid + tall * 0.5;
+        let base = if self.loose { base } else { base.round() };
         for ch in s.chars() {
             let (step, inset) = t.advance(f, ch, size);
-            let (m, bits) = t.glyph(f, ch, size);
-            let (gx, gy) = (x + inset + m.xmin as f32, base - m.ymin as f32 - m.height as f32);
-            // Between two columns of pixels, so that spacing stays even.
-            let (ix, part) = (gx.floor() as i32, gx.fract().abs());
-            for j in 0..m.height {
-                for i in 0..=m.width {
-                    let g = |i: usize| if i < m.width { bits[j * m.width + i] as f32 / 255. } else { 0. };
-                    let a = g(i) * (1. - part) + if i > 0 { g(i - 1) * part } else { 0. };
-                    self.put(ix + i as i32, gy as i32 + j as i32, c, a);
-                }
+            let (m, place) = t.glyph(f, ch, size);
+            let at = [x + inset + m.xmin as f32, base - m.ymin as f32 - m.height as f32];
+            if let Some(place) = place.filter(|_| m.width > 0) {
+                self.letter(at, m, place, c);
             }
             x += step + gap;
         }
         wide
     }
-    fn words(&self) -> impl Iterator<Item = u32> + '_ {
-        self.px.iter().map(pack)
-    }
-}
-fn pack(p: &Rgba) -> u32 {
-    let b = |v: f32| (v.clamp(0., 1.) * 255. + 0.5) as u32;
-    b(p[0]) | b(p[1]) << 8 | b(p[2]) << 16 | b(p[3]) << 24
-}
-#[derive(Clone, Copy)]
-struct Box2 {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-}
-impl Box2 {
-    fn away(&self, x: f32, y: f32, r: f32) -> f32 {
-        let r = r.min(self.w * 0.5).min(self.h * 0.5);
-        let p = (x - self.x - self.w * 0.5).abs() - self.w * 0.5 + r;
-        let q = (y - self.y - self.h * 0.5).abs() - self.h * 0.5 + r;
-        p.max(0.).hypot(q.max(0.)) + p.max(q).min(0.) - r
+    /// Where the edge of a plate goes.
+    fn snap(&self, v: f32) -> f32 {
+        if self.loose {
+            v
+        } else {
+            v.round()
+        }
     }
 }
 /// Colors of a look, for the visor and for consoles.
@@ -239,6 +151,21 @@ struct Theme {
     row: Rgba,
 }
 fn theme() -> Theme {
+    if !crate::styles::styled() {
+        // Next to the letters of the classic look, which display.wgsl draws.
+        return Theme {
+            plate: rgb(0x050C12, 0.82),
+            text: rgb(0xE0F0F7, 1.),
+            dim: rgb(0x94BADB, 1.),
+            soft: rgb(0x94BADB, 1.),
+            on: rgb(0x6BFFD1, 1.),
+            on_text: rgb(0x050C12, 1.),
+            bad: rgb(0xFF8238, 1.),
+            bad_text: rgb(0x050C12, 1.),
+            glass: rgb(0x050C12, 1.),
+            row: rgb(0x0A1822, 1.),
+        };
+    }
     Theme {
         plate: rgb(0x0C0702, 0.8),
         text: rgb(0xFFC062, 1.),
@@ -308,37 +235,97 @@ fn key(s: &str) -> bool {
 }
 pub struct Painter {
     fonts: Type,
-    pub pages: Vec<u32>,
+    /// What each console showed last.
     old: Vec<Vec<u32>>,
-    /// The visor as it was last drawn, what it was drawn from, and its pixels.
-    canvas: Canvas,
-    from: (Vec<u32>, String),
-    pub seen: Vec<u32>,
+    vitals: Vitals,
+}
+/// The figure of the crew member at the top left. It only comes up when it matters.
+#[derive(Default)]
+struct Vitals {
+    /// How much of it is there, 0 to 1, and seconds until it may leave.
+    show: f32,
+    stay: f32,
+    /// What was left of each part last time, and how recently it was hit.
+    was: [f32; 6],
+    hit: [f32; 6],
+}
+/// Seconds that the figure takes to come up and to fade, and that it lingers.
+const COME: f32 = 0.18;
+const FADE: f32 = 1.2;
+const LINGER: f32 = 4.;
+/// Seconds that a part flashes after a hit, and the least loss that counts as one.
+const FLASH: f32 = 0.7;
+const HIT: f32 = 0.01;
+/// How far other things move over for the figure.
+const ASIDE: f32 = 122.;
+impl Vitals {
+    /// Whether there is a reason to look at it: a wound, something that hurts right
+    /// now, or being out where that happens.
+    fn wanted(s: &Sim) -> bool {
+        let h = &s.crew.health;
+        let hurts = h.pain > 0.02 || h.bare || h.burning || h.strain > 0.15 || h.daze > 0.05;
+        let out = s.mode == Mode::Suit && s.bay().is_none() && !s.on_bridge();
+        !h.whole() || hurts || s.crew.lost || out
+    }
+    /// `dt` is None for a picture, where nothing moves.
+    fn step(&mut self, s: &Sim, dt: Option<f32>) {
+        let now = s.crew.health.parts;
+        let wanted = Self::wanted(s);
+        let Some(dt) = dt else {
+            *self = Self { show: wanted as u8 as f32, stay: 0., was: now, hit: [0.; 6] };
+            return;
+        };
+        for k in 0..6 {
+            self.hit[k] = match self.was[k] - now[k] > HIT {
+                true => 1.,
+                false => (self.hit[k] - dt / FLASH).max(0.),
+            };
+        }
+        self.was = now;
+        self.stay = if wanted { LINGER } else { (self.stay - dt).max(0.) };
+        self.show = match self.stay > 0. {
+            true => self.show + dt / COME,
+            false => self.show - dt / FADE,
+        }
+        .clamp(0., 1.);
+    }
 }
 impl Painter {
-    pub fn new(w: u32, h: u32) -> Self {
-        let mut p = Self {
-            fonts: Type::new(),
-            canvas: Canvas::new(w as usize, h as usize, [0.; 4]),
-            from: Default::default(),
-            seen: vec![0; (w * h) as usize],
-            pages: vec![0; PAGE_WORDS],
-            old: vec![vec![]; PAGES],
-        };
-        // Letters for the names on the screens at the helm.
+    pub fn new() -> Self {
+        Self { fonts: Type::new(), old: vec![vec![]; PAGES], vitals: Vitals::default() }
+    }
+    /// Letters for the names on the screens at the helm, LETTER dots a side.
+    pub fn shapes(&self) -> Vec<u32> {
+        let font = &self.fonts.fonts[Face::Text as usize];
+        let px = 21. / 24. * LETTER as f32 * self.fonts.size[Face::Text as usize];
+        let base = (LETTER + font.metrics('H', px).height) as i32 / 2;
+        let mut all = vec![0; 96 * LETTER * LETTER];
         for c in 33..127u8 {
-            let mut one = Canvas::new(LETTER, LETTER, [0.; 4]);
-            let face = Face::Text;
-            one.text(&mut p.fonts, face, &(c as char).to_string(), 21., 12., 12., Align::Middle, [1.; 4]);
-            let at = PAGES * PAGE_W * PAGE_H + (c as usize - 32) * LETTER * LETTER;
-            for (k, px) in one.px.iter().enumerate() {
-                p.pages[at + k] = (px[3] * 255.) as u32;
+            let (m, bits) = font.rasterize(c as char, px);
+            let left = ((LETTER as f32 - m.advance_width) * 0.5).round() as i32 + m.xmin;
+            let top = base - m.ymin - m.height as i32;
+            for (k, v) in bits.iter().enumerate() {
+                let (x, y) = (left + (k % m.width) as i32, top + (k / m.width) as i32);
+                let inside = 0..LETTER as i32;
+                if inside.contains(&x) && inside.contains(&y) {
+                    all[(c as usize - 32) * LETTER * LETTER + y as usize * LETTER + x as usize] = *v as u32;
+                }
             }
         }
-        p
+        all
     }
-    /// Redo the consoles that have changed. Gives the number of each.
-    pub fn consoles(&mut self, hud: &[u32]) -> Vec<usize> {
+    pub fn sheet(&mut self) -> &mut Sheet {
+        &mut self.fonts.sheet
+    }
+    /// Letters of sizes that are no longer in use go when space runs low.
+    pub fn tidy(&mut self) {
+        if self.fonts.sheet.crowded() {
+            self.fonts.seen.clear();
+            self.fonts.sheet = Sheet::default();
+        }
+    }
+    /// Consoles that have changed.
+    pub fn consoles(&mut self, hud: &[u32]) -> Vec<Page> {
         let mut changed = Vec::new();
         for k in 0..PAGES {
             let (text, picture) = if k < 6 {
@@ -350,53 +337,47 @@ impl Painter {
                 (hud.get(at..at + 768), hud.get(at + 768..at + 56064))
             };
             let Some(text) = text else { continue };
-            let mut now = text.to_vec();
-            now.extend(picture.unwrap_or(&[]));
+            let now = [text, picture.unwrap_or(&[])].concat();
             if now == self.old[k] {
                 continue;
             }
-            let c = self.console(text, picture);
-            let at = k * PAGE_W * PAGE_H;
-            for (to, w) in self.pages[at..at + PAGE_W * PAGE_H].iter_mut().zip(c.words()) {
-                *to = w;
-            }
+            // Most of the time only the text is new.
+            let same = self.old[k].get(768..) == now.get(768..);
+            let picture = picture.filter(|_| !same).map(|p| {
+                let dots = p.iter().flat_map(|w| (0..8).map(move |n| (w >> (4 * n) & 15) as u8));
+                dots.take(CHART[0] * CHART[1]).collect()
+            });
+            let quads = self.console(text, chart(k)).quads;
             self.old[k] = now;
-            changed.push(k);
+            changed.push(Page { k, quads, picture });
         }
         changed
     }
-    fn console(&mut self, text: &[u32], picture: Option<&[u32]>) -> Canvas {
+    fn console(&mut self, text: &[u32], picture: Option<usize>) -> Canvas {
         let t = theme();
-        let mut c = Canvas::new(PAGE_W, PAGE_H, t.glass);
-        const S: f32 = 20.;
+        let (w, h) = (PAGE_W as f32, PAGE_H as f32);
+        let mut c = Canvas::new(w, h);
+        // It is laid out for letters of 20 dots.
+        let u = w / 640.;
+        let s = 20. * u;
+        let all = Box2 { x: 0., y: 0., w, h };
+        c.rect(all, 0., t.glass);
         // Faint lines of the tube.
-        for y in (0..PAGE_H).step_by(3) {
-            c.rect(Box2 { x: 0., y: y as f32, w: PAGE_W as f32, h: 1. }, 0., [0., 0., 0., 0.35]);
-        }
-        if let Some(p) = picture {
-            for y in 0..PAGE_H {
-                for x in 0..PAGE_W {
-                    let k = y * 576 / PAGE_H * 768 + x * 768 / PAGE_W;
-                    let v = p[k / 8] >> (4 * (k % 8)) & 15;
-                    if v & 7 > 0 {
-                        let l = (v & 7) as f32 / 7.;
-                        let ink = if v > 7 { t.bad } else { t.on };
-                        c.put(x as i32, y as i32, ink, l * l);
-                    }
-                }
-            }
+        c.stripes(all, 3. * u, 1. / 3., [0., 0., 0., 0.35]);
+        if let Some(k) = picture {
+            c.chart(k, t.on, t.bad);
         }
         for r in runs(text, 32) {
             if r.text.trim().is_empty() && r.style < 3 {
                 continue;
             }
             let b = Box2 {
-                x: r.col as f32 * S,
-                y: r.row as f32 * S,
-                w: r.text.len() as f32 * S,
-                h: S,
+                x: r.col as f32 * s,
+                y: r.row as f32 * s,
+                w: r.text.len() as f32 * s,
+                h: s,
             };
-            let mid = b.y + S * 0.5;
+            let mid = b.y + s * 0.5;
             let head = r.row == 0 && r.style == 3;
             let (plate, ink) = match r.style {
                 // Black letters need a duller glow around them.
@@ -409,13 +390,13 @@ impl Painter {
                 5 => (Some(t.bad), t.bad_text),
                 _ => (None, t.text),
             };
-            let inner = Box2 { x: b.x + 6., y: b.y + 0.75, w: b.w - 12., h: S - 1.5 };
+            let inner = Box2 { x: b.x + 6. * u, y: b.y + 0.75 * u, w: b.w - 12. * u, h: s - 1.5 * u };
             if let Some(p) = plate {
                 c.rect(inner, 0., p);
             }
             let face = if head { Face::Head } else { Face::Text };
-            let px = if head { 15. } else { 17. };
-            self.set(&mut c, &r, [S, 0., 12.], mid, face, px, ink, PAGE_W as f32 - 14., 32);
+            let px = if head { 15. } else { 17. } * u;
+            self.set(&mut c, &r, [s, 0., 12. * u], mid, face, px, ink, w - 14. * u, 32);
         }
         c
     }
@@ -457,77 +438,55 @@ impl Painter {
             }
         }
     }
-    pub fn size(&self) -> [u32; 2] {
-        [self.canvas.w as u32, self.canvas.h as u32]
-    }
-    pub fn resize(&mut self, [w, h]: [u32; 2]) {
-        self.canvas = Canvas::new(w as usize, h as usize, [0.; 4]);
-        self.from = Default::default();
-        self.seen = vec![0; (w * h) as usize];
-    }
-    /// Draw the visor into `seen`. Gives the pixels that are new, and nothing at all
-    /// if what it shows is the same as before, since there can be millions of them.
-    pub fn visor(&mut self, hud: &[u32], s: &Sim, yard: bool, overlay: bool) -> Vec<std::ops::Range<usize>> {
-        let rest = (
-            (yard, overlay, s.mode, s.design.is_some(), s.tool, s.belt),
-            s.back.map(|p| p.spec().name.clone()),
-            // As finely as the gauges show it.
-            (s.ship.fuel() / s.ship.tankage().max(0.001) * 200.) as i32,
-            (s.coolant * 4.) as i32,
-        );
-        let from = (hud[256..5856].to_vec(), format!("{rest:?}"));
-        if from == self.from {
-            return Vec::new();
-        }
-        self.from = from;
-        let mut c = std::mem::replace(&mut self.canvas, Canvas::new(0, 0, [0.; 4]));
-        let before = c.used.clone();
-        c.wipe();
-        self.lay_out(&mut c, hud, s, yard, overlay);
-        let mut new: Vec<std::ops::Range<usize>> = Vec::new();
-        for y in 0..c.h {
-            let mut changed = false;
-            for span in c.spans(y, c.used[y] | before[y]) {
-                for k in span {
-                    let now = pack(&c.px[k]);
-                    changed |= self.seen[k] != now;
-                    self.seen[k] = now;
-                }
-            }
-            let row = y * c.w..(y + 1) * c.w;
-            match new.last_mut() {
-                Some(last) if changed && last.end == row.start => last.end = row.end,
-                _ if changed => new.push(row),
-                _ => {}
-            }
-        }
-        self.canvas = c;
-        new
-    }
-    fn lay_out(&mut self, c: &mut Canvas, hud: &[u32], s: &Sim, yard: bool, overlay: bool) {
-        let (w, h) = (c.w, c.h);
+    /// Everything over the view, `size` being that of the picture in the window. `dt` is
+    /// the time since the last one, or None for a single picture.
+    pub fn visor(&mut self, size: [f32; 2], hud: &Hud, s: &Sim, yard: bool, overlay: bool, dt: Option<f32>) -> Canvas {
+        let (words, [w, h]) = (hud.words(), size);
+        let mut c = Canvas::new(w, h);
+        self.vitals.step(s, dt);
         // Everything is laid out for 1600 by 900.
-        let u = h as f32 / 900.;
+        let u = h / 900.;
         let t = theme();
-        let mut all = runs(&hud[257..256 + 5600].iter().copied().fold(vec![0u32], |mut v, c| { v.push(c); v }), 100);
-        let aim = hud[256] == 1;
+        let (pitch, cell) = (h / 56., w / 100.);
+        if !crate::styles::styled() {
+            // The letters come from display.wgsl. This is what does not fit their grid.
+            if yard || overlay {
+                self.tags(&mut c, &hud.tags, cell, pitch, u);
+            }
+            if overlay && !yard && words[256] == 1 {
+                // Below the last line of text there.
+                self.figure(&mut c, s, [30. * u, 252. * u], u);
+            }
+            return c;
+        }
+        // The first word says whether there is a crosshair.
+        let mut grid = words[256..256 + 5600].to_vec();
+        grid[0] = 0;
+        let mut all = runs(&grid, 100);
+        let aim = words[256] == 1;
+        let mut covered = false;
         // The card over a trip.
         all.retain(|r| {
             if r.style == 7 {
-                let y = r.row as f32 * h as f32 / 56.;
-                c.rect(Box2 { x: 0., y, w: w as f32, h: h as f32 / 56. + 1. }, 0., [t.glass[0] * 0.5, t.glass[1] * 0.5, t.glass[2] * 0.5, 1.]);
+                covered = true;
+                let y = r.row as f32 * pitch;
+                c.rect(Box2 { x: 0., y, w, h: pitch + 1. }, 0., [t.glass[0] * 0.5, t.glass[1] * 0.5, t.glass[2] * 0.5, 1.]);
             }
             r.style != 7 && !r.text.trim().is_empty()
         });
-        let pitch = h as f32 / 56.;
-        let cell = w as f32 / 100.;
         if yard {
-            self.yard(c, &all, u, cell, pitch);
-            return;
+            self.tags(&mut c, &hud.tags, cell, pitch, u);
+            self.yard(&mut c, &all, u, cell, pitch);
+            return c;
         }
         if !overlay {
-            return;
+            return c;
         }
+        // What moves goes below what does not.
+        self.tags(&mut c, &hud.tags, cell, pitch, u);
+        let figure = aim && !covered;
+        let show = self.vitals.show;
+        let aside = if figure { show * show * (3. - 2. * show) * ASIDE * u } else { 0. };
         let walking = s.mode == Mode::Suit && aim;
         // Gauges stand in for these lines.
         let gauges = aim && s.design.is_some() && all.iter().any(|r| r.row == 4 && r.text.starts_with(" FUEL"));
@@ -543,41 +502,115 @@ impl Painter {
             if from <= 3 && r.row >= 45 && walking {
                 low.push(r.clone());
             } else if from <= 3 {
-                // Beside the gauges, not behind them.
-                let x = if gauges && r.row < 6 { 390. } else { 30. };
-                self.plate(c, r, x * u, y, Align::Left, u);
+                // Beside the gauges, not behind them, and beside the figure for as long
+                // as it is there.
+                let x = if gauges && r.row < 6 { 390. } else { 30. } * u;
+                let x = if r.row < 13 { x + aside } else { x };
+                self.plate(&mut c, r, x, y, Align::Left, u);
             } else if to >= 97 {
-                self.plate(c, r, w as f32 - 30. * u, y, Align::Right, u);
+                self.plate(&mut c, r, w - 30. * u, y, Align::Right, u);
             } else if ((from + to) as f32 * 0.5 - 50.).abs() <= 1. || r.row > 41 || r.row < 3 {
-                let x = if from < 20 { 30. * u } else if to > 80 { w as f32 - 30. * u } else { w as f32 * 0.5 };
+                let x = if from < 20 { 30. * u } else if to > 80 { w - 30. * u } else { w * 0.5 };
                 let al = if from < 20 { Align::Left } else if to > 80 { Align::Right } else { Align::Middle };
-                self.plate(c, r, x, y, al, u);
+                self.plate(&mut c, r, x, y, al, u);
             } else {
-                self.tag(c, r, (from + to) as f32 * 0.5 * cell, y, u);
+                self.tag(&mut c, r, (from + to) as f32 * 0.5 * cell, y, u);
             }
         }
         if walking {
             // Lines at the lower left stand on the belt.
-            let mut y = h as f32 - 104. * u;
+            let mut y = h - 104. * u;
             low.sort_by_key(|r| std::cmp::Reverse(r.row));
             for r in &low {
-                self.plate(c, r, 30. * u, y, Align::Left, u);
+                self.plate(&mut c, r, 30. * u, y, Align::Left, u);
                 y -= 33. * u;
             }
-            self.belt(c, s, u);
+            self.belt(&mut c, s, u);
         }
         if gauges {
             let fuel = s.ship.fuel() / s.ship.tankage().max(0.001);
-            self.gauge(c, 0, "FUEL", fuel, &format!("{:.0}", fuel * 100.), fuel < 0.1, u);
+            self.gauge(&mut c, 0, aside, "FUEL", fuel, &format!("{:.0}", fuel * 100.), fuel < 0.1, u);
             let hot = s.coolant;
-            self.gauge(c, 1, "COOLANT", hot / 120., &format!("{hot:.0}"), hot > 90., u);
+            self.gauge(&mut c, 1, aside, "COOLANT", hot / 120., &format!("{hot:.0}"), hot > 90., u);
+        }
+        if figure {
+            self.figure(&mut c, s, [30. * u, 28. * u], u);
         }
         if aim {
-            self.crosshair(c, u);
+            self.crosshair(&mut c, u);
+        }
+        c
+    }
+    fn tags(&mut self, c: &mut Canvas, tags: &[Tag], cell: f32, pitch: f32, u: f32) {
+        c.loose = true;
+        for t in tags {
+            let r = Run { row: 0, col: 0, style: t.style, text: t.text.clone() };
+            let (x, y) = (t.at.x * cell, t.at.y * pitch);
+            match t.kind {
+                Kind::Room => self.plate(c, &r, x, y, Align::Middle, u),
+                Kind::Pointer => self.tag(c, &r, x, y, u),
+            }
+        }
+        c.loose = false;
+    }
+    /// A person seen from behind, so that left is left. Each part fills up with what is
+    /// left of it.
+    fn figure(&mut self, c: &mut Canvas, s: &Sim, at: [f32; 2], u: f32) {
+        let show = self.vitals.show;
+        if show <= 0. {
+            return;
+        }
+        let t = theme();
+        let fade = |c: Rgba, a: f32| [c[0], c[1], c[2], c[3] * a * show];
+        let plate = Box2 { x: at[0], y: at[1], w: 108. * u, h: 176. * u };
+        c.rect(plate, 0., fade(t.plate, 1.));
+        c.rect(Box2 { w: 4. * u, ..plate }, 0., fade(t.dim, 1.));
+        let health = &s.crew.health;
+        let blink = s.timer % 0.8 < 0.5;
+        for p in body::PARTS {
+            // Place, size and how round, on a plate of 108 by 176.
+            let (x, y, w, h, r) = match p {
+                Part::Head => (43., 11., 26., 26., 9.),
+                Part::Torso => (36., 41., 40., 56., 6.),
+                Part::LeftArm => (19., 42., 13., 58., 6.),
+                Part::RightArm => (80., 42., 13., 58., 6.),
+                Part::LeftLeg => (36., 101., 18., 64., 6.),
+                Part::RightLeg => (58., 101., 18., 64., 6.),
+            };
+            let b = Box2 { x: at[0] + x * u, y: at[1] + y * u, w: w * u, h: h * u };
+            let left = health.part(p).clamp(0., 1.);
+            let useless = !health.works(p);
+            let whole = left >= 0.995;
+            let ink = match (useless, whole) {
+                (true, _) => t.bad,
+                (_, true) => t.dim,
+                _ => t.on,
+            };
+            c.rect(b, r * u, fade(t.glass, 0.7));
+            let gap = 3.5 * u;
+            let (tall, wide) = (b.h - 2. * gap, b.w - 2. * gap);
+            let level = Box2 { x: b.x + gap, y: b.y + gap + tall * (1. - left), w: wide, h: tall * left };
+            if left > 0. {
+                let strong = if whole { 0.5 } else { 0.9 };
+                c.rect(level, (r - 3.) * u, fade(ink, strong));
+            }
+            if useless {
+                // Out of action, whatever is left.
+                let (m, n) = ([b.x + b.w * 0.5, b.y + b.h * 0.5], b.w.min(b.h) * 0.28);
+                for k in [-1., 1.] {
+                    c.line([m[0] - n, m[1] - n * k], [m[0] + n, m[1] + n * k], 2.6 * u, fade(t.text, 1.));
+                }
+            }
+            let rim = if useless && !blink { 0.35 } else { 1. };
+            c.frame(b, r * u, if whole { 1.4 } else { 2. } * u, fade(ink, rim));
+            let hit = self.vitals.hit[p as usize];
+            if hit > 0. {
+                c.rect(b, r * u, fade([1., 0.95, 0.88, 1.], 0.85 * hit));
+            }
         }
     }
     fn crosshair(&mut self, c: &mut Canvas, u: f32) {
-        let (x, y) = (c.w as f32 * 0.5, c.h as f32 * 0.5);
+        let (x, y) = (c.w * 0.5, c.h * 0.5);
         let t = theme();
         for sx in [-1., 1.] {
             let e = x + sx * 13. * u;
@@ -650,7 +683,7 @@ impl Painter {
             Align::Middle => x - wide * 0.5,
             Align::Right => x - wide,
         };
-        let b = Box2 { x: x.round(), y: (mid - 14. * u).round(), w: wide, h: 28. * u };
+        let b = Box2 { x: c.snap(x), y: c.snap(mid - 14. * u), w: wide, h: 28. * u };
         let ink = self.back(c, b, r.style, u);
         let mut at = b.x + pad;
         for (cap, s) in &bits {
@@ -675,9 +708,9 @@ impl Painter {
         let (a, b) = (self.fonts.width(Face::Bold, name, px * 0.9), self.fonts.width(Face::Clean, &far, px));
         let gap = if far.is_empty() { 0. } else { 14. * u };
         let wide = a + b + gap + 24. * u;
-        let x = x.clamp(wide * 0.5 + 8. * u, c.w as f32 - wide * 0.5 - 8. * u);
+        let x = x.clamp(wide * 0.5 + 8. * u, c.w - wide * 0.5 - 8. * u);
         let y = mid - 16. * u;
-        let plate = Box2 { x: (x - wide * 0.5).round(), y: (y - 14. * u).round(), w: wide, h: 28. * u };
+        let plate = Box2 { x: c.snap(x - wide * 0.5), y: c.snap(y - 14. * u), w: wide, h: 28. * u };
         let line = t.on;
         c.line([x, plate.y + plate.h], [x, mid + 14. * u], 2. * u, line);
         c.arc([x, mid + 16. * u], 0.1, 7. * u, 0., 1., line);
@@ -699,7 +732,7 @@ impl Painter {
         ];
         let (w, h) = (128. * u, 46. * u);
         for (k, (name, on)) in slots.iter().enumerate() {
-            let b = Box2 { x: (30. * u + k as f32 * (w + 9. * u)).round(), y: (c.h as f32 - 76. * u).round(), w, h };
+            let b = Box2 { x: (30. * u + k as f32 * (w + 9. * u)).round(), y: (c.h - 76. * u).round(), w, h };
             let empty = name.is_empty();
             let (fill, ink) = match (on, empty) {
                 (true, _) => (t.on, t.on_text),
@@ -719,13 +752,13 @@ impl Painter {
         }
     }
     #[allow(clippy::too_many_arguments)]
-    fn gauge(&mut self, c: &mut Canvas, k: usize, name: &str, part: f32, value: &str, bad: bool, u: f32) {
+    fn gauge(&mut self, c: &mut Canvas, k: usize, aside: f32, name: &str, part: f32, value: &str, bad: bool, u: f32) {
         let t = theme();
         let part = part.clamp(0., 1.);
         let hot = if bad { t.bad } else { t.on };
         let unit = if k == 0 { "%" } else { "C" };
         // A bar of blocks.
-        let b = Box2 { x: 30. * u, y: (28. + 34. * k as f32) * u, w: 348. * u, h: 29. * u };
+        let b = Box2 { x: 30. * u + aside, y: (28. + 34. * k as f32) * u, w: 348. * u, h: 29. * u };
         c.rect(b, 0., t.plate);
         c.rect(Box2 { w: 4. * u, ..b }, 0., t.dim);
         let m = b.y + b.h * 0.5;
@@ -759,7 +792,7 @@ impl Painter {
                     let px = 30. * u;
                     c.text(&mut self.fonts, Face::Head, head, px, 34. * u, y, Align::Left, t.on);
                 } else if r.row >= 48 {
-                    self.plate(c, r, c.w as f32 * 0.5, y, Align::Middle, u);
+                    self.plate(c, r, c.w * 0.5, y, Align::Middle, u);
                 } else {
                     self.plate(c, r, r.col as f32 * cell, y, Align::Left, u);
                 }
@@ -803,5 +836,60 @@ impl Painter {
             }
             left.retain(|r| !rows.contains(&(r.row, r.col)));
         }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Quat;
+    use nominal::parts::{Design, HULLS};
+    fn tug() -> Design {
+        let text = HULLS.iter().find(|h| h.0 == "SALVAGE TUG").unwrap().1;
+        Design::from_text(text).unwrap()
+    }
+    /// The name of a target goes along with every small turn of the head, by about as
+    /// much each time, instead of from one letter to the next.
+    #[test]
+    fn tags_move_smoothly() {
+        let mut s = Sim::hunt(&tug(), 7, 0, false);
+        s.mode = Mode::Suit;
+        s.pos = s.ship.pods[0].center + glam::Vec3::Y * 400.;
+        let to = s.local(s.other.as_ref().unwrap().flight.pos) - s.eye().0;
+        let toward = Quat::from_rotation_arc(glam::Vec3::NEG_Z, to.normalize());
+        let mut last: Option<glam::Vec2> = None;
+        for k in 0..40 {
+            s.head = toward * Quat::from_rotation_y(k as f32 * 0.002);
+            let hud = crate::hud::draw(&s, true, None, &[]);
+            let name = hud.tags.iter().find(|t| t.text.starts_with(s.other_name()));
+            let at = name.expect("a name on the other ship").at;
+            if let Some(last) = last {
+                let step = at.x - last.x;
+                assert!((0.02..0.3).contains(&step), "{step} letters");
+            }
+            last = Some(at);
+        }
+    }
+    #[test]
+    fn the_figure_comes_up_with_a_wound() {
+        let mut s = Sim::from_design(&tug());
+        let mut v = Vitals::default();
+        let run = |v: &mut Vitals, s: &Sim, seconds: f32| {
+            for _ in 0..(seconds * 60.) as usize {
+                v.step(s, Some(1. / 60.));
+            }
+        };
+        run(&mut v, &s, 1.);
+        assert_eq!(v.show, 0., "nothing to see inside and unhurt");
+        let arm = Part::LeftArm as usize;
+        s.crew.health.hit(Part::LeftArm, 0.3, false, "A TEST");
+        v.step(&s, Some(1. / 60.));
+        assert!(v.show > 0. && v.hit[arm] > 0.9 && v.hit[0] == 0.);
+        run(&mut v, &s, 30.);
+        assert_eq!(v.show, 1., "it stays for as long as something is wrong");
+        s.crew.health = Default::default();
+        run(&mut v, &s, LINGER * 0.5);
+        assert_eq!(v.show, 1.);
+        run(&mut v, &s, LINGER + FADE);
+        assert_eq!(v.show, 0., "and leaves once all is well");
     }
 }

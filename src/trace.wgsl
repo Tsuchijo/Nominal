@@ -50,6 +50,16 @@ fn sunlight()->vec3f{return select(cam.sun.xyz,cam.link[2].xyz,deck==1u);}
 fn fit()->vec4f{return select(cam.cfg,cam.far[0],deck==1u);}
 fn plant()->vec4f{return select(cam.sys,cam.far[1],deck==1u);}
 var<private> guide:f32;
+// What display.wgsl draws again here, at the resolution of the window: 0 is nothing,
+// from 1 on a panel, from 20 a screen at the desk and from 100 a switch. The part after
+// the point says how far in front of its corner the glass is. Only for looks with SHARP.
+var<private> mark:f32=0.;
+// Light that does not come from what is drawn again, or the color of its ink.
+var<private> extra:vec3f;
+fn remark(id:f32,p:vec3f,corner:vec3f,across:vec3f,down:vec3f){
+    let off=dot(p-corner,cross(down,across));
+    mark=id+(clamp(off,-1.9,1.9)+2.)*.22;
+}
 
 struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32 }
 fn brick(c:vec3u)->u32 {return c.x/8u + 56u*(c.y/8u + 56u*(c.z/8u));}
@@ -168,11 +178,6 @@ fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     }
     return h;
 }
-// Switches on the walls near the eye, far smaller than cells. Rows of each: the middle
-// of its back and kind, right and how far it is thrown, up and lamp, half its size and
-// the length of its label, that text, and the words at both ends of its throw.
-struct Handle{at:vec4f,right:vec4f,up:vec4f,size:vec4f,label:vec4u,words:vec4u}
-struct Handles{info:vec4f,list:array<Handle,48>}
 @group(0) @binding(7) var<uniform> handles:Handles;
 // Nearest side of a box, and how far.
 fn slab(o:vec3f,inv:vec3f,lo:vec3f,hi:vec3f)->vec4f{
@@ -182,35 +187,10 @@ fn slab(o:vec3f,inv:vec3f,lo:vec3f,hi:vec3f)->vec4f{
     if(t<=0.||t>=min(e.x,min(e.y,e.z))){return vec4f(0.,0.,0.,1e9);}
     return vec4f(-sign(inv)*axis(s,t),t);
 }
-// How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
-// distances to the outlines, after all of the text. `soft` is a pixel, in cells.
-const FONT=290296u;
-fn letter(c:u32,p:vec2f,soft:f32)->f32{
-    let q=clamp(p*32.-.5,vec2f(0),vec2f(30.999));
-    let i=vec2u(q);let f=fract(q);
-    var d=vec4f(0);
-    for(var n=0u;n<4u;n++){
-        let k=(c&127u)*1024u+(i.y+n/2u)*32u+i.x+n%2u;
-        d[n]=f32((ui[FONT+k/4u]>>(8u*(k%4u)))&255u);
-    }
-    let far=mix(mix(d.x,d.y,f.x),mix(d.z,d.w,f.x),f.y)/255.-.5;
-    return clamp(far*.25/max(soft,.01)+.5,0.,1.);
-}
 // The size of a pixel at the place that is being drawn, in cells.
 var<private> pixel:f32=.05;
-// Whether p is on the ink of a line of n letters around its middle, one unit each.
-fn engraved(p:vec2f,text:vec4u,first:u32,n:f32)->bool{
-    let x=p.x+.5*n;let y=.5-p.y;
-    if(x<0.||x>=n||y<0.||y>=1.){return false;}
-    let k=first+u32(x);
-    let c=(text[k/4u]>>(8u*(k%4u)))&127u;
-    return c>0u&&letter(c,fract(vec2f(x,y)),.02)>.5;
-}
-fn letters(text:vec4u,first:u32)->f32{
-    var n=0.;
-    for(var k=first;k<first+8u;k++){if(((text[k/4u]>>(8u*(k%4u)))&127u)>0u){n+=1.;}}
-    return n;
-}
+// The handle whose front was hit last.
+var<private> held:u32=0u;
 fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
     for(var i=0u;i<u32(handles.info.x);i++){
@@ -228,20 +208,14 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
             let p=(eye+ray*best.w).xy;
             if(best.z>.5){
                 let edge=min(half.x-abs(p.x),half.y-abs(p.y));
-                let on=letters(w.words,0u);let away=letters(w.words,8u);
+                if(!SHARP&&inked(p,w,.02)>.5){m=91u;}
                 var lamp=vec2f(0.);var r=.24;
                 if(w.at.w<.5){
                     // A row of the panel: lamp, OFF, the slot and ON.
-                    let s=min(.62,1.5*half.y);
-                    if(engraved((p-vec2f(-1.8,0.))/s,w.words,8u,away)||engraved((p-vec2f(2.55,0.))/s,w.words,0u,on)){m=91u;}
                     if(all(abs(p-vec2f(.55,0.))<vec2f(1.3,.3))){m=92u;}
                     lamp=vec2f(-3.12,0.);r=.2;
                 }else{
-                    // Upright: the label, one word, the slot, and the other word.
-                    let s=min(.62,(2.*half.x-.5)/w.size.z);
-                    if(engraved((p-vec2f(0.,half.y-.62))/s,w.label,0u,w.size.z)){m=91u;}
-                    let u=min(.6,(2.*half.x-.5)/max(on,away));
-                    if(engraved((p-vec2f(0.,half.y-1.5))/u,w.words,0u,on)||engraved((p-vec2f(0.,.55-half.y))/u,w.words,8u,away)){m=91u;}
+                    // Upright: the slot is between the words.
                     // The lamp is in the middle, between the arms.
                     lamp=vec2f(0.,-.45);r=.16*half.x;
                 }
@@ -250,7 +224,7 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 if(edge<.1){m=94u;}
                 if(w.at.w>1.5&&edge<.2){m=95u+u32(w.up.w);}
             }
-            h=Hit(o+d*best.w,basis*best.xyz,m,best.w);
+            h=Hit(o+d*best.w,basis*best.xyz,m,best.w);held=i;
         }
         if(w.at.w<.5){
             // A toggle that slides.
@@ -340,7 +314,7 @@ fn panel(h:Hit)->vec3f{
         if(u32(c.w)!=h.m){continue;}
         let d=h.p-c.xyz;let v=vec2f(dot(d,across),dot(d,down));
         let deep=abs(dot(d,cross(across,down)));
-        if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;break;}
+        if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;remark(1.+f32(i),h.p,c.xyz,across,down);break;}
     }
     return glass(uv,5856u+select(h.m-15u,h.m-22u,h.m>=26u)*768u,select(0u,PICTURE,h.m==26u));
 }
@@ -665,6 +639,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
             let word=ui[10464u+i*40u+u32(q.x)];
             if(word!=0u){
                 guide=600.;
+                remark(20.+at.z,h.p,cam.monitors[5u*i].xyz,cam.monitors[5u*i+1u].xyz,cam.monitors[5u*i+2u].xyz);
                 let ink=letter(word,fract(q),pixel);
                 let style=word/256u;
                 if(style==3u){return mix(vec3f(.04,.82,.58),vec3f(.008,.016,.02),ink);}
@@ -682,6 +657,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
             let lens=cam.monitors[5u*i+3u].w;
             if(page!=2u||lens==0.||p.y<1.||p.y>=20.){
                 guide=600.;
+                remark(20.+at.z,h.p,cam.monitors[5u*i].xyz,cam.monitors[5u*i+1u].xyz,cam.monitors[5u*i+2u].xyz);
                 let start=66040u+page*56064u;
                 return glass(p,start,start+768u);
             }
@@ -823,6 +799,8 @@ fn main(@builtin(global_invocation_id) id:vec3u){
         sample_color=vec3f(.78,1.,.84)*level*line*(1.-.22*dot(uv,uv)*.4);
         guide=690.;
     }
+    // Seen on another screen, or behind a flame.
+    if(feed>0.||(guide>=690.&&guide<=720.)){mark=0.;}
     let linear=mix(history[i].rgb,sample_color,1./(1.+cam.frame.z));
     history[i]=vec4f(linear,guide);
 }

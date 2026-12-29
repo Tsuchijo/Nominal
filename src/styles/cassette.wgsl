@@ -11,10 +11,6 @@ const LAMP=vec3f(1.16,1.13,1.07);
 const FILL=vec3f(.017,.02,.025);
 const BOUNCE=.55;
 const SOFT=.012;
-const PAGE_GAIN=1.9;
-const LABEL_INK=array<vec3f,2>(vec3f(1.6,.75,.1),vec3f(.05,.02,.004));
-const LABEL_ON=array<vec3f,2>(vec3f(.03,.012,.0),vec3f(1.4,.66,.08));
-const LABEL_BAD=array<vec3f,2>(vec3f(1.7,.2,.05),vec3f(.08,.01,.004));
 fn sheen(d:vec3f)->vec3f{return SKYLIGHT*mix(vec3f(.016,.016,.016),vec3f(.34,.33,.31),smoothstep(-.2,1.,d.y));}
 // Bounced light where there is no time to follow it.
 fn usual(h:Hit,n:vec3f,gap:f32)->vec3f{

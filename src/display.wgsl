@@ -1,19 +1,217 @@
-struct View {rows:array<vec4f,17>,frame:vec4f}
+// The last pass: the picture of the world, stretched to the window, and everything over
+// it. All of this works in pixels of the window, however coarse the picture is. The
+// renderer puts the structs of trace.wgsl and letters.wgsl in front.
 @group(0) @binding(0) var<uniform> cam:View;
 @group(0) @binding(1) var<storage,read> pixels:array<u32>;
-// The letters of the visor, drawn here so that they are as sharp as the window is,
-// however few pixels the view has.
-LETTERS
+@group(0) @binding(3) var<storage,read> ui:array<u32>;
+@group(0) @binding(4) var<uniform> window:vec4f; // size of the picture there
+var<private> screen:vec2f;
+struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
+struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, unused and lack of air
+    marks:vec4f, mark:array<vec4f,8>, arc:vec4f, // count; place, kind, size or angle; welding arc
+    // People seen through walls: how many bars, corners of the picture they are in,
+    // then both ends of each bar, its radii, whose it is, and whether they are hostile.
+    // Next to the first count is one of lines around what point defense covers. Those
+    // have two ends each, and how bright they are. Over 1 is a turret with a lock.
+    seen:vec4f, clip:array<vec4f,2>, bone:array<vec4f,120>, line:array<vec4f,224>, light:array<vec4f,56> }
+@group(0) @binding(2) var<uniform> leaks:Leaks;
+fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
+// Leak vision. A bright rim around each hole, with rings and streaks running into
+// it the way the air does. The middle stays clear so the hole can still be seen.
+fn leak_vision(p:vec2f,rgb:vec3f)->vec3f{
+    var col=rgb;
+    let uv=(2.*p-screen)/screen.y;
+    let time=leaks.info.y;
+    for(var i=0u;i<u32(leaks.info.x);i++){
+        let leak=leaks.list[i];
+        let to=leak.at.xyz-cam.eye.xyz;
+        let depth=dot(to,cam.forward.xyz);
+        if(depth<1.){continue;}
+        let zoom=1./(depth*cam.forward.w);
+        let q=uv-vec2f(dot(to,cam.right.xyz),-dot(to,cam.up.xyz))*zoom;
+        // Never too small to notice from across the ship.
+        let hole=max((leak.at.w+1.)*zoom,.022);
+        let reach=clamp(hole*1.4,.09,.42);
+        let r=length(q);
+        let s=(r-hole)/reach;
+        if(s<-.5||s>1.){continue;}
+        let bad=leak.look.x;
+        let open=leak.look.y>.5;
+        let tint=mix(vec3f(1.,.68,.12),vec3f(1.,.13,.07),smoothstep(0.,.67,bad));
+        let fade=(1.-max(s,0.))*(1.-max(s,0.));
+        let pulse=.8+.2*sin(time*(4.+5.*bad));
+        let angle=atan2(q.y,q.x);
+        // Behind a wall the rim is dashed and there is no flow.
+        let dash=select(step(.45,fract(angle*1.9098593+time*.15)),1.,open);
+        let width=max(.0045,3./screen.y);
+        var ink=exp(-pow((r-hole)/width,2.))*dash*pulse;
+        if(s>0.&&open){
+            let ring=pow(.5+.5*cos(6.2831853*(s*2.6+time*(.9+.9*bad))),10.);
+            let lane=(angle+3.1415927)*7.6394373; // 48 lanes
+            let n=noise(floor(lane)+f32(i)*61.);
+            let run=fract(s*1.3+time*(.9+.8*n+bad)+n*7.);
+            let side=1.-smoothstep(.12,.42,abs(fract(lane)-.5));
+            let streak=side*smoothstep(.55,1.,1.-run)*step(.35,n);
+            ink+=fade*(.10+.42*ring+.75*streak);
+        }else if(s>0.){
+            ink+=fade*.16*pulse;
+        }
+        col=mix(col,tint,clamp(ink*select(.6,.95,open),0.,.95));
+    }
+    return col;
+}
+// Sight closes in and loses its color without air.
+fn faint(p:vec2f,rgb:vec3f)->vec3f{
+    let k=clamp(leaks.info.w,0.,1.);
+    if(k==0.){return rgb;}
+    let q=p/screen*2.-1.;
+    let throb=.03*sin(leaks.info.y*(5.+6.*k));
+    let open=mix(1.7,.25,k)+throb;
+    let grey=vec3f(dot(rgb,vec3f(.3,.59,.11)));
+    return mix(rgb,grey,k*.8)*(1.-smoothstep(open-.45*k-.05,open+.25,length(q))*min(k*4.,1.));
+}
+// Wounds, heat and cold redden the edges of sight.
+fn ache(p:vec2f,rgb:vec3f)->vec3f{
+    let k=clamp(leaks.marks.y,0.,1.2);
+    if(k==0.){return rgb;}
+    let q=p/screen*2.-1.;
+    let edge=smoothstep(.35,1.35,length(q));
+    return mix(rgb,vec3f(.55,.01,.01)*(.4+.6*rgb.r),edge*k*.85);
+}
+// The glare of the repair tool, with a few sparks. It flickers quickly.
+fn glare(p:vec2f,rgb:vec3f)->vec3f{
+    if(leaks.arc.w==0.){return rgb;}
+    let to=leaks.arc.xyz-cam.eye.xyz;
+    let depth=dot(to,cam.forward.xyz);
+    if(depth<1.){return rgb;}
+    let zoom=1./(depth*cam.forward.w);
+    let uv=(2.*p-screen)/screen.y;
+    let q=(uv-vec2f(dot(to,cam.right.xyz),-dot(to,cam.up.xyz))*zoom)/zoom; // cells
+    let r=length(q);
+    let beat=floor(leaks.info.y*24.);
+    let flick=.7+.3*noise(beat);
+    var glow=flick*(1.6*exp(-r*r*.9)+.5*exp(-r*.45));
+    let lane=atan2(q.y,q.x)*4.4563384; // 28 lanes
+    let n=noise(floor(lane)+beat*3.7);
+    let base=8.*noise(floor(lane)*1.7+beat);
+    glow+=step(.72,n)*step(base,r)*step(r,base+2.5)*(1.-smoothstep(.1,.35,abs(fract(lane)-.5)))*.9;
+    return min(rgb+glow*mix(vec3f(1.,.6,.25),vec3f(.75,.9,1.),exp(-r*.35)),vec3f(1.));
+}
+fn stroke(d:f32,w:f32)->f32{return 1.-smoothstep(w,w*2.,abs(d));}
+fn segment(p:vec2f,a:vec2f,b:vec2f)->f32{
+    let t=clamp(dot(p-a,b-a)/dot(b-a,b-a),0.,1.);
+    return length(p-a-t*(b-a));
+}
+// Where the nose is headed, where the ship drifts, and what it is locked onto.
+fn flight_marks(p:vec2f,rgb:vec3f)->vec3f{
+    var col=rgb;
+    let uv=(2.*p-screen)/screen.y;
+    let w=max(.0028,1.1/screen.y);
+    for(var i=0u;i<u32(leaks.marks.x);i++){
+        let m=leaks.mark[i];
+        let q=uv-m.xy;
+        let r=length(q);
+        let kind=u32(m.z);
+        var ink=0.;
+        var tint=vec3f(.42,1.,.82);
+        if(kind==1u){
+            // A ring, tied to the crosshair by a faint line.
+            ink=stroke(r-.032,w);
+            let tie=segment(uv,vec2f(0.),m.xy);
+            if(r>.036&&length(uv)>.03){ink=max(ink,.35*stroke(tie,w*.6));}
+        }else if(kind==2u||kind==3u){
+            tint=vec3f(.72,.95,.25);
+            if(kind==3u){tint=vec3f(1.,.45,.75);}
+            ink=max(stroke(r-.026,w),stroke(r,w*1.4));
+            if(kind==2u){
+                ink=max(ink,stroke(segment(q,vec2f(0.,-.027),vec2f(0.,-.05)),w));
+                ink=max(ink,stroke(segment(vec2f(abs(q.x),q.y),vec2f(.027,0.),vec2f(.05,0.)),w));
+            }else{
+                let a=abs(q);
+                ink=max(ink,stroke(segment(a,vec2f(0.),vec2f(.04)),w));
+            }
+        }else if(kind==4u){
+            tint=vec3f(1.,.51,.22);
+            let a=abs(q);
+            let s=m.w;
+            let box=max(a.x,a.y)-s;
+            if(min(a.x,a.y)>s*.55){ink=stroke(box,w*1.2);}
+        }else{
+            tint=vec3f(1.,.51,.22);
+            let c=cos(m.w);let s=sin(m.w);
+            let t=vec2f(q.x*c+q.y*s,-q.x*s+q.y*c);
+            if(t.x<.03&&t.x>-.03){ink=step(abs(t.y),(.03-t.x)*.55);}
+        }
+        col=mix(col,tint,clamp(ink,0.,1.));
+    }
+    return col;
+}
+// What point defense covers, and the outline of everybody that the life sensor sees.
+fn people(p:vec2f,rgb:vec3f)->vec3f{
+    let n=u32(leaks.seen.x);
+    let lines=u32(leaks.seen.y);
+    if(n+lines==0u){return rgb;}
+    let uv=(2.*p-screen)/screen.y;
+    // Only on the glass.
+    let corners=array<vec2f,4>(leaks.clip[0].xy,leaks.clip[0].zw,leaks.clip[1].xy,leaks.clip[1].zw);
+    for(var k=0u;k<4u;k++){
+        let a=corners[k];let e=corners[(k+1u)%4u]-a;let q=uv-a;
+        if(e.x*q.y-e.y*q.x<0.){return rgb;}
+    }
+    let w=max(.0022,1./screen.y);
+    var col=rgb;
+    var calm=0.;var firing=0.;
+    for(var i=0u;i<lines;i++){
+        let ends=leaks.line[i];
+        let light=leaks.light[i/4u][i%4u];
+        let ink=stroke(segment(uv,ends.xy,ends.zw+vec2f(1e-5,0.)),w*.7);
+        if(light>1.){firing=max(firing,ink*(light-1.));}else{calm=max(calm,ink*light);}
+    }
+    col=mix(col,vec3f(1.,.78,.2),calm);
+    col=mix(col,vec3f(1.,.2,.12),firing);
+    var d=1e3;
+    for(var i=0u;i<n;i++){
+        let ends=leaks.bone[2u*i];let look=leaks.bone[2u*i+1u];
+        let e=ends.zw-ends.xy;
+        let t=clamp(dot(uv-ends.xy,e)/max(dot(e,e),1e-9),0.,1.);
+        d=min(d,length(uv-ends.xy-t*e)-mix(look.x,look.y,t));
+        if(i+1u==n||leaks.bone[2u*i+3u].z!=look.z){
+            let tint=select(vec3f(.42,1.,.82),vec3f(1.,.45,.16),look.w>.5);
+            col=mix(col,tint,max(stroke(d,w),select(0.,.22,d<0.)));
+            d=1e3;
+        }
+    }
+    return col;
+}
+// Fixed 100 x 56 glyph grid. The CPU sends glyph IDs, not a full image.
+fn overlay(p:vec2f,rgb:vec3f)->vec3f{
+    let offset=abs(p-screen*.5)*450./screen.y;
+    if(ui[256u]==1u && ((min(offset.x,offset.y)<.85 && max(offset.x,offset.y)<6. && max(offset.x,offset.y)>2.)||max(offset.x,offset.y)<.8)){return vec3f(.3,1.,.82);}
+    let xy=p*vec2f(100,56)/screen;
+    let k=u32(xy.x)+u32(xy.y)*100u;
+    let cell=ui[256u+k];
+    if(cell<=1u){return rgb;}
+    let ink=letter(cell,fract(xy),56./screen.y);
+    var col=vec3f(.88,.94,.97);
+    if(cell/256u==2u){col=vec3f(1.,.51,.22);}
+    if(cell/256u==3u){col=vec3f(.42,1.,.82);}
+    if(cell/256u==4u){col=vec3f(.58,.73,.86);}
+    // The card that covers a trip.
+    if(cell/256u==7u){return vec3f(.006,.014,.022);}
+    return mix(mix(rgb,vec3f(.02,.047,.07),.82),col,ink);
+}
 struct Output { @builtin(position) p:vec4f, @location(0) uv:vec2f }
 @vertex fn vs(@builtin(vertex_index) i:u32)->Output{
- let q=vec2f(f32((i<<1u)&2u),f32(i&2u));
- return Output(vec4f(q*2.-1.,0.,1.),vec2f(q.x,1.-q.y));
+    let q=vec2f(f32((i<<1u)&2u),f32(i&2u));
+    return Output(vec4f(q*2.-1.,0.,1.),vec2f(q.x,1.-q.y));
 }
 @fragment fn fs(in:Output)->@location(0) vec4f{
- let p=vec2u(clamp(in.uv*cam.frame.xy,vec2f(0),cam.frame.xy-1.));
- var rgb=unpack4x8unorm(pixels[p.y*u32(cam.frame.x)+p.x]).rgb;
- let size=round(1./abs(vec2f(dpdx(in.uv.x),dpdy(in.uv.y))));
- rgb=overlay(clamp(in.uv*size,vec2f(0),size-.5),size,rgb);
- if(SRGB_TARGET){rgb=select(rgb/12.92,pow((rgb+.055)/1.055,vec3f(2.4)),rgb>vec3f(.04045));}
- return vec4f(rgb,1.);
+    screen=window.xy;
+    let p=in.uv*screen;
+    let i=vec2u(clamp(in.uv*cam.frame.xy,vec2f(0),cam.frame.xy-1.));
+    var rgb=unpack4x8unorm(pixels[i.y*u32(cam.frame.x)+i.x]).rgb;
+    rgb=sharpen(p,i,rgb);
+    rgb=overlay(p,flight_marks(p,people(p,leak_vision(p,glare(p,faint(p,ache(p,rgb)))))));
+    if(SRGB_TARGET){rgb=select(rgb/12.92,pow((rgb+.055)/1.055,vec3f(2.4)),rgb>vec3f(.04045));}
+    return vec4f(rgb,1.);
 }

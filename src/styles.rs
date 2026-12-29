@@ -2,12 +2,12 @@
 //! are, and the parts the cassette look has of its own are swapped in here, so both keep
 //! working for the usual one.
 use nominal::dress::{look, Look};
-/// Letters on the screens at the helm, and the sizes of what paint.rs hands over.
-pub const LETTER: usize = 24;
-pub const PAGE_W: usize = 640;
-pub const PAGE_H: usize = 480;
+/// Size of the letters for names of screens, as in shared.wgsl.
+pub const LETTER: usize = 48;
+/// How many consoles there are, and dots of each.
 pub const PAGES: usize = 10;
-pub const PAGE_WORDS: usize = PAGES * PAGE_W * PAGE_H + 96 * LETTER * LETTER;
+pub const PAGE_W: usize = 1280;
+pub const PAGE_H: usize = 960;
 pub fn styled() -> bool {
     look() != Look::Classic
 }
@@ -20,6 +20,9 @@ fn file(name: &str, built_in: &str) -> String {
 fn swap(text: String, from: &str, to: &str) -> String {
     assert!(text.contains(from), "the shader no longer has {from:?}");
     text.replace(from, to)
+}
+fn shared() -> String {
+    file("shared.wgsl", include_str!("styles/shared.wgsl"))
 }
 pub fn trace(shader: String, compact: bool) -> String {
     let mut s = shader;
@@ -37,7 +40,7 @@ pub fn trace(shader: String, compact: bool) -> String {
     s = swap(s, "h.m>=90u&&h.m<100u", "h.m>=1090u&&h.m<1100u");
     s = swap(s, "if(m>=90u&&m<100u)", "if(m>=1090u&&m<1100u)");
     // Those on a board of their own are bat handles, with a name above each.
-    s = swap(s, "if(w.at.w<.5){\n                    // A row", "if(w.size.w>.5){let f=toggle_face(p,w,on,away);m=f.x;lamp=vec2f(f32(f.y),f32(f.z))*.01-4.;r=.3;}\n                else if(w.at.w<.5){\n                    // A row");
+    s = swap(s, "if(w.at.w<.5){\n                    // A row", "if(w.size.w>.5){lamp=vec2f(-half.x+.45,bat_at(half));r=.3;}\n                else if(w.at.w<.5){\n                    // A row");
     s = swap(s, "if(w.at.w<.5){\n            // A toggle", "if(w.size.w>.5){h=bat(h,o,d,basis,eye,ray,half,thrown);}\n        else if(w.at.w<.5){\n            // A toggle");
     s = swap(s, "var past=0.;", "var past=0.;\n    h=tube(h,d);");
     // The light of a camera's picture is worked out by now.
@@ -50,46 +53,28 @@ pub fn trace(shader: String, compact: bool) -> String {
     s = swap(
         s,
         "history[i]=vec4f(linear,guide);",
-        "history[i]=vec4f(linear,guide);\n    if(cam.frame.z<.5){aux[i]=vec4f(seen_m*16.,dot(seen_n,vec3f(1.,.3,.1)),dot(seen_n,vec3f(.1,1.,.4)),depth);}",
+        "history[i]=vec4f(linear,guide);\n    if(cam.frame.z<.5){aux[i]=select(vec4f(seen_m*16.,dot(seen_n,vec3f(1.,.3,.1)),dot(seen_n,vec3f(.1,1.,.4)),depth),vec4f(-mark,extra),mark>0.);}",
     );
     format!(
-        "{s}\nconst FULL:bool={};\nfn albedo(h:Hit)->vec3f{{return surf(h).a;}}\n{}\n{}",
+        "{s}\nconst FULL:bool={};\nfn albedo(h:Hit)->vec3f{{return surf(h).a;}}\n{}\n{}\n{}",
         !compact,
+        shared(),
         file("common.wgsl", include_str!("styles/common.wgsl")),
         file("cassette.wgsl", include_str!("styles/cassette.wgsl")),
     )
-}
-/// The letters of the visor for display.wgsl: from the grid, or as paint.rs drew them.
-pub fn letters() -> String {
-    if styled() {
-        return "@group(0) @binding(2) var<storage,read> over:array<u32>;
-fn overlay(p:vec2f,size:vec2f,rgb:vec3f)->vec3f{
-    let k=u32(p.x)+u32(p.y)*u32(size.x);
-    if(k>=arrayLength(&over)){return rgb;}
-    let o=unpack4x8unorm(over[k]);
-    return rgb*(1.-o.a)+o.rgb;
-}"
-        .into();
-    }
-    let all = include_str!("resolve.wgsl");
-    let (_, rest) = all.split_once("// LETTERS START").expect("letters");
-    let (code, _) = rest.split_once("// LETTERS END").expect("letters");
-    format!("@group(0) @binding(2) var<storage,read> hud:array<u32>;\n//{code}")
-}
-/// For a window, which gets its letters later on.
-pub fn without_letters(shader: &str) -> String {
-    let (start, rest) = shader.split_once("vec4f(overlay(").expect("letters");
-    let (_, rest) = rest.split_once("cam.frame.xy,").expect("letters");
-    format!("{start}vec4f(({rest}")
 }
 pub fn resolve(shader: String) -> String {
     let mut s = shader;
     let (start, rest) = s.split_once("    let mapped=").expect("tone mapping");
     let (_, end) = rest.split_once("mapped>vec3f(.0031308));").expect("tone mapping");
     s = format!("{start}    let srgb=finish(id.xy,x);{end}");
-    s = s.replace("vec4f(overlay(", "vec4f(paint_over(");
     s = swap(s, "let radius=select(3,2,cam.frame.z>40.);", "let radius=select(1,0,cam.frame.z>24.);");
+    s + "\n" + &shared() + &file("finish.wgsl", include_str!("styles/finish.wgsl"))
+}
+pub fn display(shader: String) -> String {
+    let (start, rest) = shader.split_once("// Fixed 100 x 56 glyph grid.").expect("the overlay");
+    let (_, end) = rest.split_once("struct Output").expect("the overlay");
     // Marks in the color of the look.
-    s = swap(s, "vec3f(.42,1.,.82)", "vec3f(1.,.68,.16)");
-    s + "\n" + &file("finish.wgsl", include_str!("styles/finish.wgsl"))
+    let s = swap(format!("{start}struct Output{end}"), "vec3f(.42,1.,.82)", "vec3f(1.,.68,.16)");
+    s + "\n" + &shared() + &file("sharp.wgsl", include_str!("styles/sharp.wgsl"))
 }

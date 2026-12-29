@@ -4,7 +4,7 @@ use nominal::flight::Input;
 use std::f32::consts::FRAC_PI_2;
 pub fn run(folder: &str, width: u32) {
     std::fs::create_dir_all(folder).unwrap();
-    let mut app = setup(None, width, Sim::default());
+    let mut app = setup(None, width, width, Sim::default());
     for t in 0..1260 {
         {
             let mut game = app.world_mut().resource_mut::<Game>();

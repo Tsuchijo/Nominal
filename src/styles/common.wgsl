@@ -2,14 +2,16 @@
 // has its colors, after trace.wgsl, in place of the original colors and light.
 // Surface: color, roughness, metal, light of its own, and the way it faces.
 struct Surf {a:vec3f,r:f32,m:f32,e:vec3f,n:vec3f}
-@group(0) @binding(8) var<storage,read> pages:array<u32>;
+const SHARP=true;
+@group(0) @binding(8) var<storage,read> shapes:array<u32>; // of letters
 @group(0) @binding(9) var<storage,read_write> aux:array<vec4f>;
+@group(0) @binding(10) var sheets:texture_2d_array<f32>;
+@group(0) @binding(11) var even:sampler;
 var<private> place:vec2f;
 // 0 close by, and 1 where a cell is no larger than a pixel.
 var<private> far_off:f32=0.;
 var<private> seen_n:vec3f;
 var<private> seen_m:f32=0.;
-const PAGE_W=640u;const PAGE_H=480u;
 fn h3(c:vec3i)->f32{return f32(hash(u32(c.x*7919+c.y*104729+c.z*1299709)+77u)&65535u)/65535.;}
 fn noise3(p:vec3f)->f32{
     let i=vec3i(floor(p));let f=fract(p);let u=f*f*(3.-2.*f);
@@ -208,22 +210,6 @@ fn handled(o:vec3f,d:vec3f,wall:Hit)->Hit{
     if(h.t<wall.t){h.m+=1000u;}
     return h;
 }
-// Where the handle of a toggle on a board stands, up from the middle of its plate.
-fn bat_at(half:vec2f)->f32{return select(0.,-.38*half.y,half.y>.8);}
-// What is on such a plate: the material, then the place of its lamp in hundredths.
-fn toggle_face(p:vec2f,w:Handle,on:f32,away:f32)->vec3u{
-    let half=w.size.xy;let y=bat_at(half);let q=p-vec2f(.35,y);
-    var m=90u;
-    let s=min(.6,half.y*.62);
-    if(half.y>.8){
-        // Its name, as large as there is space for.
-        let l=min(min(.62,half.y*.62),(2.*half.x-.4)/w.size.z);
-        if(engraved((p-vec2f(0.,half.y-.12-.5*l))/vec2f(l,l*1.2),w.label,0u,w.size.z)){m=91u;}
-    }
-    if(engraved((q-vec2f(-1.55,0.))/vec2f(s*.8,s),w.words,8u,away)||engraved((q-vec2f(1.6,0.))/vec2f(s*.8,s),w.words,0u,on)){m=91u;}
-    let at=vec2f(-half.x+.45,y);
-    return vec3u(m,vec2u(round((at+4.)*100.)));
-}
 // A collar, and a handle that leans to either side.
 fn bat(h0:Hit,o:vec3f,d:vec3f,basis:mat3x3f,eye:vec3f,ray:vec3f,half:vec2f,thrown:f32)->Hit{
     var h=h0;
@@ -301,6 +287,10 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
         if(cam.frame.z>.5){fill+=BOUNCE*glimpse(lift,hemisphere(front));}
         else{fill+=BOUNCE*usual(h,front,gap);}
     }
+    if(h.m==1090u||h.m==1092u){
+        mark=100.5+f32(held);
+        extra=HANDLE_INK*(light.sun+light.lamp+fill*gap+.3);
+    }
     var mirror=vec3f(0);
     let f=mix(.04,1.,s.m)+(1.-mix(.04,1.,s.m))*pow(1.-max(0.,dot(s.n,v)),5.);
     if(f*(1.-s.r)>.03){
@@ -343,13 +333,15 @@ fn tube(h0:Hit,d:vec3f)->Hit{
         }
     }
     let out=cross(w,u);
-    if(size.x<1.||dot(h.n,out)<.5){return h;}
-    let half_=size*.5;let deep=min(size.x*.035,1.6);
+    if(size.x<1.||dot(d,out)>=0.){return h;}
+    let half_=size*.5;let deep=depth_of(size);
     let r=h.p-corner;let at=vec2f(dot(r,u),dot(r,w));
+    // A look right at the seam of two cells can find the side of one. Only those at the
+    // rim have a side that is seen.
+    if(dot(h.n,out)<.5&&(any(at<vec2f(.1))||any(at>size-.1))){return h;}
     let lean=vec2f(dot(d,u),dot(d,w))/max(.1,abs(dot(d,out)));
-    var q=(at-half_)/half_;
-    for(var k=0;k<3;k++){q=(at+lean*deep*.5*dot(q,q)-half_)/half_;}
-    let c=q*(1.+.05*q.yx*q.yx);
+    let q=bulge(at,lean,size);
+    let c=bow(q);
     pane=select(1.,2.,max(abs(c.x),abs(c.y))>1.);
     pane_p=h.p;pane_q=q;
     pane_n=normalize(out+(u*q.x/half_.x+w*q.y/half_.y)*deep*2.2);
@@ -359,12 +351,12 @@ fn tube(h0:Hit,d:vec3f)->Hit{
 }
 // The picture as it comes through the glass, with the room reflected in it.
 fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
-    if(pane==0.){return c0;}
-    let e=max(abs(pane_q.x),abs(pane_q.y));
-    var c=select(c0,vec3f(.004,.004,.0035),pane>1.);
-    // Brighter in the middle, and in the shadow of the bezel at the rim.
-    c*=1.12-.42*dot(pane_q,pane_q)*.5;
-    c*=1.-.75*smoothstep(.93,1.,e);
+    if(pane==0.){
+        if(mark<100.){mark=0.;}
+        return c0;
+    }
+    var c=select(c0,RIM,pane>1.)*shadowed(pane_q);
+    let own=c;
     deck=0u;feed=0.;
     let r=reflect(d,pane_n);
     let f=.016+.5*pow(1.-max(0.,dot(-d,pane_n)),5.);
@@ -372,30 +364,18 @@ fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
     // A soft window of light across the upper corner.
     let g=pane_q-vec2f(-.45,-.62);
     c+=vec3f(.022,.023,.025)*exp(-dot(g*vec2f(1.6,3.2),g*vec2f(1.6,3.2)));
+    extra=c-own;
     return c;
 }
 // A page of a console, set in type by paint.rs.
-fn page_at(k:u32,p:vec2i)->vec3f{
-    let q=clamp(p,vec2i(0),vec2i(639,479));
-    let c=unpack4x8unorm(pages[k*PAGE_W*PAGE_H+u32(q.y)*PAGE_W+u32(q.x)]).rgb;
-    return c*c*(.3+.7*c);
-}
 fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
     let k=select((text-5856u)/768u,6u+(text-66040u)/56064u,text>=66040u);
-    let p=uv*20.-.5;let i=vec2i(floor(p));let f=fract(p);
-    let c=mix(mix(page_at(k,i),page_at(k,i+vec2i(1,0)),f.x),mix(page_at(k,i+vec2i(0,1)),page_at(k,i+vec2i(1,1)),f.x),f.y);
-    return c*PAGE_GAIN;
+    return glowing(textureSampleLevel(sheets,even,uv/vec2f(32.,24.),i32(k),0.).rgb);
 }
-// Names on the screens at the helm. Letters are 24 by 24 after the pages.
+// Names on the screens at the helm.
 fn label(q:vec2f,word:u32)->vec3f{
-    let g=vec2u(clamp(((fract(q)-.5)*vec2f(.74,1.)+.5)*24.,vec2f(0),vec2f(23.)));
-    let c=(word&127u)-32u;
-    let k=pages[10u*PAGE_W*PAGE_H+c*576u+g.y*24u+g.x];
-    let ink=f32(k&255u)/255.;
-    let style=word/256u;
-    let fore=select(select(LABEL_INK[0],LABEL_ON[0],style==3u),LABEL_BAD[0],style==5u);
-    let back=select(select(LABEL_INK[1],LABEL_ON[1],style==3u),LABEL_BAD[1],style==5u);
-    return mix(back,fore,ink);
+    let g=vec2u(shape_at(fract(q)));
+    return named(f32(shapes[((word&127u)-32u)*LETTER*LETTER+g.y*LETTER+g.x])/255.,word/256u);
 }
 fn planet(d:vec3f,center:vec3f,size:f32)->vec4f{
     let o=cam.ship.xyz+world((cam.eye.xyz-cam.mid.xyz)*.05);

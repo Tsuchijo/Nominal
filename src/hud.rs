@@ -23,34 +23,67 @@ const LABEL: usize = 40;
 // The shader has the same number.
 const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && MOST == 290296);
 const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
-pub struct Hud(Vec<u32>);
+pub enum Kind {
+    /// On a room of the plans.
+    Room,
+    /// Over something out there.
+    Pointer,
+}
+/// A name on something in view. It moves along smoothly, so it is not on the grid, but
+/// its middle is still given in letters.
+pub struct Tag {
+    pub at: glam::Vec2,
+    pub style: u32,
+    pub text: String,
+    pub kind: Kind,
+}
+pub struct Hud {
+    grid: Vec<u32>,
+    pub tags: Vec<Tag>,
+}
 impl Hud {
     fn new() -> Self {
-        Self(vec![0; WORDS])
+        Self {
+            grid: vec![0; WORDS],
+            tags: Vec::new(),
+        }
+    }
+    /// All text on the grids, and pictures.
+    pub fn words(&self) -> &[u32] {
+        &self.grid
     }
     fn line(&mut self, x: usize, y: usize, color: u32, text: &str) {
         if y >= 56 || x >= 100 {
             return;
         }
         for (k, c) in text.bytes().take(100 - x).enumerate() {
-            self.0[256 + y * 100 + x + k] = c as u32 + color * 256;
+            self.grid[256 + y * 100 + x + k] = c as u32 + color * 256;
         }
+    }
+    fn point(&mut self, at: glam::Vec2, style: u32, text: String) {
+        let kind = Kind::Pointer;
+        self.tags.push(Tag {
+            at,
+            style,
+            text,
+            kind,
+        });
     }
     fn center(&mut self, y: usize, c: u32, t: &str) {
         self.line(100usize.saturating_sub(t.len()) / 2, y, c, t)
     }
     pub fn picture(&mut self) -> &mut [u32] {
-        &mut self.0[RADAR..]
+        &mut self.grid[RADAR..]
     }
     fn label(&mut self, screen: usize, style: u32, text: &str) {
         for (k, c) in text.bytes().take(LABEL).enumerate() {
-            self.0[LABELS + screen * LABEL + k] = c as u32 + style * 256;
+            self.grid[LABELS + screen * LABEL + k] = c as u32 + style * 256;
         }
     }
     /// Part of a line, from a column on.
     pub fn cells(&mut self, id: usize, row: usize, col: usize, style: u32, text: &str) {
         for (k, c) in text.bytes().take(32 - col).enumerate() {
-            self.0[5856 + id * 768 + 32 * row + col + k] = c as u32 + style * 256;
+            self.grid[5856 + id * 768 + 32 * row + col + k] = c as u32 + style * 256;
         }
     }
     pub fn screen(&mut self, id: usize, row: usize, style: u32, text: &str) {
@@ -60,7 +93,7 @@ impl Hud {
             .take(32)
             .enumerate()
         {
-            self.0[5856 + id * 768 + 32 * row + k] = c as u32 + style * 256;
+            self.grid[5856 + id * 768 + 32 * row + k] = c as u32 + style * 256;
         }
     }
 }
@@ -74,8 +107,8 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     let mut used: Vec<(usize, usize, usize)> = Vec::new();
     for ([x, y], name, marked) in e.tags() {
         let text = format!(" {name} ");
-        let (x, y) = ((x * 9. / 16. + 1.) * 50., (y + 1.) * 28.);
-        let (x, y) = ((x - text.len() as f32 * 0.5).round(), y.floor());
+        let at = glam::Vec2::new((x * 9. / 16. + 1.) * 50., (y + 1.) * 28.);
+        let (x, y) = ((at.x - text.len() as f32 * 0.5).round(), at.y.floor());
         if x < 27. || x + text.len() as f32 > 72. || !(4. ..49.).contains(&y) {
             continue;
         }
@@ -84,7 +117,12 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
             continue;
         }
         used.push((x, end, y));
-        h.line(x, y, if marked { 3 } else { 4 }, &text);
+        h.tags.push(Tag {
+            at,
+            style: if marked { 3 } else { 4 },
+            text,
+            kind: Kind::Room,
+        });
     }
     h.line(2, 2, 3, " NOMINAL   /   SHIPYARD ");
     let w = PALETTE_WIDTH;
@@ -514,7 +552,7 @@ fn cart_keys(s: &Sim) -> &'static str {
         None => "",
     }
 }
-pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, String)]) -> Vec<u32> {
+pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, String)]) -> Hud {
     use nominal::sim::Tool;
     let mut h = Hud::new();
     let grid = &s.ship;
@@ -742,13 +780,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     station(&mut h, s);
     if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
         for page in s.wall_pages() {
-            h.0.resize(MOST, 0);
+            h.grid.resize(MOST, 0);
             crate::radar::draw(&mut h, s, page);
             crate::glass::plain(&mut h, s, page);
             let at = WORDS + page as usize * PAGE;
             for (from, to, n) in [(GLASS, at, 768), (RADAR, at + 768, PAGE - 768)] {
-                h.0.copy_within(from..from + n, to);
-                h.0[from..from + n].fill(0);
+                h.grid.copy_within(from..from + n, to);
+                h.grid[from..from + n].fill(0);
             }
         }
         crate::radar::draw(&mut h, s, s.nav.page);
@@ -758,16 +796,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         for (i, (style, text)) in notes.iter().enumerate() {
             h.center(4 + 2 * i, *style, &format!(" {text} "));
         }
-        return h.0;
+        return h;
     }
     if !overlay {
-        return h.0;
+        return h;
     }
     for (i, (style, text)) in notes.iter().enumerate() {
         h.center(20 + 2 * i, *style, &format!(" {text} "));
     }
     if job(&mut h, s) {
-        return h.0;
+        return h;
     }
     let gun = s.gunner().map(|k| &s.guns[k]);
     let dry = if gun.is_some_and(|g| g.outside) {
@@ -811,10 +849,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.center(11 + 3 * k, 1 + (k == 2) as u32 * 2, line);
             }
         }
-        return h.0;
+        return h;
     }
 
-    h.0[256] = 1;
+    h.grid[256] = 1;
     if s.design.is_some() && !s.on_station_deck() {
         h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
         if let Some((name, t)) = grid.hottest().filter(|p| p.1 > 85.) {
@@ -1254,7 +1292,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             );
         }
         Mode::Console(Role::Weapons) => {
-            let Some(g) = gun else { return h.0 };
+            let Some(g) = gun else { return h };
             let pod = &grid.pods[g.pod];
             let left = pod.rounds;
             let more = s.reserve(g.pod).count();
@@ -1452,12 +1490,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     if s.remaining > 0. {
         h.center(42, 2, &format!(" {} ", s.message))
     }
-    h.0
+    h
 }
 /// How the person looking is doing, what is hurting them, and who is left to
 /// fight.
 fn body(h: &mut Hud, s: &Sim) {
-    use nominal::body::{CRIPPLED, PARTS};
     let c = &s.crew;
     let b = &c.health;
     if s.mode == Mode::Suit && c.mask > 0. {
@@ -1469,19 +1506,9 @@ fn body(h: &mut Hud, s: &Sim) {
             &format!(" EMERGENCY OXYGEN {}:{:02} ", t / 60, t % 60),
         );
     }
-    if !b.whole() {
-        // Only what is hurt.
-        let hurt = PARTS.iter().filter(|p| b.part(**p) < 0.995);
-        for (row, p) in hurt.enumerate() {
-            let left = b.part(*p);
-            let style = if left < CRIPPLED { 2 } else { 4 };
-            let bar = "#".repeat((left * 8.).ceil() as usize);
-            let text = format!(" {:9} {bar:8} ", p.name());
-            h.line(2, 30 + row, style, &text);
-        }
-        if b.bleed > 0.0004 {
-            h.line(2, 37, 2, " BLEEDING   /   USE A MEDKIT ");
-        }
+    // paint.rs shows how each part is.
+    if b.bleed > 0.0004 {
+        h.line(2, 14, 2, " BLEEDING   /   USE A MEDKIT ");
     }
     let load = c.load;
     if load > 2. {
@@ -1579,11 +1606,10 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     for (name, at) in s.signs() {
         let range = at.distance(s.pos) * 0.05;
         if let Some((p, _)) = crate::radar::spot(s, at) {
-            let text = format!(" {name} {range:.0} M ");
-            let left = 50. + p.x * 28. - text.len() as f32 / 2.;
-            let row = 28. + p.y * 28.;
-            if left >= 0. && left + text.len() as f32 <= 100. && (10. ..40.).contains(&row) {
-                h.line(left as usize, row as usize, 4, &text);
+            let text = format!("{name} {range:.0} M");
+            let at = place(p);
+            if (1. ..99.).contains(&at.x) && (10. ..40.).contains(&at.y) {
+                h.point(at, 4, text);
             }
         }
     }
@@ -1936,6 +1962,10 @@ fn track(h: &mut Hud, s: &Sim) {
         }
     }
 }
+/// Letters across and down, for a place that goes from -1 to 1 down the view.
+fn place(at: glam::Vec2) -> glam::Vec2 {
+    glam::Vec2::new(50. + at.x * 28.125, 28. + at.y * 28.)
+}
 /// Name a ship on the view, with its range unless that is shown elsewhere. False
 /// when it is out of sight.
 fn mark(h: &mut Hud, s: &Sim, name: &str, pos: glam::Vec3, locked: bool) -> bool {
@@ -1946,15 +1976,14 @@ fn mark(h: &mut Hud, s: &Sim, name: &str, pos: glam::Vec3, locked: bool) -> bool
         let lens = from.map_or(s.lens(), |f| f.2);
         // Above the hull rather than on top of it.
         let lift = (11. / range.max(1.) / lens * 28. * scale).clamp(2., 22.);
-        let (col, row) = (50. + at.x * 28., 28. + at.y * 28. - lift);
+        let at = place(at) - glam::Vec2::Y * lift;
         // The range of a lock is already up at the top.
         let text = match locked {
             true => name.to_owned(),
             false => format!("{name} {range:.0} M"),
         };
-        let left = col - text.len() as f32 / 2.;
-        if left >= 0. && left + text.len() as f32 <= 100. && (5. ..44.).contains(&row) {
-            h.line(left as usize, row as usize, 2, &text);
+        if (1. ..99.).contains(&at.x) && (5. ..44.).contains(&at.y) {
+            h.point(at, 2, text);
             return true;
         }
     }
