@@ -35,7 +35,7 @@ struct Game {
     build: Option<std::thread::JoinHandle<Sim>>,
     /// How far each switch nearby is thrown, by ship, pod and number. Only for show.
     thrown: std::collections::HashMap<(usize, usize, usize), f32>,
-    /// The same for the hand controllers at the helm.
+    /// The same for the hand controllers.
     leaning: std::collections::HashMap<(usize, usize, bool), [f32; 4]>,
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
@@ -292,7 +292,8 @@ impl Game {
             }));
         }
         sticks.retain(|(_, w)| w.plate.at.distance(s.pos) < SEEN);
-        sticks.truncate(4);
+        sticks.sort_by(|a, b| a.1.plate.at.distance(s.pos).total_cmp(&b.1.plate.at.distance(s.pos)));
+        sticks.truncate(6);
         near.truncate(HANDLES - sticks.len());
         let mut rows = vec![[0; 4]; HANDLE_ROWS];
         rows[0][0] = ((near.len() + sticks.len()) as f32).to_bits();
@@ -466,6 +467,10 @@ impl Game {
             }
             let marks = radar::marks(s);
             a[MARKS_AT][0] = marks.len().min(MARKS) as f32;
+            // The nose is in the middle of the picture, wherever that is in the view.
+            if let Some(p) = radar::frame(s).and_then(|(place, _)| place(glam::Vec2::ZERO)) {
+                a[MARKS_AT][2..].copy_from_slice(&p.to_array());
+            }
             for (i, (p, kind, size)) in marks.into_iter().take(MARKS).enumerate() {
                 a[MARKS_AT + 1 + i] = [p.x, p.y, kind as u8 as f32, size];
             }
@@ -1805,7 +1810,7 @@ fn custom_view(
             s.mode = Mode::Console(Role::Bridge);
         }
         // Looking up at the switches, or at a ship on the screen.
-        "switches" | "pick" | "path" | "path-still" => {
+        "switches" | "pick" | "path" | "path-still" | "path-lock" | "path-turn" | "path-port" => {
             let mut next = Sim::from_design(&design).with_raider();
             std::mem::swap(s, &mut next);
             s.hull.refresh();
@@ -1819,8 +1824,19 @@ fn custom_view(
                 _ => [0.; 2],
             };
             s.path = view.starts_with("path");
-            if view == "path" {
-                s.flight.velocity = s.flight.attitude * Vec3::new(0.7, 0.25, -5.);
+            if view == "path-lock" {
+                s.lock = Some(nominal::track::Target::Ship);
+                s.flight.damp = true;
+                s.follow = true;
+            }
+            if view != "path-still" && s.path {
+                s.flight.velocity = s.flight.attitude
+                    * match view {
+                        "path-turn" => Vec3::new(-1.8, 0.5, -4.7),
+                        "path-port" => Vec3::new(-5., 0.3, -0.5),
+                        _ => Vec3::new(0.7, 0.25, -5.),
+                    };
+                s.camera = (view == "path-port") as usize;
             }
             s.step(nominal::flight::Input {
                 look: turn != [0.; 2],

@@ -229,29 +229,32 @@ fn beside(p: &Panel, line: usize) -> Plate {
     let at = p.corner + p.across * c.x + p.down * c.y;
     Plate::new(at, p.normal(), -p.down)
 }
-/// A hand controller, and what the pilot does with it, each from -1 to 1.
+/// A hand controller, and what is done with it, each from -1 to 1.
 #[derive(Clone, Copy, Debug)]
 pub struct Stick {
     pub pod: usize,
     pub plate: Plate,
-    /// Turns the ship. The other one pushes it.
+    /// Turns or aims. The other kind pushes.
     pub turns: bool,
     /// Leaning right and forward, twisted to the right, and pulled up.
     pub way: [f32; 4],
 }
 /// Mouse movement in one tick that puts the stick all the way over, in radians.
 const FULL: f32 = 0.03;
-fn sticks(ship: &Ship, hull: &Volume, pilot: Option<Input>) -> Vec<Stick> {
+/// Somebody at a console: what they work there, where, and how.
+type Hands = (Mode, usize, Input);
+fn sticks(ship: &Ship, hull: &Volume, crew: &[Hands]) -> Vec<Stick> {
     let mut out = Vec::new();
     for (pod, p) in ship.pods.iter().enumerate() {
-        for (k, plate) in p.mount.sticks.into_iter().flatten().enumerate() {
-            let i = pilot.unwrap_or_default();
+        let here = |h: &&Hands| h.0 == Mode::Console(p.spec.role) && h.1 == pod;
+        let i = crew.iter().find(here).map_or(Input::default(), |h| h.2);
+        for (k, plate) in p.mount.sticks.into_iter().enumerate() {
             let way = match k {
                 0 => [i.axes.x, -i.axes.z, 0., i.axes.y],
                 _ if i.look => [0., 0., -i.roll, 0.],
                 _ => [i.turn[0] / FULL, -i.turn[1] / FULL, -i.roll, 0.],
             };
-            if plate.held(hull) {
+            if let Some(plate) = plate.filter(|q| q.held(hull)) {
                 out.push(Stick {
                     pod,
                     plate,
@@ -264,17 +267,24 @@ fn sticks(ship: &Ship, hull: &Volume, pilot: Option<Input>) -> Vec<Stick> {
     out
 }
 impl Sim {
-    /// The controllers at the helm, moved by whoever flies.
+    /// The controllers at every desk, moved by whoever works there.
     pub fn sticks(&self) -> Vec<Stick> {
-        let flies = |m: Mode| m == Mode::Console(Role::Bridge);
-        let mate = self.mate.as_ref().filter(|m| m.slot == self.slot && flies(m.mode));
-        let own = flies(self.mode).then_some(self.input);
-        sticks(&self.ship, &self.hull, own.or(mate.map(|m| m.input)))
+        let mate = self.mate.as_ref().filter(|m| m.slot == self.slot);
+        let mut crew = vec![(self.mode, self.station, self.input)];
+        crew.extend(mate.map(|m| (m.mode, m.station, m.input)));
+        // Not everybody took their seat by walking up to it.
+        for (mode, at, _) in &mut crew {
+            let fits = |p: &crate::ship::Pod| *mode == Mode::Console(p.spec.role);
+            if !self.ship.pods.get(*at).is_some_and(fits) {
+                *at = self.ship.pods.iter().position(fits).unwrap_or(usize::MAX);
+            }
+        }
+        sticks(&self.ship, &self.hull, &crew)
     }
     /// Those of the other ship, in its own cells.
     pub fn far_sticks(&self) -> Vec<Stick> {
         let far = self.other.as_ref();
-        far.map_or(Vec::new(), |o| sticks(&o.ship, &o.hull, None))
+        far.map_or(Vec::new(), |o| sticks(&o.ship, &o.hull, &[]))
     }
     pub fn switches(&self) -> Vec<Switch> {
         let f = &self.flight;
@@ -300,6 +310,21 @@ impl Sim {
         let near = self.switches().into_iter();
         let near = near.filter_map(|w| Some((w.meet(self.pos, d).filter(|t| *t < far)?, w)));
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
+    }
+    /// The desk whose hand controller somebody on foot looks at, which is a way to take a
+    /// seat there.
+    pub fn aimed_stick(&self) -> Option<usize> {
+        if self.mode != Mode::Suit || self.on_station_deck() {
+            return None;
+        }
+        let d = self.basis()[0];
+        let wall = self.hull.pick(self.pos, d).map_or(REACH, |h| self.pos.distance(h));
+        let near = self.sticks().into_iter().find(|w| {
+            let to = w.plate.at + w.plate.out() * 3. - self.pos;
+            let along = to.dot(d);
+            along > 0. && along < REACH.min(wall + 4.) && to.distance(d * along) < 4.
+        });
+        near.map(|w| w.pod)
     }
     /// Throw a switch the other way.
     pub(crate) fn throw(&mut self, w: Switch) {

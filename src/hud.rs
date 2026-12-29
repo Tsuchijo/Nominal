@@ -30,6 +30,10 @@ pub enum Kind {
     Pointer,
     /// On a hoop of the flight path.
     Hoop,
+    /// On the large screen, which side of the place it is on from -1 to 1, and how large.
+    Glass(i8, f32),
+    /// The same, with a bar in front that is filled up this far.
+    Gauge(f32, f32),
 }
 /// A name on something in view. It moves along smoothly, so it is not on the grid, but
 /// its middle is still given in letters.
@@ -70,6 +74,13 @@ impl Hud {
             text,
             kind,
         });
+    }
+    /// Text on the large screen of a desk, `at` being 1 from its middle at the lower edge.
+    fn glass(&mut self, s: &Sim, at: [f32; 2], style: u32, text: String, kind: impl Fn(f32) -> Kind) {
+        let Some((spot, scale)) = crate::radar::frame(s) else { return };
+        if let Some(p) = spot(at.into()) {
+            self.tags.push(Tag { at: place(p), style, text, kind: kind(scale) });
+        }
     }
     fn center(&mut self, y: usize, c: u32, t: &str) {
         self.line(100usize.saturating_sub(t.len()) / 2, y, c, t)
@@ -856,8 +867,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
 
     h.grid[256] = 1;
     if s.design.is_some() && !s.on_station_deck() {
-        h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
-        if let Some((name, t)) = grid.hottest().filter(|p| p.1 > 85.) {
+        let glass = on_glass(s);
+        if !glass {
+            h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
+        }
+        if let Some((name, t)) = grid.hottest().filter(|p| p.1 > 85. && !glass) {
             h.line(2, 5, 2, &format!(" {name}  {t:.0} C "));
         }
         let guards = || {
@@ -1154,21 +1168,27 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 screen_keys(&mut h, s, false);
             } else if let Some((m, _)) = s.point() {
                 let deck = s.on_station_deck();
+                // A controller does what the glass in front of it does.
+                let m = match s.aimed_stick().is_some() {
+                    true if s.focus() == Some(Role::Bridge) => 15,
+                    true => 18,
+                    false => m,
+                };
                 let label = match m {
                     17 if deck => " TAKE A CONTRACT ",
                     26 if deck => " BUY WHAT YOU TOUCH ",
                     15 if deck => " OPEN THE SHIPYARD'S PLANS ",
                     18 if deck => " SELL WHAT IS IN THE BAY ",
                     16 | 27 if deck => " STATION STAFF ONLY ",
-                    15 | 19 => " TAKE HELM ",
+                    15 => " TAKE HELM ",
                     26 if s.radar_aim().is_some() => " LOCK ON ",
                     26 if s.nav_aim().is_some() => " TOUCH SCREEN ",
                     16 | 17 => " TOUCH CIRCUIT ",
                     27 => " TOUCH VALVE ",
-                    18 | 21 if s.focus() == Some(Role::Arm) => " TAKE ARM ",
-                    18 | 21 if s.focus() == Some(Role::Drone) => " TAKE DRONES ",
-                    18 | 21 if s.on_station() => " TAKE WEAPONS ",
-                    18 | 21 => " TAKE GUN ",
+                    18 if s.focus() == Some(Role::Arm) => " TAKE ARM ",
+                    18 if s.focus() == Some(Role::Drone) => " TAKE DRONES ",
+                    18 if s.on_station() => " TAKE WEAPONS ",
+                    18 => " TAKE GUN ",
                     20 => {
                         if grid.tripped {
                             " RESET MAIN "
@@ -1400,14 +1420,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             let locked = s.locked().filter(|_| s.sensing());
             let over = locked.map_or("THE STARS", |b| b.name);
             let speed = s.slip().length();
-            h.center(
-                46,
-                3,
-                &format!(
-                    " {speed:.1} M/S OVER {over}    {:.1} DEG/S ",
-                    f.omega.length().to_degrees()
-                ),
-            );
+            let glass = on_glass(s);
+            // The lock has its name on the screen already.
+            let over = if glass && locked.is_some() { "TARGET" } else { over };
+            let speed = format!("{speed:.1} M/S OVER {over}   {:.1} DEG/S", f.omega.length().to_degrees());
             let x = if locked.is_some() { "MATCH" } else { "STOP" };
             let t = match (s.sighted(), s.lock) {
                 (Some(b), l) if l != Some(b.target) => "LOCK ON",
@@ -1438,7 +1454,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.center(
                     53,
                     4,
-                    &format!(" 1-6 CAMERA   X {x}   T {t}   H FACE   Z DAMPING   R FREE SPIN   N PATH   ALT LOOK   F LEAVE "),
+                    &match glass {
+                        // The rest is written on the switches.
+                        true => " 1-6 CAMERA   WHEEL, SHIFT  ZOOM   ALT LOOK AND USE SWITCHES   F LEAVE ".to_owned(),
+                        false => format!(" 1-6 CAMERA   X {x}   T {t}   H FACE   Z DAMPING   R FREE SPIN   N PATH   ALT LOOK   F LEAVE "),
+                    },
                 );
             }
             let modes = [
@@ -1448,13 +1468,21 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 (!s.sensing(), "GUIDANCE OFFLINE"),
             ];
             let on: Vec<_> = modes.iter().filter(|m| m.0).map(|m| m.1).collect();
-            if !on.is_empty() {
-                h.center(44, 2, &format!(" {} ", on.join("   /   ")));
+            let on = on.join("   /   ");
+            if glass {
+                instruments(&mut h, s, speed, on);
+            } else {
+                h.center(46, 3, &format!(" {speed} "));
+                if !on.is_empty() {
+                    h.center(44, 2, &format!(" {on} "));
+                }
+                lock_line(&mut h, s);
             }
-            lock_line(&mut h, s);
         }
     }
-    if s.zoom > 1. || s.power > 1.02 {
+    if on_glass(s) {
+        // It is on the screen.
+    } else if s.zoom > 1. || s.power > 1.02 {
         h.line(88, 4, 3, &format!(" {:4.1}X ", s.power));
     } else if matches!(
         s.mode,
@@ -1926,9 +1954,12 @@ fn valves(h: &mut Hud, s: &Sim) {
 }
 /// Range and closing speed of the lock.
 fn lock_line(h: &mut Hud, s: &Sim) {
-    let Some(b) = s.locked().filter(|_| s.sensing()) else {
-        return;
-    };
+    if let Some(text) = lock_text(s) {
+        h.center(2, 2, &format!(" {text} "));
+    }
+}
+fn lock_text(s: &Sim) -> Option<String> {
+    let b = s.locked().filter(|_| s.sensing())?;
     let pace = if b.closing.abs() < 0.05 {
         "HOLDING".into()
     } else if b.closing > 0. {
@@ -1936,11 +1967,43 @@ fn lock_line(h: &mut Hud, s: &Sim) {
     } else {
         format!("OPENING {:.1} M/S", -b.closing)
     };
-    h.center(
-        2,
-        2,
-        &format!(" LOCK  {}   {:.0} M   {pace} ", b.name, b.range),
-    );
+    Some(format!("LOCK  {}   {:.0} M   {pace}", b.name, b.range))
+}
+/// Whether what the pilot has to know is on the large screen rather than the visor. That
+/// takes one that works.
+fn on_glass(s: &Sim) -> bool {
+    let room = s.screen_room().0;
+    s.mode == Mode::Console(Role::Bridge) && s.on_screens() && room.is_some_and(|r| s.ship.picture(r))
+}
+/// Along the edges of the large screen at the helm: the lock at the top, and speed, modes,
+/// zoom and what is left of the fuel at the bottom.
+fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
+    let Some(m) = s.monitors() else { return };
+    // Clear of the rounded corners of the glass.
+    let edge = m[0].size.x / m[0].size.y - 0.17;
+    let (left, middle, right) = (|k| Kind::Glass(-1, k), |k| Kind::Glass(0, k), |k| Kind::Glass(1, k));
+    if let Some(text) = lock_text(s) {
+        h.glass(s, [edge, -0.84], 2, text, right);
+    }
+    if !modes.is_empty() {
+        h.glass(s, [0., 0.71], 2, modes, middle);
+    }
+    h.glass(s, [0., 0.84], 1, speed, middle);
+    h.glass(s, [edge, 0.84], 1, format!("ZOOM {:.1}X", s.power), right);
+    if s.design.is_some() {
+        let fuel = s.ship.fuel() / s.ship.tankage().max(0.001);
+        let style = |bad| if bad { 2 } else { 1 };
+        let text = format!("FUEL {:.0} %", fuel * 100.);
+        h.glass(s, [-edge, 0.71], style(fuel < 0.1), text, |k| Kind::Gauge(fuel, k));
+        let hot = s.coolant;
+        let text = format!("COOLANT {hot:.0} C");
+        h.glass(s, [-edge, 0.84], style(hot > 90.), text, |k| Kind::Gauge(hot / 120., k));
+        if let Some((name, t)) = s.ship.hottest().filter(|p| p.1 > 85.) {
+            h.glass(s, [-edge, 0.58], 2, format!("{name}  {t:.0} C"), left);
+        }
+    } else {
+        h.glass(s, [-edge, 0.84], 1, format!("COOLANT {:.0} C", s.coolant), left);
+    }
 }
 /// Mark the other ship in view, and say what still works aboard.
 fn track(h: &mut Hud, s: &Sim) {

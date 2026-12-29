@@ -154,14 +154,6 @@ impl Panel {
         self.down.cross(self.across)
     }
 }
-#[derive(Clone, Copy, Debug)]
-pub struct Lever {
-    pub base: IVec3,
-    pub out: IVec3,
-    pub right: IVec3,
-    pub up: IVec3,
-    pub material: u8,
-}
 /// Where a pod's working pieces ended up in hull cells.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Mount {
@@ -176,11 +168,11 @@ pub struct Mount {
     /// Half extents around the console that count as looking at it.
     pub reach: Vec3,
     pub panel: Option<Panel>,
-    pub lever: Option<Lever>,
     /// Switches above the screens at the helm.
     pub knobs: Option<crate::switches::Board>,
-    /// Hand controllers on the desk: the left one moves the ship, the right one turns it.
-    pub sticks: Option<[Plate; 2]>,
+    /// Hand controllers on the desk: the left one pushes whatever is worked from there,
+    /// and the right one turns or aims it.
+    pub sticks: [Option<Plate>; 2],
     /// Where the switches for the lines of the panel are, if they have a board of
     /// their own beside it: the middle of its top edge.
     pub board: Option<crate::switches::Board>,
@@ -364,19 +356,11 @@ impl PodSpec {
                 tall: 24.,
             })
         };
-        let lever = |base, out, right, material| {
-            Some(Lever {
-                base,
-                out,
-                right,
-                up: IVec3::Y,
-                material,
-            })
-        };
         match self.role {
             Role::Bridge => {
                 m.panel = panel(15, Vec3::new(80., 56., 38.), Vec3::X);
-                m.lever = lever(IVec3::new(115, 51, 37), IVec3::Z, IVec3::X, 19);
+                let at = |x| Some(Plate::new(Vec3::new(x, 57., 30.5), Vec3::Y, Vec3::NEG_Z));
+                m.sticks = [at(76.5), at(116.5)];
                 m.lockers[0] = Some(LOCKER);
                 m.plate = Some((IVec3::new(66, 43, 16), IVec3::new(127, 86, 24)));
                 m.seat = Vec3::new(96., 66., 54.);
@@ -394,7 +378,7 @@ impl PodSpec {
                 m.feed = (IVec3::new(205, 40, 150), IVec3::new(205, 40, 150));
                 m.reach = Vec3::new(16., 13., 24.);
                 m.panel = panel(18, Vec3::new(227., 56., 134.), Vec3::Z);
-                m.lever = lever(IVec3::new(227, 51, 130), IVec3::NEG_X, IVec3::Z, 21);
+                m.sticks[1] = Some(Plate::new(Vec3::new(232.5, 57., 168.5), Vec3::Y, Vec3::X));
                 m.seat = crate::gunnery::SEAT;
                 m.facing = Quat::from_rotation_y(-FRAC_PI_2);
                 m.plate = Some((IVec3::new(238, 47, 122), IVec3::new(244, 88, 178)));
@@ -638,7 +622,7 @@ impl Ship {
         };
         pods.push(Pod::new(spec, spec.mount()));
         add(Device::Rail, 51, "RAILGUN", 0., true);
-        branch(&mut v, spec);
+        branch(&mut v);
         let mut seams = vec![Seam {
             aim: (Vec3::new(148., -1e4, 125.), Vec3::new(156., 1e4, 175.)),
             cut: (IVec3::new(150, 0, 0), IVec3::new(154, 127, 319)),
@@ -1047,7 +1031,9 @@ fn outfit(v: &mut Volume, s: PodSpec) {
             v.rect([73, 36, 27], [119, 55, 35], 3);
             v.rect([76, 46, 35], [116, 55, 36], 4);
             v.rect([80, 46, 37], [111, 55, 37], 15);
-            pull(v, s, false);
+            for x in [75, 115] {
+                v.rect([x, 56, 29], [x + 2, 56, 31], 3);
+            }
             locker(v, LOCKER);
         }
         Role::Distribution => {
@@ -1066,7 +1052,7 @@ fn outfit(v: &mut Volume, s: PodSpec) {
     }
 }
 /// Starboard T adapter and a separate, armored gun blister. Clear the old skin last.
-fn branch(v: &mut Volume, s: PodSpec) {
+fn branch(v: &mut Volume) {
     v.rect([128, 41, 127], [190, 87, 173], 3);
     v.rect([178, 31, 114], [244, 97, 186], 1);
     v.rect([183, 36, 119], [239, 92, 181], 0);
@@ -1083,41 +1069,7 @@ fn branch(v: &mut Volume, s: PodSpec) {
     v.rect([239, 47, 122], [244, 88, 178], 3);
     v.rect([228, 36, 128], [240, 55, 172], 3);
     v.rect([227, 46, 134], [227, 55, 165], 18);
-    pull(v, s, false);
+    v.rect([231, 56, 167], [233, 56, 169], 3);
     v.rect([67, 40, 150], [205, 40, 150], 9);
     v.rect([67, 40, 150], [67, 47, 150], 9);
-}
-fn pull(v: &mut Volume, s: PodSpec, up: bool) {
-    if let Some(l) = s.mount().lever {
-        lever(v, l, up)
-    }
-}
-/// Sweep the grip in the free space just in front of each panel.
-pub fn lever(v: &mut Volume, l: Lever, up: bool) {
-    let Lever {
-        base,
-        out,
-        right,
-        up: rise,
-        material: m,
-    } = l;
-    if v.get(base - out) != 3 && v.get(base - out) != 4 {
-        return;
-    }
-    for t in 0..7 {
-        let width = if t >= 5 { 3 } else { 1 };
-        for x in -width..=width {
-            for y in -1..=1 {
-                let p = base + out * t + right * x + rise * y;
-                let prev = p + rise * (if up { -t } else { t });
-                if v.get(prev) == m {
-                    v.set(prev, 0)
-                }
-                let q = p + rise * (if up { t } else { -t });
-                if v.get(q) == 0 {
-                    v.set(q, m)
-                }
-            }
-        }
-    }
 }

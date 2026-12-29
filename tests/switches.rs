@@ -151,8 +151,10 @@ fn drives_make_power_as_they_push() {
 #[test]
 fn the_controllers_follow_the_pilot() {
     let mut s = Sim::from_design(&nominal::parts::Design::from_text(include_str!("../ships/tug.txt")).unwrap());
+    let deck = s.ship.pods.iter().position(|p| p.mount.knobs.is_some()).unwrap();
+    let helm = |s: &Sim| -> Vec<_> { s.sticks().into_iter().filter(|w| w.pod == deck).collect() };
     let at_rest = |s: &Sim| s.sticks().iter().all(|w| w.way == [0.; 4]);
-    assert_eq!(s.sticks().len(), 2);
+    assert_eq!(helm(&s).len(), 2);
     let pushed = Input {
         axes: Vec3::new(1., 0., -1.),
         turn: [0.03, 0.],
@@ -161,21 +163,20 @@ fn the_controllers_follow_the_pilot() {
     // Nobody is flying yet.
     s.step(pushed);
     assert!(at_rest(&s));
-    let deck = s.ship.pods.iter().position(|p| p.mount.sticks.is_some()).unwrap();
     s.pos = s.ship.pods[deck].mount.seat;
     s.mode = Mode::Console(Role::Bridge);
     s.step(pushed);
-    let way = |turns| s.sticks().iter().find(|w| w.turns == turns).unwrap().way;
+    let way = |turns| helm(&s).iter().find(|w| w.turns == turns).unwrap().way;
     assert_eq!(way(false), [1., 1., 0., 0.]);
     assert!(way(true)[0] > 0.9 && way(true)[1] == 0.);
     s.step(Input::default());
     assert!(at_rest(&s));
     // They stand on the desk, and go with it.
-    let at = s.sticks()[0].plate.at.as_ivec3();
+    let at = helm(&s)[0].plate.at.as_ivec3();
     for d in 1..4 {
         s.hull.set(at - glam::IVec3::Y * d, 0);
     }
-    assert_eq!(s.sticks().len(), 1);
+    assert_eq!(helm(&s).len(), 1);
 }
 /// In the captain's seat of a ship with another one ahead.
 fn captain() -> Sim {
@@ -240,4 +241,27 @@ fn looking_at_a_ship_and_clicking_locks_onto_it() {
     glance(&mut s, small.corner + small.across * 4. + small.down * 2.);
     s.click();
     assert_eq!(s.camera, 1);
+}
+
+#[test]
+fn every_desk_has_the_controllers_it_needs() {
+    // Guns only turn. Whatever moves has something to push it with too.
+    let desks = [("tug", Role::Weapons, 1), ("tug", Role::Arm, 2), ("drone_ship", Role::Drone, 2)];
+    for (ship, role, count) in desks {
+        let text = std::fs::read_to_string(format!("ships/{ship}.txt")).unwrap();
+        let mut s = Sim::from_design(&Design::from_text(&text).unwrap());
+        s.camera = 0;
+        let is = |p: &nominal::ship::Pod| p.spec.role == role && p.mount.monitors.is_some();
+        s.station = s.ship.pods.iter().position(is).unwrap();
+        s.pos = s.ship.pods[s.station].mount.seat;
+        s.mode = Mode::Console(role);
+        s.step(Input { turn: [0.02, 0.], ..Default::default() });
+        let here: Vec<_> = s.sticks().into_iter().filter(|w| w.pod == s.station).collect();
+        assert_eq!(here.len(), count, "{role:?}");
+        let turning = here.iter().find(|w| w.turns).unwrap();
+        assert!(turning.way[0] > 0., "{role:?}");
+        // Nobody moves the others.
+        let rest = s.sticks().into_iter().filter(|w| w.pod != s.station);
+        assert!(rest.into_iter().all(|w| w.way == [0.; 4]));
+    }
 }

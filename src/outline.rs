@@ -112,8 +112,8 @@ fn draw(
 }
 /// How far ahead the hoops are, in metres, and whether that is written on them.
 const HOOPS: [(f32, bool); 6] = [(10., true), (20., true), (40., true), (70., false), (110., true), (170., false)];
-/// Frames as large as the ship where it is about to be, if it goes on drifting the way
-/// it does, or straight ahead of the camera while it lies still. Blue, which is what
+/// Frames as large as the ship looks along the chosen camera, where it is about to be if
+/// it goes on drifting the way it does, or straight ahead of the camera while it lies still. Blue, which is what
 /// brightness below 0 stands for. Then the places of labels, and what those say.
 pub fn hoops(s: &Sim) -> (Vec<(Vec3, Vec3, f32)>, Vec<(Vec3, String)>) {
     let (mut lines, mut labels) = (Vec::new(), Vec::new());
@@ -125,19 +125,15 @@ pub fn hoops(s: &Sim) -> (Vec<(Vec3, Vec3, f32)>, Vec<(Vec3, String)>) {
     let speed = drift.length();
     // Swings over to the drift as that builds up.
     let way = (drift + ahead * (0.4 - speed).max(0.)).normalize_or(ahead);
-    let flat = |v: Vec3| v - way * v.dot(way);
-    let up = match flat(view * Vec3::Y) {
-        v if v.length() > 0.2 => v,
-        _ => flat(ahead),
-    };
-    let up = up.normalize_or(way.any_orthonormal_vector());
-    let side = way.cross(up);
+    // Square to the picture and as large as the ship is from there, so that turning does
+    // not change their shape.
+    let (side, up) = (view * Vec3::X, view * Vec3::Y);
     let (middle, half) = s.extent();
     let reach = |d: Vec3| d.abs().dot(half);
     let (x, y) = (side * reach(side), up * reach(up));
     let sure = (speed / 0.4).clamp(0.5, 1.);
     for (k, (far, named)) in HOOPS.into_iter().enumerate() {
-        let c = middle + way * (reach(way) + far * 20.);
+        let c = middle + way * (reach(ahead) + far * 20.);
         let light = -sure * (1. - 0.11 * k as f32);
         for (a, b) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] {
             let corner = c + x * a + y * b;
@@ -251,11 +247,45 @@ fn hoops_go_where_the_ship_drifts() {
     let (to, text) = first(&s);
     assert!(to.distance(Vec3::NEG_Z * (half.z + 200.)) < 0.1, "{to}");
     assert_eq!(text, "10 M");
-    // Then sideways, and in how long.
-    s.flight.velocity = s.flight.attitude * Vec3::X * 2.;
-    let (to, text) = first(&s);
-    assert!(to.distance(Vec3::X * (half.x + 200.)) < 0.1, "{to}");
-    assert_eq!(text, "10 M  5 S");
+    // Then along the drift, and in how long. They stay the same size whichever way the
+    // ship has turned.
+    let size = |s: &Sim| {
+        let l = hoops(s).0;
+        (l[0].0 - l[6].0).abs()
+    };
+    let still = size(&s);
+    for turn in [0., 0.4, 0.8, 1.2] {
+        s.flight.velocity = s.flight.attitude * Quat::from_rotation_y(turn) * Vec3::NEG_Z * 2.;
+        let (to, text) = first(&s);
+        let way = Quat::from_rotation_y(turn) * Vec3::NEG_Z;
+        assert!(to.distance(way * (half.z + 200.)) < 0.1, "{to}");
+        assert_eq!(text, "10 M  5 S");
+        assert!(size(&s).distance(still) < 0.01);
+    }
+    // A camera to the side sees the length of it.
+    let side = |s: &Sim| (s.outlook() * Vec3::NEG_Z).x.abs() > 0.9;
+    s.camera = (0..s.cameras().len()).find(|k| {
+        s.camera = *k;
+        side(&s)
+    }).unwrap();
+    assert!((size(&s).z - 2. * half.z).abs() < 0.1);
     s.path = false;
     assert!(hoops(&s).0.is_empty());
+}
+
+#[test]
+fn the_pilot_reads_the_screen_and_not_the_visor() {
+    let text = include_str!("../ships/tug.txt");
+    let mut s = Sim::from_design(&nominal::parts::Design::from_text(text).unwrap());
+    s.pos = s.ship.pods[0].mount.seat;
+    s.mode = Mode::Console(Role::Bridge);
+    for _ in 0..5 {
+        s.step(Default::default());
+    }
+    let h = crate::hud::draw(&s, true, None, &[]);
+    let visor: String = h.words()[256..5856].iter().map(|c| (c % 256) as u8 as char).collect();
+    for word in ["FUEL", "COOLANT", "OVER THE STARS"] {
+        assert!(!visor.contains(word), "{word}");
+        assert!(h.tags.iter().any(|t| t.text.contains(word)), "{word}");
+    }
 }

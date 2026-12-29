@@ -549,6 +549,8 @@ impl Painter {
             match t.kind {
                 Kind::Room => self.plate(c, &r, x, y, Align::Middle, u),
                 Kind::Pointer => self.tag(c, &r, x, y, u),
+                Kind::Glass(side, k) => self.glass(c, &r, [x, y], side, None, k * u),
+                Kind::Gauge(part, k) => self.glass(c, &r, [x, y], -1, Some(part), k * u),
                 Kind::Hoop => {
                     let ink = rgb(0x8FD8FF, 1.);
                     c.text(&mut self.fonts, Face::Text, &r.text, 17. * u, x + 8. * u, y + 6. * u, Align::Left, ink);
@@ -697,6 +699,31 @@ impl Painter {
                 c.text(&mut self.fonts, face, s, size, at, b.y + b.h * 0.5, Align::Left, ink)
             };
         }
+    }
+    /// A line on the large screen of a desk, as large as that looks from here.
+    fn glass(&mut self, c: &mut Canvas, r: &Run, [x, mid]: [f32; 2], side: i8, bar: Option<f32>, u: f32) {
+        let t = theme();
+        let u = u * 1.4;
+        let px = 19. * u;
+        let ink = if r.style == 2 { t.bad } else { t.on };
+        // Everything lines up behind the longer name.
+        let (name, value) = r.text.split_once(' ').filter(|_| bar.is_some()).unwrap_or(("", &r.text));
+        let ahead = if bar.is_some() { 190. * u } else { 0. };
+        let room = if bar.is_some() { 62. * u } else { self.fonts.width(Face::Text, value, px) };
+        let wide = ahead + room + 20. * u;
+        let left = x - wide * (side + 1) as f32 * 0.5;
+        let b = Box2 { x: left, y: mid - 13. * u, w: wide, h: 26. * u };
+        c.rect(b, 0., [0.005, 0.008, 0.012, 0.72]);
+        if let Some(part) = bar {
+            c.text(&mut self.fonts, Face::Text, name, px, left + 10. * u, mid, Align::Left, ink);
+            for n in 0..12 {
+                let lit = (n as f32) < part.clamp(0., 1.) * 12.;
+                let ink = [ink[0], ink[1], ink[2], if lit { ink[3] } else { 0.18 }];
+                let x = left + (88. + n as f32 * 8.6) * u;
+                c.rect(Box2 { x, y: mid - 7. * u, w: 6.2 * u, h: 14. * u }, 0., ink);
+            }
+        }
+        c.text(&mut self.fonts, Face::Text, value, px, left + ahead + 10. * u, mid, Align::Left, ink);
     }
     /// The name of something out there, over a pointer to it.
     fn tag(&mut self, c: &mut Canvas, r: &Run, x: f32, mid: f32, u: f32) {

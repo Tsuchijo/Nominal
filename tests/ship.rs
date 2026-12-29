@@ -192,8 +192,10 @@ fn look(s: &mut Sim, point: Vec3) {
 fn actual_grips_and_touch() {
     let mut s = Sim::default();
     s.pos = Vec3::new(96., 66., 65.);
-    look(&mut s, Vec3::new(115., 45., 43.));
-    assert_eq!(s.point().unwrap().0, 19);
+    let stick = s.ship.pods.iter().find(|p| p.spec.role == Role::Bridge);
+    let stick = stick.unwrap().mount.sticks[1].unwrap();
+    look(&mut s, stick.at + stick.out() * 3.);
+    assert!(s.aimed_stick().is_some());
     s.click();
     assert_eq!(s.mode, Mode::Console(Role::Bridge));
     s.use_station();

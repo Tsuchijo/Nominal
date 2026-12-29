@@ -8,7 +8,7 @@
 var<private> screen:vec2f;
 struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
 struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, unused and lack of air
-    marks:vec4f, mark:array<vec4f,8>, arc:vec4f, // count; place, kind, size or angle; welding arc
+    marks:vec4f, mark:array<vec4f,8>, arc:vec4f, // count, pain and the nose; place, kind, size or angle; welding arc
     // People seen through walls: how many bars, corners of the picture they are in,
     // then both ends of each bar, its radii, whose it is, and whether they are hostile.
     // Next to the first count is one of lines around what point defense covers. Those
@@ -116,10 +116,11 @@ fn flight_marks(p:vec2f,rgb:vec3f)->vec3f{
         var ink=0.;
         var tint=vec3f(.42,1.,.82);
         if(kind==1u){
-            // A ring, tied to the crosshair by a faint line.
+            // A ring, tied to the middle of the picture by a faint line.
             ink=stroke(r-.032,w);
-            let tie=segment(uv,vec2f(0.),m.xy);
-            if(r>.036&&length(uv)>.03){ink=max(ink,.35*stroke(tie,w*.6));}
+            let nose=leaks.marks.zw;
+            let tie=segment(uv,nose,m.xy);
+            if(r>.036&&length(uv-nose)>.03){ink=max(ink,.35*stroke(tie,w*.6));}
         }else if(kind==2u||kind==3u){
             tint=vec3f(.72,.95,.25);
             if(kind==3u){tint=vec3f(1.,.45,.75);}

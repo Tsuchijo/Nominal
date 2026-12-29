@@ -191,7 +191,7 @@ fn slab(o:vec3f,inv:vec3f,lo:vec3f,hi:vec3f)->vec4f{
 var<private> pixel:f32=.05;
 // The handle whose front was hit last.
 var<private> held:u32=0u;
-// One of the two at the helm: a stick that turns the ship, or a crossbar that pushes it.
+// One of the two on a desk: a stick that turns or aims, or a crossbar that pushes.
 fn controller(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
     var h=nearest;
     let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
