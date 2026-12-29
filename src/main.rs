@@ -4,7 +4,7 @@ use glam::Vec3;
 use nominal::{
     editor::{self, Editor},
     encounter::Link,
-    figure::{self, Act, Livery},
+    figure::{self, Act, Livery, Mood},
     items::Offer,
     modules::{slot_half, System},
     ship::{Device, Role},
@@ -341,11 +341,13 @@ impl Game {
             }
             let visor = p.act.suited as u8 as f32;
             put(0, middle.extend(round));
-            put(1, glam::Vec4::new(parts.len() as f32, p.livery as usize as f32, visor, fine));
+            // Eyes are closed by the part after the point.
+            let count = parts.len() as f32 + 0.9 * p.act.shut;
+            put(1, glam::Vec4::new(count, p.livery as usize as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
-            put(3, ahead.extend(figure::OPEN));
+            put(3, ahead.extend(p.act.mood as usize as f32));
         }
     }
     /// Where everybody is and what they are doing.
@@ -445,6 +447,12 @@ impl Game {
                 speed: back * g.speed,
                 floor,
                 sit,
+                shut: if limp { 1. } else { figure::blink(g.time) },
+                mood: match livery {
+                    _ if m.crew.health.pain > 0.35 => Mood::Hurt,
+                    Livery::Raider => Mood::Angry,
+                    _ => Mood::Calm,
+                },
                 idle: !desk,
                 hold,
                 limp,
@@ -1771,6 +1779,35 @@ fn figures_view(game: &mut Game, view: &str) {
             }
         }
         // The same up close.
+        // Fine voxels with their eyes open, half closed, closed, angry and hurt.
+        "figures-moods" => {
+            let moods = [(0., Mood::Calm), (0.5, Mood::Calm), (1., Mood::Calm), (0., Mood::Angry), (0., Mood::Hurt)];
+            for (k, (shut, mood)) in moods.into_iter().enumerate() {
+                let act = Act { shut, mood, ..plain };
+                out.push(stand(6. + 13. * k as f32, 48., front, act, Livery::First, figure::GRAIN));
+            }
+            (at, to) = (Vec3::new(32., 1., 79.), Vec3::new(32., 0., 48.));
+        }
+        // Hands, and legs from the side.
+        "figures-legs" => {
+            for (g, grain) in [2, 1, figure::SMOOTH].into_iter().enumerate() {
+                for (k, act) in [plain, suited].into_iter().enumerate() {
+                    let x = 7. + 25. * g as f32 + 5. * k as f32;
+                    out.push(stand(x, 50. - 26. * k as f32, 2.1, act, Livery::First, grain));
+                }
+            }
+            (at, to) = (Vec3::new(34., -9., 80.), Vec3::new(34., -15., 48.));
+        }
+        "figures-hands" => {
+            let up = |x: f32, turn: f32, grain: i32| {
+                let mut p = stand(x, 48., turn, plain, Livery::First, grain);
+                let hand = |v: Vec3| Some(p.frame.eye + p.head * v);
+                p.act.hold = [hand(Vec3::new(5.5, -3.5, -4.)), hand(Vec3::new(-5., -8., -6.))];
+                p
+            };
+            out.extend([up(20., front, figure::SMOOTH), up(44., front - 0.6, figure::SMOOTH)]);
+            (at, to) = (Vec3::new(32., -3., 70.), Vec3::new(32., -6., 48.));
+        }
         "figures-face" | "figures-side" | "figures-helmet" => {
             let turn = if view == "figures-side" { 1.75 } else { front - 0.3 };
             let act = if view == "figures-helmet" { suited } else { plain };
@@ -1789,7 +1826,7 @@ fn figures_view(game: &mut Game, view: &str) {
             };
             out.push(stand(-2., 44., 2.2, walk(0.05, 45., 2.2), Livery::Staff, grain));
             out.push(stand(12., 44., 2.6, Act { suited: true, ..walk(0.3, 45., 2.6) }, Livery::Second, grain));
-            let mut gun = Act { suited: true, ..plain };
+            let mut gun = Act { suited: true, mood: Mood::Angry, ..plain };
             let raider = stand(25., 44., 2.7, gun, Livery::Raider, grain);
             let hand = |p: Vec3| Some(raider.frame.eye + raider.head * p);
             gun.hold = [hand(Vec3::new(1.8, -7., -4.6)), hand(Vec3::new(0.8, -6.6, -7.6))];

@@ -405,6 +405,9 @@ fn tracer_source(compact: bool) -> String {
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
         include_str!("trace.wgsl")
             .replace("GUN_ROWS", &(3 * GUNS).to_string())
+            .replace("HELMET_OPEN", &format!("{:?}", nominal::figure::OPEN))
+            .replace("HEAD_BARE", &format!("vec3f{:?}", nominal::figure::middle(false).to_array()).replace('[', "(").replace(']', ")"))
+            .replace("HEAD_SUITED", &format!("vec3f{:?}", nominal::figure::middle(true).to_array()).replace('[', "(").replace(']', ")"))
             .replace("FOLK_BASE", &format!("{}u", nominal::fracture::BUDGET / 4))
     );
     if styles::styled() {

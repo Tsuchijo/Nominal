@@ -337,6 +337,51 @@ fn dense(first:u32,sz:vec3i,p:vec3f)->f32{
     }
     return sum/255.;
 }
+// Eyes and mouths are drawn on whatever the head is made of, as sharp as the picture is.
+// `at` is where the ray met it, and `m` what is there.
+fn expression(i:u32,at:vec3f,m:u32)->u32{
+    if(m!=1u&&m!=2u&&m!=7u){return m;}
+    let info=handles.people[i].info;let q=handles.people[i].parts[1u];
+    // From between the eyes, in cells.
+    let p=turn(vec4f(-q.xyz,q.w),at-handles.people[i].parts[0].xyz)+select(HEAD_BARE,HEAD_SUITED,info.z>.5);
+    // Not on the sides of voxels far back, where it would be drawn out long.
+    let coarse=info.w<1.5;
+    if(p.z>select(-1.3,-.1,info.w>2.5)){return m;}
+    let a=abs(p.x);
+    if(p.z<-3.&&p.y<-.6){
+        // A smile that runs back along the snout.
+        let back=4.1+p.z;let line=-2.45+.05*a+.2*max(0.,back);
+        if(back<1.05&&abs(p.y-line)<.1){return 10u;}
+        if(a<.08&&p.y<-1.6&&p.y>line&&back<.6){return 10u;}
+        return m;
+    }
+    let x=a-2.05;let y=p.y-.25;
+    if(coarse&&p.y>1.){return m;}
+    let whole=x*x/2.56+y*y/3.8;
+    if(whole>1.){return m;}
+    let shut=fract(info.x)/.9;let mood=handles.people[i].ahead.w;
+    if(shut>.92){
+        // Closed: a line that hangs down.
+        return select(m,4u,abs(y+.75-.2*x*x)<.16);
+    }
+    // The edge of the lid, which leans one way in anger and the other in pain.
+    var lid=2.2;
+    if(mood>1.5){lid=.75-.42*x;}else if(mood>.5){lid=.75+.5*x;}
+    lid=mix(lid,-1.05,shut);
+    if(y>lid+.3){return m;}
+    if(y>lid){return 4u;}
+    // A dark line over the eye, thickest at the outside.
+    let u=x+.1;let v=y+.32;
+    if(u*u/2.3+v*v/3.5>1.&&y>-.7){return 4u;}
+    // Light in them, on the same side of both.
+    let g=vec2f(p.x-sign(p.x)*2.05,y+select(0.,.3,coarse));
+    if(length(g-vec2f(-.3,.62))<.33||length(g-vec2f(.32,-.5))<.15){return 5u;}
+    let c=x+.05;let w=y+.05;
+    if(c*c/.6+w*w/1.6<1.){return 4u;}
+    // Darker toward the top and the rim.
+    if(whole>.86||w>1.15){return 12u;}
+    return 3u;
+}
 // People, in voxels that are finer than cells. See figure.rs.
 fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
@@ -388,7 +433,8 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                             let v=u32(g.x+sz.x*(g.y+sz.y*g.z));
                             m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
                         }
-                        let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u));
+                        if(j==0u){m=expression(i,o+(start+s)*d,m);}
+                        let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u));
                         let n=turn(q,up);
                         h=Hit(o+(start+s)*d+n*.08,n,2000u+32u*u32(info.y)+m+lamp,start+s);
                         break;
@@ -403,10 +449,11 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
             var t=0.;var n=-sign(dir)*axis(lo,near);
             for(var k=0;k<120;k++){
                 let v=u32(c.x+sz.x*(c.y+sz.y*c.z));
-                let m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
+                var m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
                 if(m!=0u){
+                    if(j==0u){m=expression(i,o+(start+t)*d,m);}
                     // The helmet has a lamp for the face in it.
-                    let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u));
+                    let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u));
                     h=Hit(o+(start+t)*d,turn(q,n),2000u+32u*u32(info.y)+m+lamp,start+t);break;
                 }
                 t=min(next.x,min(next.y,next.z));
@@ -439,6 +486,7 @@ fn coat(m:u32)->vec3f{
         case 9u:{return vec3f(.4,.41,.43);}
         case 10u:{return vec3f(.17,.085,.045);}
         case 11u:{return vec3f(.95,.16,.36);}
+        case 12u:{return vec3f(.8,.34,.015);}
         case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
         case 17u:{return trims[who];}
         case 18u:{return select(select(vec3f(.85,.85,.8),vec3f(.5,.03,.02),who==2u),vec3f(.95,.6,.07),who==3u);}
@@ -460,7 +508,7 @@ fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
         let t=-b-sqrt(inside);
         if(t<=0.||t>depth){continue;}
         let p=o+t*d;let n=(p-ball.xyz)/ball.w;
-        if(dot(n,way.xyz)<way.w){continue;}
+        if(dot(n,way.xyz)<HELMET_OPEN){continue;}
         let r=reflect(d,n);
         let f=.05+.7*pow(1.-max(0.,-dot(n,d)),4.);
         // The room in it: a dark deck, a light overhead, and brighter walls between.
