@@ -4,7 +4,7 @@ use glam::Vec3;
 use nominal::{
     editor::{self, Editor},
     encounter::Link,
-    figure::{self, Act, Livery, Mood},
+    figure::{self, Act, Livery},
     items::Offer,
     modules::{slot_half, System},
     ship::{Device, Role},
@@ -158,6 +158,7 @@ struct Gait {
     speed: Vec3,
     stride: f32,
     time: f32,
+    mood: f32,
 }
 /// Somebody as they are drawn: their body, head, what they do, clothes and voxels.
 #[derive(Clone, Copy)]
@@ -347,7 +348,7 @@ impl Game {
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
-            put(3, ahead.extend(p.act.mood as usize as f32));
+            put(3, ahead.extend(p.act.mood));
         }
     }
     /// Where everybody is and what they are doing.
@@ -379,7 +380,13 @@ impl Game {
             if !near(s.pos) && !watched.is_some_and(|w| near(w)) {
                 continue;
             }
+            let mood = match livery {
+                _ if m.crew.health.pain > 0.35 => -1.,
+                Livery::Raider => 1.,
+                _ => 0.,
+            };
             let fresh = Gait {
+                mood,
                 speed: m.velocity,
                 stride: 0.,
                 // Nobody sways or blinks along with anybody else.
@@ -390,6 +397,10 @@ impl Game {
             let seated = m.mode != Mode::Suit;
             let step = dt.unwrap_or(0.).clamp(0., 0.1);
             g.speed += (m.velocity - g.speed) * (1. - (-9. * step).exp());
+            g.mood += (mood - g.mood) * (1. - (-10. * step).exp());
+            if (mood - g.mood).abs() < 0.02 {
+                g.mood = mood;
+            }
             if g.speed.length() < 0.5 {
                 g.speed = Vec3::ZERO;
             }
@@ -448,11 +459,7 @@ impl Game {
                 floor,
                 sit,
                 shut: if limp { 1. } else { figure::blink(g.time) },
-                mood: match livery {
-                    _ if m.crew.health.pain > 0.35 => Mood::Hurt,
-                    Livery::Raider => Mood::Angry,
-                    _ => Mood::Calm,
-                },
+                mood: g.mood,
                 idle: !desk,
                 hold,
                 limp,
@@ -1786,7 +1793,7 @@ fn figures_view(game: &mut Game, view: &str) {
                 "figures-moods-smooth" => figure::SMOOTH,
                 _ => figure::GRAIN,
             };
-            let moods = [(0., Mood::Calm), (0.5, Mood::Calm), (1., Mood::Calm), (0., Mood::Angry), (0., Mood::Hurt)];
+            let moods = [(0., 0.), (0.5, 0.), (1., 0.), (0., 1.), (0., -1.)];
             for (k, (shut, mood)) in moods.into_iter().enumerate() {
                 let act = Act { shut, mood, ..plain };
                 let x = 6. + 13. * k as f32;
@@ -1835,7 +1842,7 @@ fn figures_view(game: &mut Game, view: &str) {
             };
             out.push(stand(-2., 44., 2.2, walk(0.05, 45., 2.2), Livery::Staff, grain));
             out.push(stand(12., 44., 2.6, Act { suited: true, ..walk(0.3, 45., 2.6) }, Livery::Second, grain));
-            let mut gun = Act { suited: true, mood: Mood::Angry, ..plain };
+            let mut gun = Act { suited: true, mood: 1., ..plain };
             let raider = stand(25., 44., 2.7, gun, Livery::Raider, grain);
             let hand = |p: Vec3| Some(raider.frame.eye + raider.head * p);
             gun.hold = [hand(Vec3::new(1.8, -7., -4.6)), hand(Vec3::new(0.8, -6.6, -7.6))];

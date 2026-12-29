@@ -76,7 +76,7 @@ pub const COUNT: usize = 15;
 pub const BALL: (Vec3, f32, f32) = (Vec3::new(0., 0.2, 0.7), 6.6, 6.1);
 /// Middle of the right eye from the point between both, and its size. They are round and
 /// have lids of their own, so trace.wgsl draws them. The head has sockets for them.
-pub const EYE: (Vec3, Vec3) = (Vec3::new(2.05, 0.1, -1.7), Vec3::new(1.55, 1.7, 1.55));
+pub const EYE: (Vec3, Vec3) = (Vec3::new(2.05, 0.1, -1.95), Vec3::new(1.55, 1.7, 0.95));
 /// How much larger the lids are than the eye below them.
 pub const LID: f32 = 1.12;
 /// How far the opening of the helmet reaches around, as a cosine, and how far down it
@@ -544,12 +544,6 @@ fn soften(cells: &[u8], size: IVec3) -> Vec<u8> {
     }
     now.into_iter().map(|v| (v * 255.) as u8).collect()
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mood {
-    Calm,
-    Angry,
-    Hurt,
-}
 /// How far eyes are closed at a time: they blink every few seconds.
 pub fn blink(time: f32) -> f32 {
     let t = time.rem_euclid(4.3) / 0.1 - 1.;
@@ -574,9 +568,9 @@ pub struct Act {
     pub sit: Option<[f32; 4]>,
     /// Strapped in with nothing to do.
     pub idle: bool,
-    /// How far the eyes are closed, and what is on their mind.
+    /// How far the eyes are closed, and what the brows say: 1 is anger and -1 is pain.
     pub shut: f32,
-    pub mood: Mood,
+    pub mood: f32,
     /// Where the right hand holds something, and the left one.
     pub hold: [Option<Vec3>; 2],
     pub limp: bool,
@@ -592,7 +586,7 @@ impl Default for Act {
             sit: None,
             idle: false,
             shut: 0.,
-            mood: Mood::Calm,
+            mood: 0.,
             hold: [None; 2],
             limp: false,
             suited: false,

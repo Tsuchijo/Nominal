@@ -344,11 +344,14 @@ fn in_head(i:u32,at:vec3f)->vec3f{
 }
 // The mouth is drawn on whatever the head is made of, as sharp as the picture is.
 // `p` is where the ray met it, and `m` what is there.
-fn expression(p:vec3f,m:u32)->u32{
+fn expression(i:u32,p:vec3f,m:u32)->u32{
     if((m!=1u&&m!=2u&&m!=7u)||p.z>-3.||p.y>-.6){return m;}
     // A smile that runs back along the snout.
     let a=abs(p.x);
-    let back=4.1+p.z;let line=-2.45+.05*a+.2*max(0.,back);
+    let back=4.1+p.z;let mood=handles.people[i].ahead.w;
+    // It goes straight in anger, and down in pain.
+    let rise=select(.2+.32*mood,.2-.2*mood,mood>0.);
+    let line=-2.45+.25*rise*a+rise*max(0.,back)-.12*min(0.,mood);
     if(back<1.05&&abs(p.y-line)<.1){return 10u;}
     if(a<.08&&p.y<-1.6&&p.y>line&&back<.6){return 10u;}
     return m;
@@ -366,31 +369,52 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     var best=vec4f(0.,0.,0.,most);
     let info=handles.people[i].info;
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
-    // Up to where the lids are open, as angles from straight ahead, and how they lean.
-    var up=.64;var lean=-.1;
-    if(mood>1.5){up=.5;lean=-.5;}else if(mood>.5){up=.34;lean=.5;}
-    up=mix(up,-.5,shut);lean*=1.-shut;
-    let low=-mix(.72,.5,shut);
+    // Up to where the lids are open, as angles from straight ahead. The brows do the rest.
+    let up=mix(.66-.14*abs(mood),-.5,shut);
+    let low=-mix(.78,.5,shut);
     // Whole cells go with thick lashes.
     let lash=select(.17,.4,info.w<1.5);
     for(var k=0;k<2;k++){
         let s=select(-1.,1.,k==1);
         // They look a little to the sides.
-        let way=vec3f(.14*s,0.,-.99);let side=vec3f(.99*s,0.,.14);
+        let way=vec3f(.24*s,0.,-.971);let side=vec3f(.971*s,0.,.24);
+        // The brow: level and a little up at rest, down to the nose in anger, and up
+        // there in pain.
+        let tilt=-.02+select(.42,.5,mood>0.)*mood;
+        let high=2.3-.42*max(0.,mood)+.12*max(0.,-mood)-.16*shut;
+        let long=vec3f(side.x*cos(tilt),sin(tilt),side.z*cos(tilt));
+        let over=cross(way,long)*s;
+        let b0=o-vec3f(2.1*s,high,-2.65);
+        let b1=vec3f(dot(b0,long),dot(b0,over),dot(b0,way));
+        let b2=vec3f(dot(d,long),dot(d,over),dot(d,way));
+        var brow=vec4f(0.,0.,0.,1e9);
+        if(info.w<2.5){
+            let half=vec3f(1.35,select(.25,.36,info.w<1.5),.5);
+            brow=slab(b1,1./select(b2,vec3f(1e-6),abs(b2)<vec3f(1e-6)),-half,half);
+        }else{
+            // Rounded, and thin at both ends.
+            let half=vec3f(1.45,.3,.52);
+            let tb=into_ball(b1/half,b2/half,1.);
+            if(tb>0.){brow=vec4f(normalize((b1+b2*tb)/(half*half)),tb);}
+        }
+        if(brow.w>0.&&brow.w<best.w){
+            eye_seen=10u;
+            best=vec4f(long*brow.x+over*brow.y+way*brow.z,brow.w);
+        }
         let from_=o-EYE_AT*vec3f(s,1.,1.);
         let e=vec3f(dot(from_,side),from_.y,dot(from_,way))/EYE_SIZE;
         let r=vec3f(dot(d,side),d.y,dot(d,way))/EYE_SIZE;
         var t=into_ball(e,r,EYE_LID);
         if(t<=0.||t>=best.w){continue;}
         var u=e+r*t;
-        var angle=atan2(u.y-lean*u.x,u.z);
+        var angle=atan2(u.y,u.z);
         var m=1u;
         if(angle<up&&angle>low){
             // Between the lids.
             t=into_ball(e,r,1.);
             if(t<=0.||t>=best.w){continue;}
             u=e+r*t;
-            angle=atan2(u.y-lean*u.x,u.z);
+            angle=atan2(u.y,u.z);
             m=3u;
             let q=u.xy/vec2f(.4,.55);
             if(dot(q,q)<1.){m=4u;}
@@ -461,7 +485,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                             let v=u32(g.x+sz.x*(g.y+sz.y*g.z));
                             m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
                         }
-                        if(j==0u){m=expression(in_head(i,o+(start+s)*d),m);}
+                        if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
                         let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u));
                         let n=turn(q,up);
                         h=Hit(o+(start+s)*d+n*.08,n,2000u+32u*u32(info.y)+m+lamp,start+s);
@@ -479,7 +503,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 let v=u32(c.x+sz.x*(c.y+sz.y*c.z));
                 var m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
                 if(m!=0u){
-                    if(j==0u){m=expression(in_head(i,o+(start+t)*d),m);}
+                    if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
                     // The helmet has a lamp for the face in it.
                     let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u));
                     h=Hit(o+(start+t)*d,turn(q,n),2000u+32u*u32(info.y)+m+lamp,start+t);break;
