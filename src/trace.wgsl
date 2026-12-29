@@ -682,7 +682,8 @@ fn coat(m:u32)->vec3f{
         default:{return vec3f(1.,0.,1.);}
     }
 }
-// Helmets have round glass in front, which only the eye notices.
+// Helmets have round glass in front, which only the eye notices. It is dark and shiny,
+// and the face behind it only just shows.
 fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
     var c=seen;
     for(var i=0u;i<u32(handles.info.y);i++){
@@ -697,15 +698,25 @@ fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
         let p=o+t*d;let n=(p-ball.xyz)/ball.w;
         if(dot(n,way.xyz)<HELMET_OPEN){continue;}
         let r=reflect(d,n);
-        let f=.05+.7*pow(1.-max(0.,-dot(n,d)),4.);
+        let f=.1+.6*pow(1.-max(0.,-dot(n,d)),4.);
         // The room in it: a dark deck, a light overhead, and brighter walls between.
         let room=min(1.,zone(p).y);
-        var mirror=vec3f(.5,.53,.55)*(.25+.75*smoothstep(-.4,.7,r.y))*room;
+        var mirror=vec3f(.42,.45,.48)*(.1+.9*smoothstep(-.4,.7,r.y))*room;
         let lamp=smoothstep(.6,.66,r.y)*(1.-smoothstep(.86,.92,r.y))*(1.-smoothstep(.3,.36,abs(r.x)));
-        mirror+=vec3f(4.)*lamp*room;
-        let sun=pow(max(0.,dot(r,cam.sun.xyz)),400.);
-        if(sun>.01&&room<=0.){if(trace(p+n*.6,cam.sun.xyz,600.).m==0u){mirror+=vec3f(60.)*sun;}}
-        let tint=select(vec3f(.84,.92,.95),vec3f(.5,.24,.07),info.y==2.);
+        mirror+=vec3f(6.)*lamp*room;
+        // Outside it is the sky, and the sun with a glow around it.
+        if(room<=0.){
+            mirror+=min(sky(r),vec3f(2.))+vec3f(.05,.06,.075)*smoothstep(-.3,.9,dot(r,cam.sun.xyz));
+            // A soft streak up on one side, so that it looks like glass from anywhere.
+            let across=vec2f(dot(n,cam.right.xyz)+.36,dot(n,cam.up.xyz)-.46);
+            let bent=vec2f(across.x*.8+across.y*.6,across.y*.8-across.x*.6);
+            mirror+=vec3f(1.3,1.4,1.5)*(1.-smoothstep(.5,1.,length(bent/vec2f(.24,.075))));
+            let near=max(0.,dot(r,cam.sun.xyz));
+            let sun=60.*pow(near,400.)+2.5*pow(near,24.);
+            if(sun>.02){if(trace(p+n*.6,cam.sun.xyz,600.).m==0u){mirror+=vec3f(1.,.95,.86)*sun;}}
+        }
+        let raider=u32(info.y)%16u==8u;
+        let tint=select(vec3f(.04,.05,.062),vec3f(.085,.034,.008),raider);
         c=c*tint+mirror*f;
     }
     return c;

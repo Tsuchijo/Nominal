@@ -1816,7 +1816,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         design,
         7,
         1,
-        matches!(view, "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
+        matches!(view, "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
             || view.starts_with("mate-jump-"),
     );
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
@@ -1943,13 +1943,23 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             m.input.turn = [over, -over];
             look(s, seat + facing * Vec3::new(19., 6., -13.), seat - Vec3::Y * 5.);
         }
-        "mate-eva" => {
+        "mate-eva" | "mate-sun" => {
             let c = s.ship.pods[0].center + Vec3::new(0., 120., 0.);
             let m = s.mate.as_mut().unwrap();
             (m.pos, m.crew.suited) = (c, true);
             m.head = glam::Quat::from_rotation_y(2.2) * glam::Quat::from_rotation_z(0.3);
             m.crew.posture.spine = m.head * Vec3::NEG_Y;
             s.crew.suited = true;
+            // From the side that the sun is on.
+            if view == "mate-sun" {
+                let sun = s.sun();
+                let m = s.mate.as_mut().unwrap();
+                m.head = glam::Quat::from_rotation_arc(Vec3::NEG_Z, sun);
+                m.crew.posture.spine = m.head * Vec3::NEG_Y;
+                let side = sun.any_orthonormal_vector();
+                look(s, c + (sun + side * 0.5) * 26., c - Vec3::Y * 4.);
+                return;
+            }
             look(s, c + Vec3::new(-14., 9., 26.), c - Vec3::Y * 8.);
         }
         // A friend in a spinning ship, so many ticks after a jump.
@@ -2249,7 +2259,9 @@ fn figures_view(game: &mut Game, view: &str) {
             for (g, grain) in [2, 1, figure::SMOOTH].into_iter().enumerate() {
                 let x = 15. + 17. * g as f32;
                 let turn = turn - ((x - 32.) / 25.).atan();
-                out.push(stand(x, 48., turn, act, Livery::Crew(0), grain));
+                // Raiders have glass of another color.
+                let livery = if act.suited && g == 1 { Livery::Raider } else { Livery::Crew(0) };
+                out.push(stand(x, 48., turn, act, livery, grain));
             }
             (at, to) = (Vec3::new(32., 2., 73.), Vec3::new(32., -1., 48.));
         }
@@ -3048,7 +3060,7 @@ fn custom_view(
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
-        "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
+        "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"
         | "button" | "cage" | "cage-full" => job_view(s, &design, view),
         // Small asteroids on the way to a hostile ship.
