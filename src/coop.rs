@@ -41,9 +41,12 @@ pub enum Action {
     Reload,
     /// N: the flight path on the large screen.
     Path,
+    /// The colors that somebody has picked. See wardrobe.rs.
+    Wear([u8; 4]),
 }
 /// Marks the action that carries raw bytes.
 const PAPER: u8 = 16;
+const WEAR: u8 = 19;
 /// The most actions that fit in one tick.
 pub const BUSY: usize = 32;
 /// What one person did during one tick.
@@ -69,6 +72,11 @@ impl Frame {
                 out.extend(bytes);
                 continue;
             }
+            if let Action::Wear(bytes) = *a {
+                out.push(WEAR);
+                out.extend(bytes);
+                continue;
+            }
             let (tag, value) = match *a {
                 Action::Primary => (0, 0.),
                 Action::Secondary => (1, 0.),
@@ -88,7 +96,7 @@ impl Frame {
                 Action::Order => (15, 0.),
                 Action::Reload => (17, 0.),
                 Action::Path => (18, 0.),
-                Action::Paper(_) => unreachable!(),
+                Action::Paper(_) | Action::Wear(_) => unreachable!(),
             };
             out.push(tag);
             out.extend(f32::to_le_bytes(value));
@@ -135,6 +143,10 @@ impl Frame {
         let actions = rest.chunks(5).map(|c| {
             if c[0] == PAPER {
                 return Some(Action::Paper(c[1..].try_into().ok()?));
+            }
+            if c[0] == WEAR {
+                let bytes = c[1..].try_into().ok()?;
+                return crate::wardrobe::Look::read(bytes).map(|_| Action::Wear(bytes));
             }
             let v = real(&c[1..], 1e3)?;
             Some(match c[0] {
@@ -185,6 +197,8 @@ impl Sim {
         for f in frames {
             // Nobody does anything after blacking out.
             if self.senseless() {
+                let worn = f.actions.iter().filter(|a| matches!(a, Action::Wear(_)));
+                worn.for_each(|a| self.act(*a));
                 self.input = Input::default();
             } else {
                 for a in &f.actions {
@@ -197,6 +211,10 @@ impl Sim {
         self.tick();
     }
     pub fn act(&mut self, a: Action) {
+        if let Action::Wear(bytes) = a {
+            self.look = crate::wardrobe::Look::read(bytes).or(self.look);
+            return;
+        }
         if self.under_way() {
             return;
         }
@@ -208,6 +226,10 @@ impl Sim {
         let screen =
             (seated || on_foot && self.tool == Tool::Hands) && self.aimed_screen().is_some();
         match a {
+            Action::Wear(_) => {}
+            Action::Interact if self.mirror.is_some() => self.mirror = None,
+            Action::Draw(n) if self.mirror.is_some() => self.restyle(n.max(1) as usize - 1),
+            Action::Primary | Action::Secondary if self.mirror.is_some() => {}
             Action::Interact if self.talk.is_some() => self.talk = None,
             Action::Draw(n) if self.talk.is_some() => self.answer(n.max(1) as usize - 1),
             Action::Interact if on_foot && self.speak() => {}
@@ -368,6 +390,9 @@ impl Sim {
             add(&[s.pressure().unwrap_or(-1.)]);
             let (who, talk) = s.talk.map_or((0, 0), |t| (t.who, t.talk));
             add(&[who as f32, talk as f32]);
+            let look = s.look.map_or([255; 4], |l| l.bytes());
+            add(&look.map(f32::from));
+            add(&[s.mirror.is_some() as u8 as f32]);
         });
         let own = (
             (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),

@@ -144,6 +144,9 @@ crew! {
     remaining: f32,
     /// Whoever they are talking to.
     talk: Option<crate::talk::Chat>,
+    /// What they look like, once they have said so, and whether they look at that.
+    look: Option<crate::wardrobe::Look>,
+    mirror: Option<crate::wardrobe::Mirror>,
     /// Every door opens for them, on either ship.
     guest: bool,
 }

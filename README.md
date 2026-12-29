@@ -174,7 +174,7 @@ A locked door has an orange strip instead of a mint one. It opens with G for the
 - **Cut its power.** A lock lets go when the rooms on both sides have none.
 - **Take the doors over.** Click TAKE OVER twice at the ship's own sensor station. They then open for you, and the locked ones no longer open for its crew.
 
-The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side.
+The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: the color and shade of your fur, your eyes and your suit. The game remembers it.
 
 Ships saved with the older one-tile bridge still load and fly. They have no radar and look out through their own screen, so they need no cameras. Ships saved with a command deck before there were cameras need at least one added in the yard before they can fly.
 

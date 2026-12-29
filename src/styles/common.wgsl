@@ -298,7 +298,7 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
         let k=(h.m-2000u)%32u;
         if(k==18u||k==22u){
             mark=200.5+f32(mine);
-            extra=select(vec3f(.012,.014,.02),badge_ink(((h.m-2000u)/32u)%4u),k==18u)*(light.sun+light.lamp+fill*gap);
+            extra=select(vec3f(.012,.014,.02),badge_ink(((h.m-2000u)/64u)%16u),k==18u)*(light.sun+light.lamp+fill*gap);
         }
     }
     var mirror=vec3f(0);

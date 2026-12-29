@@ -380,6 +380,7 @@ pub mod talk;
 pub mod thrust;
 pub mod torpedo;
 pub mod track;
+pub mod wardrobe;
 pub mod watch;
 pub mod weld;
 mod wire;

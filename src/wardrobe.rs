@@ -1,0 +1,201 @@
+//! What the crew looks like. Everybody can change that at the bunks, where they see
+//! themselves from outside. Looks are kept between sessions, and go to a friend along
+//! with the controls.
+use crate::{
+    figure::{FURS, TAWNY},
+    sim::{Mode, Sim},
+};
+use glam::{IVec3, Quat, Vec3};
+/// Colors, as trace.wgsl has them.
+const FUR: [&str; FURS as usize] = ["RED", "ORANGE", "BROWN", "GREY", "BLACK", "WHITE"];
+const SHADES: [&str; 3] = ["DARK", "MEDIUM", "LIGHT"];
+pub const EYES: [&str; 8] = ["YELLOW", "AMBER", "GREEN", "BLUE", "BROWN", "PINK", "VIOLET", "GREY"];
+pub const SUITS: [&str; 8] = ["ORANGE", "BLUE", "GREEN", "YELLOW", "RED", "PURPLE", "PINK", "WHITE"];
+/// Farthest that somebody sees themselves from, in cells, and what is close.
+const FAR: f32 = 28.;
+const CLOSE: f32 = 12.;
+/// Walking this far from the bunk is enough of it.
+const LEAVE: f32 = 8.;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Look {
+    /// Three shades of each color, as in figure.rs.
+    pub fur: u8,
+    pub eyes: u8,
+    pub suit: u8,
+}
+impl Default for Look {
+    fn default() -> Self {
+        Self { fur: TAWNY as u8, eyes: 0, suit: 0 }
+    }
+}
+impl Look {
+    /// For somebody who has not picked anything yet.
+    pub fn random(seed: u32) -> Self {
+        Self {
+            fur: crate::figure::fur(seed, 0) as u8,
+            eyes: 0,
+            suit: (crate::figure::fur(seed, 1) as usize % SUITS.len()) as u8,
+        }
+    }
+    pub fn bytes(self) -> [u8; 4] {
+        [self.fur, self.eyes, self.suit, 0]
+    }
+    /// None if there are no such colors.
+    pub fn read(b: [u8; 4]) -> Option<Self> {
+        let [fur, eyes, suit, _] = b;
+        let good = (fur as u32) < 3 * FURS
+            && (eyes as usize) < EYES.len()
+            && (suit as usize) < SUITS.len();
+        good.then_some(Self { fur, eyes, suit })
+    }
+    /// What there is to choose, and what is chosen.
+    pub fn rows(self) -> [(&'static str, &'static str); 4] {
+        [
+            ("FUR", FUR[self.fur as usize / 3]),
+            ("SHADE", SHADES[self.fur as usize % 3]),
+            ("EYES", EYES[self.eyes as usize]),
+            ("SUIT", SUITS[self.suit as usize]),
+        ]
+    }
+    fn next(&mut self, row: usize) {
+        let around = |n: u8, all: usize| (n + 1) % all as u8;
+        let (color, shade) = (self.fur / 3, self.fur % 3);
+        match row {
+            0 => self.fur = 3 * around(color, FUR.len()) + shade,
+            1 => self.fur = 3 * color + around(shade, 3),
+            2 => self.eyes = around(self.eyes, EYES.len()),
+            3 => self.suit = around(self.suit, SUITS.len()),
+            _ => {}
+        }
+    }
+    fn store() -> Option<std::path::PathBuf> {
+        Some(crate::editor::store()?.with_file_name(match cfg!(target_os = "macos") {
+            true => "look.txt",
+            false => ".nominal-look.txt",
+        }))
+    }
+    pub fn to_text(self) -> String {
+        format!("{} {} {}\n", self.fur, self.eyes, self.suit)
+    }
+    pub fn from_text(t: &str) -> Option<Self> {
+        let all: Result<Vec<u8>, _> = t.split_whitespace().map(str::parse).collect();
+        match all.ok()?[..] {
+            [fur, eyes, suit] => Self::read([fur, eyes, suit, 0]),
+            _ => None,
+        }
+    }
+    /// The one from last time.
+    pub fn load() -> Option<Self> {
+        Self::from_text(&std::fs::read_to_string(Self::store()?).ok()?)
+    }
+    pub fn save(self) -> std::io::Result<()> {
+        let Some(path) = Self::store() else { return Ok(()) };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, self.to_text())
+    }
+}
+/// Somebody who looks at themselves.
+#[derive(Clone, Copy, Debug)]
+pub struct Mirror {
+    /// Where they stand, the way from them to the eye, and how far that is.
+    at: Vec3,
+    way: Vec3,
+    far: f32,
+    /// Where they looked when they began. Turning from there shows other sides.
+    head: Quat,
+    /// The suit is what they changed last, so it is on for as long as they look.
+    pub suit: bool,
+}
+impl Sim {
+    /// Whether there is a bunk under the crosshair, within reach.
+    pub fn aimed_bunk(&self) -> bool {
+        let none: Option<(IVec3, IVec3)> = None;
+        let beds = |m: &crate::ship::Mount| [m.beds[0], m.beds[1], none, none];
+        self.mode == Mode::Suit && self.aimed_box(beds).is_some()
+    }
+    pub(crate) fn open_mirror(&mut self) {
+        // From wherever there is the most space, and in front if it does not matter.
+        let ahead = self.basis()[0].with_y(0.).normalize_or(Vec3::NEG_Z);
+        let mut best = (Vec3::ZERO, 0.);
+        for k in 0..16 {
+            let way = Quat::from_rotation_y(k as f32 * std::f32::consts::TAU / 16.) * ahead;
+            // Nothing may be in between, nor close to the eye on any side.
+            let side = way.cross(Vec3::Y) * 6.;
+            let rays = [Vec3::Y * -9., Vec3::ZERO, Vec3::Y * 9., side, -side];
+            let far = rays.map(|r| {
+                let from = self.pos + r;
+                let hit = self.hull.pick_within(from, way, FAR + 3.);
+                hit.map_or(FAR, |p| p.distance(from) - 3.)
+            });
+            let far = far.into_iter().fold(FAR, f32::min);
+            if far > best.1 + 1. {
+                best = (way, far);
+            }
+        }
+        if best.1 < CLOSE {
+            return self.notify("NOT ENOUGH SPACE TO CHANGE HERE");
+        }
+        let (at, head) = (self.pos, self.head);
+        self.mirror = Some(Mirror { at, way: best.0, far: best.1, head, suit: false });
+    }
+    /// Take the next color of a row.
+    pub(crate) fn restyle(&mut self, row: usize) {
+        let mut look = self.look.unwrap_or_default();
+        look.next(row);
+        self.look = Some(look);
+        if let Some(m) = self.mirror.as_mut().filter(|_| row < 4) {
+            m.suit = row == 3;
+        }
+    }
+    pub(crate) fn step_mirror(&mut self) {
+        let Some(m) = self.mirror else { return };
+        let gone = self.pos.distance(m.at) > LEAVE;
+        if gone || self.mode != Mode::Suit || self.senseless() {
+            self.mirror = None;
+        }
+    }
+    /// Where somebody who looks at themselves sees that from.
+    pub fn outside(&self) -> Option<(Vec3, Quat)> {
+        let m = self.mirror?;
+        let eye = self.pos + m.way * m.far - Vec3::Y * 1.;
+        let to = self.pos - Vec3::Y * 6. - eye;
+        Some((eye, crate::camera::level(to.normalize())))
+    }
+    /// The way they face in that picture.
+    pub fn posing(&self) -> Option<Quat> {
+        let m = self.mirror?;
+        let yaw = |q: Quat| {
+            let d = q * Vec3::NEG_Z;
+            (-d.x).atan2(-d.z)
+        };
+        let turned = yaw(self.head) - yaw(m.head);
+        Some(Quat::from_rotation_y((-m.way.x).atan2(-m.way.z) + turned))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn looks_can_be_written_and_read() {
+        for seed in 0..200 {
+            let look = Look::random(seed);
+            assert_eq!(Look::from_text(&look.to_text()), Some(look));
+            assert_eq!(Look::read(look.bytes()), Some(look));
+        }
+        assert_eq!(Look::from_text("99 0 0"), None);
+        assert_eq!(Look::from_text("1 2"), None);
+    }
+    #[test]
+    fn every_row_comes_around() {
+        for (row, n) in [(0, 6), (1, 3), (2, 8), (3, 8)] {
+            let mut look = Look::default();
+            for k in 1..=n {
+                look.next(row);
+                assert!(Look::read(look.bytes()).is_some());
+                assert_eq!(look == Look::default(), k == n, "row {row}, {k}");
+            }
+        }
+    }
+}

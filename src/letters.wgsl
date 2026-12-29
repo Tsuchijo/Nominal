@@ -6,7 +6,8 @@
 struct Handle{at:vec4f,right:vec4f,up:vec4f,size:vec4f,label:vec4u,words:vec4u}
 // Then people: a ball around all of them; the number of pieces, clothes, whether there
 // is a visor, and voxels to a cell; the visor; and the way it faces, and their mood; where the eyes are and the length of
-// their name; and that. Clothes have four times the fur added. Three rows for each piece:
+// their name; and that. Clothes have 16 times the
+// fur and 512 times the eyes added. Three rows for each piece:
 // its middle and model, turn, and size in voxels.
 struct Person{ball:vec4f,info:vec4f,visor:vec4f,ahead:vec4f,eyes:vec4f,name:vec4u,parts:array<vec4f,45>}
 struct Handles{info:vec4f,list:array<Handle,48>,people:array<Person,9>}
@@ -72,6 +73,8 @@ fn inked(p:vec2f,w:Handle,soft:f32)->f32{
 // Badges and name tags are plates on the chest. Places on them are from their middle, to
 // the right and up for whoever reads them, and out.
 fn spun(q:vec4f,v:vec3f)->vec3f{return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
+// Whether somebody is one of the crew, 0, a raider, 2, or staff, 3, by their clothes.
+fn sort_of(cloth:u32)->u32{return select(0u,cloth-6u,cloth>=8u);}
 const TAG=vec2f(1.06,.42);
 // Its middle from the eyes, with the front as Z. That is just in front of the clothes.
 fn plate(tag:bool,suited:bool,grain:f32)->vec3f{

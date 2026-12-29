@@ -168,6 +168,9 @@ impl Sim {
     }
     /// Eye position and view for drawing, in cells of the current ship.
     pub fn eye(&self) -> (Vec3, Quat) {
+        if let Some(view) = self.outside() {
+            return view;
+        }
         // With screens the television picture is on one of those.
         let nose = self.nose().filter(|_| !self.on_screens());
         nose.unwrap_or((self.pos, self.head))

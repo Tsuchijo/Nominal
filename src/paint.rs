@@ -497,6 +497,14 @@ impl Painter {
         if !overlay {
             return c;
         }
+        if s.mirror.is_some() {
+            // Only what is urgent stays beside it.
+            for r in all.iter().filter(|r| r.style == 2) {
+                self.plate(&mut c, r, w * 0.5, (r.row as f32 + 0.5) * pitch, Align::Middle, u);
+            }
+            self.wardrobe(&mut c, s, u);
+            return c;
+        }
         // What moves goes below what does not.
         self.tags(&mut c, &hud.tags, cell, pitch, u);
         let figure = aim && !covered;
@@ -765,6 +773,31 @@ impl Painter {
         c.text(&mut self.fonts, Face::Bold, name, px * 0.9, plate.x + 12. * u, m, Align::Left, ink);
         let quiet = if r.style == 2 { ink } else { t.soft };
         c.text(&mut self.fonts, Face::Clean, &far, px, plate.x + wide - 12. * u, m, Align::Right, quiet);
+    }
+    /// The colors of somebody who looks at themselves, and the keys for them.
+    fn wardrobe(&mut self, c: &mut Canvas, s: &Sim, u: f32) {
+        let t = theme();
+        let (x, w, h) = (60. * u, 330. * u, 46. * u);
+        let mut y = c.h * 0.5 - 140. * u;
+        c.rect(Box2 { x, y, w, h: 38. * u }, 0., t.on);
+        c.text(&mut self.fonts, Face::Bold, "YOUR LOOK", 19. * u, x + 14. * u, y + 19. * u, Align::Left, t.on_text);
+        y += 44. * u;
+        for (k, (name, now)) in s.look.unwrap_or_default().rows().into_iter().enumerate() {
+            c.rect(Box2 { x, y, w, h }, 0., t.plate);
+            let m = y + h * 0.5;
+            self.cap(c, &(k + 1).to_string(), x + 14. * u, m, 21. * u, t.on, u);
+            c.text(&mut self.fonts, Face::Clean, name, 20. * u, x + 54. * u, m, Align::Left, t.soft);
+            c.text(&mut self.fonts, Face::Bold, now, 20. * u, x + w - 16. * u, m, Align::Right, t.on);
+            y += h + 6. * u;
+        }
+        let m = y + 18. * u;
+        c.rect(Box2 { x, y, w, h: 36. * u }, 0., t.plate);
+        let to = x + 14. * u;
+        let wide = self.cap(c, "MOUSE", to, m, 18. * u, t.soft, u);
+        c.text(&mut self.fonts, Face::Clean, "TURN", 17. * u, to + wide + 9. * u, m, Align::Left, t.soft);
+        let to = x + w * 0.58;
+        let wide = self.cap(c, "F", to, m, 18. * u, t.soft, u);
+        c.text(&mut self.fonts, Face::Clean, "DONE", 17. * u, to + wide + 9. * u, m, Align::Left, t.soft);
     }
     /// Hands, both loops of the belt and the back.
     fn belt(&mut self, c: &mut Canvas, s: &Sim, u: f32) {

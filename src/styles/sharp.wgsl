@@ -64,7 +64,7 @@ fn sharpen(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
         let ray=along_plate(spun(back,d));
         let t=-e.z/ray.z;
         let wide=2.*cam.forward.w/screen.y*t/max(.3,abs(ray.z));
-        let ink=printed((e+ray*t).xy,tag,u32(info.y)%4u,handles.people[j].name,eyes.w,wide);
+        let ink=printed((e+ray*t).xy,tag,sort_of(u32(info.y)%16u),handles.people[j].name,eyes.w,wide);
         return mix(rgb,grade(i,note.yzw),ink);
     }
     if(id>=100u){

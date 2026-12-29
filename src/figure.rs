@@ -44,12 +44,21 @@ use ink::*;
 /// How somebody is dressed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Livery {
-    /// The two players.
-    First,
-    Second,
+    /// The players, in a suit of this color.
+    Crew(u8),
     Raider,
     /// Those who live at a station or fly with the crew.
     Staff,
+}
+impl Livery {
+    /// Its number in trace.wgsl.
+    pub fn code(self) -> u32 {
+        match self {
+            Livery::Crew(suit) => suit as u32,
+            Livery::Raider => 8,
+            Livery::Staff => 9,
+        }
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(usize)]

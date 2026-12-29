@@ -173,6 +173,7 @@ struct Posed {
     livery: Livery,
     grain: i32,
     fur: u32,
+    eyes: u32,
     /// On their tag, if they have one.
     name: &'static str,
 }
@@ -352,7 +353,7 @@ impl Game {
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
             let count = parts.len() as f32 + 0.9 * p.act.shut;
-            put(1, glam::Vec4::new(count, (p.livery as u32 + 4 * p.fur) as f32, visor, fine));
+            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes) as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
@@ -371,9 +372,16 @@ impl Game {
         let mut out = Vec::new();
         // Where the picture on the sensor station is taken from.
         let watched = s.nav_view().map(|w| w.0);
-        let mates = s.mate.iter().map(|m| {
-            let livery = if m.id % 2 == 0 { Livery::First } else { Livery::Second };
-            (livery, &**m, None)
+        // Whoever looks at themselves.
+        let own = s.posing().map(|head| {
+            let mut m = nominal::encounter::Crew::from(s);
+            (m.head, m.crew.posture) = (head, Default::default());
+            m.crew.suited |= s.mirror.is_some_and(|m| m.suit);
+            m
+        });
+        let mates = s.mate.as_deref().into_iter().chain(&own).map(|m| {
+            let suit = m.look.map_or(m.id as u8 % 2, |l| l.suit);
+            (Livery::Crew(suit), m, None)
         });
         let foes = s.foes.iter().map(|f| {
             let livery = if f.friend { Livery::Staff } else { Livery::Raider };
@@ -500,15 +508,17 @@ impl Game {
             let id = m.id as u32;
             let known = f.and_then(|f| s.name_of(f));
             let fur = match (known, f) {
+                _ if m.look.is_some() && f.is_none() => m.look.unwrap().fur as u32,
                 (Some(name), _) => figure::fur_of_name(name),
                 (_, Some(f)) => figure::fur(seed ^ f.uid.wrapping_mul(7919), id),
                 _ => figure::fur_of_player(seed, id),
             };
+            let eyes = m.look.filter(|_| f.is_none()).map_or(0, |l| l.eyes as u32);
             let name = match livery {
                 Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
                 _ => "",
             };
-            out.push(Posed { frame, head, act, livery, grain: figure::grain(), fur, name });
+            out.push(Posed { frame, head, act, livery, grain: figure::grain(), fur, eyes, name });
         }
         self.gaits = gaits;
         out
@@ -1811,7 +1821,7 @@ fn figures_view(game: &mut Game, view: &str) {
         let act = Act { floor: act.sit.is_none().then_some(26.), ..act };
         let frame = Frame::new(eye, head, Posture::default());
         let name = if livery == Livery::Staff { "OYELARAN" } else { "" };
-        Posed { frame, head, act, livery, grain, fur: figure::TAWNY, name }
+        Posed { frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, name }
     };
     let plain = Act { time: 1., ..Default::default() };
     let suited = Act { suited: true, ..plain };
@@ -1826,7 +1836,7 @@ fn figures_view(game: &mut Game, view: &str) {
             for (g, grain) in [2, 1, figure::SMOOTH].into_iter().enumerate() {
                 for (k, turn) in [front - 0.35, back].into_iter().enumerate() {
                     let x = 2. + 22. * g as f32 + 10. * k as f32;
-                    out.push(stand(x, 48., turn, act, Livery::First, grain));
+                    out.push(stand(x, 48., turn, act, Livery::Crew(0), grain));
                 }
             }
         }
@@ -1845,7 +1855,7 @@ fn figures_view(game: &mut Game, view: &str) {
                 let x = 6. + 13. * k as f32;
                 let turn = if view.ends_with("side") { 2. } else { front };
                 let turn = turn - ((x - 32.) / 31.).atan();
-                out.push(stand(x, 48., turn, act, Livery::First, grain));
+                out.push(stand(x, 48., turn, act, Livery::Crew(0), grain));
             }
             (at, to) = (Vec3::new(32., 1., 79.), Vec3::new(32., 0., 48.));
         }
@@ -1854,14 +1864,14 @@ fn figures_view(game: &mut Game, view: &str) {
             for (g, grain) in [2, 1, figure::SMOOTH].into_iter().enumerate() {
                 for (k, act) in [plain, suited].into_iter().enumerate() {
                     let x = 7. + 25. * g as f32 + 5. * k as f32;
-                    out.push(stand(x, 50. - 26. * k as f32, 2.1, act, Livery::First, grain));
+                    out.push(stand(x, 50. - 26. * k as f32, 2.1, act, Livery::Crew(0), grain));
                 }
             }
             (at, to) = (Vec3::new(34., -9., 80.), Vec3::new(34., -15., 48.));
         }
         "figures-hands" => {
             let up = |x: f32, turn: f32, grain: i32| {
-                let mut p = stand(x, 48., turn, plain, Livery::First, grain);
+                let mut p = stand(x, 48., turn, plain, Livery::Crew(0), grain);
                 let hand = |v: Vec3| Some(p.frame.eye + p.head * v);
                 p.act.hold = [hand(Vec3::new(5.5, -3.5, -4.)), hand(Vec3::new(-5., -8., -6.))];
                 p
@@ -1875,16 +1885,23 @@ fn figures_view(game: &mut Game, view: &str) {
             for (g, grain) in [2, 1, figure::SMOOTH].into_iter().enumerate() {
                 let x = 15. + 17. * g as f32;
                 let turn = turn - ((x - 32.) / 25.).atan();
-                out.push(stand(x, 48., turn, act, Livery::First, grain));
+                out.push(stand(x, 48., turn, act, Livery::Crew(0), grain));
             }
             (at, to) = (Vec3::new(32., 2., 73.), Vec3::new(32., -1., 48.));
         }
         // Every color of fur, or its shades.
-        "figures-furs" | "figures-shades" => {
-            for k in 0..6 {
-                let x = 2. + 12. * k as f32;
-                let mut p = stand(x, 48., front - ((x - 32.) / 36.).atan(), plain, Livery::First, figure::GRAIN);
-                p.fur = if view == "figures-furs" { 3 * k + 1 } else { 2 * (k % 3) + 6 * (k / 3) };
+        "figures-furs" | "figures-shades" | "figures-eyes" | "figures-suits" => {
+            let n = if view == "figures-eyes" || view == "figures-suits" { 8 } else { 6 };
+            for k in 0..n {
+                let x = 32. + 12. * (k as f32 - 0.5 * (n - 1) as f32);
+                let act = if view == "figures-suits" && k % 2 == 0 { suited } else { plain };
+                let livery = Livery::Crew(if n == 8 { k as u8 } else { 0 });
+                let mut p = stand(x, 48., front - ((x - 32.) / 36.).atan(), act, livery, figure::GRAIN);
+                p.fur = match view {
+                    "figures-shades" => 2 * (k % 3) + 6 * (k / 3),
+                    _ => 3 * (k % 6) + 1,
+                };
+                p.eyes = if n == 8 { k } else { 0 };
                 out.push(p);
             }
             (at, to) = (Vec3::new(32., 1., 84.), Vec3::new(32., -2., 48.));
@@ -1898,9 +1915,9 @@ fn figures_view(game: &mut Game, view: &str) {
             };
             for (k, (livery, act)) in [
                 (Livery::Staff, plain),
-                (Livery::First, plain),
+                (Livery::Crew(0), plain),
                 (Livery::Staff, suited),
-                (Livery::Second, suited),
+                (Livery::Crew(1), suited),
                 (Livery::Raider, suited),
             ]
             .into_iter()
@@ -1921,15 +1938,15 @@ fn figures_view(game: &mut Game, view: &str) {
                 ..plain
             };
             out.push(stand(-2., 44., 2.2, walk(0.05, 45., 2.2), Livery::Staff, grain));
-            out.push(stand(12., 44., 2.6, Act { suited: true, ..walk(0.3, 45., 2.6) }, Livery::Second, grain));
+            out.push(stand(12., 44., 2.6, Act { suited: true, ..walk(0.3, 45., 2.6) }, Livery::Crew(1), grain));
             let mut gun = Act { suited: true, mood: 1., open: 0.25, ..plain };
             let raider = stand(25., 44., 2.7, gun, Livery::Raider, grain);
             let hand = |p: Vec3| Some(raider.frame.eye + raider.head * p);
             gun.hold = [hand(Vec3::new(1.8, -7., -4.6)), hand(Vec3::new(0.8, -6.6, -7.6))];
             out.push(Posed { act: gun, ..raider });
             for (x, y, turn, act, livery) in [
-                (39., 2., 2.4, plain, Livery::First),
-                (53., 4., 1.8, Act { time: 3., ..suited }, Livery::First),
+                (39., 2., 2.4, plain, Livery::Crew(0)),
+                (53., 4., 1.8, Act { time: 3., ..suited }, Livery::Crew(0)),
             ] {
                 let mut p = stand(x, 46., turn, act, livery, grain);
                 p.frame.eye.y += y;
@@ -1937,7 +1954,7 @@ fn figures_view(game: &mut Game, view: &str) {
                 out.push(p);
             }
             let sit = Act { sit: Some([0.3, 0.2, 0., 0.]), ..plain };
-            out.push(stand(67., 46., 2.2, sit, Livery::Second, grain));
+            out.push(stand(67., 46., 2.2, sit, Livery::Crew(1), grain));
             for (p, fur) in out.iter_mut().zip([4, 16, 1, 10, 13, 8]) {
                 p.fur = fur;
             }
@@ -2553,6 +2570,19 @@ fn custom_view(
             let d = (o + Vec3::from(to) - s.pos).normalize();
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
                 * glam::Quat::from_rotation_x(d.y.asin());
+        }
+        // Somebody at their bunk who picks other colors.
+        "wardrobe" | "wardrobe-suit" | "wardrobe-aim" => {
+            let o = s.ship.pods[0].center - Vec3::new(32., 0., 64.);
+            s.pos = o + Vec3::new(5., 2., 126.);
+            s.head = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+            s.act(nominal::coop::Action::Wear([4, 2, 1, 0]));
+            if view != "wardrobe-aim" {
+                s.act(nominal::coop::Action::Interact);
+                assert!(s.mirror.is_some(), "a bunk");
+                let row = if view == "wardrobe" { 1 } else { 4 };
+                s.act(nominal::coop::Action::Draw(row));
+            }
         }
         // Drones: the bay, the desk, one at work outside, and one in for repairs.
         "viewing" | "viewing-split" | "viewing-side" | "viewing-aft" | "viewing-seats"

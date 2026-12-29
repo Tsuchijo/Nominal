@@ -84,6 +84,9 @@ pub struct Sim {
     pub errand: Option<crate::story::Errand>,
     /// Whoever this crew member is talking to.
     pub talk: Option<crate::talk::Chat>,
+    /// What this crew member looks like, and whether they are looking at it.
+    pub look: Option<crate::wardrobe::Look>,
+    pub mirror: Option<crate::wardrobe::Mirror>,
     pub(crate) guest: bool,
     /// Built into rock that no weapon gets through.
     pub stone: bool,
@@ -319,6 +322,8 @@ impl Sim {
             prey: None,
             errand: None,
             talk: None,
+            look: None,
+            mirror: None,
             guest: false,
             stone: false,
             charges: Vec::new(),
@@ -750,6 +755,9 @@ impl Sim {
             };
             return;
         }
+        if self.aimed_bunk() {
+            return self.open_mirror();
+        }
         if let Some(w) = self.aimed_handle() {
             return self.throw(w);
         }
@@ -1107,6 +1115,7 @@ impl Sim {
             s.step_arms(s.input);
             s.work_drone();
             s.step_crew(&motion);
+            s.step_mirror();
             s.sense();
             if s.mode == Mode::Suit {
                 s.step_suit(s.input, &motion);

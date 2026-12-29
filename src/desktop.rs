@@ -7,6 +7,7 @@ use nominal::{
     flight::Input,
     net::{Event, Net, PORT},
     sim::DT,
+    wardrobe::Look,
 };
 use std::{
     collections::HashSet,
@@ -61,6 +62,8 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool, open: Open
         net: None,
         actions: Vec::new(),
         shelf: None,
+        look: Look::load(),
+        sent: None,
         leaving: None,
         done: false,
         lobby,
@@ -122,6 +125,9 @@ struct Client {
     actions: Vec<Action>,
     /// The game itself, while the shipyard's plans are on the screen.
     shelf: Option<Sim>,
+    /// What this player looks like, and when the game was told.
+    look: Option<Look>,
+    sent: Option<Instant>,
     /// Whoever worked on a file is done with it.
     done: bool,
     /// When F2 was pressed. A second press means it.
@@ -173,6 +179,38 @@ fn act(e: &mut Editor, a: Act, work: bool) -> After {
         _ => e.act(a),
     }
     After::Stay
+}
+/// Tell a new game what this player looks like, and remember what they pick there.
+fn wear(
+    s: &mut Sim,
+    mine: &mut Option<Look>,
+    sent: &mut Option<Instant>,
+    queue: Option<&mut Vec<Action>>,
+) {
+    let keep = |l: Look| {
+        if let Err(why) = l.save() {
+            diagnostics::note(&format!("Could not save the look: {why}"));
+        }
+        l
+    };
+    match s.look {
+        Some(l) => {
+            if *mine != Some(l) {
+                *mine = Some(keep(l));
+            }
+            *sent = None;
+        }
+        // It takes a moment to get to a friend and back.
+        None if sent.is_some_and(|t| t.elapsed().as_secs_f32() < 2.) => {}
+        None => {
+            let look = *mine.get_or_insert_with(|| {
+                let clock = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+                keep(Look::random(clock.map_or(1, |t| t.subsec_nanos())))
+            });
+            *sent = Some(Instant::now());
+            act_on(s, Action::Wear(look.bytes()), queue);
+        }
+    }
 }
 /// Do something now, or with a friend leave it for the next tick.
 fn act_on(s: &mut Sim, a: Action, queue: Option<&mut Vec<Action>>) {
@@ -418,6 +456,9 @@ impl Client {
                 a[1] + (key(K::ArrowDown) - key(K::ArrowUp)) * DT * 1.3,
             ],
         };
+        let together = self.net.as_ref().is_some_and(Net::playing);
+        let queue = together.then_some(&mut self.actions);
+        wear(s, &mut self.look, &mut self.sent, queue);
         let begun = Instant::now();
         let (ticks, waited) = run(
             &mut self.net,

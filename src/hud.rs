@@ -899,6 +899,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         }
     }
     match s.mode {
+        Mode::Suit if s.mirror.is_some() => wardrobe(&mut h, s),
         Mode::Suit => {
             let zone =
                 if s.design.is_none() && s.pos.x >= 134. && s.pos.x < 184. && s.bay().is_some() {
@@ -1097,6 +1098,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let text = s.describe(&s.debris.bodies[i]);
                 let keys = if s.at_cart() { cart_keys(s) } else { "" };
                 h.center(51, 3, &format!(" GRAB   {text}{keys} "));
+            } else if s.aimed_bunk() {
+                h.center(51, 4, " F   CHANGE YOUR LOOK ");
             } else if s.aimed_locker().is_some() && s.crew.changing.is_none() {
                 let act = if s.crew.suited { "TAKE OFF" } else { "PUT ON" };
                 h.center(51, 3, &format!(" {act} SUIT "));
@@ -1616,9 +1619,18 @@ fn body(h: &mut Hud, s: &Sim) {
         }
     }
 }
+/// What there is to change about oneself.
+fn wardrobe(h: &mut Hud, s: &Sim) {
+    h.line(6, 14, 3, " YOUR LOOK ");
+    for (k, (name, now)) in s.look.unwrap_or_default().rows().into_iter().enumerate() {
+        h.line(6, 18 + 3 * k, 4, &format!(" {}   {name:<8}", k + 1));
+        h.line(20, 18 + 3 * k, 3, &format!(" {now:<7}"));
+    }
+    h.center(53, 4, " 1 TO 4   CHANGE       MOUSE   TURN       F   DONE ");
+}
 /// The names of people close by, who there is to talk to, and what they say.
 fn people(h: &mut Hud, s: &Sim) {
-    if s.mode != Mode::Suit {
+    if s.mode != Mode::Suit || s.mirror.is_some() {
         return;
     }
     let talking = s.talk.map(|t| t.who);

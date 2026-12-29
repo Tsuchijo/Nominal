@@ -182,6 +182,8 @@ pub struct Mount {
     pub breaker: Option<Plate>,
     /// Corner cells of each suit locker.
     pub lockers: [Option<(IVec3, IVec3)>; 4],
+    /// Corner cells of the bunks on either side.
+    pub beds: [Option<(IVec3, IVec3)>; 2],
     /// The pressure switch.
     pub switch: Option<Plate>,
     pub nav: Option<Nav>,

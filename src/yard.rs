@@ -1912,6 +1912,11 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             // of screens. There are no windows.
             const C: i32 = 54;
             m.monitors = Some(monitors(p, C, true));
+            // The bunks are drawn in modules/systems.toml. The walls behind them count.
+            m.beds = [(-25, -9), (73, 89)].map(|(a, b)| {
+                let (a, b) = (p.cell(IVec3::new(a, -20, 99)), p.cell(IVec3::new(b, 22, 151)));
+                Some((a.min(b), a.max(b)))
+            });
             p.rect([C - 30, -23, -23], [C + 30, -13, -15], 3);
             p.rect([C - 30, -12, -23], [C + 30, -12, -16], 4);
             p.rect([C - 20, -19, -14], [C + 22, -8, -14], 4);
