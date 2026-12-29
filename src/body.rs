@@ -7,7 +7,7 @@ use crate::{
     sim::{Mode, Sim, DT},
     tune::*,
 };
-use glam::{IVec3, Mat3, Quat, Vec3};
+use glam::{Mat3, Quat, Vec3};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Part {
     Head,
@@ -571,72 +571,5 @@ impl Sim {
             spine: spine.normalize_or(Vec3::NEG_Y),
             tuck,
         };
-    }
-}
-/// Drawn like pieces of debris: a head, a trunk with arms, and legs. Width, height
-/// and depth in cells.
-pub const HEAD: IVec3 = IVec3::new(7, 8, 7);
-pub const TRUNK: IVec3 = IVec3::new(13, 10, 8);
-pub const SHANKS: IVec3 = IVec3::new(7, 11, 6);
-/// How the models of one kind of person are colored: suit, trim and visor.
-pub const LIVERY: [[u8; 3]; 3] = [[1, 5, 8], [3, 4, 13], [1, 11, 8]];
-pub fn figure([suit, trim, visor]: [u8; 3]) -> Vec<u8> {
-    let draw = |size: IVec3, boxes: &[([i32; 3], [i32; 3], u8)]| {
-        let mut out = vec![0; (size.x * size.y * size.z) as usize];
-        for (lo, hi, m) in boxes {
-            for z in lo[2]..=hi[2] {
-                for y in lo[1]..=hi[1] {
-                    for x in lo[0]..=hi[0] {
-                        out[(x + size.x * (y + size.y * z)) as usize] = *m;
-                    }
-                }
-            }
-        }
-        out.resize(out.len().next_multiple_of(4), 0);
-        out
-    };
-    // Forward is -Z.
-    let head = [
-        ([0, 1, 1], [6, 6, 5], suit),
-        ([1, 0, 1], [5, 7, 5], suit),
-        ([1, 1, 0], [5, 6, 6], suit),
-        ([1, 2, 0], [5, 5, 0], visor),
-    ];
-    let trunk = [
-        ([3, 0, 1], [9, 9, 4], suit),
-        ([3, 3, 1], [9, 4, 4], trim),
-        ([4, 1, 5], [8, 8, 7], trim),
-        ([0, 0, 2], [1, 9, 4], suit),
-        ([11, 0, 2], [12, 9, 4], suit),
-        ([2, 8, 2], [10, 9, 4], suit),
-        ([0, 0, 2], [1, 1, 4], trim),
-        ([11, 0, 2], [12, 1, 4], trim),
-    ];
-    let legs = [
-        ([0, 2, 1], [2, 10, 3], suit),
-        ([4, 2, 1], [6, 10, 3], suit),
-        ([0, 0, 0], [2, 1, 4], trim),
-        ([4, 0, 0], [6, 1, 4], trim),
-        ([0, 10, 1], [6, 10, 3], suit),
-    ];
-    [draw(HEAD, &head), draw(TRUNK, &trunk), draw(SHANKS, &legs)].concat()
-}
-impl Frame {
-    /// Middle, turn and size of each model. The head looks where the eyes do.
-    pub fn models(&self, head: Quat) -> [(Vec3, Quat, IVec3); 3] {
-        let hips = self.hips();
-        [
-            (self.eye + head * Vec3::new(0., -0.5, 0.8), head, HEAD),
-            (
-                self.eye + self.trunk * Vec3::new(0., -9.5, 1.),
-                self.trunk,
-                TRUNK,
-            ),
-            (
-                hips + self.legs * Vec3::new(0., -5., 0.5),
-                self.legs,
-                SHANKS,
-            ),
-        ]
     }
 }

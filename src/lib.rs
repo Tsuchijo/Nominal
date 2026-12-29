@@ -347,6 +347,7 @@ pub mod dress;
 pub mod drone;
 pub mod editor;
 pub mod encounter;
+pub mod figure;
 pub mod fire;
 pub mod foam;
 pub mod foe;

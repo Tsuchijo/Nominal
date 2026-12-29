@@ -7,7 +7,7 @@ struct View {
     ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
     fleet:vec4f, // number of other ships, slot of this one
-    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,103>, // dimensions, history length, lamps
+    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,92>, // dimensions, history length, lamps
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
@@ -338,10 +338,297 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
 // Whether the last ray ended on the inside of the airbridge, which has lamps of its
 // own and no sun.
 var<private> lined:bool=false;
+// How much there is at a place in a smooth model, from 0 to 1.
+fn dense(first:u32,sz:vec3i,p:vec3f)->f32{
+    let q=p-.5;let i=vec3i(floor(q));let f=q-vec3f(i);
+    var sum=0.;
+    for(var k=0;k<8;k++){
+        let o=vec3i(k&1,(k>>1u)&1,k>>2u);let c=i+o;
+        if(any(c<vec3i(0))||any(c>=sz)){continue;}
+        let w=mix(1.-f,f,vec3f(o));
+        let v=u32(c.x+sz.x*(c.y+sz.y*c.z));
+        sum+=w.x*w.y*w.z*f32((pieces[first+v/4u]>>((v%4u)*8u))&255u);
+    }
+    return sum/255.;
+}
+// From between the eyes, in cells, with the axes of the head.
+fn in_head(i:u32,at:vec3f)->vec3f{
+    let q=handles.people[i].parts[1u];
+    return turn(vec4f(-q.xyz,q.w),at-handles.people[i].parts[0].xyz)+select(HEAD_BARE,HEAD_SUITED,handles.people[i].info.z>.5);
+}
+// The mouth is drawn on whatever the head is made of, as sharp as the picture is.
+// `p` is where the ray met it, and `m` what is there.
+fn expression(i:u32,p:vec3f,m:u32)->u32{
+    if((m!=1u&&m!=2u&&m!=7u)||p.z>0.||p.y>-.6||p.y<-3.2){return m;}
+    let mood=handles.people[i].ahead.w;
+    let open=min(1.,fract(handles.people[i].info.z)/.4);
+    let a=abs(p.x);let back=max(0.,4.1+p.z);
+    // The corners go back and up the cheeks when it opens or snarls.
+    let far=1.35+min(1.5,1.3*open+.9*max(0.,mood));
+    if(a<.08&&back<.6&&p.y<-1.6&&p.y>-2.){return 10u;}
+    if(back>far){return m;}
+    let up=max(0.,back-.9);
+    let top=-2.02+up*up*select(.17+.1*mood,.17+.27*mood,mood<0.);
+    let front=smoothstep(1.3,.3,back);
+    let low=top-.62*open*sqrt(1.-back/far);
+    if(p.y>top+.08){return m;}
+    // The lower lip is thick in front, more so when the mouth is open.
+    if(p.y<low){return select(m,10u,p.y>low-.08-(.07+.1*open)*front);}
+    if(p.y>top-.06){return 10u;}
+    // Fangs, a tongue, and the dark behind them.
+    if(back<1.&&abs(a-.72)<.15-.42*(top-.06-p.y)){return 5u;}
+    let tongue=(p.y-low)/(.3*open+.01);
+    if(back<.8&&a*a/.42+tongue*tongue<1.){return 6u;}
+    return 13u;
+}
+// Where a ray gets into a ball of size 1, or below 0.
+fn into_ball(e:vec3f,r:vec3f,size:f32)->f32{
+    let a=dot(r,r);let b=dot(e,r);let c=b*b-a*(dot(e,e)-size*size);
+    if(c<=0.){return -1.;}
+    return (-b-sqrt(c))/a;
+}
+// How far a place on an eye is below the upper lid and above the lower one, and how high
+// the edge of the upper one is there. The lower one only comes up to close the eye.
+fn opening(u:vec3f,shut:f32,mood:f32)->vec3f{
+    let c=sqrt(max(0.,1.-u.x*u.x/1.3));let tilt=.1*u.x;
+    // Shut, both meet in a curve that hangs down.
+    let up=mix(.62-.08*abs(mood),-.45,shut)*c+tilt;
+    let low=mix(-1.4,-.45,shut*shut)*c+tilt;
+    return vec3f((up-u.y)*max(.5,c),(u.y-low)*max(.5,c),up);
+}
+// Round eyes, and lids that roll over them. `o` and `d` are in the head. Gives the side
+// that was hit and how far it is, and leaves what is there in `eye_seen`.
+var<private> eye_seen:u32=0u;
+fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
+    var best=vec4f(0.,0.,0.,most);
+    let info=handles.people[i].info;
+    let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
+    // The nose, smaller than whole cells could make it.
+    let n0=o-vec3f(0.,-1.32,-4.1);
+    var nose=vec4f(0.,0.,0.,-1.);
+    if(info.w<2.5){
+        nose=slab(n0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(.6,.4,.5),vec3f(.6,.4,.5));
+    }else{
+        let half=vec3f(.66,.46,.55);
+        let tn=into_ball(n0/half,d/half,1.);
+        if(tn>0.){nose=vec4f(normalize((n0+d*tn)/(half*half)),tn);}
+    }
+    if(nose.w>0.&&nose.w<best.w){eye_seen=4u;best=nose;}
+    // Whole cells go with thick lashes.
+    let lash=select(.1,.2,info.w<1.5);
+    for(var k=0;k<2;k++){
+        let s=select(-1.,1.,k==1);
+        // They look a little to the sides.
+        let way=vec3f(.24*s,0.,-.971);let side=vec3f(.971*s,0.,.24);
+        // The brow: level and a little up at rest, down to the nose in anger, and up
+        // there in pain.
+        let tilt=-.02+select(.42,.5,mood>0.)*mood;
+        let high=2.5-.42*max(0.,mood)+.12*max(0.,-mood)-.16*shut;
+        let long=vec3f(side.x*cos(tilt),sin(tilt),side.z*cos(tilt));
+        let over=cross(way,long)*s;
+        let b0=o-vec3f(2.1*s,high,-2.65);
+        let b1=vec3f(dot(b0,long),dot(b0,over),dot(b0,way));
+        let b2=vec3f(dot(d,long),dot(d,over),dot(d,way));
+        var brow=vec4f(0.,0.,0.,1e9);
+        if(info.w<2.5){
+            let half=vec3f(1.1,select(.25,.36,info.w<1.5),.5);
+            brow=slab(b1,1./select(b2,vec3f(1e-6),abs(b2)<vec3f(1e-6)),-half,half);
+        }else{
+            // Rounded, and thin at both ends.
+            let half=vec3f(1.2,.3,.52);
+            let tb=into_ball(b1/half,b2/half,1.);
+            if(tb>0.){brow=vec4f(normalize((b1+b2*tb)/(half*half)),tb);}
+        }
+        if(brow.w>0.&&brow.w<best.w){
+            eye_seen=10u;
+            best=vec4f(long*brow.x+over*brow.y+way*brow.z,brow.w);
+        }
+        let from_=o-EYE_AT*vec3f(s,1.,1.);
+        let e=vec3f(dot(from_,side),from_.y,dot(from_,way))/EYE_SIZE;
+        let r=vec3f(dot(d,side),d.y,dot(d,way))/EYE_SIZE;
+        var t=into_ball(e,r,EYE_LID);
+        if(t<=0.||t>=best.w){continue;}
+        var u=e+r*t;
+        var gap=opening(u,shut,mood);
+        var m=1u;
+        if(gap.x>0.&&gap.y>0.){
+            // Between the lids.
+            t=into_ball(e,r,1.);
+            if(t<=0.||t>=best.w){continue;}
+            u=e+r*t;
+            gap=opening(u,shut,mood);
+            m=3u;
+            // Large round pupils.
+            let q=(u.xy+vec2f(0.,.04))/vec2f(.47,.58);
+            if(u.z<.12){m=1u;}
+            else if(dot(q,q)<1.){m=4u;}
+            else if(dot(u.xy,u.xy)>.72||gap.x<.12){m=12u;}
+            // Below the edge of a lid.
+            if(u.z>=.12&&(gap.x<0.||gap.y<0.)){m=4u;}
+        }else if(u.z>0.&&gap.x<=0.){
+            // Lashes that get thicker to the outside and end in a flick.
+            let long_=lash*(1.+.5*u.x);
+            if(gap.x>-long_){m=4u;}
+            else if(u.x>.72&&u.x<1.03&&abs(u.y-gap.z-.1-.9*(u.x-.72))<(.06+.8*lash)*(1.03-u.x)/.31){m=4u;}
+        }
+        let n=normalize(u/EYE_SIZE);
+        eye_seen=m;
+        best=vec4f(side*n.x+vec3f(0.,n.y,0.)+way*n.z,t);
+    }
+    return best;
+}
+// People, in voxels that are finer than cells. See figure.rs.
+fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
+    var h=nearest;
+    for(var i=0u;i<u32(handles.info.y);i++){
+        let ball=handles.people[i].ball;
+        let to=ball.xyz-o;let ahead=dot(to,d);
+        if(ahead<-ball.w||ahead-ball.w>h.t||dot(to,to)-ahead*ahead>ball.w*ball.w){continue;}
+        let info=handles.people[i].info;
+        let turned=handles.people[i].parts[1u];
+        let eye=eyeballs(i,in_head(i,o),turn(vec4f(-turned.xyz,turned.w),d),h.t);
+        if(eye.w<h.t){
+            let n=turn(turned,eye.xyz);
+            h=Hit(o+eye.w*d+n*.02,n,2000u+32u*u32(info.y)+eye_seen+select(0u,128u,info.z>.5),eye.w);
+        }
+        for(var j=0u;j<u32(info.x);j++){
+            let at=handles.people[i].parts[3u*j];let q=handles.people[i].parts[3u*j+1u];
+            let size=handles.people[i].parts[3u*j+2u].xyz;
+            let back=vec4f(-q.xyz,q.w);
+            // The ray in voxels, with distances still in cells.
+            let ray=turn(back,d)*info.w;
+            let dir=select(ray,vec3f(1e-6),abs(ray)<vec3f(1e-6));
+            let from_=turn(back,o-at.xyz)*info.w+size*.5;
+            let inv=1./dir;
+            let a=-from_*inv;let b=(size-from_)*inv;
+            let lo=min(a,b);let hi=max(a,b);
+            let near=max(lo.x,max(lo.y,lo.z));
+            let far=min(h.t,min(hi.x,min(hi.y,hi.z)));
+            let start=max(0.,near);
+            if(start>=far){continue;}
+            // Start close by, where numbers are small enough to be exact.
+            let local=from_+dir*start;let sz=vec3i(size);
+            var c=clamp(vec3i(floor(local+sign(dir)*.0005)),vec3i(0),sz-1);
+            if(handles.people[i].parts[3u*j+2u].w>.5){
+                // A rounded surface: go along until there is more than half.
+                let first=FOLK_BASE+u32(at.w);
+                let soft=first+u32((sz.x*sz.y*sz.z+3)/4);
+                var s=0.;var last=0.;
+                for(var k=0;k<200;k++){
+                    if(start+s>=far){break;}
+                    let much=dense(soft,sz,local+dir*s);
+                    if(much>.5){
+                        for(var b=0;b<5;b++){
+                            let half_=.5*(last+s);
+                            if(dense(soft,sz,local+dir*half_)>.5){s=half_;}else{last=half_;}
+                        }
+                        let p=local+dir*s;let e=vec2f(1.2,0.);
+                        let slope=vec3f(dense(soft,sz,p-e.xyy)-dense(soft,sz,p+e.xyy),
+                            dense(soft,sz,p-e.yxy)-dense(soft,sz,p+e.yxy),
+                            dense(soft,sz,p-e.yyx)-dense(soft,sz,p+e.yyx));
+                        let up=normalize(slope+vec3f(1e-6));
+                        // Its color is just below.
+                        var m=0u;
+                        for(var b=0;b<8&&m==0u;b++){
+                            let g=clamp(vec3i(floor(p-up*(.4+.5*f32(b)))),vec3i(0),sz-1);
+                            let v=u32(g.x+sz.x*(g.y+sz.y*g.z));
+                            m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
+                        }
+                        if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
+                        let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
+                        let n=turn(q,up);
+                        h=Hit(o+(start+s)*d+n*.08,n,2000u+32u*u32(info.y)+m+lamp,start+s);
+                        break;
+                    }
+                    last=s;
+                    s+=select(.1,.22,much<.02);
+                }
+                continue;
+            }
+            let step_=vec3i(sign(dir));
+            var next=(vec3f(c)+step(vec3f(0),dir)-local)*inv;
+            var t=0.;var n=-sign(dir)*axis(lo,near);
+            for(var k=0;k<120;k++){
+                let v=u32(c.x+sz.x*(c.y+sz.y*c.z));
+                var m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
+                if(m!=0u){
+                    if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
+                    // The helmet has a lamp for the face in it.
+                    let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
+                    h=Hit(o+(start+t)*d,turn(q,n),2000u+32u*u32(info.y)+m+lamp,start+t);break;
+                }
+                t=min(next.x,min(next.y,next.z));
+                if(start+t>=far){break;}
+                let side=axis(next,t);
+                n=-sign(dir)*side;
+                c+=step_*vec3i(side);
+                if(any(c<vec3i(0))||any(c>=sz)){break;}
+                next+=side*abs(inv);
+            }
+        }
+    }
+    return h;
+}
+// What people and their clothes are colored.
+fn coat(m:u32)->vec3f{
+    let k=m%32u;let who=(m/32u)%4u;
+    // Accents, suits, and bands on those, of both players, raiders and station staff.
+    let trims=array<vec3f,4>(vec3f(.95,.3,.02),vec3f(.02,.5,.72),vec3f(.5,.03,.02),vec3f(.03,.42,.27));
+    let suits=array<vec3f,4>(vec3f(.92,.27,.015),vec3f(.02,.4,.68),vec3f(.06,.058,.06),vec3f(.03,.45,.3));
+    switch k{
+        case 1u:{return vec3f(.52,.32,.17);}
+        case 2u:{return vec3f(.8,.64,.47);}
+        case 3u:{return vec3f(.98,.6,.03);}
+        case 4u:{return vec3f(.018,.013,.015);}
+        case 5u:{return vec3f(.92,.9,.9);}
+        case 6u:{return vec3f(.82,.36,.37);}
+        case 7u:{return vec3f(.485,.295,.155);}
+        case 8u:{return select(vec3f(.84,.84,.81),vec3f(.09,.088,.09),who==2u);}
+        case 9u:{return vec3f(.4,.41,.43);}
+        case 10u:{return vec3f(.17,.085,.045);}
+        case 11u:{return vec3f(.95,.16,.36);}
+        case 13u:{return vec3f(.11,.022,.024);}
+        case 12u:{return vec3f(.8,.34,.015);}
+        case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
+        case 17u:{return trims[who];}
+        case 18u:{return select(select(vec3f(.85,.85,.8),vec3f(.5,.03,.02),who==2u),vec3f(.95,.6,.07),who==3u);}
+        case 19u:{return suits[who];}
+        case 20u:{return select(vec3f(.84,.84,.8),vec3f(.45,.03,.02),who==2u);}
+        default:{return vec3f(1.,0.,1.);}
+    }
+}
+// Helmets have round glass in front, which only the eye notices.
+fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
+    var c=seen;
+    for(var i=0u;i<u32(handles.info.y);i++){
+        let info=handles.people[i].info;
+        if(info.z<.5){continue;}
+        let ball=handles.people[i].visor;let way=handles.people[i].ahead;
+        let to=o-ball.xyz;let b=dot(to,d);
+        let inside=b*b-dot(to,to)+ball.w*ball.w;
+        if(inside<=0.){continue;}
+        let t=-b-sqrt(inside);
+        if(t<=0.||t>depth){continue;}
+        let p=o+t*d;let n=(p-ball.xyz)/ball.w;
+        if(dot(n,way.xyz)<HELMET_OPEN){continue;}
+        let r=reflect(d,n);
+        let f=.05+.7*pow(1.-max(0.,-dot(n,d)),4.);
+        // The room in it: a dark deck, a light overhead, and brighter walls between.
+        let room=min(1.,zone(p).y);
+        var mirror=vec3f(.5,.53,.55)*(.25+.75*smoothstep(-.4,.7,r.y))*room;
+        let lamp=smoothstep(.6,.66,r.y)*(1.-smoothstep(.86,.92,r.y))*(1.-smoothstep(.3,.36,abs(r.x)));
+        mirror+=vec3f(4.)*lamp*room;
+        let sun=pow(max(0.,dot(r,cam.sun.xyz)),400.);
+        if(sun>.01&&room<=0.){if(trace(p+n*.6,cam.sun.xyz,600.).m==0u){mirror+=vec3f(60.)*sun;}}
+        let tint=select(vec3f(.84,.92,.95),vec3f(.5,.24,.07),info.y==2.);
+        c=c*tint+mirror*f;
+    }
+    return c;
+}
 fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
     if(deck>0u){return mainHull(o,d,limit);}
     lined=false;
-    var h=loose(o,d,carriage(o,d,mainHull(o,d,limit)));
+    var h=folk(o,d,loose(o,d,carriage(o,d,mainHull(o,d,limit))));
     for(var j=0u;j<u32(cam.gun.w);j++){
         let item=cam.parts[j];
         let rot=mat3x3f(item.x.xyz,item.y.xyz,item.z.xyz);
@@ -433,6 +720,7 @@ fn hemisphere(n:vec3f)->vec3f{
 }
 fn albedo(h:Hit)->vec3f{
     let c=vec3u(h.p-h.n*0.01);
+    if(h.m>=2000u){return coat(h.m-2000u);}
     // The rock, the metal and the ice of asteroids.
     if(h.m==250u){return vec3f(.5,.54,.6)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m==249u){return vec3f(.3,.58,.74)*(.8+.3*f32(hash(c.x/2u+(c.y/2u)*192u+(c.z/2u)*24576u)&255u)/255.);}
@@ -510,6 +798,7 @@ fn alert(p:vec3f)->f32{
 }
 fn emission(h:Hit)->vec3f{
     let m=h.m;
+    if(m>=2128u){return coat(m-2000u)*vec3f(.27,.255,.23);}
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
     if(m>=90u&&m<100u){
         // The words can be read in the dark.
@@ -783,6 +1072,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     guide=f32(select(min(h.m,27u),h.m-222u,h.m>=249u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     // Letters are too small to be smoothed over.
     if(h.m>=90u&&h.m<100u){guide=1000.+f32(h.m);}
+    if(h.m>=2000u){guide=f32(h.m)*8.+dot(h.n,vec3f(1,2,3));}
     var direct=vec3f(0);
     if(!lamps){direct=solar(h,-d,true);}
     if(direct.r>0.){guide+=256.;}
@@ -837,6 +1127,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     ray_o=cam.eye.xyz;ray_d=d;
     var sample_color=render(cam.eye.xyz,d);
     deck=0u;
+    sample_color=visors(sample_color,ray_o,ray_d);
     // Fire and tracers are drawn as soft lines in front of whatever is behind.
     for(var k=0u;k<u32(cam.glow.x);k++){
         let a=cam.sparks[2u*k];let b=cam.sparks[2u*k+1u];

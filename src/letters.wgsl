@@ -4,7 +4,11 @@
 // of its back and kind, right and how far it is thrown, up and lamp, half its size and
 // the length of its label, that text, and the words at both ends of its throw.
 struct Handle{at:vec4f,right:vec4f,up:vec4f,size:vec4f,label:vec4u,words:vec4u}
-struct Handles{info:vec4f,list:array<Handle,48>}
+// Then people: a ball around all of them; the number of pieces, clothes, whether there
+// is a visor, and voxels to a cell; the visor; and the way it faces, and their mood. Three rows for each
+// piece: its middle and model, turn, and size in voxels.
+struct Person{ball:vec4f,info:vec4f,visor:vec4f,ahead:vec4f,parts:array<vec4f,45>}
+struct Handles{info:vec4f,list:array<Handle,48>,people:array<Person,9>}
 // How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
 // distances to the outlines, after all of the text. `soft` is a pixel, in cells.
 const FONT=290296u;

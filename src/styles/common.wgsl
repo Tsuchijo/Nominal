@@ -249,10 +249,10 @@ fn handle_surf(h:Hit)->Surf{
 }
 fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     far_off=smoothstep(.35,1.1,2.*h.t*cam.forward.w/cam.frame.y*1.6);
-    let small=h.m>=1090u;
+    let small=h.m>=1090u&&h.m<1100u;
     front=h.n;lift=h.p+h.n*.03;stair=0.;
     var flat_=h;
-    if(!small&&(h.m<32u||h.m>=88u)){
+    if(!small&&h.m<2000u&&(h.m<32u||h.m>=88u)){
         var r=stepped(h.p,h.n);
         // Domes and the ends of tanks bend both ways, so ask all cells around.
         if(h.m<32u&&zone(h.p+h.n).y==0.){
@@ -272,6 +272,7 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     guide=f32(min(h.m,99u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     // Letters are too small to be smoothed over.
     if(small){guide=5000.+f32(h.m);}
+    if(h.m>=2000u){guide=f32(h.m)*8.+dot(h.n,vec3f(1,2,3));}
     let v=-d;
     var light=lights_at(h,s,v,lamps);
     if(cam.frame.w>0.&&feed==0.){
