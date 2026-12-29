@@ -24,9 +24,11 @@ const HUNTED: [Quarry; 2] = [
 /// every way, several turrets deep, so torpedoes only get through where some of it
 /// has been shot away.
 const FEARED: Quarry = ("HEAVY RAIDER", 11, VETERAN, 30000., 8);
-/// Their own ships, which are better armed than what the yard sells by that name.
-const OWN: [(&str, &str); 2] = [
+/// Their own ships, armed differently from what the yard sells by that name. Only
+/// the hard one has torpedoes.
+const OWN: [(&str, &str); 3] = [
     ("RAIDER", include_str!("../ships/armed_raider.txt")),
+    ("GUNSHIP", include_str!("../ships/pirate_gunship.txt")),
     ("HEAVY RAIDER", include_str!("../ships/heavy_raider.txt")),
 ];
 /// Contracts for a fight are numbered from here, so as not to be taken for

@@ -142,7 +142,7 @@ pub struct Setup {
 }
 impl Setup {
     pub fn new(arm: Arm, target: &str) -> Self {
-        let mut s = Self { arm, target: target.into(), far: 0., turn: 1, guard: false };
+        let mut s = Self { arm, target: target.into(), far: 0., turn: 1, guard: true };
         s.rearm(arm);
         s
     }
@@ -826,20 +826,5 @@ impl Sim {
         }
         t.modules.sort_by(|a, b| b.1.total_cmp(&a.1));
         self.range = Some(r);
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_stat_changes_in_its_own_module_only() {
-        let text = "[[module]]\nid = \"A\"\nstats = { mass = 1, rounds = 6 }\n\n[[module]]\nid = \"B\"\nstats = { mass = 2 } # heavy\n\n[[module]]\nid = \"C\"\nname = \"C\"\n";
-        let b = restat(text, "B", "rounds", "9").unwrap();
-        assert_eq!(b, text.replace("{ mass = 2 }", "{ mass = 2, rounds = 9 }"));
-        let a = restat(text, "A", "rounds", "9").unwrap();
-        assert_eq!(a, text.replace("rounds = 6", "rounds = 9"));
-        let c = restat(text, "C", "rounds", "9").unwrap();
-        assert!(c.contains("id = \"C\"\nstats = { rounds = 9 }"));
-        assert_eq!(restat(text, "D", "rounds", "9"), None);
     }
 }

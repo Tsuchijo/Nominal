@@ -7,7 +7,7 @@ use crate::{
 };
 use glam::{IVec3, Quat, Vec3};
 /// Point defense covers a cone 60 degrees to every side of straight up. This is the cosine.
-pub const COVER: f32 = 0.5;
+pub const COVER: f32 = 0.26;
 /// Most torpedoes one ship can have in flight. The shader has room for two ships.
 pub const SALVO: usize = 4;
 /// Drawn like a piece of debris. Width, height and length in cells.

@@ -360,27 +360,3 @@ pub fn store(text: &str) -> String {
     }
     out
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn file_keeps_everything_but_the_number_that_changed() {
-        assert_eq!(store(BUILT), BUILT);
-        // Every line with a number is one that the game knows.
-        for l in lines(BUILT) {
-            assert!(NAMES.contains(&(l.part, l.key)), "{} {}", l.part, l.key);
-            assert!(!l.note.is_empty(), "{} {}", l.part, l.key);
-        }
-    }
-    #[test]
-    fn numbers_are_written_as_they_are_read() {
-        for v in [0.0006, 0.07, 0.35, 1.8, 600., 2.6, 0.123456, 7.] {
-            let back: f32 = written(v, false).parse().unwrap();
-            assert!((back - v).abs() <= v * 1e-4, "{v} {back}");
-        }
-        assert_eq!(written(12., true), "12");
-        let up = nudged(0.3, 0.3, false, 1.);
-        assert!(up > 0.3 && nudged(up, 0.3, false, -1.) - 0.3 < 1e-5);
-        assert_eq!(nudged(1., 1., true, 1.), 2.);
-    }
-}

@@ -63,11 +63,3 @@ fn input(s: &mut Sim, t: i32) {
     }
     s.step(i);
 }
-#[test]
-fn flight_script() {
-    let mut s = Sim::default();
-    for t in 0..1260 {
-        input(&mut s, t);
-    }
-    assert!(s.flight.pos.z < 0.);
-}

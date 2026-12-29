@@ -195,8 +195,8 @@ think about `{ beaten = "that ship" }`.
   more.
 - At most five tasks are on the board at once.
 - Items are in `modules/items.toml`, ships in `ships/`.
-- `cargo test --release --locked --test scenarios` plays every stage of every scenario
-  for a while. Add a test there for one with branches that matter.
+- `cargo test --release --locked scenarios` plays every stage of every scenario for a
+  while, new ones too. A scenario does not need a test of its own.
 
 What the format cannot do goes into the game itself: a condition is a line in `Cond` and
 an effect one in `Act`, both in `src/quest.rs`, and `src/story.rs` says what they do.

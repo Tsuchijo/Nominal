@@ -116,7 +116,7 @@ The screens on the station reuse the pages of the helm, drive and weapons consol
 
 ## Scenarios
 
-A scenario is a file in scenarios/, built into the game by build.rs like the modules. quest.rs has the format, reads it and checks it. A file with errors is left out, and tests/scenarios.rs fails for it. story.rs plays them: Job::story holds a Task for each one that is going on, with its stage and flags, and Sim::step_story looks at the rules once a tick, right after the fights. Sim::holds says whether a Cond is true and Sim::perform does an Act. To add either one, add it there, in quest.rs and to the lists in workshop.html.
+A scenario is a file in scenarios/, built into the game by build.rs like the modules. quest.rs has the format, reads it and checks it. A file with errors is left out, and tests/core/scenarios.rs fails for it. story.rs plays them: Job::story holds a Task for each one that is going on, with its stage and flags, and Sim::step_story looks at the rules once a tick, right after the fights. Sim::holds says whether a Cond is true and Sim::perform does an Act. To add either one, add it there, in quest.rs and to the lists in workshop.html.
 
 A Goal says where a trip leads. Sim::goal works it out from the task chosen on the board, the contract, and Story::next, which is where the crew was going when an ambush stopped them. Sim::waylaid decides on ambushes in Sim::arrive, once the screen is dark. Sim::find_site brings in the ships of a site the same way as find_wreck does, and Story::here is set while the crew is there. Each of them has an Errand: which site it is from and what it is up to. A place is made new every time.
 

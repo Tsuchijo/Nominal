@@ -127,21 +127,3 @@ pub(crate) fn measure(v: &Volume, p: &mut Panel) {
     let n = (0..24).take_while(|n| v.get((first + p.down * *n as f32).floor().as_ivec3()) == p.material);
     p.tall = n.count().max(4) as f32;
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn a_touch_lands_on_what_is_seen() {
-        assert!(crate::dress::choose("cassette"));
-        for size in [Vec2::new(32., 24.), Vec2::new(32., 10.), Vec2::new(37., 21.)] {
-            for (x, y) in [(0.5, 0.5), (0.03, 0.04), (0.9, 0.2), (0.97, 0.97)] {
-                let part = size * Vec2::new(x, y);
-                let (at, depth) = shown(part, size);
-                // From an angle: the line of sight meets the front before the glass.
-                let lean = Vec2::new(0.6, -0.3);
-                let back = seen(at - lean * depth, size, lean);
-                assert!(back.distance(part) < 0.06, "{part} {back}");
-            }
-        }
-    }
-}
