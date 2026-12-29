@@ -391,10 +391,7 @@ fn face(a: Vec3, p: Vec3, suited: bool, grain: i32) -> Option<u8> {
     if suited && p.distance(BALL.0) > BALL.1 - 1.2 {
         return None;
     }
-    if round(p, [0., -1.4, -4.], [0.85, 0.65, 0.75], 2.6) {
-        return Some(DARK);
-    }
-    // The snout is short, and gets narrower toward the nose.
+    // The snout is short, and gets narrower toward the nose, which trace.wgsl draws.
     let t = ((-2. - p.z) / 2.).clamp(0., 1.);
     let q = Vec3::new(a.x / (2.1 - 0.75 * t), (p.y + 1.85) / (1.25 - 0.3 * t), 0.);
     if p.z > -4.1 && p.z < 0. && q.x.powf(2.6) + q.y.abs().powf(2.6) <= 1. {

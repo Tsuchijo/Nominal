@@ -394,6 +394,17 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     var best=vec4f(0.,0.,0.,most);
     let info=handles.people[i].info;
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
+    // The nose, smaller than whole cells could make it.
+    let n0=o-vec3f(0.,-1.32,-4.1);
+    var nose=vec4f(0.,0.,0.,-1.);
+    if(info.w<2.5){
+        nose=slab(n0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(.6,.4,.5),vec3f(.6,.4,.5));
+    }else{
+        let half=vec3f(.66,.46,.55);
+        let tn=into_ball(n0/half,d/half,1.);
+        if(tn>0.){nose=vec4f(normalize((n0+d*tn)/(half*half)),tn);}
+    }
+    if(nose.w>0.&&nose.w<best.w){eye_seen=4u;best=nose;}
     // Whole cells go with thick lashes.
     let lash=select(.1,.2,info.w<1.5);
     for(var k=0;k<2;k++){
