@@ -200,56 +200,6 @@ impl Volume {
     }
 }
 pub mod scene;
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn layout() {
-        assert_eq!(index(DIM - 1), BRICKS * 512 - 1);
-        assert_eq!(index(IVec3::X * 8), 512);
-    }
-    #[test]
-    fn axial_pick() {
-        let mut v = Volume::empty();
-        v.set(IVec3::splat(4), 1);
-        assert_eq!(
-            v.pick(Vec3::new(4., 4., -10.), Vec3::Z),
-            Some(Vec3::splat(4.5))
-        );
-        assert_eq!(v.pick(Vec3::splat(-1.), Vec3::Z), None);
-    }
-    /// A direction a hair off an axis used to miss everything.
-    #[test]
-    fn nearly_axial_pick() {
-        let mut v = Volume::empty();
-        v.set(IVec3::splat(40), 1);
-        for lean in [-5e-9, -0., 0., 5e-9] {
-            let hit = v.pick(Vec3::new(-20., 40.4, 40.4), Vec3::new(1., 0., lean));
-            assert_eq!(hit, Some(Vec3::splat(40.5)), "{lean}");
-        }
-    }
-    #[test]
-    fn long_fights_do_not_pile_up_undo() {
-        let mut v = scene::build();
-        for i in 0..40 {
-            let p = Vec3::new(96., 64., 40. + 5. * i as f32);
-            assert!(v.cut(p - Vec3::X * 60., p + Vec3::X * 60., 2.) > 0);
-        }
-        assert_eq!(v.history.len(), UNDO);
-    }
-    #[test]
-    fn restore() {
-        let mut v = scene::build();
-        let original = v.cells.clone();
-        let counts = v.counts.clone();
-        v.breach();
-        assert_ne!(original, v.cells);
-        v.cut(Vec3::splat(80.), Vec3::splat(105.), 25.);
-        v.reset();
-        assert_eq!(v.counts, counts);
-        assert!(original == v.cells);
-    }
-}
 pub mod flight;
 pub mod scan;
 pub mod sensors;

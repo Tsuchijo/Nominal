@@ -22,10 +22,9 @@ description: Add or change an encounter, quest, dialogue, NPC or NPC ship in Nom
    across, and a ship that flies needs to pass `--yard` without a complaint.
 5. Check: `cargo run --release --locked -- --scenarios` must end with "Nothing wrong with
    any of them."
-6. Add a play-through to `tests/scenarios.rs` for each branch that matters, using the
-   helpers there (`start`, `say`, `wait`, `travel`, `beat`), and run
-   `cargo test --release --locked --test scenarios`. Test what happens, never how hard,
-   strong or well paid something is.
+6. Run `cargo test --release --locked scenarios`. It plays every stage of every scenario
+   for a while, new ones too. Do not add a test for the scenario: tests in this project
+   only protect against major bugs. Play the branches that matter instead.
 7. Tell the user how to try it: `cargo run --release --locked -- --scenario <name>`, or
    `<name>@<stage>` for a later part.
 

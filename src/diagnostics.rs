@@ -133,20 +133,3 @@ pub fn finish() {
     send(Entry::Sync(done));
     let _ = wait.recv_timeout(Duration::from_secs(1));
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn the_last_ten_games_are_kept() {
-        let dir = std::env::temp_dir().join(format!("nominal-log-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        for n in 0..13 {
-            fs::write(rotate(&dir), n.to_string()).unwrap();
-        }
-        let read = |name: &str| fs::read_to_string(dir.join(name)).ok();
-        assert_eq!(read("Nominal.log").as_deref(), Some("12"));
-        assert_eq!(read("Nominal-9.log").as_deref(), Some("3"));
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), KEEP);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-}

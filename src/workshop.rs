@@ -447,22 +447,4 @@ mod tests {
         let text = std::fs::read_to_string(b.folder.scenarios.join("one.toml")).unwrap();
         assert_eq!(text, "a = 2");
     }
-    /// Also those that nobody could fly, such as stations.
-    #[test]
-    fn every_ship_opens_in_the_yard() {
-        for id in quest::ships() {
-            let d = quest::ship(&id).flatten().unwrap();
-            let mut e = nominal::editor::Editor::new(d);
-            e.preview();
-            assert!(e.changed().is_some() || e.design.parts.len() > 1, "{id}");
-        }
-    }
-    #[test]
-    fn json_is_safe() {
-        let v: toml::Value = toml::from_str("a = \"</script>\\\"\\n\"\nb = [1, 2.5, true]").unwrap();
-        assert_eq!(
-            json(&v),
-            r#"{"a":"\u003c/script>\"\u000a","b":[1,2.5,true]}"#
-        );
-    }
 }

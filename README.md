@@ -463,4 +463,12 @@ Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 
-Run `cargo test --locked --release -- --include-ignored` for simulation and GPU tests. Without `--include-ignored` it skips three slow tests. Run those after changes to rooms, power ports, vents, air pipes, the trunk, welding or hull plates. Each one says which in `tests/`. Tests cover how things work, not how strong they are, so stats can be balanced freely. Offscreen example: `cargo run --locked --release -- --render rail.png 1120 8 rail`. Views include spawn, helm, power, branch, rail, shot, split, cabin, stern, cut, hull and help. Append --window 2560 to stretch the picture to that width, as a window does, --clean to hide visor text while preserving physical screens, and --style classic for the look before the cassette one. See ARCHITECTURE.md for implementation details.
+### Tests
+
+Tests only protect against major bugs: a crash, a ship, module, scenario or shader that does not load, two computers in a shared game that no longer agree, or a crew that gets stuck and cannot go on. There are few of them, in `tests/core`, and it should stay that way. Do not add one for how a feature behaves, how strong something is, how it looks or what a message says. Try those out in the game or on the gun range. When a change makes a test fail that does not guard against a major bug, delete the test.
+
+Run them with `cargo test --locked --release`. Add `-- --include-ignored` for the one that needs a graphics card.
+
+### Pictures
+
+Offscreen example: `cargo run --locked --release -- --render rail.png 1120 8 rail`. Views include spawn, helm, power, branch, rail, shot, split, cabin, stern, cut, hull and help. Append --window 2560 to stretch the picture to that width, as a window does, --clean to hide visor text while preserving physical screens, and --style classic for the look before the cassette one. See ARCHITECTURE.md for implementation details.

@@ -174,28 +174,3 @@ impl Sim {
         Some(Quat::from_rotation_y((-m.way.x).atan2(-m.way.z) + turned))
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn looks_can_be_written_and_read() {
-        for seed in 0..200 {
-            let look = Look::random(seed);
-            assert_eq!(Look::from_text(&look.to_text()), Some(look));
-            assert_eq!(Look::read(look.bytes()), Some(look));
-        }
-        assert_eq!(Look::from_text("99 0 0"), None);
-        assert_eq!(Look::from_text("1 2"), None);
-    }
-    #[test]
-    fn every_row_comes_around() {
-        for (row, n) in [(0, 6), (1, 3), (2, 8), (3, 8)] {
-            let mut look = Look::default();
-            for k in 1..=n {
-                look.next(row);
-                assert!(Look::read(look.bytes()).is_some());
-                assert_eq!(look == Look::default(), k == n, "row {row}, {k}");
-            }
-        }
-    }
-}

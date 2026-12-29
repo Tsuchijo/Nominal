@@ -19,7 +19,7 @@ To try modules without rebuilding, put them in any folder and run with `NOMINAL_
 
 To try a weapon, run `cargo run --release --locked -- --range NAME`. How hard each kind of weapon hits is in `balance.toml`, and is the same for all weapons of one `system`. The stats here are for each module.
 
-After adding one, run `cargo test --release`, and for a room add `-- --include-ignored`. The tests dock every hull module and mount every piece of equipment, then check that nothing floats free.
+After adding one, run `cargo test --release`. It checks that every file can be read and that the example ships still hold together. Then build the new one in the yard and look at it from all sides.
 
 ## Fields
 
@@ -125,7 +125,7 @@ draw = [
 - `drum` gives the center of one end and the length along `axis`. `r` is the radius at each end. `wall` makes it hollow.
 - `mirror` reflects across the listed axes. `repeat = [count, x, y, z]` makes copies.
 - Later shapes overwrite earlier ones. Material `none` cuts holes.
-- Everything has to touch something, or the tests report it as loose.
+- Everything has to touch something, or it comes loose in the game.
 - Keep small equipment within 10 cells of the middle and medium within 13.
 
 Materials: `white`, `grey`, `dark`, `black`, `orange`, `mint`, `copper`, `glass`, `gloss`, `lamp`, `strip`, `exhaust`, `flood`, `radiator`, `solar`, `none`.
@@ -145,4 +145,4 @@ A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 2
 
 `pile = [[x, y, z, nx, ny, nz]]` makes a place to stack items of any kind. It gives the lower corner of the first one and how many fit along each axis. Each gets 14 cells each way, and they stand on whatever is drawn just below y. Hull modules and equipment can both have them. See `HANGAR` and `SCRAP_CAGE`.
 
-Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use, or the tests complain. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack and `charge` a breaching charge. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.
+Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack and `charge` a breaching charge. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.
