@@ -46,7 +46,7 @@ fn every_stage_can_be_played_and_goes_the_same_way_twice() {
                             if mate {
                                 // Whatever is on the other screen changes nothing.
                                 s.swap_crew();
-                                let _ = (s.heard(), s.chatting(), s.agenda(), s.goal());
+                                let _ = (s.heard(), s.chatting(), s.goal());
                                 let _ = (s.aimed_person(), s.task(), s.signs(), s.digest());
                                 s.swap_crew();
                             }

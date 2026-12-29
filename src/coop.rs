@@ -308,9 +308,8 @@ impl Sim {
             add(&[b.cells as f32, b.rest.is_some() as u8 as f32]);
         }
         if let Some(j) = &self.job {
-            add(&[j.number as f32, j.bank, j.fees, j.finds.len() as f32]);
-            let chosen = j.chosen.map_or(-1., |k| k as f32);
-            add(&[j.place as u8 as f32, chosen, j.hush]);
+            add(&[j.number as f32, j.bank, j.finds.len() as f32]);
+            add(&[j.place as u8 as f32, j.hush]);
             add(&[j.page as f32]);
             add(&j.cart.digest());
             if let Some(h) = &j.haul {
@@ -318,6 +317,7 @@ impl Sim {
                 add(&[h.unloading as u8 as f32]);
             }
             Self::story_digest(j, &mut add);
+            add(&j.run.digest());
             add(&[j.bridge.out, j.bridge.air, j.bridge.leaving as u8 as f32]);
             if let Some(t) = &j.trip {
                 add(&[t.leg as u8 as f32, t.t]);
@@ -325,7 +325,7 @@ impl Sim {
         }
         let reach = self.scanned().unwrap_or(-1.);
         let room = self.chosen().map_or(-1., |r| r as f32);
-        add(&[self.nav.page as u8 as f32, room, reach]);
+        add(&[self.nav.page as u8 as f32, room, reach, self.nav.galaxy as u8 as f32]);
         add(&[self.keys as u8 as f32]);
         add(&self.turned());
         for h in &self.hatches {

@@ -10,6 +10,7 @@ mod combat;
 mod coop;
 mod drone;
 mod encounter;
+mod journey;
 mod range;
 mod salvage;
 mod scenarios;

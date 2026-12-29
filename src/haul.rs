@@ -249,6 +249,10 @@ impl Sim {
         if let Some(m) = &mut self.mate {
             drop(&mut m.grab);
         }
+        self.fleet.all.iter_mut().for_each(|d| drop(&mut d.kit.grab));
+        for o in self.others_mut() {
+            o.fleet.all.iter_mut().for_each(|d| drop(&mut d.kit.grab));
+        }
         let gone = |a: &mut Option<crate::arm::Arm>| {
             if let Some(a) = a {
                 let held = a.hold.map(|h| h.what);
@@ -442,6 +446,8 @@ impl Sim {
             crate::arm::Held::Piece(id) => Some(id),
             _ => None,
         }));
+        let fleets = self.others().map(|o| &o.fleet).chain([&self.fleet]);
+        busy.extend(fleets.flat_map(|f| &f.all).map(|d| d.kit.grab.map(|g| g.id)));
         let f = &self.flight;
         let loose = |b: &&mut Body| b.rest.is_none() && !b.drone;
         for b in self.debris.bodies.iter_mut().filter(loose) {

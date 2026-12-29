@@ -3,8 +3,8 @@
 use crate::{
     modules::{across, all, at_spot, catalog, spot, Hardpoint, Module, Size, System, WALL},
     parts::{
-        cases, middle, rotate, sound_stock, upright, Bounds, Design, Gear, Part, PRESETS, TILE,
-        TURNS,
+        cases, middle, rotate, sound_stock, starter, upright, Bounds, Design, Gear, Part, STARTERS,
+        TILE, TURNS,
     },
     sim::Sim,
 };
@@ -31,9 +31,21 @@ pub enum Act {
     /// Play with a friend on the same network.
     Host,
     Join,
+    /// One of the ships that a run can begin with.
+    Ship(usize),
 }
+/// Buttons on the screen where a run begins, and the ships to choose from: how many
+/// rows each takes, from which on.
+pub const START: [(usize, usize, &str, Act); 3] = [
+    (40, 50, " ENTER  BEGIN THE RUN ", Act::Launch),
+    (32, 2, " H  HOST A CREW ", Act::Host),
+    (51, 2, " J  JOIN A CREW ", Act::Join),
+];
+pub const SHIPS: (usize, usize) = (6, 7);
+/// How wide they are.
+pub const CHOICE: usize = 28;
 /// Text buttons as (column, row, label), on the 100 x 56 glyph screen.
-pub const BUTTONS: [(usize, usize, &str, Act); 13] = [
+pub const BUTTONS: [(usize, usize, &str, Act); 11] = [
     (73, 39, " ENTER   ORDER THIS SHIP ", Act::Launch),
     (73, 40, " R       TURN PART       ", Act::Turn),
     (73, 41, " T       ROLL PART       ", Act::Tip),
@@ -45,8 +57,6 @@ pub const BUTTONS: [(usize, usize, &str, Act); 13] = [
     (73, 47, " BKSP    START OVER      ", Act::Clear),
     (73, 48, " ESC     KEEP THE OLD ONE", Act::Leave),
     (73, 49, " I       INSPECT ROOMS   ", Act::Inspect),
-    (32, 2, " H  HOST A CREW ", Act::Host),
-    (51, 2, " J  JOIN A CREW ", Act::Join),
 ];
 pub const PALETTE_X: usize = 2;
 pub const PALETTE_WIDTH: usize = 24;
@@ -96,6 +106,8 @@ struct Close {
 /// How a close look is framed.
 const STEEP: f32 = -0.95;
 pub struct Editor {
+    /// Which of the ships to begin with is shown, before a run. None in the yard.
+    pub first: Option<usize>,
     pub design: Design,
     pub pick: usize,
     pub turn: usize,
@@ -139,8 +151,21 @@ pub struct Editor {
     goal: Option<(f32, f32)>,
 }
 impl Editor {
+    /// The choice of a ship to begin with.
+    pub fn start() -> Self {
+        let mut e = Self::new(starter(0));
+        e.first = Some(0);
+        e.inspect = true;
+        e
+    }
+    /// The next one of them, or the one before.
+    pub fn browse(&mut self, by: i32) {
+        let n = self.first.unwrap_or(0) as i32 + by;
+        self.act(Act::Ship(n.rem_euclid(STARTERS.len() as i32) as usize));
+    }
     pub fn new(design: Design) -> Self {
         let mut e = Self {
+            first: None,
             run: design.parts.last().map_or(0, |p| p.run),
             design,
             pick: 0,
@@ -506,6 +531,15 @@ impl Editor {
     }
     /// Which text control is at a glyph cell.
     pub fn control(&self, x: usize, y: usize) -> Option<Hit> {
+        let on = |b: &&(usize, usize, &str, Act)| b.1 == y && (b.0..b.0 + b.2.len()).contains(&x);
+        if self.first.is_some() {
+            let ship = y.checked_sub(SHIPS.0).filter(|r| r % SHIPS.1 < SHIPS.1 - 1);
+            let ship = ship.map(|r| r / SHIPS.1).filter(|n| *n < STARTERS.len());
+            if let Some(n) = ship.filter(|_| (PALETTE_X..PALETTE_X + CHOICE).contains(&x)) {
+                return Some(Hit::Act(Act::Ship(n)));
+            }
+            return START.iter().find(on).map(|b| Hit::Act(b.3));
+        }
         if (PALETTE_X..PALETTE_X + PALETTE_WIDTH).contains(&x) {
             if y == SEARCH_Y {
                 return Some(Hit::Search);
@@ -519,10 +553,7 @@ impl Editor {
         if x >= 73 && (5..39).contains(&y) {
             return Some(Hit::Nothing);
         }
-        BUTTONS
-            .iter()
-            .find(|b| b.1 == y && (b.0..b.0 + b.2.len()).contains(&x))
-            .map(|b| Hit::Act(b.3))
+        BUTTONS.iter().find(on).map(|b| Hit::Act(b.3))
     }
     /// Move the mouse. `uv` spans -1 to 1 vertically, y down. None is off the ship view.
     pub fn aim(&mut self, uv: Option<[f32; 2]>) {
@@ -1067,7 +1098,7 @@ impl Editor {
                 self.aim(self.mouse);
             }
             Act::Preset => {
-                let (name, text) = PRESETS[self.preset % PRESETS.len()];
+                let (name, _, text) = STARTERS[self.preset % STARTERS.len()];
                 self.preset += 1;
                 self.change(Design::from_text(text).expect("presets are tested"));
                 self.run = 0;
@@ -1078,6 +1109,12 @@ impl Editor {
                 self.change(Design::default());
                 self.step_back();
                 self.message = "BACK TO A BARE COMMAND DECK. Z TO UNDO".into();
+            }
+            Act::Ship(n) => {
+                let n = n % STARTERS.len();
+                self.first = Some(n);
+                self.design = starter(n);
+                self.stale = true;
             }
             Act::Launch | Act::Leave | Act::Host | Act::Join => {}
         }
@@ -1103,7 +1140,7 @@ fn plate(h: &Hardpoint) -> Bounds {
     let (a, b) = (c - across(h.dir, 0, n, n), c + across(h.dir, 2, n, n));
     (a.min(b), a.max(b))
 }
-/// The last design is kept between sessions.
+/// Where the last design used to be kept. Other things still go next to it.
 pub fn store() -> Option<std::path::PathBuf> {
     let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
     Some(if cfg!(target_os = "macos") {
@@ -1111,17 +1148,4 @@ pub fn store() -> Option<std::path::PathBuf> {
     } else {
         home.join(".nominal-ship.txt")
     })
-}
-pub fn load() -> Design {
-    store()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|t| Design::from_text(&t))
-        .unwrap_or_default()
-}
-pub fn save(design: &Design) -> std::io::Result<()> {
-    let Some(path) = store() else { return Ok(()) };
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, design.to_text())
 }

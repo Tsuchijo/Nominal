@@ -311,9 +311,9 @@ impl Game {
         }
         // The ring that leads away from here. Dim until there is somewhere to go.
         if let Some(j) = s.job.as_ref().filter(|_| !s.under_way()) {
-            use nominal::station::{Place, RING};
+            use nominal::station::RING;
             const PARTS: usize = 20;
-            let ready = j.place == Place::Wreck || j.chosen.is_some();
+            let ready = s.goal().is_some();
             let way = s.gate_way();
             let (side, up) = way.any_orthonormal_pair();
             let spot = |k: usize| {
@@ -2283,6 +2283,31 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     };
     match view {
         "hall" => {}
+        "map" | "map-galaxy" | "map-board" | "map-end" => {
+            *s = Sim::station(&nominal::parts::starter(0), 5, false);
+            s.choose(1);
+            if view == "map-board" {
+                let c = room(s, "CONTRACTS");
+                look(s, c + Vec3::new(14., 3., 4.), c + Vec3::new(-20., 1., 0.));
+            } else if view == "map-end" {
+                s.crew.lost = true;
+                for _ in 0..300 {
+                    s.step(Default::default());
+                }
+            } else {
+                s.board();
+                s.nav.page = nominal::sensors::Page::Tasks;
+                let run = s.run().unwrap();
+                let gate = |t: &nominal::journey::Stop| t.on.is_some();
+                let to = run.stops.iter().position(gate).unwrap();
+                s.chart(to);
+                s.nav.galaxy = view == "map-galaxy";
+                let nav = s.ship.pods.iter().find_map(|p| p.mount.nav);
+                let p = nav.expect("a sensor station").panel;
+                let to = p.corner + p.across * 16. + p.down * 12.;
+                look(s, to + p.normal() * 21., to);
+            }
+        }
         "board" => {
             let c = room(s, "CONTRACTS");
             look(s, c + Vec3::new(14., 3., 4.), c + Vec3::new(-20., 1., 0.));
@@ -2408,6 +2433,14 @@ fn custom_view(
                 }
                 e.place();
             }
+            while e.glide() {}
+            game.yard = Some(e);
+            game.show_yard(true);
+        }
+        // The choice of a ship, with an optional number of one.
+        "start" => {
+            let mut e = Editor::start();
+            e.browse(part.and_then(|p| p.parse().ok()).unwrap_or(0));
             while e.glide() {}
             game.yard = Some(e);
             game.show_yard(true);
@@ -2761,7 +2794,7 @@ fn custom_view(
             station_view(s, &design, "hall");
             figures_view(game, view);
         }
-        "hall" | "board" | "shop" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
+        "hall" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         _ if view.starts_with("range:") => range_view(s, view),

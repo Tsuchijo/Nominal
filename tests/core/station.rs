@@ -2,6 +2,7 @@
 //! selling what came home.
 use glam::{Quat, Vec3};
 use nominal::{
+    journey::Kind,
     coop::{Action, Frame},
     flight::Input,
     parts::{Design, HULLS},
@@ -12,7 +13,7 @@ use nominal::{
     station::{Dock, Place},
 };
 use crate::common;
-use common::supplied;
+use common::{lead, supplied};
 fn ship(name: &str) -> Design {
     let p = HULLS.iter().find(|p| p.0 == name).expect("example");
     Design::from_text(p.1).unwrap()
@@ -147,13 +148,13 @@ fn every_ship_finds_a_berth() {
 #[test]
 fn the_load_comes_home_and_is_sold() {
     let mut s = port(false);
+    s.job.as_mut().unwrap().bank = 1e5;
     let bay = s.ship.pods.iter().position(|p| p.hold.is_some()).unwrap();
     // Something that is not for sale, left on the station.
     let ammo = nominal::modules::item("AMMO").unwrap();
     let at = s.ship.pods[bay].center;
     s.items.push(nominal::items::Item::new(ammo, at));
-    let left = s.items.len();
-    s.choose(0);
+    lead(&mut s, Kind::Wreck);
     sit(&mut s, Role::Bridge);
     travel(&mut s);
     // A cube, a crate with a part of this wreck in it, and a raw piece of it.
@@ -177,27 +178,30 @@ fn the_load_comes_home_and_is_sold() {
     let whole = worth(&s);
     assert!(whole > 0.);
     let price = s.job.as_ref().unwrap().finds[0].price;
+    lead(&mut s, Kind::Station);
     travel(&mut s);
     assert_eq!(place(&s), Place::Station);
     assert!((worth(&s) - whole).abs() < 1., "{} {whole}", worth(&s));
     assert_eq!(pieces(&s), 1, "the rest stays behind");
     // A different wreck next time does not change what this one is worth.
-    s.choose(2);
+    lead(&mut s, Kind::Wreck);
     travel(&mut s);
     let b = s.debris.find(id).expect("still aboard");
     s.debris.bodies[b].worth = None;
     rest(&mut s, 0.1);
     assert!((worth(&s) - whole).abs() < 1.);
+    lead(&mut s, Kind::Station);
     travel(&mut s);
+    let bank = s.job.as_ref().unwrap().bank;
     // Over to the buyer.
     s.board();
     s.mode = Mode::Suit;
     s.crew.suited = true;
     let shop = s.ship.pods.iter().find(|p| p.hold.is_some());
     s.pos = shop.unwrap().center;
-    assert_eq!(s.items.len(), left);
+    let left = s.items.len();
     s.sell();
-    assert_eq!(s.job.as_ref().unwrap().bank, 0., "nothing in the bay yet");
+    assert_eq!(s.job.as_ref().unwrap().bank, bank, "nothing in the bay yet");
     let own = s.other.as_mut().unwrap();
     let mut load = Vec::new();
     for p in &mut own.piles {
@@ -214,14 +218,16 @@ fn the_load_comes_home_and_is_sold() {
     let (tonnes, due) = s.on_offer();
     assert!((due - whole).abs() < 1. && due > price && tonnes > 3.);
     let before = solid(&s);
+    // Fuel has been paid for in the meantime.
+    let bank = s.job.as_ref().unwrap().bank;
     s.sell();
     let j = s.job.as_ref().unwrap();
-    assert!((j.bank - due).abs() < 1., "{} {due} {:?}", j.bank, j.report);
+    assert!((j.bank - bank - due).abs() < 1., "{} {due} {:?}", j.bank, j.report);
     assert_eq!(j.report.as_ref().unwrap().tonnes, tonnes);
     assert!((pieces(&s) == 0) && solid(&s) < before);
     assert_eq!((s.on_offer().0, s.items.len()), (0., left));
     s.sell();
-    assert!((s.job.as_ref().unwrap().bank - due).abs() < 1., "only once");
+    assert!((s.job.as_ref().unwrap().bank - bank - due).abs() < 1., "only once");
 }
 #[test]
 fn both_computers_agree_all_the_way() {

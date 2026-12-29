@@ -10,12 +10,34 @@ This build opens the window before initializing the renderer. On Mac the default
 
 If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and look for Nominal.log. The nine games before it are Nominal-1.log to Nominal-9.log. On Windows they are in `%LOCALAPPDATA%\Nominal`, and on Linux in `~/.local/state/nominal`. Every ten seconds of play adds a line about how smoothly it runs, along with the worst stutters and what happens in the game. Times are in UTC, so the logs of two players can be compared. No data is sent automatically. If neither log appeared for this launch, open the macOS crash report and look for Exception Type and Termination Reason. Mention your macOS version and whether the machine is Intel or Apple silicon.
 
+## The journey
+
+A run takes you from system to system until you reach the last one. Each system lies between warp gates that are too far apart for one jump. You refuel at small stations on the way, look into what lies around, and earn the toll for the next gate.
+
+It begins with a choice of three ships. Press 1, 2 or 3, or click one, and then Enter.
+
+| Ship | What it carries |
+| --- | --- |
+| **SALVAGER** | Robot arm, beam cutter, salvage hangar and a railgun |
+| **MILITARY SHIP** | Autocannon, chain gun, torpedo launcher and a railgun |
+| **EXPLORER** | A large cargo bay, a drone, an autocannon and a frag cannon |
+
+- **The system map** is on the MAP page of the [sensor station](#the-sensor-station). It shows the gates, the stations, wrecks, asteroids, unknown signals, and how far your fuel goes. Point at a place to see what it is and what the way there takes. Click it to chart a course, and the ring leads to one stop after the other until you are there. You can go anywhere, in any order, but only stations are worth a second visit.
+- **The galaxy map** is behind the GALAXY button on the same page. It shows every system, the ways between them, and the last one, where all of them lead. Click one next to yours to chart a course to its gate.
+- **Fuel.** A jump burns it by its length and the weight of the ship. Docking fills the tanks and charges you for it. If you cannot pay, you get enough for the next jump on credit. Out there a tanker helps, for three times the price.
+- **Contracts** are on the board at every station, with new ones each time you arrive: deliveries, bounties and salvage orders, which pay for bringing 8 t of a wreck aboard. Take as many as you like. Each one puts a place on your map.
+- **Stations** buy your scrap and sell supplies. Charge and cooling are free. Those at the warp gates also have a shipyard for parts and repairs. It shows what your order comes to before you place it, and pays back a share for old parts.
+- **Warp gates** want a toll, which rises from system to system. Dock there, pick WARP on the board or on the map, and fly into the ring. There is no way back.
+- **Dying.** With a friend, whoever dies stays dead until the ship docks at the next station, and sees through the other one's eyes until then. The run ends when nobody is left alive, or when the ship loses every bridge, engine or trunk hub for good.
+
+Press F2 twice to give up and pick a ship again. The prices are under `[journey]` in `balance.toml`.
+
 ## Try this first
 
-You start in the hall of a space station, with your ship in the berth outside. Pick a wreck, fly out to it, take it apart, bring home as much as you can and sell it. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
+You start in the hall of a space station, with your ship in the berth outside. Pick a wreck, fly out to it, take it apart, load as much as you can and sell it at the next station. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
 
-1. **Pick a contract.** Labels point the way. The CONTRACTS office is on the left of the hall, with two wrecks, two bounties, an asteroid and a delivery on the board. Click a wreck to begin with. See [Bounties](#bounties), [Asteroids](#asteroids) and [Deliveries](#deliveries) for the other kinds. You can change your mind until you leave.
-2. **Choose a ship.** The SHIPYARD is across the hall, with a window on the berth. Click its desk to see the plans, and order another ship or rebuild yours. You can keep the salvage tug for now. See [Shipyard](#shipyard).
+1. **Take a contract.** These steps are for the SALVAGER. Labels point the way. The CONTRACTS office is on the left of the hall. Click the SALVAGE ORDER on the board to begin with, and your course is set. See [Bounties](#bounties), [Asteroids](#asteroids) and [Deliveries](#deliveries) for the other kinds. You can set another course on your ship at any time.
+2. **Look at the yard.** The SHIPYARD is across the hall, with a window on the berth. Click its desk to see the plans and change your ship, if you can pay for it. See [Shipyard](#shipyard).
 3. **Go aboard.** Hatches start shut, so press G at each one. An AIRBRIDGE full of air reaches from the station's AIRLOCK to that of your ship whenever it is in the berth, so you can float across without a suit. Push the ship away from the helm and the bridge comes in first, unless somebody is in it. It works with every ship that has an airlock or a LOADING BAY, on any side. If the one it would use is wrecked it takes another, and if none is left you have to put on a suit and cross over outside.
 4. **Fly to the exit.** Click the captain's chair to take the helm and push forward. The clamps let go. J locks onto the EXIT, a ring of light 150 m out. Fly into it, and once everybody is seated at a console, with one of you at the helm, a countdown starts. Then the ship burns for the wreck and brakes hard at the other end. Standing up during the countdown calls it off.
 5. **Come in close.** The bridge has no windows. You fly by six cameras on the hull: press 1 to 6 to put one on the large screen. Point with the mouse and the ship turns to face the mint ring, then stops. WASD, Space and C push it, and it keeps drifting until you push back. Center the wreck and press T to lock on. X then matches its speed and H keeps the nose on it. Stop about 20 m away. When you leave the helm the ship holds its position. See [Flying](#flying).
@@ -26,7 +48,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
    Every other ship from the yard has a SALVAGE CAGE on the outside, and you can add one to any large mount. It is one tile, open in front and on top. Push a sawn-off piece of up to about 2.5 m in and let go, and its magnets hold on to it until you take it out in the buyer's bay at the station.
 
    An OXYGEN STATION, with two mint lamps, is on the back wall of the hangar under the upper door. Stay within 3 m of it and your suit fills up in a few seconds. It hangs off the air pipes, so a cut pipe between it and life support stops it.
-10. **Go home and sell.** The top right shows what is secured so far. The ring marked WAY HOME takes you back to the station the same way. What the ship holds comes along, and the rest of the wreck is given up. Fly in beside the station, close to your BERTH, and the clamps do the rest. They also refuel and recharge the ship. Then carry your scrap over to the open bay of the SCRAP BUYER, which is right by the mouth of your hangar. Throw cubes in and the magnets catch them and stack them in the pens. For a whole load take the CART that waits there: click it with empty hands to push it, which is easy since it has thrusters, bring it into your hangar and press R. It loads up to 24 cubes by itself. Push it back into the buyer's bay and sell, without unloading. R there unloads it, and in your hangar when there is nothing left to load. Large pieces can be pushed in and left on the deck. Click SELL at the terminal on the back wall. An indoor lock leads from there back to the hall, where new contracts are up.
+10. **Go on and sell.** The top right shows what is secured so far. Chart a course to a station on the MAP page of the sensor station and fly into the ring marked WAY ON. What the ship holds comes along, and the rest of the wreck is given up. You can only sell at a station. Fly in beside the station, close to your BERTH, and the clamps do the rest. The ship is recharged and refuelled there. Then carry your scrap over to the open bay of the SCRAP BUYER, which is right by the mouth of your hangar. Throw cubes in and the magnets catch them and stack them in the pens. For a whole load take the CART that waits there: click it with empty hands to push it, which is easy since it has thrusters, bring it into your hangar and press R. It loads up to 24 cubes by itself. Push it back into the buyer's bay and sell, without unloading. R there unloads it, and in your hangar when there is nothing left to load. Large pieces can be pushed in and left on the deck. Click SELL at the terminal on the back wall. An indoor lock leads from there back to the hall, where new contracts are up.
 
 | What it pays | |
 | --- | --- |
@@ -40,18 +62,14 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | People brought to safety | 9000 CR |
 | The pirates' home, cleared | 40 000 CR |
 | A container delivered | 2200 to 5500 CR |
-| Dying | You are revived aboard for a 1500 CR fee |
-| Losing the ship | A tow home and a new ship for 4000 CR |
 
 There can be 40 loose pieces at once. The visor warns you when it gets close to that. Then the smallest scraps are lost first, so compact them. Cubes do not count.
 
-Money lasts until you close the game. The yard does not charge, but the shop does.
-
-The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line on its price list to buy one: foam, hull plates, metal for the crafter, ammunition, torpedoes, heavy shells, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy lands on the shelves beside you, and you carry it to your ship from there. The shelves hold eight things.
+The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line to buy one: foam, hull plates, metal for the crafter, ammunition, torpedoes, heavy shells, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy lands on the shelves beside you, and you carry it to your ship from there. The shelves hold eight things.
 
 ## Shipyard
 
-Click the desk in the station's SHIPYARD to see the plans of your ship and change them, or press **B** anywhere on the station to save the walk. Your ship has to be in its berth, with nobody in it and no scrap left aboard. You start the game with the last ship you ordered, or with the salvage tug.
+Click the desk in the station's SHIPYARD to see the plans of your ship and change them, or press **B** anywhere on the station to save the walk. Your ship has to be in its berth, with nobody in it and no scrap left aboard.
 
 To begin with you are inspecting: every room in view has its name on it, and pointing at a room or a piece of equipment outlines it and lists its stats and what it is docked to. Click a room to look inside with the decks above cut away, and click again to step back. Picking a part from the list starts building, and **I** goes back to inspecting.
 
@@ -60,7 +78,7 @@ To begin with you are inspecting: every room in view has its name on it, and poi
 3. Click to place it. T rolls it about the port it docks with and R picks another of its ports, so any module can stand on end or lie on its side. Dock to a port on top of something to build upward. Right-click removes what is under the mouse. Z undoes.
 4. Fit out the rooms from the INSIDE list, as described below.
 5. Drag to orbit, use the wheel to zoom, and press V to slice the decks away and look inside.
-6. Press Enter to order it. It is waiting in the berth at once, repaired, fuelled and stocked. Escape keeps the ship you had. You need a command deck, a reactor, an engine and a camera, all connected, and a way into every room. The panel on the right lists how hard the ship can push and turn each way, and marks the ways it cannot move.
+6. Press Enter to order it. The bottom of the screen says what it costs, with repairs, fuel and supplies. It is waiting in the berth at once. Escape keeps the ship you had. You need a command deck, a reactor, an engine and a camera, all connected, and a way into every room. The panel on the right lists how hard the ship can push and turn each way, and marks the ways it cannot move.
 
 ### Rooms and what goes in them
 
@@ -82,7 +100,7 @@ Press N to step through the example ships:
 - **DRONE SHIP**: two guns, two drones and a viewing room.
 - **FREIGHTER**: a robot arm over a CARGO BAY 12 m long, with four engines to move it all. For deliveries. Its bay has no compactor.
 
-A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION in some room to work it from. Those and the scrap racks are in the parts list. The ship is saved when you order it, in `~/Library/Application Support/Nominal/ship.txt` on Mac and `~/.nominal-ship.txt` elsewhere. It is a short text file, so you can share it.
+A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION in some room to work it from. Those and the scrap racks are in the parts list.
 
 Every module has stats, shown on the right. Press G to give the ship and the whole parts list stats from a new production run. Each number shows how far it is from the factory value, green for better and orange for worse. F goes back to factory stats. The run is saved with the ship.
 
@@ -94,10 +112,10 @@ Modules are plain data files. See [modules/README.md](modules/README.md) to add 
 
 Two people can crew one ship, over the internet or on the same Wi-Fi or Ethernet network. Both need the same build of the game and the same kind of Mac, so the easiest way is to build the app once and give your friend a copy.
 
-1. Both open the shipyard with B. One presses **H** to host and gets a code like K7QM-2XPD-9RTA after a few seconds. Press C to copy it, and send it to your friend or read it out.
+1. On the screen where you pick a ship, one presses **H** to host and gets a code like K7QM-2XPD-9RTA after a few seconds. Press C to copy it, and send it to your friend or read it out.
 2. The other presses **J** to join, types the code or pastes it with Command V, and presses Enter. On the same network J is enough, and the guest finds the host by itself. Escape gives up. A code works for as long as the host waits, and the next time there is a new one.
-3. You both fly the host's ship, which starts as the salvage tug. The host can change it or build another, and presses Enter to begin.
-4. You start side by side on the station. Either of you can pick the contract, and order another ship at the desk while the other goes on with something else. Anyone can do anything, one person to a seat. A good split is one at the helm and then the beam, and the other on the arm, with both in suits once there is something in the hangar.
+3. You both fly the ship that the host picks. The host presses Enter to begin.
+4. You start side by side on the station. Either of you can chart the course, and change the ship at the desk while the other goes on with something else. Anyone can do anything, one person to a seat. A good split is one at the helm and then the beam, and the other on the arm, with both in suits once there is something in the hangar.
 5. A piece is held by one person at a time. Taking hold of it takes it from the other, or from the arm.
 6. The ship only leaves through a ring when both of you are aboard and seated.
 7. Press F2 twice to end the shift. That goes for both of you.
@@ -108,7 +126,7 @@ Online games go straight from one computer to the other if the two networks allo
 
 The first time, macOS may ask whether Nominal may find devices on your local network and accept incoming connections. Allow both, or change it later in System Settings under Privacy & Security, Local Network, and under Network, Firewall. Guest networks often keep computers apart, and then the code helps.
 
-`--host` or `--join [CODE OR ADDRESS]` opens the shipyard already doing that, and `--ready` begins as soon as the other side is there.
+`--host` or `--join [CODE OR ADDRESS]` opens the game already doing that, and `--ready` begins as soon as the other side is there.
 
 ### Keeping it flying
 
@@ -159,7 +177,7 @@ Six pages, picked with 1 to 6 or by clicking the tabs. T or the wheel moves to t
   - A **system sensor** (medium) lists weapons and systems, how many of each are in one piece, and what those would fetch along with the scrap in the hull. Pick a line to see where those parts are.
   - A **defense sensor** (small) shows gunners what point defense covers. On the large screen at the guns, yellow lines go around the cone that each turret can hit, out to 120 m. Turrets that are switched off or empty have none. A gap in the lines is where its own hull is in the way, so a torpedo gets through there. The lines get brighter while the turret is locking onto a torpedo, and turn red once it can fire. The text below says how many turrets cover the side you are looking from.
 
-- **TASKS** Everything there is to do: your contract, and up to five [tasks](#people-and-tasks). Click one to choose it. The ring then leads there. GIVE UP drops the chosen task.
+- **MAP** The [system and the galaxy](#the-journey). Click a place to chart a course there. The wheel or T goes from one to the next. A [task](#people-and-tasks) is marked with an exclamation mark, and GIVE UP drops the one you have a course for.
 - **COMM** The radio. The tab blinks while somebody is calling. Click to answer, then click an answer or press its number.
 
 With any of these sensors working, what you found stays up to date for as long as the ship is within 2 km. Sensors need power, and can be shot off.
@@ -270,10 +288,10 @@ There are people at the station and aboard some ships who do not want to shoot y
 
 Others call by radio. A line on the visor tells you who, and you answer at the [sensor station](#the-sensor-station), on the COMM page. Not everybody tells the truth. Some calls come in after a trip, and sometimes a ship stops you on your way. What you say decides what happens next, and so does what you do: whoever you attack fights back.
 
-What comes of it is a task. The TASKS page lists them, along with your contract, and you choose which one the ring leads to. The visor shows what to do next. You can fly somewhere else first and come back to a task later. If somebody stops you on the way to a contract, the ring leads on to that contract afterwards.
+What comes of it is a task. Its place shows up on the MAP page with an exclamation mark, and you can chart a course there like anywhere else. The visor shows what to do next. You can fly somewhere else first and come back to a task later. If somebody stops you on the way to a stop, the ring leads on to it afterwards.
 
 - **Raiders** may ask for your cargo before they shoot. If you let them, two of them come aboard, take what they can carry and go. You can change your mind at any time.
-- **Maydays** come from ships in trouble. If they are honest, the people come over in their suits and ride along to the station, which pays a reward.
+- **Maydays** come from ships in trouble. If they are honest, the people come over in their suits and ride along to the next station, which pays a reward.
 - **A red beacon** aboard some raiders shows where they come from. Pick it up if you want to go there. Their home is dug into an asteroid, and nothing you can shoot gets through the rock. Fly up to the tunnel, board it and clear it by hand.
 
 ### Gun range
@@ -300,7 +318,7 @@ To make encounters of your own, see [scenarios/README.md](scenarios/README.md). 
 
 ### Bounties
 
-Two of the contracts on the board are hostile ships with a crew aboard. The first is a RAIDER or a GUNSHIP, the second always the HEAVY RAIDER, which is much harder and can well destroy a GUNSHIP. The salvage tug has no guns worth the name, so order a GUNSHIP in the shipyard first, or build something with guns of its own. The other ship starts 300 m off and holds its fire for a few seconds. Then it closes in, circles you and shoots.
+A bounty from the board, a diamond on the map, is a hostile ship with a crew aboard, a RAIDER or a GUNSHIP. From the third system on it can be a HEAVY RAIDER, which is much harder. Unknown signals can turn out to be hostile too. The MILITARY SHIP is made for this. The SALVAGER only has a railgun, so think twice or buy more guns first. The other ship starts 300 m off and holds its fire for a few seconds. Then it closes in, circles you and shoots.
 
 You win once everyone over there is dead or out of the fight, whichever way you do it. The top right shows how many are left. They also give up when their ship can neither fly nor shoot any more. After that the ship is yours to scrap.
 
@@ -314,7 +332,7 @@ Only the HEAVY RAIDER has torpedoes. It has three railguns, two torpedo launcher
 
 The enemy crew are people like you. A pilot and gunners sit at their consoles, engineers put out fires, patch holes, mend what is broken and load guns, and marines come after boarders. The pilot turns the side with the most guns toward you. If a pilot or gunner dies somebody else takes the seat, and they fight on in suits when their air is gone, so waiting does not beat them. The last two leave their seats to hunt down whoever boards.
 
-If your own ship loses every bridge, engine or trunk hub for good, a tug takes you home.
+If your own ship loses every bridge, engine or trunk hub for good, the run is over.
 
 ### The crafter
 
@@ -357,12 +375,12 @@ There is always an asteroid on the board too, either METAL or ICE. The job goes 
 
 ### Deliveries
 
-The last contract on the board is a delivery. The ring takes you to a FREIGHT DEPOT, where the containers wait on magnetic racks. Each is 2.2 m wide and weighs several tonnes, so bring a ship with a ROBOT ARM and an open bay. The FREIGHTER is made for it, and the salvage tug can do it too.
+Deliveries come from the board, and are a box on the map. The ring takes you to a FREIGHT DEPOT, where the containers wait on magnetic racks. Each is 2.2 m wide and weighs several tonnes, so bring a ship with an open bay and either a ROBOT ARM or a drone. The SALVAGER does it with its arm and the EXPLORER with its drone.
 
-1. Take each container with the arm, set it down in your bay and let go. The floor holds it.
-2. With at least one aboard, the ring leads on to the OUTPOST instead of home. Whatever you leave behind is lost.
+1. Take each container with the arm, or with the manipulator of a drone, set it down in your bay and let go. The floor holds it.
+2. With at least one aboard, the ring leads on to the OUTPOST. Whatever you leave behind is lost.
 3. Put each container on a free rack there and let go. It pays as soon as the rack has it, and less if it is damaged.
-4. The ring then leads home. Containers you still have go back without pay.
+4. Then chart your next course. Containers you still have are gone, without pay.
 
 ### Wounds
 
@@ -445,7 +463,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | Tab / P | Toggle visor / save a capture to ~/Nominal-capture.png on Mac or capture.png elsewhere |
 | Esc, F1 or Enter | Pause or resume |
 | B | On the station: open the shipyard |
-| F2 twice | Start over at the station, or end the shift with a friend |
+| F2 twice | Give up the run and pick a ship, or end the shift with a friend |
 | J | At the helm: lock onto the ring that leads away from here |
 | F5 | Start over at the station |
 | F9 | Debug: refill the foam sprayer and get a new hull plate, except on a job |
@@ -459,7 +477,7 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, board, desk, buyer, buyer-desk, map, map-galaxy, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

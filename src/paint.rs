@@ -904,7 +904,7 @@ impl Painter {
                 let r = first;
                 let y = (r.row as f32 + 0.5) * pitch;
                 if r.row == 2 && r.col < 20 {
-                    let head = "SHIPYARD";
+                    let head = r.text.trim().rsplit("   ").next().unwrap_or("SHIPYARD");
                     let px = 30. * u;
                     c.text(&mut self.fonts, Face::Head, head, px, 34. * u, y, Align::Left, t.on);
                 } else if r.row >= 48 {

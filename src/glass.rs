@@ -3,11 +3,13 @@ use crate::{
     hud::Hud,
     radar::{Picture, ID},
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use nominal::{
+    journey::{Kind, Run, SIZE},
     life::{Supply, LOW},
     sensors::{
-        wrap, Key, Model, Page, ANSWERS, BOARD, DOOR, LAST, LEAF, MORE, NAME, ORDERS, PAGES, TABS,
+        wrap, Key, Model, Page, ANSWERS, CHART, DEPART, DOOR, LAST, LEAF, MORE, NAME, ORDERS, PAGES, TABS,
+        VIEWS,
     },
     sim::Sim,
 };
@@ -96,7 +98,7 @@ fn life(s: &Sim, pod: usize) -> String {
 pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
     match page {
         Page::Scan => return scan(h, s),
-        Page::Tasks => return tasks(h, s),
+        Page::Tasks => return map(h, s),
         Page::Comms => return comms(h, s),
         _ => {}
     }
@@ -109,63 +111,235 @@ pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
         _ => rooms(h, s, pod),
     }
 }
-/// The task board: the contract and every scenario that is going on.
-fn tasks(h: &mut Hud, s: &Sim) {
-    let Some(story) = s.story() else {
-        return h.screen(ID, 9, 1, "        NOTHING TO DO");
+/// A mark on the map, `r` points from its middle to its edge.
+fn icon(p: &mut Picture, kind: Kind, c: Vec2, r: f32, hot: bool, light: f32) {
+    let shape = |p: &mut Picture, all: &[(f32, f32)]| {
+        for (k, a) in all.iter().enumerate() {
+            let b = all[(k + 1) % all.len()];
+            p.stroke(c + Vec2::from(*a) * r, c + Vec2::from(b) * r, hot, light, 2.4, 0.);
+        }
     };
-    let all = s.agenda();
-    if all.is_empty() {
-        h.screen(ID, 9, 1, "       NO TASKS JUST NOW");
-        h.screen(ID, 11, 1, "  CONTRACTS ARE AT THE STATION");
+    let ring = |p: &mut Picture, r: f32| {
+        let at = |k: usize| c + Vec2::from_angle(k as f32 / 20. * std::f32::consts::TAU) * r;
+        (0..20).for_each(|k| p.stroke(at(k), at(k + 1), hot, light, 2.4, 0.));
+    };
+    let square = [(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)];
+    match kind {
+        Kind::Gate => {
+            ring(p, r * 1.25);
+            ring(p, r * 0.6);
+        }
+        Kind::Station => {
+            shape(p, &square);
+            p.spot(c, r * 0.35, hot, light);
+        }
+        Kind::Wreck => {
+            shape(p, &[(-0.8, -0.8), (0.8, 0.8)]);
+            shape(p, &[(0.8, -0.8), (-0.8, 0.8)]);
+        }
+        Kind::Rock => shape(p, &[(-0.3, -0.9), (0.6, -0.7), (0.9, 0.1), (0.3, 0.9), (-0.7, 0.7), (-0.9, -0.2)]),
+        Kind::Bounty => {
+            shape(p, &[(0., -1.2), (1.2, 0.), (0., 1.2), (-1.2, 0.)]);
+            p.spot(c, r * 0.35, hot, light);
+        }
+        Kind::Freight => {
+            shape(p, &square);
+            shape(p, &[(-0.8, 0.), (0.8, 0.)]);
+        }
+        Kind::Outpost => shape(p, &[(0., -0.9), (0.9, 0.8), (-0.9, 0.8)]),
+        // Letters stand for these.
+        Kind::Signal | Kind::Task => {}
+    }
+}
+/// The maps, and what the pointer is at or else where the course leads.
+fn map(h: &mut Hud, s: &Sim) {
+    let (Some(run), Some(job)) = (s.run(), &s.job) else {
         return;
-    }
-    h.screen(ID, 1, 1, " TOUCH ONE TO SET COURSE FOR IT");
-    for (n, uid) in all.iter().enumerate() {
-        let row = BOARD.0 + n * BOARD.1;
-        let on = *uid == story.tracked;
-        let task = uid.and_then(|u| story.task(u));
-        let title = match task {
-            Some(t) => t.plan().title.clone(),
-            None => s.contract().unwrap_or_default(),
-        };
-        let here = uid.is_some() && story.here.map(|h| h.uid) == *uid;
-        let kind = match (uid, here) {
-            (None, _) => "CONTRACT",
-            (_, true) => "HAPPENING HERE",
-            _ => "TASK",
-        };
-        let mark = if on { ">>" } else { "  " };
-        let style = if on { 3 } else { 4 };
-        h.screen(ID, row, style, &format!("{mark}{title:.30}"));
-        h.screen(ID, row + 1, if on { 3 } else { 1 }, &format!("   {kind}"));
-    }
-    let mut row = 15;
-    let mut say = |h: &mut Hud, style, text: &str| {
-        for l in wrap(text, 30) {
-            if row < 23 {
-                h.screen(ID, row, style, &format!(" {l}"));
-                row += 1;
-            }
-        }
     };
-    match story.tracked.and_then(|u| story.task(u)) {
-        Some(t) => {
-            say(h, 1, &t.plan().summary);
-            say(h, 2, &t.step().task);
-            let sure = if s.unsure(Key::Drop) {
-                "    TOUCH AGAIN TO GIVE IT UP"
-            } else {
-                "       GIVE UP THIS TASK"
-            };
-            h.screen(ID, 23, 4, sure);
-        }
-        None => {
-            if let Some(g) = s.goal() {
-                say(h, 1, &format!("COURSE: {}", s.goal_name(g)));
-            }
+    let galaxy = s.nav.galaxy;
+    let [a, b] = if galaxy { [4, 3] } else { [3, 4] };
+    h.cells(ID, VIEWS, 0, a, &format!("{:^16}", format!("SYSTEM {}", run.systems[run.here].name)));
+    h.cells(ID, VIEWS, 16, b, &format!("{:^16}", "GALAXY"));
+    if galaxy {
+        stars(h, s, run);
+    } else {
+        system(h, s, run);
+    }
+    if let Some(to) = s.gate_ahead() {
+        let text = format!(" WARP TO {}  {:.0} CR", run.systems[to].name, run.toll());
+        h.screen(ID, DEPART, if run.warp { 3 } else { 4 }, &text);
+    } else if s.story().is_some_and(|t| t.tracked.is_some()) {
+        let sure = s.unsure(Key::Drop);
+        h.screen(ID, DEPART, 4, if sure { " TOUCH AGAIN TO GIVE IT UP" } else { " GIVE UP THIS TASK" });
+    }
+    let (toll, last) = (run.toll(), run.here == run.goal_system());
+    let text = match last {
+        true => format!(" CREDITS {:.0}", job.bank),
+        false => format!(" CREDITS {:.0} / TOLL {toll:.0}", job.bank),
+    };
+    h.screen(ID, 23, if job.bank >= toll { 3 } else { 1 }, &text);
+}
+/// A place on either map in points of the picture, which has eight to a character.
+fn point(p: Vec2) -> Vec2 {
+    (p + Vec2::new(0., CHART as f32)) * 8.
+}
+fn system(h: &mut Hud, s: &Sim, run: &Run) {
+    let aim = match s.nav_aim() {
+        Some(Key::Course(k)) => Some(k),
+        _ => None,
+    };
+    let at = |k: usize| point(run.stops[k].pos);
+    let way = run.dest.map_or(Vec::new(), |d| s.course(d));
+    // The outpost shows once there is something for it.
+    let shown = |k: usize| run.stops[k].kind != Kind::Outpost || (0..run.stops.len()).any(|d| run.stops[d].on == Some(k) && run.stops[d].kind == Kind::Freight && d == run.at) || k == run.at;
+    let mut p = Picture(h.picture());
+    // As far as the fuel goes.
+    let (reach, _) = s.jump_range();
+    let (lo, hi) = (point(Vec2::ZERO), point(SIZE));
+    for k in (0..120).step_by(2) {
+        let on = |k: usize| at(run.at) + Vec2::from_angle(k as f32 / 120. * std::f32::consts::TAU) * reach * 8.;
+        let (a, b) = (on(k), on(k + 1));
+        if [a, b].iter().all(|q| q.cmpge(lo).all() && q.cmple(hi).all()) {
+            p.stroke(a, b, false, 3., 1.6, 0.);
         }
     }
+    let mut from = run.at;
+    for &k in &way {
+        let d = (at(k) - at(from)).normalize_or_zero() * 8.;
+        p.stroke(at(from) + d, at(k) - d, true, 7., 4., 0.);
+        from = k;
+    }
+    for (k, t) in run.stops.iter().enumerate().filter(|t| shown(t.0)) {
+        let hot = way.contains(&k);
+        let light = if t.seen && !t.kind.port() { 2. } else { 7. };
+        icon(&mut p, t.kind, at(k), 5.5, hot, light);
+    }
+    p.frame(at(run.at), 11., false);
+    if let Some(k) = aim {
+        p.frame(at(k), 9., true);
+    }
+    // What the marks mean.
+    let row = 14. * 8. + 4.;
+    for (x, kind) in [(1.5, Kind::Station), (10.5, Kind::Wreck), (17.5, Kind::Rock)] {
+        icon(&mut p, kind, Vec2::new(x * 8., row), 3.5, false, 5.);
+    }
+    for (x, text) in [(3, "STATION"), (12, "WRECK"), (19, "ROCK"), (24, "? SIGNAL")] {
+        h.cells(ID, 14, x, 1, text);
+    }
+    for (k, t) in run.stops.iter().enumerate() {
+        let c = t.pos + Vec2::new(0., CHART as f32);
+        let (row, col) = (c.y as usize, c.x as usize);
+        let style = if way.contains(&k) { 2 } else { 1 };
+        match t.kind {
+            Kind::Signal => h.cells(ID, row, col, style, if t.seen { "-" } else { "?" }),
+            Kind::Task if !t.seen => h.cells(ID, row, col, 2, "!"),
+            Kind::Gate => {
+                if let Some(to) = t.on {
+                    let name = run.systems[to].name;
+                    h.cells(ID, row + 2, 32 - name.len(), style, name);
+                }
+            }
+            _ => {}
+        }
+    }
+    let Some(k) = aim.or(run.dest).or((!run.warp).then_some(run.at)) else {
+        return;
+    };
+    let t = &run.stops[k];
+    h.screen(ID, 16, 3, &format!(" {:.30}", run.title(k)));
+    let ahead = s.course(k);
+    let text = if k == run.at {
+        " YOU ARE HERE".into()
+    } else if !run.open(k) {
+        " NOTHING MORE TO DO THERE".into()
+    } else {
+        let mut far = 0.;
+        let mut from = run.at;
+        for &n in &ahead {
+            far += run.far(from, n);
+            from = n;
+        }
+        let jumps = if ahead.len() == 1 { "1 JUMP".into() } else { format!("{} JUMPS", ahead.len()) };
+        format!(" {jumps} / {far:.0} AU / {:.0} T OF FUEL", far * s.thirst())
+    };
+    h.screen(ID, 17, 1, &text);
+    let story = s.story();
+    let task = t.task.and_then(|(u, _)| story?.task(u));
+    let lines: Vec<String> = match (&t.offer, t.kind) {
+        (Some(c), _) => crate::hud::terms(c).into(),
+        (_, Kind::Gate) if t.on.is_some() => vec![format!(" TOLL {:.0} CR", run.toll()), " FUEL, CONTRACTS, SHIPYARD".into()],
+        (_, Kind::Gate) => vec![" THE WAY YOU CAME IN".into(), " FUEL, CONTRACTS, SHIPYARD".into()],
+        (_, Kind::Station) => vec![" FUEL, CONTRACTS, SUPPLIES".into(), format!(" FUEL IS {:.0} CR A TONNE", nominal::tune::RUN_FUEL.get())],
+        (_, Kind::Signal) => vec![" NOBODY KNOWS WHAT IT IS".into()],
+        _ => task.map_or(Vec::new(), |t| wrap(&t.step().task, 30).iter().map(|l| format!(" {l}")).collect()),
+    };
+    for (n, l) in lines.iter().take(2).enumerate() {
+        h.screen(ID, 18 + n, 1, l);
+    }
+    let ((have, most), need) = (s.tanks(), s.jump_fuel());
+    if k != run.at && run.open(k) && !s.round_trip(k) {
+        h.screen(ID, 20, 5, " NOT ENOUGH FUEL TO COME BACK");
+    } else if need > 0. {
+        h.screen(ID, 20, if need > have { 5 } else { 1 }, &format!(" THE NEXT JUMP TAKES {need:.1} T"));
+    }
+    h.screen(ID, 21, 1, &format!(" FUEL {have:.0} OF {most:.0} T, FOR {reach:.0} AU"));
+}
+fn stars(h: &mut Hud, s: &Sim, run: &Run) {
+    let aim = match s.nav_aim() {
+        Some(Key::System(k)) => Some(k),
+        _ => None,
+    };
+    let at = |k: usize| point(run.systems[k].pos);
+    let bound = run.dest.or(run.warp.then_some(run.at)).and_then(|d| {
+        run.stops[d].on.filter(|_| run.stops[d].kind == Kind::Gate)
+    });
+    let last = run.goal_system();
+    let mut p = Picture(h.picture());
+    for (a, y) in run.systems.iter().enumerate() {
+        for &b in &y.next {
+            let d = (at(b) - at(a)).normalize_or_zero() * 8.;
+            let hot = a == run.here && bound == Some(b);
+            let light = if a == run.here || y.seen && run.systems[b].seen { 7. } else { 3. };
+            p.stroke(at(a) + d, at(b) - d, hot, light, if hot { 4. } else { 2. }, 0.);
+        }
+    }
+    for (k, y) in run.systems.iter().enumerate() {
+        p.spot(at(k), 3.5, bound == Some(k), if y.seen { 7. } else { 4. });
+        if k == last {
+            icon(&mut p, Kind::Gate, at(k), 6., true, 7.);
+        }
+    }
+    p.frame(at(run.here), 9., false);
+    if let Some(k) = aim {
+        p.frame(at(k), 9., true);
+    }
+    for (k, y) in run.systems.iter().enumerate() {
+        let col = (y.pos.x - y.name.len() as f32 * 0.5 + 1.).max(0.).round() as usize;
+        let col = col.min(32 - y.name.len());
+        let row = (y.pos.y + 1.1).round() as usize + CHART;
+        h.cells(ID, row, col, if k == last { 2 } else { 1 }, y.name);
+    }
+    let k = aim.or(bound).unwrap_or(run.here);
+    let (y, here) = (&run.systems[k], &run.systems[run.here]);
+    h.screen(ID, 16, 3, &format!(" {}", y.name));
+    let text = match y.depth.cmp(&here.depth) {
+        _ if k == run.here => " YOU ARE HERE".into(),
+        std::cmp::Ordering::Greater => match y.depth - here.depth {
+            1 => " 1 WARP AHEAD".into(),
+            n => format!(" {n} WARPS AHEAD"),
+        },
+        _ => " THERE IS NO WAY BACK".into(),
+    };
+    h.screen(ID, 17, 1, &text);
+    let text = match k {
+        _ if k == last => " THE GOAL OF YOUR JOURNEY",
+        _ if here.next.contains(&k) => " TOUCH IT TO GO TO ITS GATE",
+        _ => "",
+    };
+    h.screen(ID, 18, 1, text);
+    h.screen(ID, 20, 1, &format!(" YOUR GOAL IS {}", run.systems[last].name));
+    let left = run.systems[last].depth - here.depth;
+    h.screen(ID, 21, 1, &format!(" WARPS TO GO: {left}"));
 }
 /// The radio: who is calling, what they say and what to say to that.
 fn comms(h: &mut Hud, s: &Sim) {

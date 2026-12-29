@@ -34,24 +34,29 @@ impl Sim {
     /// What is on the page of the price list that shows.
     pub fn price_list(&self) -> impl Iterator<Item = (usize, &'static str, f32)> {
         let page = self.job.as_ref().map_or(0, |j| j.page);
-        let all = STOCK.iter().enumerate().skip(page * PAGE).take(PAGE);
-        all.filter_map(|(k, (id, price))| {
+        let all = STOCK.iter().enumerate().filter_map(|(k, (id, price))| {
             let kind = crate::modules::item(id)?;
             Some((k, catalog().items[kind].name.as_str(), *price))
-        })
+        });
+        all.skip(page * PAGE).take(PAGE)
+    }
+    pub fn price_pages(&self) -> usize {
+        STOCK.len().div_ceil(PAGE)
     }
     /// A row of the price list was touched.
     pub(crate) fn touch_shop(&mut self, row: usize) {
         if row >= TURN {
+            let pages = self.price_pages();
             if let Some(j) = &mut self.job {
-                j.page = (j.page + 1) % STOCK.len().div_ceil(PAGE);
+                j.page = (j.page + 1) % pages;
             }
             return;
         }
         let line = row.checked_sub(LIST.0).map(|r| r / LIST.1);
-        let page = self.job.as_ref().map_or(0, |j| j.page);
-        if let Some(n) = line.filter(|n| *n < PAGE) {
-            self.buy(page * PAGE + n);
+        let pick = line.and_then(|n| self.price_list().nth(n)).map(|l| l.0);
+        match pick {
+            Some(k) => self.buy(k),
+            None => {}
         }
     }
     /// Buy one of something. From the station.
