@@ -28,6 +28,8 @@ hardpoints = [
   "medium aft@0,0,2", "medium aft@1,0,2",
 ]
 fixtures = ["command deck"]
+# In the middle of the front of the lockers, which no door can take away.
+built = ["POWER_PORT aft@0,0,1 32 1"]
 pack = [-20, 32]
 stats = { mass = 7, draw = 2, battery = 96, discharge = 5, gyro = 160, heat = 0.6, rooms = 10 }
 draw = [
@@ -59,6 +61,8 @@ draw = [
   { box = [20, -1, 91, 20, -1, 143], m = "orange", repeat = [2, 24, 0, 0] },
   { box = [22, -10, 90, 42, 12, 90], m = "orange" },
   { box = [24, -8, 89, 40, 10, 90], m = "grey" },
+  # What the power port sits on.
+  { box = [27, -4, 88, 37, 6, 88], m = "dark" },
 ]
 
 [[module.store]]

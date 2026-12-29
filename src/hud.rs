@@ -1038,7 +1038,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             h.line(x, 54, if used { 3 } else { 4 }, &text);
             if s.tool == Tool::Hands && s.carry.is_none() {
                 let slot = s.free_slot(nominal::modules::Size::Small);
-                if let Some(p) = s.back.filter(|_| slot.is_some()) {
+                if let Some(p) = s.back.filter(|_| slot.is_some() && s.aimed_socket().is_none()) {
                     h.center(50, 4, &format!(" R   PUT {} HERE ", p.spec().name));
                 }
             }
@@ -1220,7 +1220,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     (3, format!("{} ROOM{many}   /   {time} LEFT", u.rooms))
                 };
                 h.center(51, style, &format!(" LIFE SUPPORT   /   {state} "));
-                h.center(48, 4, " CLICK TO TAKE IT DOWN ");
+                h.center(47, 4, " CLICK TO TAKE IT DOWN ");
             } else if let Some(pod) = s.aimed_crafter() {
                 use nominal::craft::{stuff, State};
                 let p = &grid.pods[pod];
@@ -1250,7 +1250,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 }
             } else if let Some(pod) = s.aimed_socket() {
                 if s.back.is_some_and(|p| p.spec().breather) && s.free_socket().is_some() {
-                    h.center(48, 3, " 4   FIT EMERGENCY LIFE SUPPORT ");
+                    h.center(47, 3, " 4   FIT EMERGENCY LIFE SUPPORT ");
                 }
                 if s.socket_live(pod) {
                     h.center(51, 4, " POWER PORT   /   LIVE ");

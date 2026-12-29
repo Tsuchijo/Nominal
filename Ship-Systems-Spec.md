@@ -101,7 +101,7 @@ Built. It is a standard one-tile room with its own oxygen tank.
 
 Built, in `src/beacon.rs` and `src/yard.rs`.
 
-- A port is small equipment that the player adds in the shipyard, on the side wall of a room or in a hangar. No room comes with one.
+- A port is small equipment that the player adds in the shipyard, on the side wall of a room or in a hangar. Only the command deck comes with one, on the front of its lockers.
 - A thin copper wire joins it to the trunk of its room. Cutting the wire kills the port, and the repair tool brings it back.
 - It is live while the ship has power, or while its room has a charged battery.
 - Emergency life support is the only device so far. Devices do not add to the load on the ship yet.
