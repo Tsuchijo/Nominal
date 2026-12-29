@@ -354,7 +354,7 @@ fn dense(first:u32,sz:vec3i,p:vec3f)->f32{
 // From between the eyes, in cells, with the axes of the head.
 fn in_head(i:u32,at:vec3f)->vec3f{
     let q=handles.people[i].parts[1u];
-    return turn(vec4f(-q.xyz,q.w),at-handles.people[i].parts[0].xyz)+select(HEAD_BARE,HEAD_SUITED,handles.people[i].info.z>.5);
+    return turn(vec4f(-q.xyz,q.w),at-handles.people[i].eyes.xyz);
 }
 // The mouth is drawn on whatever the head is made of, as sharp as the picture is.
 // `p` is where the ray met it, and `m` what is there.

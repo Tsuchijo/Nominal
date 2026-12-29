@@ -815,7 +815,7 @@ impl Painter {
     fn wardrobe(&mut self, c: &mut Canvas, s: &Sim, u: f32) {
         let t = theme();
         let (x, w, h) = (60. * u, 330. * u, 46. * u);
-        let mut y = c.h * 0.5 - 140. * u;
+        let mut y = c.h * 0.5 - 166. * u;
         c.rect(Box2 { x, y, w, h: 38. * u }, 0., t.on);
         c.text(&mut self.fonts, Face::Bold, "YOUR LOOK", 19. * u, x + 14. * u, y + 19. * u, Align::Left, t.on_text);
         y += 44. * u;

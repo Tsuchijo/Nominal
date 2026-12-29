@@ -157,6 +157,10 @@ fn sun() -> Vec3 {
 struct Gait {
     speed: Vec3,
     stride: f32,
+    /// The floor they were on last, how far they have left it, and their slow kick.
+    floor: Option<f32>,
+    lift: f32,
+    kick: f32,
     time: f32,
     mood: f32,
     open: f32,
@@ -430,6 +434,9 @@ impl Game {
                 since: 0.,
                 speed: m.velocity,
                 stride: 0.,
+                floor: None,
+                lift: 1.,
+                kick: m.id as f32 * 2.1,
                 // Nobody sways or blinks along with anybody else.
                 time: m.id as f32 * 7.3 + 1.,
             };
@@ -463,14 +470,14 @@ impl Game {
             let seen = to.dot(s.basis()[0]) > -30. || !near(s.pos);
             if seen && !limp {
                 g.time += step;
+                g.kick = (g.kick + figure::kicking(g.speed.length()) * step) % std::f32::consts::TAU;
             }
             let across = g.speed.reject_from_normalized(own.trunk * Vec3::Y);
             let pace = figure::pace(across.length());
-            if pace > 0. {
+            if pace > 0. && m.footing.grounded {
                 // One turn takes both feet forward and back once.
                 g.stride = (g.stride + across.length() * step / (4. * pace).max(6.)).fract();
             }
-            gaits.insert(m.id, g);
             let hull = match link {
                 None => &s.hull,
                 Some(_) => match s.vessel(m.slot) {
@@ -483,6 +490,21 @@ impl Game {
                 .then(|| hull.pick_within(m.pos, down, 32.))
                 .flatten()
                 .map(|p| (p - m.pos).dot(down) - 0.5);
+            // Feet take a moment to leave the floor and to find it again.
+            let ease = if dt.is_none() { 1. } else { step / if floor.is_some() { 0.12 } else { 0.2 } };
+            g.lift = match floor {
+                Some(_) => (g.lift - ease).max(0.),
+                None => (g.lift + ease).min(1.),
+            };
+            g.floor = floor.or(g.floor).filter(|_| g.lift < 1. && !seated && !limp);
+            if g.floor.is_none() {
+                g.lift = 1.;
+            }
+            gaits.insert(m.id, g);
+            // With a pull on them they jump and fall. Without any they float.
+            let pulled = m.footing.down.is_some() && m.assist && !seated && !limp;
+            let climbing = m.input.brake;
+            let rise = (pulled && !climbing).then(|| -g.speed.dot(down));
             let sit = seated.then(|| {
                 let way = |turns| {
                     let at = self.leaning.iter().find(|(k, _)| **k == (m.slot, m.station, turns));
@@ -506,11 +528,21 @@ impl Game {
             } else {
                 [at(HELD + Vec3::new(0.2, -0.6, 1.9)), None]
             };
+            let known = f.and_then(|f| s.name_of(f));
+            let hair = match (known, f) {
+                (Some(name), _) => figure::hair_of_name(name),
+                (_, Some(f)) => figure::hair_of(seed ^ f.uid.wrapping_mul(7919), m.id as u32),
+                _ => m.look.map_or(0, |l| l.hair),
+            };
             let act = Act {
+                hair,
                 time: g.time,
                 stride: g.stride,
                 speed: back * g.speed,
-                floor,
+                floor: g.floor,
+                lift: g.lift,
+                rise,
+                kick: g.kick,
                 sit,
                 shut: if limp { 1. } else { figure::blink(g.time) },
                 mood: g.mood,
@@ -521,7 +553,6 @@ impl Game {
                 suited: m.crew.suited,
             };
             let id = m.id as u32;
-            let known = f.and_then(|f| s.name_of(f));
             let fur = match (known, f) {
                 _ if m.look.is_some() && f.is_none() => m.look.unwrap().fur as u32,
                 (Some(name), _) => figure::fur_of_name(name),
@@ -1557,7 +1588,8 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         design,
         7,
         1,
-        matches!(view, "mate" | "mate-seat" | "mate-eva" | "backs" | "backs-charge"),
+        matches!(view, "mate" | "mate-seat" | "mate-eva" | "backs" | "backs-charge")
+            || view.starts_with("mate-jump-"),
     );
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
         s.mode = Mode::Suit;
@@ -1657,6 +1689,33 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             m.crew.posture.spine = m.head * Vec3::NEG_Y;
             s.crew.suited = true;
             look(s, c + Vec3::new(-14., 9., 26.), c - Vec3::Y * 8.);
+        }
+        // A friend in a spinning ship, so many ticks after a jump.
+        _ if view.starts_with("mate-jump-") => {
+            use nominal::{coop::Frame, flight::Input};
+            let ticks: usize = view[10..].parse().expect("ticks");
+            let c = s.ship.pods[0].center + 0.5;
+            let arm = (c - s.flight.pivot).z.abs() * 0.05;
+            let spin = Vec3::X * (9.81 * 0.5 / arm).sqrt();
+            (s.pos, s.velocity) = (c + Vec3::X * 9., Vec3::ZERO);
+            let m = s.mate.as_mut().unwrap();
+            (m.pos, m.velocity) = (c - Vec3::X * 9., Vec3::ZERO);
+            let hop = Input { axes: Vec3::Y, ..Default::default() };
+            for n in 0..240 + ticks {
+                // Whatever steadies the ship is not to.
+                s.flight.omega = spin;
+                let input = if n == 240 { hop } else { Input::default() };
+                let theirs = Frame { input, ..Default::default() };
+                s.step_both([&Frame::default(), &theirs]);
+            }
+            let m = s.mate.as_ref().unwrap();
+            let down = m.footing.down.expect("a pull");
+            eprintln!("{ticks}: grounded {} rise {:.0}", m.footing.grounded, -m.velocity.dot(down));
+            let to = m.pos + down * 10. - (s.pos + down * 4.);
+            s.pos += down * 4.;
+            let (z, y) = (-to.normalize(), -down);
+            let x = y.cross(z).normalize();
+            s.head = glam::Quat::from_mat3(&glam::Mat3::from_cols(x, z.cross(x), z));
         }
         // A friend with a hull plate on their back, or a charge.
         "backs" | "backs-charge" => {
@@ -1943,6 +2002,43 @@ fn figures_view(game: &mut Game, view: &str) {
                 out.push(p);
             }
             (at, to) = (Vec3::new(32., -4., 74.), Vec3::new(32., -5., 48.));
+        }
+        // Every hairstyle, from the front, from behind and in a helmet.
+        "figures-hair" | "figures-hair-back" | "figures-hair-side" | "figures-hair-suit" => {
+            for k in 0..8 {
+                let turn = match view {
+                    "figures-hair-back" => 0.5,
+                    "figures-hair-side" => 1.5,
+                    _ => 2.75,
+                };
+                let act = Act { hair: k as u8, suited: view == "figures-hair-suit", ..plain };
+                let (x, z) = (14. + 12. * (k % 4) as f32, 48. + 14. * (k / 4) as f32);
+                let mut p = stand(x, z, turn, act, Livery::Crew(k as u8), figure::grain());
+                p.frame.eye.y -= 13. * (k / 4) as f32;
+                p.fur = [4, 10, 1, 7, 16, 5, 13, 8][k];
+                out.push(p);
+            }
+            (at, to) = (Vec3::new(32., -4., 88.), Vec3::new(32., -7.5, 48.));
+        }
+        // A jump from start to end, and somebody afloat, still and at speed.
+        "figures-jump" => {
+            let off = |lift: f32, rise: f32| Act { lift, rise: Some(rise), ..plain };
+            let fast = Act { lift: 1., speed: Vec3::NEG_X * 60., ..plain };
+            let all = [
+                (0., plain),
+                (3., off(0.5, 45.)),
+                (9., off(1., 25.)),
+                (9., off(1., -25.)),
+                (3., off(0.6, -40.)),
+                (6., Act { lift: 1., ..plain }),
+                (6., fast),
+            ];
+            for (k, (y, act)) in all.into_iter().enumerate() {
+                let mut p = stand(-7. + 13. * k as f32, 48., 1.75, act, Livery::Crew(0), figure::GRAIN);
+                p.frame.eye.y += y;
+                out.push(p);
+            }
+            (at, to) = (Vec3::new(32., -4., 88.), Vec3::new(32., -7., 48.));
         }
         // Everybody's clothes, walking, afloat and seated.
         _ => {
@@ -2621,7 +2717,7 @@ fn custom_view(
             if view != "wardrobe-aim" {
                 s.act(nominal::coop::Action::Interact);
                 assert!(s.mirror.is_some(), "a bunk");
-                let row = if view == "wardrobe" { 1 } else { 4 };
+                let row = if view == "wardrobe" { 1 } else { 5 };
                 s.act(nominal::coop::Action::Draw(row));
             }
         }
@@ -2631,7 +2727,7 @@ fn custom_view(
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
-        "job" | "mate" | "mate-seat" | "mate-eva" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
+        "job" | "mate" | "mate-seat" | "mate-eva" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"
         | "button" | "cage" | "cage-full" => job_view(s, &design, view),
         // Small asteroids on the way to a hostile ship.

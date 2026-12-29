@@ -38,8 +38,10 @@ fn colors_change_at_either_bunk() {
         s.act(Action::Draw(1));
         s.act(Action::Draw(3));
         s.act(Action::Draw(4));
+        s.act(Action::Draw(5));
         let now = s.look.unwrap();
-        assert_ne!((now.fur, now.eyes, now.suit), (before.fur, before.eyes, before.suit));
+        assert!(now.fur != before.fur && now.hair != before.hair);
+        assert!(now.eyes != before.eyes && now.suit != before.suit);
         // The same key gets tools anywhere else.
         assert_eq!(s.tool, nominal::sim::Tool::Hands);
         s.act(Action::Interact);
@@ -76,7 +78,7 @@ fn a_friend_sees_it_too() {
     let mut frames = vec![first];
     frames.push([idle.clone(), idle.clone()]);
     frames.push([doing(Action::Interact), idle.clone()]);
-    frames.push([doing(Action::Draw(4)), idle]);
+    frames.push([doing(Action::Draw(5)), idle]);
     for (n, [x, y]) in frames.iter().enumerate() {
         for s in [&mut host, &mut guest] {
             if n == 2 {
@@ -93,6 +95,6 @@ fn a_friend_sees_it_too() {
     assert_eq!(guest.mate.as_ref().unwrap().look, Some(b));
     // Colors that do not exist are not let in.
     let mut f = Frame::default();
-    f.actions.push(Action::Wear([200, 0, 0, 0]));
+    f.actions.push(Action::Wear([0, 0, 0, 200]));
     assert!(Frame::decode(&f.encode()).is_none());
 }

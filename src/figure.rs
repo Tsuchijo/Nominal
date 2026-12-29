@@ -4,7 +4,7 @@
 //! Every piece is described in cells from the joint it turns about, with up along Y and
 //! the front along -Z, and then cut into voxels of whatever size.
 use crate::body::Frame;
-use glam::{IVec3, Mat3, Quat, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 /// Voxels to a cell, each way, or SMOOTH. People are made of whole cells, like ships.
 pub const GRAIN: i32 = 1;
@@ -61,9 +61,9 @@ impl Livery {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(usize)]
 pub enum Piece {
-    Head,
+    /// With one of the hairstyles.
+    Head(u8),
     Torso,
     Tail,
     Upper,
@@ -76,9 +76,9 @@ pub enum Piece {
     Hock,
     Foot,
 }
-const PIECES: [Piece; 10] = {
+const PIECES: [Piece; 9 + HAIRS as usize] = {
     use Piece::*;
-    [Head, Torso, Tail, Upper, Fore, ForeLeft, Thigh, Shin, Hock, Foot]
+    [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Torso, Tail, Upper, Fore, ForeLeft, Thigh, Shin, Hock, Foot]
 };
 /// Pieces that somebody is drawn with.
 pub const COUNT: usize = 15;
@@ -118,8 +118,11 @@ impl Piece {
     fn bounds(self, suited: bool) -> (IVec3, IVec3) {
         let v = IVec3::new;
         match (self, suited) {
-            (Piece::Head, false) => (v(-8, -4, -6), v(8, 8, 7)),
-            (Piece::Head, true) => (v(-7, -8, -7), v(7, 7, 8)),
+            (Piece::Head(MOHAWK), false) => (v(-8, -4, -6), v(8, 10, 9)),
+            (Piece::Head(PONYTAIL), false) => (v(-8, -6, -6), v(8, 8, 11)),
+            (Piece::Head(MANE), false) => (v(-8, -7, -6), v(8, 8, 8)),
+            (Piece::Head(_), false) => (v(-8, -4, -6), v(8, 8, 7)),
+            (Piece::Head(_), true) => (v(-7, -8, -7), v(7, 7, 8)),
             (Piece::Torso, false) => (v(-5, -15, -4), v(5, -2, 3)),
             (Piece::Torso, true) => (v(-6, -15, -4), v(6, -4, 7)),
             (Piece::Tail, _) => (v(-2, -2, 0), v(2, 2, 6)),
@@ -134,8 +137,8 @@ impl Piece {
     fn look(self, p: Vec3, suited: bool, grain: i32) -> u8 {
         let a = Vec3::new(p.x.abs(), p.y, p.z);
         match self {
-            Piece::Head if suited => helmet(p).or_else(|| face(a, p, true, grain)).unwrap_or(0),
-            Piece::Head => face(a, p, false, grain).unwrap_or(0),
+            Piece::Head(h) if suited => helmet(p).or_else(|| face(a, p, true, grain, h)).unwrap_or(0),
+            Piece::Head(h) => face(a, p, false, grain, h).unwrap_or(0),
             Piece::Torso if suited => pack(a, p),
             Piece::Torso => jumpsuit(a, p),
             Piece::Tail => {
@@ -393,8 +396,82 @@ fn speck(p: Vec3) -> f32 {
     h = (h ^ (h >> 13)).wrapping_mul(1103515245);
     ((h ^ (h >> 16)) & 1023) as f32 / 1023.
 }
+/// Hairstyles, in the order that wardrobe.rs names them.
+pub const HAIRS: u32 = 8;
+const MOHAWK: u8 = 1;
+const PONYTAIL: u8 = 3;
+const MANE: u8 = 5;
+/// The hair on top of a head, and what is tied around it.
+fn hair(style: u8, a: Vec3, p: Vec3) -> Option<u8> {
+    let any = |all: &[([f32; 3], [f32; 3], f32)]| all.iter().any(|t| tuft(p, t.0, t.1, t.2));
+    let ball = |x: f32, y: f32, z: f32, r: f32| p.distance(Vec3::new(x, y, z)) <= r;
+    // A lock from one place to another, as thick everywhere.
+    let lock = |from: Vec3, to: Vec3, r: f32| {
+        let way = to - from;
+        let s = ((p - from).dot(way) / way.length_squared()).clamp(0., 1.);
+        p.distance(from + way * s) <= r
+    };
+    // A bit of a fringe, for those with the rest of it tied up.
+    let fringe = any(&[([0.8, 3.4, -1.2], [2.1, 2.8, -3.4], 1.), ([-0.6, 3.4, -1.4], [-1.6, 2.7, -3.5], 1.)]);
+    let there = match style {
+        // A crest that falls over the forehead.
+        0 => any(&[
+            ([0.1, 3.4, -0.6], [0.9, 6.7, -1.5], 1.3),
+            ([-0.9, 3.5, 0.2], [-1.9, 6., 0.1], 1.2),
+            ([0.9, 3.4, 1.2], [1.9, 5.6, 2.1], 1.2),
+            ([0.2, 3.3, -1.6], [0.5, 2., -3.9], 1.1),
+            ([-1., 3.3, -1.5], [-1.5, 2.6, -3.5], 1.),
+            ([1.2, 3.3, -1.4], [2.1, 2.7, -3.3], 0.9),
+        ]),
+        // A mohawk, highest at the front and lower toward the neck.
+        MOHAWK => {
+            let (y, z) = (p.y - 0.3, p.z - 0.9);
+            let around = z.atan2(y);
+            let tall = 7.6 - 0.9 * around.max(0.) + 0.8 * (around * 7.).cos();
+            a.x <= 1. && (-0.8..2.3).contains(&around) && y.hypot(z) <= tall
+        }
+        // Swept over to one side, with a fringe over the brow there.
+        2 => any(&[
+            ([2.4, 3.8, -1.9], [-5.6, 2.4, -3.4], 1.9),
+            ([2.4, 4.6, -0.8], [-5.4, 5.6, -3.], 2.3),
+            ([2., 4.6, 1.2], [-4.4, 7.2, -0.4], 2.1),
+            ([1.2, 4., 2.8], [-3.6, 5.8, 3.4], 1.8),
+        ]),
+        PONYTAIL => {
+            let (tie, bow, end) = (Vec3::new(0., 3.4, 4.6), Vec3::new(0., 4., 7.4), Vec3::new(0., -2.6, 8.8));
+            if (4.9..5.9).contains(&p.z) && lock(tie, bow, 1.5) {
+                return Some(TRIM);
+            }
+            lock(tie, bow, 1.2) || lock(bow, end, 1.7) || tuft(p, end.into(), [0., -5.4, 8.2], 1.7) || fringe
+        }
+        // A knot on top.
+        4 => {
+            if (4.2..5.).contains(&p.y) && p.with_y(0.).distance(Vec3::new(0., 0., 1.4)) <= 1.5 {
+                return Some(TRIM);
+            }
+            ball(0., 5.9, 1.4, 1.95) || fringe
+        }
+        // Plenty of it, all around the face.
+        MANE => {
+            let ragged = 0.9 * (p.x * 1.7).sin() * (p.y * 1.9 + p.z).cos();
+            let half = [5.7 + ragged, 5.2 + ragged, 3.9 + ragged];
+            p.z > -0.4 && round(p, [0., -0.4, 2.6], half, 2.2) || fringe
+        }
+        // Curls.
+        6 => [
+            (0., 4.5, -1.7, 1.5), (2., 4., -1.9, 1.3), (-2., 4., -1.9, 1.3), (1.1, 5.3, 0.1, 1.6),
+            (-1.2, 5.2, 0.3, 1.6), (0.2, 5.2, 2.2, 1.7), (2.2, 4.3, 3., 1.4), (-2.2, 4.3, 3., 1.4),
+            (0.8, 3.6, 4.3, 1.5), (-1.2, 2.8, 4.6, 1.5),
+        ]
+        .iter()
+        .any(|b| ball(b.0, b.1, b.2, b.3)),
+        // Kept short.
+        _ => false,
+    };
+    there.then_some(FUR)
+}
 /// `a` is the same place with both sides folded onto one.
-fn face(a: Vec3, p: Vec3, suited: bool, grain: i32) -> Option<u8> {
+fn face(a: Vec3, p: Vec3, suited: bool, grain: i32, style: u8) -> Option<u8> {
     // Nothing sticks out through the helmet.
     if suited && p.distance(BALL.0) > BALL.1 - 1.2 {
         return None;
@@ -441,7 +518,7 @@ fn face(a: Vec3, p: Vec3, suited: bool, grain: i32) -> Option<u8> {
     let fuzz = if grain == 2 && p.z > -1. { 0.2 * speck(p) } else { 0. };
     let half = [4.1 + fuzz, 3.9 + fuzz, 3.9 + fuzz];
     let head = round(p, [0., 0.3, 0.9], half, 2.5);
-    // Tufts: cheeks, then a crest that falls over the forehead, then the back.
+    // Tufts: cheeks, then the sides and the back. What is on top is up to them.
     if tuft(a, [3., -1.2, 0.3], [5.7, -2.7, 0.7], 1.5) {
         return Some(PALE);
     }
@@ -452,16 +529,13 @@ fn face(a: Vec3, p: Vec3, suited: bool, grain: i32) -> Option<u8> {
         ([1.4, -1.6, 3.2], [1.7, -3.4, 4.8], 1.3),
     ];
     let middle = [
-        ([0.1, 3.4, -0.6], [0.9, 6.7, -1.5], 1.3),
-        ([-0.9, 3.5, 0.2], [-1.9, 6., 0.1], 1.2),
-        ([0.9, 3.4, 1.2], [1.9, 5.6, 2.1], 1.2),
-        ([0.2, 3.3, -1.6], [0.5, 2., -3.9], 1.1),
-        ([-1., 3.3, -1.5], [-1.5, 2.6, -3.5], 1.),
-        ([1.2, 3.3, -1.4], [2.1, 2.7, -3.3], 0.9),
         ([0., 2.4, 3.6], [0.2, 2.5, 6.4], 1.4),
         ([0., -0.8, 3.8], [-0.2, -2.2, 6.2], 1.4),
     ];
     let own = |q: Vec3| move |t: &([f32; 3], [f32; 3], f32)| tuft(q, t.0, t.1, t.2);
+    if let Some(ink) = hair(style, a, p) {
+        return Some(if ink == FUR { fur } else { ink });
+    }
     if sides.iter().any(own(a)) || middle.iter().any(own(p)) {
         return Some(fur);
     }
@@ -560,11 +634,6 @@ pub fn blink(time: f32) -> f32 {
     let t = time.rem_euclid(4.3) / 0.1 - 1.;
     (1.3 - t.abs() * 1.3).clamp(0., 1.)
 }
-/// Middle of the head's model from the eyes, which is where the face is drawn from.
-pub fn middle(suited: bool) -> Vec3 {
-    let (lo, hi) = Piece::Head.bounds(suited);
-    (lo + hi).as_vec3() * 0.5
-}
 /// How far a mouth is open while somebody speaks.
 pub fn speak(time: f32) -> f32 {
     let word = 0.55 + 0.45 * (time * 2.3).sin();
@@ -599,6 +668,14 @@ pub fn fur_of_name(name: &str) -> u32 {
     let sum = name.bytes().fold(7, |k: u32, b| mixed(k ^ b as u32));
     sum % (3 * FURS)
 }
+/// The hairstyle of somebody without a name.
+pub fn hair_of(seed: u32, id: u32) -> u8 {
+    (mixed(mixed(seed ^ 0x4a17) ^ id.wrapping_mul(104_729)) % HAIRS) as u8
+}
+/// And of somebody with one.
+pub fn hair_of_name(name: &str) -> u8 {
+    (name.bytes().fold(3, |k: u32, b| mixed(k ^ b as u32)) % HAIRS) as u8
+}
 /// What is on the tag of somebody called this: the last of their names.
 pub fn tag(name: &str) -> &str {
     let last = name.split_whitespace().last().unwrap_or("");
@@ -622,6 +699,12 @@ pub struct Act {
     pub speed: Vec3,
     /// Cells from the eyes to the floor, for somebody with their feet on it.
     pub floor: Option<f32>,
+    /// How far they have left that floor: 0 with their weight on it, 1 in the air.
+    pub lift: f32,
+    /// Speed away from the floor of somebody who jumps or falls. None when afloat.
+    pub rise: Option<f32>,
+    /// How far along the slow kick of somebody afloat is, in radians.
+    pub kick: f32,
     /// At a desk, with what they do there from -1 to 1: push and turn, across and ahead.
     pub sit: Option<[f32; 4]>,
     /// Strapped in with nothing to do.
@@ -635,6 +718,7 @@ pub struct Act {
     pub hold: [Option<Vec3>; 2],
     pub limp: bool,
     pub suited: bool,
+    pub hair: u8,
 }
 impl Default for Act {
     fn default() -> Self {
@@ -643,6 +727,9 @@ impl Default for Act {
             stride: 0.,
             speed: Vec3::ZERO,
             floor: None,
+            lift: 0.,
+            rise: None,
+            kick: 0.,
             sit: None,
             idle: false,
             shut: 0.,
@@ -651,6 +738,7 @@ impl Default for Act {
             hold: [None; 2],
             limp: false,
             suited: false,
+            hair: 0,
         }
     }
 }
@@ -658,12 +746,20 @@ impl Default for Act {
 pub fn pace(speed: f32) -> f32 {
     (speed * 0.11).min(5.)
 }
-/// A limb from `a` along `way`, with its front toward `front`.
-fn along(way: Vec3, front: Vec3) -> Quat {
-    let y = -way.normalize_or(Vec3::NEG_Y);
-    let ahead = front.reject_from_normalized(y);
-    let z = -ahead.normalize_or(y.any_orthonormal_vector());
-    Quat::from_mat3(&Mat3::from_cols(y.cross(z), y, z)).normalize()
+/// How much somebody afloat streams along behind their head, 0 to 1.
+pub fn rush(speed: f32) -> f32 {
+    (speed / 70.).min(1.)
+}
+/// How quickly they kick, in radians per second. This has to be added up over time:
+/// multiplied by it, any change of speed would be a burst of kicks.
+pub fn kicking(speed: f32) -> f32 {
+    1.1 + 1.6 * rush(speed)
+}
+/// A limb of a trunk turned like `t` that goes along `way`. It turns there the shortest
+/// way from hanging down, so it never spins around itself.
+fn along(way: Vec3, t: Quat) -> Quat {
+    let way = way.normalize_or(t * Vec3::NEG_Y);
+    (Quat::from_rotation_arc(t * Vec3::NEG_Y, way) * t).normalize()
 }
 /// Bend a limb so that its end gets to a place, or as near as it goes. Gives the joint
 /// in the middle and the end.
@@ -693,40 +789,39 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
         true => 0.,
         false => (act.time * rate + shift).sin(),
     };
-    let mut out = [put(Piece::Head, f.eye, head); COUNT];
+    let mut out = [put(Piece::Head(act.hair), f.eye, head); COUNT];
     out[1] = put(Piece::Torso, f.eye, t);
-    let wag = 0.3 * sway(1.7, 0.) + 0.25 * (act.stride * TAU).sin() * act.floor.map_or(0., |_| 1.);
+    // Share of the weight that is on the feet.
+    let weight = act.floor.map_or(0., |_| 1. - act.lift.clamp(0., 1.));
+    let weight = weight * weight * (3. - 2. * weight);
+    let wag = 0.3 * sway(1.7, 0.) + 0.25 * (act.stride * TAU).sin() * weight;
     let lift = if act.sit.is_some() { -0.9 } else { -0.45 + 0.1 * sway(0.8, 1.) };
     let tail = t * Quat::from_rotation_y(wag) * Quat::from_rotation_x(lift);
     out[2] = put(Piece::Tail, world(RUMP), tail);
     let speed = t.inverse() * act.speed;
-    // How much somebody afloat streams along behind their head.
-    let rush = (speed.length() / 70.).min(1.);
+    let rush = rush(speed.length());
+    // In a jump, 1 on the way up and 0 on the way down.
+    let up = act.rise.map(|r| (0.5 + r / 40.).clamp(0., 1.));
     for (k, side) in [(0, 1.), (1, -1.)] {
         let own = |v: Vec3| Vec3::new(v.x * side, v.y, v.z);
         // Legs first.
         let hip = world(own(HIP));
         let half = 0.5 * k as f32;
-        let (knee, ankle, toes, sole) = if let Some(floor) = act.floor {
-            let turn = (act.stride + half) * TAU;
-            let step = pace(speed.with_y(0.).length());
-            let way = speed.with_y(0.).normalize_or_zero();
-            let rise = turn.sin().max(0.) * step * 0.45;
-            let toes = own(Vec3::new(1.9, SOLE - floor + rise, -0.7)) - way * turn.cos() * step;
-            // On the way forward the heel comes up and the toes hang.
-            let lift = turn.sin().max(0.) * (step / 5.);
-            let hock = Quat::from_rotation_x(LEAN + 0.55 * lift);
-            let ankle = toes + hock * Vec3::Y * HOCK;
-            let (knee, ankle) = reach(hip, world(ankle), LEG, t * own(Vec3::new(0.12, 0., -1.)));
-            let toes = ankle + (world(toes) - ankle).normalize_or(Vec3::NEG_Y) * HOCK;
-            (knee, ankle, toes, t * Quat::from_rotation_x(-0.6 * lift))
-        } else {
+        // Which way the knee goes, the ankle, the way from there to the toes, and the
+        // turn of the foot. First off the floor:
+        let mut leg = {
             let (hips, knees, ankles, apart) = if act.sit.is_some() {
                 (1.42, 1.75, LEAN + 0.33, 0.06)
+            } else if let Some(up) = up {
+                // One knee goes up in a jump. Both legs reach for the floor after that.
+                let (hips, knees) = if k == 0 { (1.05, 1.45) } else { (0.05, 0.6) };
+                let hips = 0.5 + 0.1 * side + (hips - 0.5 - 0.1 * side) * up;
+                let knees = 0.85 + (knees - 0.85) * up;
+                (hips, knees, knees - hips + LEAN + 0.25, 0.08)
             } else {
                 // The way a body rests with nothing pulling on it, with a slow kick, and
                 // straighter at speed.
-                let kick = sway(1.1 + 1.6 * rush, half * TAU);
+                let kick = if act.limp { 0. } else { (act.kick + half * TAU).sin() };
                 let bent = 1. - 0.75 * rush;
                 (0.72 * bent + 0.16 * kick, 1.35 * bent + 0.2 - 0.14 * kick, 0.95 * bent + 0.1, 0.1)
             };
@@ -735,29 +830,47 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
                 None => f.legs,
             };
             let thigh = base * Quat::from_rotation_z(side * apart) * Quat::from_rotation_x(hips);
-            let knee = hip + thigh * Vec3::NEG_Y * LEG.0;
+            let knee = thigh * Vec3::NEG_Y * LEG.0;
             let shin = thigh * Quat::from_rotation_x(-knees);
-            let ankle = knee + shin * Vec3::NEG_Y * LEG.1;
             let hock = shin * Quat::from_rotation_x(ankles);
-            let toes = ankle + hock * Vec3::NEG_Y * HOCK;
             let sole = match act.sit {
                 Some(_) => t,
                 None => hock * Quat::from_rotation_x(-LEAN - 0.35),
             };
-            (knee, ankle, toes, sole)
+            (knee.normalize(), hip + knee + shin * Vec3::NEG_Y * LEG.1, hock * Vec3::NEG_Y, sole)
         };
-        let front = t * Vec3::new(0., 0.6, -1.);
-        out[3 + k] = put(Piece::Thigh, hip, along(knee - hip, front));
-        out[5 + k] = put(Piece::Shin, knee, along(ankle - knee, t * Vec3::new(0., 0.2, -1.)));
-        let level = t * Vec3::new(0., 0.2, -1.);
-        out[7 + k] = put(Piece::Hock, ankle, along(toes - ankle, level));
+        // Then on it, and anywhere in between.
+        if let Some(floor) = act.floor.filter(|_| act.sit.is_none()) {
+            let turn = (act.stride + half) * TAU;
+            let step = pace(speed.with_y(0.).length());
+            let way = speed.with_y(0.).normalize_or_zero();
+            let rise = turn.sin().max(0.) * step * 0.45;
+            let toes = own(Vec3::new(1.9, SOLE - floor + rise, -0.7)) - way * turn.cos() * step;
+            // On the way forward the heel comes up and the toes hang.
+            let lift = turn.sin().max(0.) * (step / 5.);
+            let hock = Quat::from_rotation_x(LEAN + 0.55 * lift);
+            let ankle = world(toes + hock * Vec3::Y * HOCK);
+            let sole = t * Quat::from_rotation_x(-0.6 * lift);
+            leg.0 = leg.0.lerp(t * own(Vec3::new(0.12, 0., -1.)), weight);
+            leg.1 = leg.1.lerp(ankle, weight);
+            // The ankle may not get all the way there.
+            let (_, end) = reach(hip, leg.1, LEG, leg.0);
+            leg.2 = leg.2.lerp((world(toes) - end).normalize_or(t * Vec3::NEG_Y), weight);
+            leg.3 = leg.3.slerp(sole, weight);
+        }
+        let (bend, ankle, down, sole) = leg;
+        let (knee, ankle) = reach(hip, ankle, LEG, bend);
+        let toes = ankle + down.normalize_or(t * Vec3::NEG_Y) * HOCK;
+        out[3 + k] = put(Piece::Thigh, hip, along(knee - hip, t));
+        out[5 + k] = put(Piece::Shin, knee, along(ankle - knee, t));
+        out[7 + k] = put(Piece::Hock, ankle, along(toes - ankle, t));
         out[9 + k] = put(Piece::Foot, toes, sole);
         // Then arms.
         let shoulder = world(own(SHOULDER));
         // Elbows go down, back and out.
         let bend = t * own(Vec3::new(0.7, -1., 0.8));
-        let wrist = if let Some(at) = act.hold[k] {
-            at
+        let (elbow, wrist) = if let Some(at) = act.hold[k] {
+            reach(shoulder, at, ARM, bend)
         } else if let Some(way) = act.sit {
             // On the ends of the armrests, moving with the controllers.
             let [x, y] = if k == 0 { [way[2], way[3]] } else { [way[0], way[1]] };
@@ -765,26 +878,29 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
                 true => Vec3::new(3.2, -11.6, -4.6),
                 false => Vec3::new(5.6, -9., -5.6),
             };
-            world(own(rest) + Vec3::new(x * 0.7, 0., -y * 0.9))
+            reach(shoulder, world(own(rest) + Vec3::new(x * 0.7, 0., -y * 0.9)), ARM, bend)
         } else {
             let turn = (act.stride + half) * TAU;
-            let (raise, elbow, spread) = if act.floor.is_some() {
-                let step = pace(speed.with_y(0.).length()) / 5.;
-                // Against the leg on the same side.
-                (0.05 + 0.55 * step * turn.cos(), 0.3 + 0.55 * step, 0.12)
+            let step = pace(speed.with_y(0.).length()) / 5.;
+            // Against the leg on the same side.
+            let walk = Vec3::new(0.05 + 0.55 * step * turn.cos(), 0.3 + 0.55 * step, 0.12);
+            let loose = if let Some(up) = up {
+                // They swing up along with a jump, and go out to the sides after it.
+                let swing = if k == 0 { -0.35 } else { 1.1 };
+                Vec3::new(0.35, 0.75, 0.75).lerp(Vec3::new(swing, 0.9, 0.3), up)
             } else {
                 let drift = sway(0.7, half * 5.);
-                (0.8 - 1.1 * rush + 0.12 * drift, 1.05 - 0.6 * rush + 0.1 * drift, 0.4 - 0.1 * rush)
+                Vec3::new(0.8 - 1.1 * rush + 0.12 * drift, 1.05 - 0.6 * rush + 0.1 * drift, 0.4 - 0.1 * rush)
             };
+            let [raise, elbow, spread] = loose.lerp(walk, weight).to_array();
             let upper = t * Quat::from_rotation_z(side * spread) * Quat::from_rotation_x(raise);
             let elbow_at = shoulder + upper * Vec3::NEG_Y * ARM.0;
-            elbow_at + upper * Quat::from_rotation_x(elbow) * Vec3::NEG_Y * ARM.1
+            let fore = upper * Quat::from_rotation_x(elbow);
+            (elbow_at, elbow_at + fore * Vec3::NEG_Y * ARM.1)
         };
-        let (elbow, wrist) = reach(shoulder, wrist, ARM, bend);
-        let front = t * Vec3::new(0., 1., -1.);
-        out[11 + k] = put(Piece::Upper, shoulder, along(elbow - shoulder, front));
+        out[11 + k] = put(Piece::Upper, shoulder, along(elbow - shoulder, t));
         let fore = if k == 0 { Piece::Fore } else { Piece::ForeLeft };
-        out[13 + k] = put(fore, elbow, along(wrist - elbow, front));
+        out[13 + k] = put(fore, elbow, along(wrist - elbow, t));
     }
     out
 }
@@ -843,6 +959,43 @@ mod tests {
             let (mid, end) = reach(Vec3::ZERO, to, ARM, Vec3::NEG_Y);
             assert!((mid.length() - ARM.0).abs() < 0.01, "{to}");
             assert!((mid.distance(end) - ARM.1).abs() < 0.01, "{to}");
+        }
+    }
+    #[test]
+    fn limbs_never_snap() {
+        // Going slowly from one thing to another, nothing may turn much at once.
+        let same = |act: Act| (act, 0.);
+        type Way<'a> = (&'a str, &'a dyn Fn(f32) -> (Act, f32));
+        let act = Act::default();
+        let ways: [Way; 7] = [
+            ("folding", &|x| (act, x)),
+            ("folding at speed", &|x| (Act { speed: Vec3::new(20., 0., -40.), ..act }, x)),
+            ("speeding up", &|x| same(Act { speed: Vec3::NEG_Z * 90. * x, ..act })),
+            ("kicking", &|x| same(Act { kick: x * TAU, ..act })),
+            ("kicking with folded legs", &|x| (Act { kick: x * TAU, ..act }, 1.)),
+            ("leaving the floor", &|x| {
+                let floor = Some(26.);
+                same(Act { floor, lift: x, rise: Some(40.), stride: 0.3, speed: Vec3::X * 45., ..act })
+            }),
+            ("jumping", &|x| same(Act { rise: Some(50. - 100. * x), ..act })),
+        ];
+        for (name, way) in ways {
+            let at = |n: usize| {
+                let (act, tuck) = way(n as f32 / 200.);
+                let p = Posture { tuck, ..Default::default() };
+                pose(&Frame::new(Vec3::ZERO, Quat::IDENTITY, p), Quat::IDENTITY, &act, GRAIN)
+            };
+            for n in 1..=200 {
+                for (k, (a, b)) in at(n - 1).iter().zip(at(n)).enumerate() {
+                    let turn = a.1.angle_between(b.1);
+                    assert!(turn < 0.14, "{name}: piece {k} turns {turn} at {n}");
+                    // A limb that swings does not spin around itself as well.
+                    let bend = (a.1 * Vec3::Y).angle_between(b.1 * Vec3::Y);
+                    if (3..9).contains(&k) || k > 10 {
+                        assert!(turn < 2. * bend + 0.01, "{name}: piece {k} spins {turn} at {n}");
+                    }
+                }
+            }
         }
     }
     #[test]

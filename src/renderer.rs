@@ -409,8 +409,6 @@ fn tracer_source(compact: bool) -> String {
             .replace("EYE_LID", &format!("{:?}", nominal::figure::LID))
             .replace("EYE_AT", &format!("vec3f{:?}", nominal::figure::EYE.0.to_array()).replace('[', "(").replace(']', ")"))
             .replace("EYE_SIZE", &format!("vec3f{:?}", nominal::figure::EYE.1.to_array()).replace('[', "(").replace(']', ")"))
-            .replace("HEAD_BARE", &format!("vec3f{:?}", nominal::figure::middle(false).to_array()).replace('[', "(").replace(']', ")"))
-            .replace("HEAD_SUITED", &format!("vec3f{:?}", nominal::figure::middle(true).to_array()).replace('[', "(").replace(']', ")"))
             .replace("FOLK_BASE", &format!("{}u", nominal::fracture::BUDGET / 4))
     );
     if styles::styled() {
