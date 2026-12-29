@@ -76,7 +76,7 @@ pub const COUNT: usize = 15;
 pub const BALL: (Vec3, f32, f32) = (Vec3::new(0., 0.2, 0.7), 6.6, 6.1);
 /// Middle of the right eye from the point between both, and its size. They are round and
 /// have lids of their own, so trace.wgsl draws them. The head has sockets for them.
-pub const EYE: (Vec3, Vec3) = (Vec3::new(2.05, 0.1, -1.95), Vec3::new(1.55, 1.7, 0.95));
+pub const EYE: (Vec3, Vec3) = (Vec3::new(2.05, 0.1, -1.95), Vec3::new(1.65, 1.85, 0.95));
 /// How much larger the lids are than the eye below them.
 pub const LID: f32 = 1.12;
 /// How far the opening of the helmet reaches around, as a cosine, and how far down it

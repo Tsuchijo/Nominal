@@ -373,6 +373,20 @@ fn into_ball(e:vec3f,r:vec3f,size:f32)->f32{
     if(c<=0.){return -1.;}
     return (-b-sqrt(c))/a;
 }
+// How far a place on an eye is below the upper lid and above the lower one, whether it is
+// between the corners, and how high the corners are there. The opening is nearly round, and
+// a little higher outside.
+fn opening(u:vec3f,shut:f32,mood:f32)->vec4f{
+    let across=1.-u.x*u.x/.88;
+    let c=sqrt(max(0.,across));let tilt=.1*u.x;
+    // Shut, both meet in a curve that hangs down.
+    let up=mix(.62-.08*abs(mood),-.42,shut)*c+tilt;
+    let low=mix(-.8,-.42,shut)*c+tilt;
+    // Away from the lids and not straight down, so that lines stay as thick at the corners.
+    let steep=max(.35,c);
+    let front=select(-1.,1.,u.z>0.);
+    return vec4f(select(-1.,(up-u.y)*steep,front>0.),select(-1.,(u.y-low)*steep,front>0.),min(across,front),tilt);
+}
 // Round eyes, and lids that roll over them. `o` and `d` are in the head. Gives the side
 // that was hit and how far it is, and leaves what is there in `eye_seen`.
 var<private> eye_seen:u32=0u;
@@ -380,11 +394,8 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     var best=vec4f(0.,0.,0.,most);
     let info=handles.people[i].info;
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
-    // Up to where the lids are open, as angles from straight ahead. The brows do the rest.
-    let up=mix(.66-.14*abs(mood),-.5,shut);
-    let low=-mix(.78,.5,shut);
     // Whole cells go with thick lashes.
-    let lash=select(.17,.4,info.w<1.5);
+    let lash=select(.1,.2,info.w<1.5);
     for(var k=0;k<2;k++){
         let s=select(-1.,1.,k==1);
         // They look a little to the sides.
@@ -392,7 +403,7 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         // The brow: level and a little up at rest, down to the nose in anger, and up
         // there in pain.
         let tilt=-.02+select(.42,.5,mood>0.)*mood;
-        let high=2.3-.42*max(0.,mood)+.12*max(0.,-mood)-.16*shut;
+        let high=2.5-.42*max(0.,mood)+.12*max(0.,-mood)-.16*shut;
         let long=vec3f(side.x*cos(tilt),sin(tilt),side.z*cos(tilt));
         let over=cross(way,long)*s;
         let b0=o-vec3f(2.1*s,high,-2.65);
@@ -400,11 +411,11 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         let b2=vec3f(dot(d,long),dot(d,over),dot(d,way));
         var brow=vec4f(0.,0.,0.,1e9);
         if(info.w<2.5){
-            let half=vec3f(1.35,select(.25,.36,info.w<1.5),.5);
+            let half=vec3f(1.1,select(.25,.36,info.w<1.5),.5);
             brow=slab(b1,1./select(b2,vec3f(1e-6),abs(b2)<vec3f(1e-6)),-half,half);
         }else{
             // Rounded, and thin at both ends.
-            let half=vec3f(1.45,.3,.52);
+            let half=vec3f(1.2,.3,.52);
             let tb=into_ball(b1/half,b2/half,1.);
             if(tb>0.){brow=vec4f(normalize((b1+b2*tb)/(half*half)),tb);}
         }
@@ -418,21 +429,28 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         var t=into_ball(e,r,EYE_LID);
         if(t<=0.||t>=best.w){continue;}
         var u=e+r*t;
-        var angle=atan2(u.y,u.z);
+        var gap=opening(u,shut,mood);
         var m=1u;
-        if(angle<up&&angle>low){
+        if(gap.x>0.&&gap.y>0.){
             // Between the lids.
             t=into_ball(e,r,1.);
             if(t<=0.||t>=best.w){continue;}
             u=e+r*t;
-            angle=atan2(u.y,u.z);
+            gap=opening(u,shut,mood);
             m=3u;
-            let q=u.xy/vec2f(.4,.55);
+            // Large round pupils.
+            let q=(u.xy+vec2f(0.,.04))/vec2f(.47,.58);
             if(dot(q,q)<1.){m=4u;}
-            else if(dot(u.xy,u.xy)>.7||angle>up-.14){m=12u;}
+            else if(dot(u.xy,u.xy)>.62||gap.x<.12){m=12u;}
             // Below the edge of a lid.
-            if(angle>up||angle<low){m=4u;}
-        }else if(angle>=up&&angle<up+lash){m=4u;}
+            if(gap.x<0.||gap.y<0.){m=4u;}
+        }else if(u.z>0.){
+            // Lashes that get thicker to the outside and end in a flick, and a fine line below.
+            let long_=lash*(1.+.5*u.x);
+            if(gap.x<=0.&&gap.x>-long_&&gap.z>0.){m=4u;}
+            else if(gap.y<=0.&&gap.y>-.05&&gap.z>0.){m=4u;}
+            else if(u.x>.78&&u.x<1.05&&abs(u.y-gap.w-.1-.8*(u.x-.78))<(.06+.8*lash)*(1.05-u.x)/.27){m=4u;}
+        }
         let n=normalize(u/EYE_SIZE);
         eye_seen=m;
         best=vec4f(side*n.x+vec3f(0.,n.y,0.)+way*n.z,t);
