@@ -2265,6 +2265,18 @@ fn custom_view(
             }
         }
         "power" => near(s, Role::Distribution),
+        // With thrusters shot off and the main breaker open.
+        "power-hurt" => {
+            near(s, Role::Distribution);
+            for p in s.ship.pods.iter_mut().filter(|p| p.system == System::Rcs) {
+                p.wrecked = true;
+                p.terminal = false;
+            }
+            s.ship.tripped = true;
+            for _ in 0..3 {
+                s.step(Default::default());
+            }
+        }
         "engine" => near(s, Role::Engine),
         "rail" => {
             s.take_gun(0);

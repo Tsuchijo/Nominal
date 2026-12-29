@@ -370,6 +370,10 @@ fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
     if(style==3u){fg=vec3f(.008,.016,.02);fill=vec3f(.04,.82,.58);}
     if(style==4u){fill=vec3f(.014,.095,.105);fg=vec3f(.24,1.6,1.1);}
     if(style==5u){fill=vec3f(.093,.028,.016);fg=vec3f(1.45,.32,.065);}
+    // Whether something works.
+    if(style==6u){fill=vec3f(.42,1.25,.02);fg=vec3f(0.);}
+    if(style==7u){fill=vec3f(.1,.105,.115);fg=vec3f(1.6);}
+    if(style==8u){fill=vec3f(.95,.012,.016);fg=vec3f(1.6);}
     if(picture>0u){
         // The picture over the text, with three pixels to one of its own.
         let f=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*24.);let k=f.y*768u+f.x;

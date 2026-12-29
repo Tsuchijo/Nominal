@@ -171,21 +171,21 @@ pub fn assemble(design: &Design) -> Built {
             System::Helm => {
                 add(Device::Guidance, "GUIDANCE", 1, draw, true);
                 if stats.get(Stat::Rooms) > 0. {
-                    add(Device::LifeSupport, "LIFE SUPPORT", 1, HELM_AIR, true);
+                    add(Device::LifeSupport, "LIFE SUPP", 1, HELM_AIR, true);
                     circuits.last_mut().unwrap().row += 1;
                 }
             }
             System::LifeSupport => {
-                add(Device::LifeSupport, "LIFE SUPPORT", 1, draw, true);
+                add(Device::LifeSupport, "LIFE SUPP", 1, draw, true);
                 circuits.last_mut().unwrap().row += 1;
             }
             System::Engine => {
                 // One switch for each direction of thrust.
                 let (n, label) = [
                     (IVec3::NEG_Z, "MAIN DRIVE"),
-                    (IVec3::Z, "RETRO DRIVE"),
-                    (IVec3::NEG_X, "DRIVE LEFT"),
-                    (IVec3::X, "DRIVE RIGHT"),
+                    (IVec3::Z, "RETROS"),
+                    (IVec3::NEG_X, "PORT DRIVE"),
+                    (IVec3::X, "STBD DRIVE"),
                     (IVec3::Y, "DRIVE UP"),
                     (IVec3::NEG_Y, "DRIVE DOWN"),
                 ]
@@ -218,7 +218,7 @@ pub fn assemble(design: &Design) -> Built {
                 circuits.last_mut().unwrap().row += 4;
             }
             System::Beam => {
-                add(Device::Beam, "BEAM CUTTER", 4, 0., true);
+                add(Device::Beam, "CUTTER", 4, 0., true);
                 circuits.last_mut().unwrap().row += 5;
             }
             System::Torpedo => {
@@ -241,7 +241,7 @@ pub fn assemble(design: &Design) -> Built {
             System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
             System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
             System::PointDefense => add(Device::PointDefense, "POINT DEF", 8, draw, true),
-            System::Floodlight => add(Device::Floodlight, "FLOODLIGHTS", 9, draw, true),
+            System::Floodlight => add(Device::Floodlight, "FLOODS", 9, draw, true),
             System::None
             | System::Magazine
             | System::Reactor
@@ -267,7 +267,7 @@ pub fn assemble(design: &Design) -> Built {
             circuits.push(Circuit {
                 device: Device::Light(id),
                 pod: id,
-                label: "CABIN LIGHTS",
+                label: "CAB LIGHTS",
                 row: 0,
                 mw,
                 requested: true,

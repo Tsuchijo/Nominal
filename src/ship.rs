@@ -128,6 +128,8 @@ pub struct Circuit {
     pub requested: bool,
     pub live: bool,
 }
+/// Longest name of a circuit that fits on the screen next to its switch.
+pub const NAME: usize = 10;
 /// Materials that show a screen.
 pub fn screen(m: u8) -> bool {
     matches!(m, 15..=18 | 26 | 27)
@@ -510,6 +512,8 @@ pub struct Row {
     pub gives: f32,
     /// An engine on it is still starting.
     pub starting: bool,
+    /// Everything on it is wrecked or cut off from the trunk.
+    pub broken: bool,
 }
 /// Conductor cells reachable through copper from `feed`.
 fn energize(v: &Volume, feed: (IVec3, IVec3)) -> Cells {
@@ -672,9 +676,17 @@ impl Ship {
                     drive: matches!(c.device, Device::Propulsion | Device::Boost),
                     gives: 0.,
                     starting: false,
+                    broken: true,
                 });
             }
             let r = &mut out[c.row];
+            let pod = self.pods.iter().find(|p| p.spec.id == c.pod);
+            // Lights and guidance do without a console.
+            let console = !matches!(c.device, Device::Light(_) | Device::Guidance);
+            // Without a reactor running there is no trunk to be cut off from.
+            r.broken &= pod.is_none_or(|p| {
+                p.wrecked || console && !p.terminal || self.supply && !p.connected
+            });
             r.mw += c.mw;
             if c.device == Device::Propulsion && c.live {
                 let engine = self.pods.iter().find(|p| p.spec.id == c.pod);

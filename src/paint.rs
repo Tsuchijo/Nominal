@@ -367,7 +367,8 @@ impl Painter {
         if let Some(k) = picture {
             c.chart(k, t.on, t.bad);
         }
-        for r in runs(text, 32) {
+        let all = runs(text, 32);
+        for (k, r) in all.iter().enumerate() {
             if r.text.trim().is_empty() && r.style < 3 {
                 continue;
             }
@@ -378,6 +379,20 @@ impl Painter {
                 h: s,
             };
             let mid = b.y + s * 0.5;
+            // Whether something works, in a box of its own at the end of its line.
+            if r.style >= 6 {
+                let (fill, ink) = match r.style {
+                    6 => (rgb(0xA6FF14, 1.), rgb(0x000000, 1.)),
+                    7 => (rgb(0x3E4146, 1.), rgb(0xFFFFFF, 1.)),
+                    _ => (rgb(0xE0101A, 1.), rgb(0xFFFFFF, 1.)),
+                };
+                let b = Box2 { x: b.x, y: b.y + 0.75 * u, w: b.w - 6. * u, h: s - 1.5 * u };
+                c.rect(b, 0., fill);
+                c.text(&mut self.fonts, Face::Text, r.text.trim(), 18. * u, b.x + b.w * 0.5, mid, Align::Middle, ink);
+                continue;
+            }
+            let boxed = all.get(k + 1).is_some_and(|n| n.row == r.row && n.style >= 6);
+            let right = if boxed { b.x + b.w - 14. * u } else { w - 14. * u };
             let head = r.row == 0 && r.style == 3;
             let (plate, ink) = match r.style {
                 // Black letters need a duller glow around them.
@@ -396,7 +411,7 @@ impl Painter {
             }
             let face = if head { Face::Head } else { Face::Text };
             let px = if head { 15. } else { 17. } * u;
-            self.set(&mut c, &r, [s, 0., 12. * u], mid, face, px, ink, w - 14. * u, 32);
+            self.set(&mut c, r, [s, 0., 12. * u], mid, face, px, ink, right, 32);
         }
         c
     }

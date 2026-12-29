@@ -2,7 +2,7 @@ use nominal::{
     editor::Editor,
     items::Offer,
     modules::{Stat, System, STATS},
-    ship::{Device, Role},
+    ship::{Device, Role, NAME},
     sim::{Mode, Sim},
     switches::{COLUMNS, TOP},
 };
@@ -708,22 +708,30 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         } else {
             format!(" {:2.0}", c.mw)
         };
-        // The switch covers the start of the line.
-        let label = if nominal::crt::on() {
-            // There the switches are on a board of their own.
-            let state = match (c.live, c.requested) {
-                (true, _) => "LIVE",
-                (_, true) => "WAIT",
-                _ => "OFF",
-            };
-            format!(" {:14} {mw} MW  {state}", c.label)
+        // The switch covers the start of the line, unless there is a board for them.
+        let label = if nominal::crt::on() && s.design.is_some() {
+            format!(" {:14} {mw} MW", c.label)
+        } else if s.design.is_some() {
+            // What the switch and the state leave free, down to the last letter.
+            let n = NAME + 4 - c.label.len().min(NAME);
+            format!("{:w$} {:.*}{:>n$} MW", "", NAME, c.label, mw.trim(), w = COLUMNS)
         } else {
-            format!("{:w$} {:12} {mw} MW", "", c.label, w = COLUMNS)
+            format!("{:w$} {:10.10} {mw} MW", "", c.label, w = COLUMNS)
         };
-        let style = if c.live { 4 } else { 5 };
-        h.screen(1, TOP + i * pitch, style, &label);
+        let (style, state) = match (c.live, c.requested) {
+            (true, _) => (6, " LIVE "),
+            _ if c.broken => (8, "BROKEN"),
+            // Nothing is wrong with it, but there is no power.
+            (_, true) => (7, " WAIT "),
+            _ => (7, " OFF  "),
+        };
+        let mut line = |id: usize, row: usize| {
+            h.screen(id, row, 4, &label);
+            h.cells(id, row, 32 - state.len(), style, state);
+        };
+        line(1, TOP + i * pitch);
         if c.drive {
-            h.screen(2, TOP + j * pitch, style, &label);
+            line(2, TOP + j * pitch);
             j += 1;
         }
     }
@@ -2087,5 +2095,49 @@ pub fn tool_name(t: nominal::sim::Tool) -> &'static str {
         Tool::Pistol => "PISTOL",
         Tool::Shotgun => "SHOTGUN",
         Tool::Extinguisher => "EXTINGUISHER",
+    }
+}
+
+#[test]
+fn circuits_say_whether_they_work() {
+    let text = include_str!("../ships/tug.txt");
+    let mut s = Sim::from_design(&nominal::parts::Design::from_text(text).unwrap());
+    // The style and text of the box at the end of a row.
+    let state = |s: &Sim, row: usize| {
+        let h = draw(s, true, None, &[]);
+        let at = 5856 + 768 + 32 * (TOP + row * s.ship.pitch()) + 26;
+        let cells = &h.words()[at..at + 6];
+        let text: String = cells.iter().map(|c| (c % 256) as u8 as char).collect();
+        (cells[0] / 256, text)
+    };
+    for _ in 0..5 {
+        s.step(Default::default());
+    }
+    let row = s.ship.rows().iter().position(|r| r.label == "GUIDANCE").unwrap();
+    assert_eq!(state(&s, row), (6, " LIVE ".to_owned()));
+    s.ship.switch(row);
+    s.step(Default::default());
+    assert_eq!(state(&s, row), (7, " OFF  ".to_owned()));
+    s.ship.switch(row);
+    // The main breaker keeps the drive from getting any power.
+    let row = s.ship.rows().iter().position(|r| r.label == "MAIN DRIVE").unwrap();
+    s.ship.tripped = true;
+    s.step(Default::default());
+    assert_eq!(state(&s, row), (7, " WAIT ".to_owned()));
+    // Wrecked, whatever its switch says.
+    for p in s.ship.pods.iter_mut().filter(|p| p.spec.role == Role::Engine) {
+        p.terminal = false;
+    }
+    assert_eq!(state(&s, row), (8, "BROKEN".to_owned()));
+    s.ship.switch(row);
+    assert_eq!(state(&s, row), (8, "BROKEN".to_owned()));
+}
+#[test]
+fn circuit_names_fit() {
+    for (name, text) in nominal::parts::HULLS {
+        let s = Sim::from_design(&nominal::parts::Design::from_text(text).unwrap());
+        for r in s.ship.rows() {
+            assert!(r.label.len() <= NAME, "{name}: {}", r.label);
+        }
     }
 }
