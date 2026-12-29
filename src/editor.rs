@@ -120,6 +120,11 @@ pub struct Editor {
     pub message: String,
     /// The preview no longer matches the design.
     pub stale: bool,
+    /// How far the hull on the screen is moved from the design. It can be a little
+    /// behind the draft.
+    pub shown: Option<IVec3>,
+    /// The last draft that a preview was made of.
+    asked: Option<Design>,
     undo: Vec<Design>,
     preset: usize,
     yaw: f32,
@@ -152,6 +157,8 @@ impl Editor {
             cases: None,
             message: "PARTS DOCK AT MINT RINGS. EQUIPMENT GOES ON MARKED HARDPOINTS".into(),
             stale: true,
+            shown: None,
+            asked: None,
             undo: Vec::new(),
             preset: 0,
             yaw: 0.7,
@@ -282,6 +289,19 @@ impl Editor {
     }
     pub fn preview(&self) -> Sim {
         Sim::from_design(&self.draft())
+    }
+    /// The draft, if the preview has to be made again. Placing what was already shown
+    /// changes nothing.
+    pub fn changed(&mut self) -> Option<Design> {
+        if !std::mem::take(&mut self.stale) {
+            return None;
+        }
+        let draft = self.draft();
+        if self.asked.as_ref() == Some(&draft) {
+            return None;
+        }
+        self.asked = Some(draft.clone());
+        Some(draft)
     }
     /// The part or equipment being inspected: the one up close, or else the one
     /// under the mouse.
@@ -419,7 +439,7 @@ impl Editor {
     }
     /// Design cells to hull cells. The draft may be centered differently.
     pub fn shift(&self) -> Vec3 {
-        (self.draft().offset() * TILE).as_vec3()
+        (self.shown.unwrap_or_else(|| self.draft().offset()) * TILE).as_vec3()
     }
     /// Camera in hull cells.
     pub fn pose(&self) -> (Vec3, Quat) {

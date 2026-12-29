@@ -42,7 +42,7 @@ pub fn rows(s: &Sim) -> Option<[[f32; 4]; ROWS]> {
         let half = size * 0.5;
         let middle = panel.corner + panel.across * half.x + panel.down * (top + half.y);
         let place = |p: Vec2| {
-            let at = middle + (panel.across * p.x + panel.down * p.y) * half.y;
+            let at = panel.place(Vec2::new(half.x, top + half.y) + p * half.y);
             project(s.lens(), s.head, at - s.pos)
         };
         let scale = half.y / (middle.distance(s.pos) * s.lens());

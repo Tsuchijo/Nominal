@@ -12,7 +12,7 @@ use crate::{
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
     press::{Pile, Tray},
     ship::{Circuit, Device, Lever, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
-    switches::Plate,
+    switches::{Board, Plate},
     Volume, BRICKS,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -512,6 +512,7 @@ pub fn assemble(design: &Design) -> Built {
     for (i, own) in &rooms {
         eyes.extend(crate::sensors::hang(&mut v, *i, own, &kept));
     }
+    let layout = crate::dress::layout(&v, design, shift);
     // Equipment goes on over the finished skin.
     // What stands inside comes first, so that the loading hatches of weapons find
     // whatever is left of the walls.
@@ -696,6 +697,26 @@ pub fn assemble(design: &Design) -> Built {
             eyes.extend(crate::sensors::hang(&mut v, *i, own, &full));
         }
     }
+    for m in pods.iter_mut().map(|p| &mut p.mount) {
+        for q in m.panel.iter_mut().chain(m.nav.as_mut().map(|n| &mut n.panel)) {
+            crate::crt::measure(&v, q);
+        }
+    }
+    // Out from behind the frame that its screen gets.
+    let bare = |m: &&mut Mount| crate::crt::on() && m.board.is_none();
+    for m in pods.iter_mut().map(|p| &mut p.mount).filter(bare) {
+        if let (Some(b), Some(q)) = (&mut m.breaker, &m.panel) {
+            let side = (b.at - q.corner).dot(q.across) - 16.;
+            b.at += q.across * side.signum() * 2.;
+        }
+    }
+    // Some places have to stay empty without being made of cells.
+    let kept = keep(&mut v, &pods, places.iter().map(|(s, _)| s), &eyes);
+    crate::dress::dress(&mut v, design, shift, layout.as_deref());
+    crate::crt::bezels(&mut v, &mut pods);
+    for c in kept {
+        v.set(c, 0);
+    }
     let piles = stacks
         .into_iter()
         .map(|(at, axes, n, tray)| Pile::new(at, axes, n, tray, &v))
@@ -773,6 +794,49 @@ fn stock_up(shelves: &mut [(Slot, Option<usize>)], cases: [u8; 3]) {
         *held = cases.next().flatten();
     }
 }
+/// Fills the empty cells in front of every switch on a wall and every camera, and
+/// those that a stored item takes up. Tells which.
+fn keep<'a>(
+    v: &mut Volume,
+    pods: &[Pod],
+    slots: impl Iterator<Item = &'a Slot>,
+    eyes: &[crate::sensors::Eye],
+) -> Vec<IVec3> {
+    let mut kept = Vec::new();
+    if crate::dress::look() == crate::dress::Look::Classic {
+        return kept;
+    }
+    let mut hold = |c: IVec3| {
+        if v.get(c) == 0 {
+            v.set(c, 20);
+            kept.push(c);
+        }
+    };
+    let cube = |h: i32| {
+        (-h..=h).flat_map(move |x| (-h..=h).flat_map(move |y| (-h..=h).map(move |z| IVec3::new(x, y, z))))
+    };
+    for slot in slots {
+        let c = slot.pos.floor().as_ivec3();
+        cube(crate::modules::slot_half(slot.size) - 1).for_each(|o| hold(c + o));
+    }
+    for (eye, turn) in eyes.iter().map(|e| e.view) {
+        for d in 0..12 {
+            let c = (eye + turn * Vec3::NEG_Z * d as f32).floor().as_ivec3();
+            cube(1).for_each(|o| hold(c + o));
+        }
+    }
+    for m in pods.iter().map(|p| &p.mount) {
+        for s in [m.breaker, m.switch].into_iter().chain(m.buttons).flatten() {
+            for (a, b) in (-3..=3).flat_map(|a| (-4..=4).map(move |b| (a, b))) {
+                for d in 0..8 {
+                    let p = s.at + s.right * a as f32 + s.up * b as f32 + s.out() * (d as f32 + 0.5);
+                    hold(p.floor().as_ivec3());
+                }
+            }
+        }
+    }
+    kept
+}
 /// Pressure switches on the far side of every hatch of an airlock, beside the
 /// door, for whoever is waiting out there.
 fn buttons(
@@ -804,14 +868,16 @@ fn buttons(
                 continue;
             }
             // The last free cell from there to the wall, if that is flat.
-            let flat = |from: IVec3, out: IVec3| {
+            let level = |from: IVec3, out: IVec3, fill: i32| {
                 let deep = (0..28).find(|n| v.get(from - out * *n) != 0)?;
                 let face = from - out * (deep - 1);
                 let clear = patch().all(|(a, b)| {
                     let q = face + across(out, 0, a, b);
                     // The plate hides a step of one cell.
-                    let back = (1..=2).map(|n| v.get(q - out * n)).find(|m| *m != 0);
-                    matches!(back, Some(1..=4)) && (0..14).all(|n| v.get(q + out * n) == 0)
+                    let back = (1..=fill).map(|n| v.get(q - out * n)).find(|m| *m != 0);
+                    // A block may cover the ring of a port as well.
+                    let holds = matches!(back, Some(1..=4)) || fill > 2 && matches!(back, Some(5 | 11));
+                    holds && (0..14).all(|n| v.get(q + out * n) == 0)
                 });
                 let stored = places.iter().any(|(s, _)| {
                     let to = (s.pos.floor().as_ivec3() - face).abs();
@@ -819,6 +885,7 @@ fn buttons(
                 });
                 (deep > 0 && clear && !stored).then_some((face, out))
             };
+            let flat = |from: IVec3, out: IVec3| level(from, out, 2);
             let beside = spots
                 .iter()
                 .find_map(|&(a, b)| flat(h.center + across(out, 0, a, b) + out * 24, out));
@@ -835,9 +902,25 @@ fn buttons(
                     })
                 })
             };
-            let Some((face, out)) = beside.or_else(along) else {
+            // A hull without bands may have only its cut edge there: put a block on it.
+            let block = || {
+                let plain = crate::dress::look() == crate::dress::Look::Cassette;
+                let mut spots = spots.iter().filter(|_| plain);
+                spots.find_map(|&(a, b)| level(h.center + across(out, 0, a, b) + out * 24, out, 8))
+            };
+            let plain = beside.or_else(along);
+            let blocky = plain.is_none();
+            let Some((face, out)) = plain.or_else(block) else {
                 continue;
             };
+            if blocky {
+                for (a, b) in patch() {
+                    let q = face + across(out, 0, a, b);
+                    for n in (1..8).take_while(|n| v.get(q - out * *n) == 0).collect::<Vec<_>>() {
+                        v.set(q - out * n, 4);
+                    }
+                }
+            }
             let mut free = pods[lock].mount.buttons.iter_mut();
             if let Some(b) = free.find(|b| b.is_none()) {
                 let (out, up) = (out.as_vec3(), if out.y == 0 { Vec3::Y } else { Vec3::Z });
@@ -1447,7 +1530,9 @@ fn room(p: &mut Pen, n: IVec3) {
                     continue;
                 }
                 let (lx, lz) = (local(x), local(z));
-                let band = (24..=26).contains(&lz.abs()) && e.z < -1;
+                // One skin has no bands to break it up.
+                let banded = crate::dress::look() != crate::dress::Look::Cassette;
+                let band = banded && (24..=26).contains(&lz.abs()) && e.z < -1;
                 let m = if f > 0 {
                     if !band {
                         continue;
@@ -1675,6 +1760,7 @@ fn display(p: &Pen, material: u8, corner: [f32; 3], across: Vec3) -> Option<Pane
         corner: p.point(corner.into()),
         across: p.basis.vector(across),
         down: p.basis.vector(Vec3::NEG_Y),
+        tall: 24.,
     })
 }
 fn grip(p: &mut Pen, base: [i32; 3], out: IVec3, right: IVec3, material: u8, up: bool) -> Lever {
@@ -1687,6 +1773,13 @@ fn grip(p: &mut Pen, base: [i32; 3], out: IVec3, right: IVec3, material: u8, up:
     };
     crate::ship::lever(p.v, l, up);
     l
+}
+/// A raised metal board for a column of switches, one cell thick, in a frame.
+fn board(p: &mut Pen, lo: [i32; 3], hi: [i32; 3]) {
+    p.rect(lo, hi, 2);
+    let thin = (0..3).find(|k| lo[*k] == hi[*k]).unwrap_or(0);
+    let inner = |a: [i32; 3], by: i32| std::array::from_fn(|k| if k == thin { a[k] } else { a[k] + by });
+    p.rect(inner(lo, 1), inner(hi, -1), 3);
 }
 /// A switch on a wall, facing `out`.
 fn plate(p: &Pen, at: [f32; 3], out: Vec3) -> Plate {
@@ -1929,6 +2022,14 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.console = Some(p.cell(IVec3::new(-20, 0, 0)));
             m.reach = turned(p, IVec3::new(16, 16, 24));
             m.breaker = Some(plate(p, [-16., 0.5, 17.], Vec3::X));
+            if crate::crt::on() {
+                // A board of switches beside the screen, and the breaker under it.
+                p.rect([-26, -22, -22], [-18, -16, 22], 3);
+                p.rect([-17, -22, -22], [-17, -15, 22], 4);
+                board(p, [-16, -12, 14], [-16, 13, 22]);
+                m.board = Some(Board { top: plate(p, [-15., 13., 18.5], Vec3::X), wide: 7., tall: 24., columns: 1 });
+                m.breaker = Some(plate(p, [-16., -17.5, 18.5], Vec3::X));
+            }
             // The vessel hangs from the ceiling between the light strips.
             for z in -22i32..=22 {
                 for x in -7i32..=7 {
@@ -1997,6 +2098,12 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.console = Some(p.cell(IVec3::new(C, 0, 14)));
             m.reach = turned(p, IVec3::new(26, 18, 8));
             m.breaker = Some(plate(p, [C as f32 + 20.5, 0.5, 10.], Vec3::NEG_Z));
+            if crate::crt::on() {
+                // Switches on one side of the screen, and the breaker on the other.
+                board(p, [C + 17, -13, 9], [C + 24, 13, 9]);
+                m.board = Some(Board { top: plate(p, [C as f32 + 21., 13., 9.], Vec3::NEG_Z), wide: 6., tall: 25., columns: 1 });
+                m.breaker = Some(plate(p, [C as f32 - 21., 0.5, 10.], Vec3::NEG_Z));
+            }
             m.core = Some(p.cell(IVec3::new(C, 0, C)));
         }
         "scrubber" => {
@@ -2043,6 +2150,12 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             if !pump {
                 m.core = Some(p.cell(IVec3::new(1, -18, -18)));
                 m.breaker = Some(plate(p, [13., -9.1, -17.], Vec3::Z));
+                if crate::crt::on() {
+                    // Switches in rows under the screen, next to the breaker.
+                    p.rect([-18, -13, -17], [9, -6, -17], 3);
+                    let top = plate(p, [-4., -5., -16.], Vec3::Z);
+                    m.board = Some(Board { top, wide: 27., tall: 8., columns: 5 });
+                }
             }
         }
         "suit lockers" => {
@@ -2061,11 +2174,23 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
         "drive" => {
             p.rect([-23, -23, 15], [23, 20, 25], 3);
             p.rect([-20, -11, 14], [20, 12, 15], 4);
-            p.rect([-16, -9, 13], [15, 10, 13], 17);
+            // With room for a board of switches beside it.
+            let aside = if crate::crt::on() { 5 } else { 0 };
+            if aside > 0 {
+                p.rect([-23, -11, 14], [23, 12, 15], 4);
+                board(p, [14, -2, 13], [22, 11, 13]);
+                m.board = Some(Board { top: plate(p, [18.5, 11., 13.], Vec3::NEG_Z), wide: 7., tall: 12., columns: 1 });
+                // A vent below.
+                board(p, [14, -9, 13], [22, -4, 13]);
+                for x in (16..=20).step_by(2) {
+                    p.rect([x, -8, 13], [x, -5, 13], 1);
+                }
+            }
+            p.rect([-16 - aside, -9, 13], [15 - aside, 10, 13], 17);
             for k in -2..=2 {
                 p.rect([k * 7 - 2, -20, 13], [k * 7 + 1, -14, 15], 9);
             }
-            m.panel = display(p, 17, [16., 11., 13.], Vec3::NEG_X);
+            m.panel = display(p, 17, [(16 - aside) as f32, 11., 13.], Vec3::NEG_X);
             m.console = Some(p.cell(IVec3::new(0, 0, 18)));
             m.reach = turned(p, IVec3::new(24, 14, 14));
             nozzle(p);

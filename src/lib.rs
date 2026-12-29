@@ -308,6 +308,15 @@ impl Volume {
         }
         out
     }
+    /// Another one with the same cells, to try things out on.
+    pub(crate) fn draft(&self) -> Self {
+        Self {
+            cells: self.snapshot(),
+            counts: self.counts.clone(),
+            dirty: Dirty::new(),
+            history: Vec::new(),
+        }
+    }
     pub fn discard_undo(&mut self) {
         self.history.clear()
     }
@@ -326,8 +335,12 @@ pub mod bridge;
 pub mod brownout;
 pub mod camera;
 pub mod cart;
+mod cladding;
+mod plumbing;
 pub mod coop;
 pub mod craft;
+pub mod crt;
+pub mod dress;
 pub mod drone;
 pub mod editor;
 pub mod encounter;

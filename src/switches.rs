@@ -43,6 +43,26 @@ impl Plate {
             .any(|d| !matches!(behind(*d), 0 | 14))
     }
 }
+/// A board of labeled switches, which go along its rows from the top.
+#[derive(Clone, Copy, Debug)]
+pub struct Board {
+    /// The middle of its top edge.
+    pub top: Plate,
+    pub wide: f32,
+    pub tall: f32,
+    pub columns: usize,
+}
+impl Board {
+    /// The nth of `count` switches, and half its size. They share out the height.
+    fn place(&self, n: usize, count: usize) -> (Plate, Vec2) {
+        let k = self.columns;
+        let (wide, each) = (self.wide / k as f32, (self.tall / count.div_ceil(k) as f32).min(3.));
+        let aside = (n % k) as f32 + 0.5 - k as f32 * 0.5;
+        let down = each * ((n / k) as f32 + 0.5);
+        let at = self.top.at + self.top.right * wide * aside - self.top.up * down;
+        (Plate { at, ..self.top }, Vec2::new(wide * 0.5 - 0.1, each * 0.5 - 0.06))
+    }
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Work {
     Breaker,
@@ -70,6 +90,8 @@ pub struct Switch {
     pub on: bool,
     pub lamp: Lamp,
     pub label: &'static str,
+    /// On a board, with its name on it.
+    pub board: bool,
 }
 impl Switch {
     /// What is written at either end of its throw.
@@ -87,6 +109,7 @@ impl Switch {
         let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
         // Levers have an arm on either side, and stand out farther.
         let (arms, deep) = match self.work {
+            Work::Circuit(_) if self.board => (0., DEEP + 0.4),
             Work::Circuit(_) => (0., DEEP),
             _ => (0.8, DEEP + 0.8),
         };
@@ -114,6 +137,7 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>) -> Vec<Swit
                     on,
                     lamp,
                     label,
+                    board: matches!(work, Work::Circuit(_)) && p.mount.board.is_some(),
                 });
             }
             number += 1;
@@ -145,14 +169,20 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>) -> Vec<Swit
         };
         let shown = rows.iter().enumerate();
         let shown = shown.filter(|(_, r)| role == Role::Distribution || r.drive);
+        let count = shown.clone().count();
         for (line, (row, r)) in shown.enumerate() {
             let lamp = match (r.requested, r.live) {
                 (_, true) => Lamp::Green,
                 (true, _) => Lamp::Amber,
                 _ => Lamp::Dark,
             };
-            let half = Vec2::new(3.5, 0.46 * (pitch as f32).min(1.25));
-            let plate = beside(&panel, line * pitch);
+            let (plate, half) = match p.mount.board {
+                Some(b) => b.place(line, count),
+                None => {
+                    let half = Vec2::new(3.5, 0.46 * (pitch as f32).min(1.25));
+                    (beside(&panel, line * pitch), half)
+                }
+            };
             add(Work::Circuit(row), plate, half, r.requested, lamp, r.label);
         }
     }
@@ -161,7 +191,9 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>) -> Vec<Swit
 /// On the glass, at the start of the line that it switches.
 fn beside(p: &Panel, line: usize) -> Plate {
     let down = (TOP + line) as f32 + 0.5;
-    let at = p.corner + p.across * (COLUMNS as f32 * 0.5 - 0.2) + p.down * down;
+    // Where that line is seen, if the glass is curved.
+    let (c, _) = crate::crt::shown(Vec2::new(COLUMNS as f32 * 0.5 - 0.2, down), p.size());
+    let at = p.corner + p.across * c.x + p.down * c.y;
     Plate::new(at, p.normal(), -p.down)
 }
 impl Sim {

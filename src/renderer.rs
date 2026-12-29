@@ -30,6 +30,8 @@ pub(crate) struct Gpu {
     screen: Option<Screen>,
     /// Milliseconds that the last picture waited for the screen.
     pub(crate) waited: f32,
+    /// Looks other than the usual one: the interface, consoles, and their buffers.
+    paint: Option<(paint::Painter, w::Buffer, w::Buffer)>,
 }
 struct Screen {
     surface: w::Surface<'static>,
@@ -61,7 +63,7 @@ impl Gpu {
             .request_device(
                 &w::DeviceDescriptor {
                     required_limits: w::Limits {
-                        max_storage_buffers_per_shader_stage: 6,
+                        max_storage_buffers_per_shader_stage: if styles::styled() { 8 } else { 6 },
                         ..w::Limits::downlevel_defaults().using_resolution(adapter.limits())
                     },
                     ..Default::default()
@@ -117,6 +119,15 @@ impl Gpu {
             usage: U::STORAGE | U::COPY_SRC,
             mapped_at_creation: false,
         });
+        let paint = styles::styled().then(|| {
+            let over = blank((width * height * 4) as usize);
+            let pages = blank(styles::PAGE_WORDS * 4);
+            let p = paint::Painter::new(width, height);
+            queue.write_buffer(&pages, 0, bytemuck::cast_slice(&p.pages));
+            (p, over, pages)
+        });
+        // What each pixel shows and how far away it is.
+        let aux = blank(if paint.is_some() { size as usize * 4 } else { 16 });
         let full = std::env::args().any(|a| a == "--full");
         let compact =
             std::env::args().any(|a| a == "--compact") || (cfg!(target_os = "macos") && !full);
@@ -131,16 +142,16 @@ impl Gpu {
                     .expect("Neither trace pipeline could start")
             }
         };
-        let group = bind(
-            &device,
-            &pipe.get_bind_group_layout(0),
-            &[
-                &params, &cells[0], &counts, &hist, &hud, &pieces, &cells[1], &handles,
-            ],
-        );
+        let layout = pipe.get_bind_group_layout(0);
+        let mut used = vec![&params, &cells[0], &counts, &hist, &hud, &pieces, &cells[1], &handles];
+        used.extend(paint.iter().flat_map(|p| [&p.2, &aux]));
+        let group = bind(&device, &layout, &used);
         let module = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Resolve"),
-            source: w::ShaderSource::Wgsl(include_str!("resolve.wgsl").into()),
+            source: w::ShaderSource::Wgsl(match paint {
+                Some(_) => styles::resolve(include_str!("resolve.wgsl").into()).into(),
+                None => include_str!("resolve.wgsl").into(),
+            }),
         });
         diagnostics::note("Building resolve pipeline");
         let resolve = device.create_compute_pipeline(&w::ComputePipelineDescriptor {
@@ -151,11 +162,16 @@ impl Gpu {
             compilation_options: Default::default(),
             cache: None,
         });
-        let resolve_group = bind(
-            &device,
-            &resolve.get_bind_group_layout(0),
-            &[&params, &hist, &pixels, &hud, &leaks],
-        );
+        let layout = resolve.get_bind_group_layout(0);
+        let resolve_group = match &paint {
+            // Its letters are in `over` already.
+            Some((_, over, _)) => bind_at(
+                &device,
+                &layout,
+                &[(0, &params), (1, &hist), (2, &pixels), (4, &leaks), (5, over), (6, &aux)],
+            ),
+            None => bind(&device, &layout, &[&params, &hist, &pixels, &hud, &leaks]),
+        };
         let screen = surface.map(|surface| {
             let s = win.unwrap().inner_size();
             let config = surface
@@ -196,6 +212,7 @@ impl Gpu {
             height,
             screen,
             waited: 0.,
+            paint,
         }
     }
     fn read(&self) -> Vec<u8> {
@@ -242,6 +259,9 @@ fn tracer_source(compact: bool) -> String {
         "{}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
         include_str!("trace.wgsl")
     );
+    if styles::styled() {
+        return styles::trace(shader, compact);
+    }
     if !compact {
         return shader;
     }
@@ -281,11 +301,18 @@ async fn make_tracer(device: &w::Device, compact: bool) -> Result<w::ComputePipe
     Ok(pipe)
 }
 fn bind(device: &w::Device, layout: &w::BindGroupLayout, buf: &[&w::Buffer]) -> w::BindGroup {
+    let all: Vec<_> = (0..).zip(buf.iter().copied()).collect();
+    bind_at(device, layout, &all)
+}
+fn bind_at(
+    device: &w::Device,
+    layout: &w::BindGroupLayout,
+    buf: &[(u32, &w::Buffer)],
+) -> w::BindGroup {
     let entries = buf
         .iter()
-        .enumerate()
         .map(|(i, b)| w::BindGroupEntry {
-            binding: i as u32,
+            binding: *i,
             resource: b.as_entire_binding(),
         })
         .collect::<Vec<_>>();
@@ -305,7 +332,8 @@ impl Gpu {
     }
 }
 pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
-    game.show_yard();
+    // A picture for a file has to be of the finished ship.
+    game.show_yard(gpu.screen.is_none());
     let mut params = game.params(gpu.width, gpu.height);
     if params != gpu.last {
         gpu.frame = 0;
@@ -333,6 +361,19 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     if gpu.screens != hud[5856..] {
         gpu.frame = 0;
         gpu.screens = hud[5856..].to_vec();
+    }
+    if let Some((p, over, pages)) = &mut gpu.paint {
+        let mut out = Vec::new();
+        for k in p.consoles(&hud) {
+            const PAGE: usize = styles::PAGE_W * styles::PAGE_H;
+            out.push((k * PAGE, p.pages[k * PAGE..(k + 1) * PAGE].to_vec()));
+        }
+        let seen = p.visor(&hud, &game.sim, game.yard.is_some(), game.overlay);
+        let (over, pages) = (over.clone(), pages.clone());
+        gpu.queue.write_buffer(&over, 0, bytemuck::cast_slice(&seen));
+        for (at, words) in out {
+            gpu.queue.write_buffer(&pages, at as u64 * 4, bytemuck::cast_slice(&words));
+        }
     }
     if game.sim.debris.dirty {
         gpu.queue
@@ -540,4 +581,32 @@ fn gameplay_render() {
     });
     let after = capture(&mut app);
     assert!(before != after);
+}
+#[cfg(test)]
+mod tests {
+    /// The cassette look is put together from pieces of two shaders. They have to
+    /// go on fitting when one of them changes.
+    #[test]
+    fn shaders_are_sound() {
+        use super::w::naga::{
+            front::wgsl::parse_str,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+        let resolve = include_str!("resolve.wgsl").to_owned();
+        for look in ["classic", "cassette"] {
+            assert!(nominal::dress::choose(look));
+            let mut all = vec![super::tracer_source(true), super::tracer_source(false)];
+            all.push(match crate::styles::styled() {
+                true => crate::styles::resolve(resolve.clone()),
+                false => resolve.clone(),
+            });
+            for text in all {
+                let module = parse_str(&text).unwrap_or_else(|e| panic!("{look}: {}", e.emit_to_string(&text)));
+                let mut check = Validator::new(ValidationFlags::all(), Capabilities::all());
+                if let Err(e) = check.validate(&module) {
+                    panic!("{look}: {}", e.emit_to_string(&text));
+                }
+            }
+        }
+    }
 }

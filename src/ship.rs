@@ -139,6 +139,8 @@ pub struct Panel {
     pub corner: Vec3,
     pub across: Vec3,
     pub down: Vec3,
+    /// Rows that there is glass for.
+    pub tall: f32,
 }
 impl Panel {
     /// Columns right and rows down from the corner, when `p` is on the glass.
@@ -175,6 +177,9 @@ pub struct Mount {
     pub reach: Vec3,
     pub panel: Option<Panel>,
     pub lever: Option<Lever>,
+    /// Where the switches for the lines of the panel are, if they have a board of
+    /// their own beside it: the middle of its top edge.
+    pub board: Option<crate::switches::Board>,
     /// The main breaker, on a wall next to the panel.
     pub breaker: Option<Plate>,
     /// Corner cells of each suit locker.
@@ -352,6 +357,7 @@ impl PodSpec {
                 corner,
                 across,
                 down: Vec3::NEG_Y,
+                tall: 24.,
             })
         };
         let lever = |base, out, right, material| {

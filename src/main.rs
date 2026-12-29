@@ -15,10 +15,12 @@ mod diagnostics;
 mod glass;
 mod hud;
 mod outline;
+mod paint;
 mod radar;
 mod record;
 mod renderer;
 mod replay;
+mod styles;
 use renderer::Gpu;
 #[derive(Resource)]
 struct Game {
@@ -28,6 +30,8 @@ struct Game {
     leak_vision: bool,
     /// Present while the shipyard is open. `sim` then holds the preview.
     yard: Option<Editor>,
+    /// The next preview, while another thread is at work on it.
+    build: Option<std::thread::JoinHandle<Sim>>,
     /// How far each switch nearby is thrown, by ship, pod and number. Only for show.
     thrown: std::collections::HashMap<(usize, usize, usize), f32>,
     /// Lines about the game on the network: a color and the text.
@@ -316,7 +320,7 @@ impl Game {
                 p.up.extend(w.lamp as u8 as f32)
                     .to_array()
                     .map(f32::to_bits);
-            a[3] = [w.half.x, w.half.y, label as f32, 0.].map(f32::to_bits);
+            a[3] = [w.half.x, w.half.y, label as f32, w.board as u8 as f32].map(f32::to_bits);
             text(w.label, 16, 0, &mut a[4]);
             let [on, off] = w.words();
             text(on, 8, 0, &mut a[5]);
@@ -365,14 +369,37 @@ impl Game {
         next.debris.dirty = true;
         std::mem::replace(&mut self.sim, next)
     }
-    /// Bring the preview and camera up to date with the editor.
-    fn show_yard(&mut self) {
-        let Some(e) = &mut self.yard else { return };
+    /// Bring the preview and camera up to date with the editor. A hull takes longer
+    /// than a frame, so unless told to `wait` this shows the last one until another
+    /// thread is done, and skips whatever changed back in the meantime.
+    fn show_yard(&mut self, wait: bool) {
+        let Some(e) = &mut self.yard else {
+            self.build = None;
+            return;
+        };
         e.glide();
-        let next = std::mem::take(&mut e.stale).then(|| e.preview());
+        let mut next = None;
+        if self.build.as_ref().is_some_and(|b| wait || b.is_finished()) {
+            next = self.build.take().and_then(|b| b.join().ok());
+        }
+        if self.build.is_none() {
+            if let Some(draft) = e.changed() {
+                let build = move || Sim::from_design(&draft);
+                if wait {
+                    next = Some(build());
+                } else {
+                    self.build = Some(std::thread::spawn(build));
+                }
+            }
+        }
+        if let Some(d) = next.as_ref().and_then(|n| n.design.as_ref()) {
+            e.shown = Some(d.offset());
+        }
         let (pos, head) = e.pose();
         if let Some(next) = next {
-            let _ = self.replace(next);
+            let old = self.replace(next);
+            // Even letting go of a ship takes a while.
+            std::thread::spawn(move || drop(old));
         }
         let s = &mut self.sim;
         s.pos = pos;
@@ -481,7 +508,7 @@ impl Game {
         for (i, p) in panels.iter().take(PANELS).enumerate() {
             a[FIXED + 3 * i] = p.corner.extend(p.material as f32).into();
             a[FIXED + 1 + 3 * i] = p.across.extend(0.).into();
-            a[FIXED + 2 + 3 * i] = p.down.extend(0.).into();
+            a[FIXED + 2 + 3 * i] = p.down.extend(p.tall).into();
         }
         for (i, (pivot, aim, intact, barrel)) in guns.into_iter().take(GUNS).enumerate() {
             let j = FIXED + 3 * PANELS + 3 * i;
@@ -902,6 +929,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, mut sim: Sim) -> App {
         overlay: true,
         leak_vision: true,
         yard: None,
+        build: None,
         thrown: Default::default(),
         notes: Vec::new(),
     })
@@ -1709,7 +1737,7 @@ fn custom_view(
             }
             while e.glide() {}
             game.yard = Some(e);
-            game.show_yard();
+            game.show_yard(true);
         }
         "yard" | "cutaway" => {
             let mut e = Editor::new(design);
@@ -1731,7 +1759,7 @@ fn custom_view(
                 }
             }
             game.yard = Some(e);
-            game.show_yard();
+            game.show_yard(true);
         }
         "helm" => {
             s.pos = s.ship.pods[0].mount.seat;
@@ -2023,7 +2051,7 @@ fn custom_view(
                 (4, "SAME NETWORK: PRESS J, OR TYPE 192.168.1.20".into()),
             ];
             game.yard = Some(Editor::new(design));
-            game.show_yard();
+            game.show_yard(true);
         }
         // Drifting past the raider with a lock on it.
         "lock" | "lock-nav" | "lock-edge" => {
@@ -2591,6 +2619,15 @@ fn custom_view(
             s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
+        // The plating, close by and in the sun.
+        "plates" => {
+            let mid = s.ship.pods.iter().map(|p| p.center).sum::<Vec3>() / s.ship.pods.len() as f32;
+            let from = mid + Vec3::new(170., 105., 120.);
+            let d = (mid + Vec3::new(20., 0., 10.) - from).normalize();
+            s.pos = from;
+            s.head = glam::Quat::from_rotation_y((-d.x).atan2(-d.z))
+                * glam::Quat::from_rotation_x(d.y.asin());
+        }
         "no-signal" => {
             let c = s.ship.pods[s.cameras()[0]].center;
             s.hull.cut(c, c, 12.);
@@ -2632,6 +2669,11 @@ fn custom_view(
 }
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    // --style classic goes back to the look before cassette.
+    if let Some(i) = a.iter().position(|s| s == "--style") {
+        let name = a.get(i + 1).map_or("", String::as_str);
+        assert!(nominal::dress::choose(name), "no style called {name:?}");
+    }
     let picture = matches!(a.get(1).map(String::as_str), Some("--replay" | "--render"));
     diagnostics::start(!picture);
     let arg = |i: usize, d: u32| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);

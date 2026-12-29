@@ -35,7 +35,7 @@ fn air(s: &Sim, pod: usize) -> f32 {
 /// Click a place on the glass, the way a player does.
 fn touch(s: &mut Sim, u: f32, v: f32) {
     let nav = s.ship.pods[0].mount.nav.unwrap();
-    let at = nav.panel.corner + nav.panel.across * u + nav.panel.down * v;
+    let at = nav.panel.place(glam::Vec2::new(u, v));
     let way = nav.facing.inverse() * (at - s.pos).normalize();
     s.glance = [(-way.x).atan2(-way.z), way.y.asin()];
     step(s, 1);

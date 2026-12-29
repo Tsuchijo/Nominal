@@ -196,7 +196,8 @@ fn a_wreck_is_measured_less_often() {
     assert_eq!(count(&mut s), 240);
     for n in -3..=3 {
         let at = c + Vec3::Z * 8. * n as f32;
-        s.hull.cut(at - Vec3::X * 60., at + Vec3::X * 60., 24.);
+        // Wide enough for the corners too, where a merged skin would still hold.
+        s.hull.cut(at - Vec3::X * 60., at + Vec3::X * 60., 44.);
     }
     let n = count(&mut s);
     assert!((2..=24).contains(&n), "{n} times in four seconds");

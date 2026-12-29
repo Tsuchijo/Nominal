@@ -658,7 +658,17 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             format!(" {:2.0}", c.mw)
         };
         // The switch covers the start of the line.
-        let label = format!("{:w$} {:12} {mw} MW", "", c.label, w = COLUMNS);
+        let label = if nominal::crt::on() {
+            // There the switches are on a board of their own.
+            let state = match (c.live, c.requested) {
+                (true, _) => "LIVE",
+                (_, true) => "WAIT",
+                _ => "OFF",
+            };
+            format!(" {:14} {mw} MW  {state}", c.label)
+        } else {
+            format!("{:w$} {:12} {mw} MW", "", c.label, w = COLUMNS)
+        };
         let style = if c.live { 4 } else { 5 };
         h.screen(1, TOP + i * pitch, style, &label);
         if c.drive {
@@ -1950,7 +1960,7 @@ fn mark(h: &mut Hud, s: &Sim, name: &str, pos: glam::Vec3, locked: bool) -> bool
     }
     false
 }
-fn tool_name(t: nominal::sim::Tool) -> &'static str {
+pub fn tool_name(t: nominal::sim::Tool) -> &'static str {
     use nominal::sim::Tool;
     match t {
         Tool::Hands => "HANDS",

@@ -147,6 +147,14 @@ pressure.rs holds the rules for cabin air and every balance number. breach.rs re
 The wgpu compute pass traverses the main grid with empty-brick skipping. Material 28 is a screen. A ray that hits one carries on in the same direction from the far side of the armor, nine cells on, and the result is tinted. The picture therefore lines up with the guns and the flight marks as a window would. Ship::picture decides which rooms have one. Material 29 is a helm screen. A ray that hits one starts again from a camera, in the direction of that spot in its picture. The monitors uniform holds five rows for each of the seven screens, and their labels are text from hud.rs. Mount::plate is the armor around it. It doubles the toughness, and Sim::muzzle lets barrels through. Direct sun uses shadow rays, with cabin fixture samples, approximate bounce light and temporal accumulation. Motion and changing screens reset history. The resolve pass performs limited bilateral filtering, glow, tone mapping and visor composition. It also draws leak vision from its own small buffer, filled from Sim::leaks each frame, so the animation does not reset history. Only changed hull bricks and newly packed debris require geometry uploads. The display pass letterboxes the internal image. The Apple build targets Metal through wgpu. The automated graphics test runs offscreen on Linux using Vulkan.
 
 
+## The look
+
+dress.rs has two looks: cassette, which is the usual one, and classic, the plain one before it. --style classic or NOMINAL_LOOK=classic picks the other. Everybody in a game needs the same one, since the relief on a cassette hull is made of real cells, with mass.
+
+At the end of yard::assemble dress.rs repaints the shells of rooms, and cladding.rs puts one skin over neighboring modules, with armor, gratings, pipes and fittings on it. plumbing.rs finds the ways of the pipes. All that depends on the rooms alone is worked out once and kept (cladding::Layout), so equipment only moves what is around it. The shipyard makes its preview on another thread (Game::show_yard).
+
+styles.rs swaps parts of trace.wgsl and resolve.wgsl for those in src/styles, by exact text, and stops at the start if that text is gone. So trace.wgsl stays the shader of the classic look, and a change to it may need one there too. With NOMINAL_STYLES set to that folder they are read again at every start. paint.rs sets the text of hud.rs in type, and crt.rs has the shape of the curved screens. Where a panel has a Board, its switches stand on that instead of on the glass.
+
 ## Mac startup
 
 Graphics initialization waits for the first redraw. Each stage is logged by diagnostics.rs. An initialization panic is caught before returning to the native event loop, leaving the window available for closing. A native termination outside Rust may still end the process.

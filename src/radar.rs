@@ -325,9 +325,9 @@ pub fn frame(s: &Sim) -> Option<(impl Fn(Vec2) -> Option<Vec2> + '_, f32)> {
     let scale = middle.map_or(1., |c| half / (c.distance(s.pos) * s.lens()));
     Some((
         move |p: Vec2| match (screen, middle) {
-            (Some(m), Some(c)) => {
-                let at = c + (m.across * p.x + m.down * p.y) * half;
-                project(s.lens(), s.head, at - s.pos)
+            (Some(m), Some(_)) => {
+                let mid = Vec2::new(m.size.x * 0.5, half);
+                project(s.lens(), s.head, m.place(mid + p * half) - s.pos)
             }
             _ => Some(p),
         },

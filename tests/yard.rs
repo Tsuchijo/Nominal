@@ -343,6 +343,10 @@ fn ring_survives_one_cut() {
     cut(&mut s, 0);
     assert!(s.debris.bodies.is_empty());
     assert!(s.ship.pods.iter().all(|p| p.connected));
+    // Some looks brace the two halls to each other.
+    let side = s.ship.pods[hall].center.as_ivec3() + glam::IVec3::X * 32;
+    let reach = glam::IVec3::new(1, 31, 31);
+    s.hull.rect((side - reach).into(), (side + reach).into(), 0);
     let mass = s.mass;
     cut(&mut s, 1);
     assert!(!s.debris.bodies.is_empty());

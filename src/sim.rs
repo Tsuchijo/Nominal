@@ -665,7 +665,7 @@ impl Sim {
         if t < 0. || !p.is_finite() || (p - hit).abs().max_element() > 0.501 {
             return None;
         }
-        Some((m, p))
+        Some((m, panel.touched(p, d)))
     }
     pub(crate) fn panel_at(&self, material: u8, p: Vec3) -> Option<crate::ship::Panel> {
         self.ship
