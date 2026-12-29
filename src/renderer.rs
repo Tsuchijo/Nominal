@@ -187,7 +187,9 @@ impl Gpu {
             init(&all, U::STORAGE | U::COPY_DST)
         };
         // People never change, and come after all that does.
-        let people = [1, nominal::figure::GRAIN].map(nominal::figure::models).concat();
+        let smooth = nominal::figure::grain() == nominal::figure::SMOOTH;
+        let smooth = smooth || std::env::args().any(|a| a.starts_with("figures"));
+        let people = nominal::figure::atlas(smooth);
         let pieces = device.create_buffer(&w::BufferDescriptor {
             label: Some("Fragments"),
             size: (nominal::fracture::BUDGET + people.len()) as u64,

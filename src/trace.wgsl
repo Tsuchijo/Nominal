@@ -324,6 +324,19 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
 // Whether the last ray ended on the inside of the airbridge, which has lamps of its
 // own and no sun.
 var<private> lined:bool=false;
+// How much there is at a place in a smooth model, from 0 to 1.
+fn dense(first:u32,sz:vec3i,p:vec3f)->f32{
+    let q=p-.5;let i=vec3i(floor(q));let f=q-vec3f(i);
+    var sum=0.;
+    for(var k=0;k<8;k++){
+        let o=vec3i(k&1,(k>>1u)&1,k>>2u);let c=i+o;
+        if(any(c<vec3i(0))||any(c>=sz)){continue;}
+        let w=mix(1.-f,f,vec3f(o));
+        let v=u32(c.x+sz.x*(c.y+sz.y*c.z));
+        sum+=w.x*w.y*w.z*f32((pieces[first+v/4u]>>((v%4u)*8u))&255u);
+    }
+    return sum/255.;
+}
 // People, in voxels that are finer than cells. See figure.rs.
 fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
@@ -350,6 +363,41 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
             // Start close by, where numbers are small enough to be exact.
             let local=from_+dir*start;let sz=vec3i(size);
             var c=clamp(vec3i(floor(local+sign(dir)*.0005)),vec3i(0),sz-1);
+            if(handles.people[i].parts[3u*j+2u].w>.5){
+                // A rounded surface: go along until there is more than half.
+                let first=FOLK_BASE+u32(at.w);
+                let soft=first+u32((sz.x*sz.y*sz.z+3)/4);
+                var s=0.;var last=0.;
+                for(var k=0;k<200;k++){
+                    if(start+s>=far){break;}
+                    let much=dense(soft,sz,local+dir*s);
+                    if(much>.5){
+                        for(var b=0;b<5;b++){
+                            let half_=.5*(last+s);
+                            if(dense(soft,sz,local+dir*half_)>.5){s=half_;}else{last=half_;}
+                        }
+                        let p=local+dir*s;let e=vec2f(1.2,0.);
+                        let slope=vec3f(dense(soft,sz,p-e.xyy)-dense(soft,sz,p+e.xyy),
+                            dense(soft,sz,p-e.yxy)-dense(soft,sz,p+e.yxy),
+                            dense(soft,sz,p-e.yyx)-dense(soft,sz,p+e.yyx));
+                        let up=normalize(slope+vec3f(1e-6));
+                        // Its color is just below.
+                        var m=0u;
+                        for(var b=0;b<8&&m==0u;b++){
+                            let g=clamp(vec3i(floor(p-up*(.4+.5*f32(b)))),vec3i(0),sz-1);
+                            let v=u32(g.x+sz.x*(g.y+sz.y*g.z));
+                            m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
+                        }
+                        let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u));
+                        let n=turn(q,up);
+                        h=Hit(o+(start+s)*d+n*.08,n,2000u+32u*u32(info.y)+m+lamp,start+s);
+                        break;
+                    }
+                    last=s;
+                    s+=select(.1,.22,much<.02);
+                }
+                continue;
+            }
             let step_=vec3i(sign(dir));
             var next=(vec3f(c)+step(vec3f(0),dir)-local)*inv;
             var t=0.;var n=-sign(dir)*axis(lo,near);
@@ -358,7 +406,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 let m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
                 if(m!=0u){
                     // The helmet has a lamp for the face in it.
-                    let lamp=select(0u,128u,j==0u&&info.z>.5&&m<8u);
+                    let lamp=select(0u,128u,j==0u&&info.z>.5&&(m<8u||m==10u));
                     h=Hit(o+(start+t)*d,turn(q,n),2000u+32u*u32(info.y)+m+lamp,start+t);break;
                 }
                 t=min(next.x,min(next.y,next.z));
@@ -382,13 +430,15 @@ fn coat(m:u32)->vec3f{
     switch k{
         case 1u:{return vec3f(.52,.32,.17);}
         case 2u:{return vec3f(.8,.64,.47);}
-        case 3u:{return vec3f(.95,.16,.36);}
+        case 3u:{return vec3f(.98,.6,.03);}
         case 4u:{return vec3f(.018,.013,.015);}
         case 5u:{return vec3f(.92,.9,.9);}
         case 6u:{return vec3f(.82,.36,.37);}
-        case 7u:{return vec3f(.17,.085,.045);}
+        case 7u:{return vec3f(.485,.295,.155);}
         case 8u:{return select(vec3f(.84,.84,.81),vec3f(.09,.088,.09),who==2u);}
         case 9u:{return vec3f(.4,.41,.43);}
+        case 10u:{return vec3f(.17,.085,.045);}
+        case 11u:{return vec3f(.95,.16,.36);}
         case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
         case 17u:{return trims[who];}
         case 18u:{return select(select(vec3f(.85,.85,.8),vec3f(.5,.03,.02),who==2u),vec3f(.95,.6,.07),who==3u);}
@@ -598,7 +648,7 @@ fn alert(p:vec3f)->f32{
 }
 fn emission(h:Hit)->vec3f{
     let m=h.m;
-    if(m>=2128u){return coat(m-2000u)*vec3f(.5,.47,.42);}
+    if(m>=2128u){return coat(m-2000u)*vec3f(.27,.255,.23);}
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
     if(m>=90u&&m<100u){
         // The words can be read in the dark.

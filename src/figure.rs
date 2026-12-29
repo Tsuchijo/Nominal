@@ -6,8 +6,22 @@
 use crate::body::Frame;
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
-/// Voxels to a cell, each way.
+/// Voxels to a cell, each way, or SMOOTH.
 pub const GRAIN: i32 = 2;
+/// Not in voxels at all, but as a rounded surface through a finer grid.
+pub const SMOOTH: i32 = 0;
+/// Points of that grid to a cell.
+pub const FINE: i32 = 6;
+/// How people are drawn in the game. NOMINAL_FIGURES can be cells, fine or smooth, to
+/// compare them.
+pub fn grain() -> i32 {
+    static CHOICE: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
+    *CHOICE.get_or_init(|| match std::env::var("NOMINAL_FIGURES").as_deref() {
+        Ok("cells") => 1,
+        Ok("smooth") => SMOOTH,
+        _ => GRAIN,
+    })
+}
 /// What a voxel is made of. The colors are in trace.wgsl, and those from CLOTH on depend
 /// on who it is.
 mod ink {
@@ -20,6 +34,8 @@ mod ink {
     pub const HAIR: u8 = 7;
     pub const SHELL: u8 = 8;
     pub const METAL: u8 = 9;
+    pub const MOUTH: u8 = 10;
+    pub const LAMP: u8 = 11;
     pub const CLOTH: u8 = 16;
     pub const TRIM: u8 = 17;
     pub const BADGE: u8 = 18;
@@ -84,9 +100,9 @@ impl Piece {
     fn bounds(self, suited: bool) -> (IVec3, IVec3) {
         let v = IVec3::new;
         match (self, suited) {
-            (Piece::Head | Piece::Blink, false) => (v(-8, -4, -6), v(8, 8, 6)),
+            (Piece::Head | Piece::Blink, false) => (v(-8, -4, -6), v(8, 8, 7)),
             (Piece::Head | Piece::Blink, true) => (v(-7, -8, -7), v(7, 7, 8)),
-            (Piece::Torso, false) => (v(-5, -15, -3), v(5, -2, 3)),
+            (Piece::Torso, false) => (v(-5, -15, -4), v(5, -2, 3)),
             (Piece::Torso, true) => (v(-6, -15, -4), v(6, -4, 7)),
             (Piece::Tail, _) => (v(-2, -2, 0), v(2, 2, 6)),
             (Piece::Upper, _) => (v(-2, -6, -2), v(2, 2, 2)),
@@ -96,14 +112,14 @@ impl Piece {
             (Piece::Foot, _) => (v(-2, -2, -4), v(2, 1, 2)),
         }
     }
-    fn look(self, p: Vec3, suited: bool) -> u8 {
+    fn look(self, p: Vec3, suited: bool, grain: i32) -> u8 {
         let a = Vec3::new(p.x.abs(), p.y, p.z);
         match self {
             Piece::Head | Piece::Blink => {
                 let shut = self == Piece::Blink;
                 match suited {
-                    true => helmet(p).or_else(|| face(a, p, shut, true)),
-                    false => face(a, p, shut, false),
+                    true => helmet(p).or_else(|| face(a, p, shut, true, grain)),
+                    false => face(a, p, shut, false, grain),
                 }
                 .unwrap_or(0)
             }
@@ -201,6 +217,10 @@ fn foot(p: Vec3, suited: bool) -> u8 {
     }
 }
 fn jumpsuit(a: Vec3, p: Vec3) -> u8 {
+    // Fluff that does not fit into the collar.
+    if tuft(a, [0., -4.4, -1.], [0.2, -6.6, -3.], 1.2) || tuft(a, [1., -4.2, -0.8], [1.7, -5.6, -2.8], 0.9) {
+        return PALE;
+    }
     // A short neck, in an open collar.
     if boxed(a, [0., -6., -1.2], [1.3, -2.2, 1.6]) && !(a.x > 1. && p.z.abs() > 1.) {
         return FUR;
@@ -246,7 +266,7 @@ fn pack(a: Vec3, p: Vec3) -> u8 {
     if blob(p, [0., -8.9, -2.7], [1.9, 1.1, 0.8], 0.2) {
         let lamp = p.z < -3. && (-8.9..-8.2).contains(&p.y);
         return match (lamp, p.x) {
-            (true, x) if (-1.5..-0.9).contains(&x) => EYE,
+            (true, x) if (-1.5..-0.9).contains(&x) => LAMP,
             (true, x) if (0.4..1.5).contains(&x) => BAND,
             _ => SHELL,
         };
@@ -276,72 +296,118 @@ fn helmet(p: Vec3) -> Option<u8> {
         _ => Some(SHELL),
     }
 }
+/// A pointed bit of fur, from its root to its tip.
+fn tuft(p: Vec3, root: [f32; 3], tip: [f32; 3], wide: f32) -> bool {
+    let (root, tip) = (Vec3::from(root), Vec3::from(tip));
+    let way = tip - root;
+    let s = (p - root).dot(way) / way.length_squared();
+    (-0.3..=1.).contains(&s) && (p - root - way * s).length() <= wide * (1. - s.max(0.)).powf(0.8)
+}
+/// Between a ball and a box.
+fn round(p: Vec3, middle: [f32; 3], half: [f32; 3], n: f32) -> bool {
+    let q = ((p - Vec3::from(middle)) / Vec3::from(half)).abs();
+    q.x.powf(n) + q.y.powf(n) + q.z.powf(n) <= 1.
+}
+/// Somewhere from 0 to 1, the same for every voxel each time.
+fn speck(p: Vec3) -> f32 {
+    let v = (p * 2.).floor().as_ivec3();
+    let mut h = (v.x.wrapping_mul(374761393) ^ v.y.wrapping_mul(668265263) ^ v.z.wrapping_mul(1274126177)) as u32;
+    h = (h ^ (h >> 13)).wrapping_mul(1103515245);
+    ((h ^ (h >> 16)) & 1023) as f32 / 1023.
+}
 /// `a` is the same place with both sides folded onto one.
-fn face(a: Vec3, p: Vec3, shut: bool, suited: bool) -> Option<u8> {
-    // The snout is short and gets narrower and lower toward the nose.
-    let t = ((-2.2 - p.z) / 2.).clamp(0., 1.);
-    let (wide, top) = (2. - 0.8 * t, -0.7 - 0.55 * t);
-    let snout = p.z > -4.1 && p.z < -1. && a.x <= wide && p.y <= top && p.y >= -2.9 + 0.3 * t;
-    if p.z < -3.6 && p.z > -4.6 && a.x < 0.7 && p.y < -0.9 && p.y > -1.9 {
+fn face(a: Vec3, p: Vec3, shut: bool, suited: bool, grain: i32) -> Option<u8> {
+    // Nothing sticks out through the helmet.
+    if suited && p.distance(BALL.0) > BALL.1 - 1.2 {
+        return None;
+    }
+    if round(p, [0., -1.4, -4.], [0.85, 0.65, 0.75], 2.6) {
         return Some(DARK);
     }
-    if snout {
-        // Lighter below, with the mouth between.
-        let mouth = p.z < -3.4 && a.x < 0.6 && (-2.5..-2.).contains(&p.y);
-        return Some(match p.y < -1.9 {
-            _ if mouth => HAIR,
+    // The snout is short, and gets narrower toward the nose.
+    let t = ((-2. - p.z) / 2.).clamp(0., 1.);
+    let q = Vec3::new(a.x / (2.1 - 0.75 * t), (p.y + 1.85) / (1.25 - 0.3 * t), 0.);
+    if p.z > -4.1 && p.z < 0. && q.x.powf(2.6) + q.y.abs().powf(2.6) <= 1. {
+        let mouth = p.z < -3.3 && a.x < 0.6 && (-2.5..-2.).contains(&p.y);
+        return Some(match p.y < -1.8 {
+            _ if mouth => MOUTH,
             true => PALE,
             false => FUR,
         });
     }
+    // Two shades that are nearly the same, so that it looks soft.
+    let fur = if grain != SMOOTH && speck(p) > 0.82 { HAIR } else { FUR };
     if !suited {
         // Large ears that lean out to the sides, open toward the front.
-        let (base, tip) = (Vec3::new(2.4, 2.2, 0.8), Vec3::new(7.1, 6.6, 1.2));
+        let (base, tip) = (Vec3::new(2.3, 2., 0.9), Vec3::new(6.9, 7., 1.3));
         let along = (tip - base).truncate();
         let from = (a - base).truncate();
         let s = from.dot(along) / along.length_squared();
         let off = (from - along * s).length();
-        let wide = 2.1 * (1. - s) * (0.75 + 1.1 * s) + 0.12;
-        if (0. ..=1.).contains(&s) && off <= wide && (0.2..1.8).contains(&p.z) {
-            let inner = p.z < 0.7 && off < wide - 0.7 && s < 0.8;
-            return Some(if inner { PAD } else { FUR });
+        let wide = 2.2 * (1. - s) * (0.75 + 1.1 * s) + 0.1;
+        // Fluff inside of them.
+        if tuft(a, [2.7, 2.4, 0.2], [4.9, 4.4, -0.5], 0.85) {
+            return Some(PALE);
+        }
+        if (0. ..=1.).contains(&s) && off <= wide && (p.z - 1.).abs() < 0.9 - 0.35 * s {
+            let inner = p.z < 0.8 && off < wide - 0.6 && s < 0.82;
+            return Some(if inner { PAD } else { fur });
         }
     }
-    let head = blob(p, [0., 0.3, 1.], [3.9, 3.5, 3.5], 1.1);
-    // Hair: a cap, longer at the back, a fringe in points, and a tuft on top.
-    let fringe = [2.4, 2.8, 2.3, 2.8, 1.4][((a.x * 1.25) as usize).min(4)];
-    let low = match p.z {
-        z if z < -1.4 => fringe,
-        z if z < 1.5 => 1.6,
-        _ => -2.2,
-    };
-    let hair = blob(p, [0., 0.7, 1.2], [4.3, 3.7, 3.9], 1.3) && p.y > low;
-    let tuft = !suited && p.y > 4. && p.y < 6.2 && (p.x - 0.4 * (p.y - 4.)).abs() < 1.3 - 0.5 * (p.y - 4.);
-    if hair || tuft && (p.z + 0.6).abs() < 0.9 {
-        return Some(HAIR);
-    }
-    if !head {
-        return None;
-    }
-    // Large round eyes on the front of the head, with a dark line over them.
-    let e = Vec3::new(a.x - 2., p.y - 0.25, 0.);
+    // Eyes are on the front of the head, which is round.
+    let fuzz = if grain == 2 && p.z > -1. { 0.2 * speck(p) } else { 0. };
+    let half = [4.1 + fuzz, 3.9 + fuzz, 3.9 + fuzz];
+    let head = round(p, [0., 0.3, 0.9], half, 2.5);
+    let e = Vec3::new(a.x - 2.05, p.y - 0.25, 0.);
     let oval = |x: f32, y: f32, w: f32, h: f32| ((e.x - x) / w).powi(2) + ((e.y - y) / h).powi(2) < 1.;
-    if p.z < -1.4 && oval(0., 0., 1.6, 1.95) {
+    if head && grain == 1 && p.z < 0. {
+        // There are only a few voxels for them.
+        let (x, y) = (a.x.floor() as i32, p.y.floor() as i32);
+        match (x, y) {
+            (1..=3, -1) if shut => return Some(DARK),
+            (2, 0 | 1) if !shut => return Some(DARK),
+            (1..=3, -1..=1) if !shut => return Some(EYE),
+            _ => {}
+        }
+    } else if head && p.z < 0. && oval(0., 0., 1.6, 1.95) {
         // The light in them is on the same side of both.
         let glint = p.x - p.x.signum() * 2. + 0.5;
         return Some(match shut {
             true if (-0.6..0.).contains(&e.y) => DARK,
             true => FUR,
-            _ if !oval(-0.15, -0.35, 1.6, 1.85) => DARK,
-            _ if (0. ..0.5).contains(&glint) && (0.2..0.8).contains(&e.y) => WHITE,
-            _ if oval(-0.1, -0.05, 0.85, 1.25) => DARK,
-            _ if oval(-0.1, -0.1, 1.2, 1.6) => EYE,
-            _ => WHITE,
+            _ if !oval(-0.1, -0.35, 1.65, 1.85) => DARK,
+            _ if (0. ..0.5).contains(&glint) && (0.2..1.).contains(&e.y) => WHITE,
+            _ if oval(-0.05, -0.05, 0.75, 1.3) => DARK,
+            _ => EYE,
         });
     }
-    Some(match p.y < -1.6 && p.z < 0. {
+    // Tufts: cheeks, then a crest that falls over the forehead, then the back.
+    if tuft(a, [3., -1.2, 0.3], [5.7, -2.7, 0.7], 1.5) {
+        return Some(PALE);
+    }
+    let sides = [
+        ([3.2, 0., 1.2], [5.4, -0.9, 2.2], 1.2),
+        ([2.4, 2.8, 2.4], [3.9, 3., 4.6], 1.2),
+        ([1.8, 0.8, 3.6], [2.5, 0.1, 5.8], 1.4),
+        ([1.4, -1.6, 3.2], [1.7, -3.4, 4.8], 1.3),
+    ];
+    let middle = [
+        ([0.1, 3.4, -0.6], [0.9, 6.7, -1.5], 1.3),
+        ([-0.9, 3.5, 0.2], [-1.9, 6., 0.1], 1.2),
+        ([0.9, 3.4, 1.2], [1.9, 5.6, 2.1], 1.2),
+        ([0.2, 3.3, -1.6], [0.5, 2., -3.9], 1.1),
+        ([-1., 3.3, -1.5], [-1.5, 2.6, -3.5], 1.),
+        ([1.2, 3.3, -1.4], [2.1, 2.7, -3.3], 0.9),
+        ([0., 2.4, 3.6], [0.2, 2.5, 6.4], 1.4),
+        ([0., -0.8, 3.8], [-0.2, -2.2, 6.2], 1.4),
+    ];
+    let own = |q: Vec3| move |t: &([f32; 3], [f32; 3], f32)| tuft(q, t.0, t.1, t.2);
+    if sides.iter().any(own(a)) || middle.iter().any(own(p)) {
+        return Some(fur);
+    }
+    head.then_some(match p.y < -1.7 && p.z < 1. {
         true => PALE,
-        false => FUR,
+        false => fur,
     })
 }
 /// Size of a piece in voxels, and where it begins among `models`.
@@ -350,33 +416,84 @@ fn place(piece: Piece, suited: bool, grain: i32) -> (IVec3, usize) {
     for coat in [false, true] {
         for p in PIECES {
             let (lo, hi) = p.bounds(coat);
-            let size = (hi - lo) * grain;
+            let size = (hi - lo) * if grain == SMOOTH { FINE } else { grain };
             if (p, coat) == (piece, suited) {
                 return (size, at);
             }
-            at += (size.element_product() as usize).next_multiple_of(4);
+            // Smooth ones have as many bytes again.
+            let each = if grain == SMOOTH { 2 } else { 1 };
+            at += (size.element_product() as usize).next_multiple_of(4) * each;
         }
     }
     unreachable!()
 }
+/// Bytes of all models of one kind.
+pub fn bytes(grain: i32) -> usize {
+    let (size, at) = place(Piece::Foot, true, grain);
+    let each = if grain == SMOOTH { 2 } else { 1 };
+    at + (size.element_product() as usize).next_multiple_of(4) * each
+}
+/// Where the models of one kind begin among all of them.
+pub fn first(grain: i32) -> usize {
+    match grain {
+        1 => 0,
+        SMOOTH => bytes(1) + bytes(2),
+        _ => bytes(1),
+    }
+}
+/// All models, with the smooth ones only if they are asked for.
+pub fn atlas(smooth: bool) -> Vec<u8> {
+    let mut out = [models(1), models(2)].concat();
+    if smooth {
+        out.extend(models(SMOOTH));
+    }
+    out
+}
 pub fn models(grain: i32) -> Vec<u8> {
     let mut out = Vec::new();
+    let fine = if grain == SMOOTH { FINE } else { grain };
     for suited in [false, true] {
         for piece in PIECES {
             let (lo, hi) = piece.bounds(suited);
-            let size = (hi - lo) * grain;
+            let size = (hi - lo) * fine;
+            let from = out.len();
             for z in 0..size.z {
                 for y in 0..size.y {
                     for x in 0..size.x {
-                        let p = (IVec3::new(x, y, z).as_vec3() + 0.5) / grain as f32;
-                        out.push(piece.look(lo.as_vec3() + p, suited));
+                        let p = (IVec3::new(x, y, z).as_vec3() + 0.5) / fine as f32;
+                        out.push(piece.look(lo.as_vec3() + p, suited, grain));
                     }
                 }
             }
             out.resize(out.len().next_multiple_of(4), 0);
+            if grain == SMOOTH {
+                let soft = soften(&out[from..], size);
+                out.extend(soft);
+                out.resize(out.len().next_multiple_of(4), 0);
+            }
         }
     }
     out
+}
+/// How much there is around every point, from 0 to 255. Halfway is the surface.
+fn soften(cells: &[u8], size: IVec3) -> Vec<u8> {
+    let n = size.element_product() as usize;
+    let mut now: Vec<f32> = cells[..n].iter().map(|c| (*c != 0) as u8 as f32).collect();
+    let steps = [(1, size.x), (size.x, size.y), (size.x * size.y, size.z)];
+    for (step, long) in steps {
+        for _ in 0..2 {
+            let was = now.clone();
+            for (i, v) in now.iter_mut().enumerate() {
+                let at = i as i32 / step % long;
+                let near = |k: i32| match (0..long).contains(&(at + k)) {
+                    true => was[(i as i32 + k * step) as usize],
+                    false => 0.,
+                };
+                *v = (near(-1) + near(0) + near(1)) / 3.;
+            }
+        }
+    }
+    now.into_iter().map(|v| (v * 255.) as u8).collect()
 }
 /// What somebody is doing, as far as it shows.
 #[derive(Clone, Copy, Debug)]
@@ -554,6 +671,7 @@ mod tests {
             let all = models(grain);
             let (size, at) = place(Piece::Foot, true, grain);
             assert_eq!(all.len(), at + (size.element_product() as usize).next_multiple_of(4));
+            assert_eq!(all.len(), bytes(grain));
             for suited in [false, true] {
                 for p in PIECES {
                     let (size, at) = place(p, suited, grain);
@@ -579,7 +697,7 @@ mod tests {
                                     continue;
                                 }
                                 let p = lo.as_vec3() + (v.as_vec3() + 0.5) / grain as f32;
-                                assert_eq!(piece.look(p, suited), 0, "{piece:?} {suited} {p}");
+                                assert_eq!(piece.look(p, suited, grain), 0, "{piece:?} {suited} {p}");
                             }
                         }
                     }

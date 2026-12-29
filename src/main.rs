@@ -327,19 +327,21 @@ impl Game {
         for (p, a) in all.iter().zip(rows[FOLK_AT..].chunks_mut(FOLK_ROWS)) {
             let mut put = |i: usize, v: glam::Vec4| a[i] = v.to_array().map(f32::to_bits);
             let parts = figure::pose(&p.frame, p.head, &p.act, p.grain);
-            let first = if p.grain == 1 { 0 } else { figure::models(1).len() };
+            let first = figure::first(p.grain);
+            let smooth = p.grain == figure::SMOOTH;
+            let fine = if smooth { figure::FINE } else { p.grain } as f32;
             let middle = p.frame.eye + p.frame.trunk * Vec3::NEG_Y * 10.;
             let mut round: f32 = 0.;
             for (k, (at, turn, size, offset)) in parts.into_iter().enumerate() {
-                let half = size.as_vec3().length() * 0.5 / p.grain as f32;
+                let half = size.as_vec3().length() * 0.5 / fine;
                 round = round.max(at.distance(middle) + half);
                 put(4 + 3 * k, at.extend(((first + offset) / 4) as f32));
                 put(5 + 3 * k, turn.into());
-                put(6 + 3 * k, size.as_vec3().extend(0.));
+                put(6 + 3 * k, size.as_vec3().extend(smooth as u8 as f32));
             }
             let visor = p.act.suited as u8 as f32;
             put(0, middle.extend(round));
-            put(1, glam::Vec4::new(parts.len() as f32, p.livery as usize as f32, visor, p.grain as f32));
+            put(1, glam::Vec4::new(parts.len() as f32, p.livery as usize as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
@@ -448,7 +450,7 @@ impl Game {
                 limp,
                 suited: m.crew.suited,
             };
-            out.push(Posed { frame, head, act, livery, grain: figure::GRAIN });
+            out.push(Posed { frame, head, act, livery, grain: figure::grain() });
         }
         self.gaits = gaits;
         out
@@ -1754,40 +1756,41 @@ fn figures_view(game: &mut Game, view: &str) {
     let plain = Act { time: 1., ..Default::default() };
     let suited = Act { suited: true, ..plain };
     // Nobody looks quite away from the eye, which is on the +Z side.
-    let (front, side, back) = (std::f32::consts::PI, 1.9, 0.35);
+    let (front, back) = (std::f32::consts::PI, 0.35);
     let mut out = Vec::new();
     let (mut at, mut to) = (Vec3::new(32., 2., 98.), Vec3::new(32., -11., 48.));
     match view {
+        // Fine voxels, whole cells and smooth, from the front and from behind.
         "figures" | "figures-suit" => {
             let act = if view == "figures" { plain } else { suited };
-            for (k, turn) in [front - 0.35, side, back].into_iter().enumerate() {
-                for (g, grain) in [2, 1].into_iter().enumerate() {
-                    let x = 5. + 11. * k as f32 + 33. * g as f32;
-                    out.push(stand(x - 0.5, 48., turn, act, Livery::First, grain));
+            for (g, grain) in [2, 1, figure::SMOOTH].into_iter().enumerate() {
+                for (k, turn) in [front - 0.35, back].into_iter().enumerate() {
+                    let x = 2. + 22. * g as f32 + 10. * k as f32;
+                    out.push(stand(x, 48., turn, act, Livery::First, grain));
                 }
             }
         }
-        // Up close: with and without the helmet.
-        "figures-face" => {
-            for (k, act) in [plain, suited].into_iter().enumerate() {
-                for (j, turn) in [front - 0.5, 1.75].into_iter().enumerate() {
-                    let x = 11. + 14. * (2 * k + j) as f32;
-                    out.push(stand(x, 48., turn, act, Livery::First, figure::GRAIN));
-                }
+        // The same up close.
+        "figures-face" | "figures-side" | "figures-helmet" => {
+            let turn = if view == "figures-side" { 1.75 } else { front - 0.3 };
+            let act = if view == "figures-helmet" { suited } else { plain };
+            for (g, grain) in [2, 1, figure::SMOOTH].into_iter().enumerate() {
+                out.push(stand(15. + 17. * g as f32, 48., turn, act, Livery::First, grain));
             }
-            (at, to) = (Vec3::new(32., 2., 80.), Vec3::new(32., -1., 48.));
+            (at, to) = (Vec3::new(32., 2., 73.), Vec3::new(32., -1., 48.));
         }
         // Everybody's clothes, walking, afloat and seated.
         _ => {
+            let grain = if view == "figures-smooth" { figure::SMOOTH } else { figure::GRAIN };
             let walk = |stride: f32, speed: f32, turn: f32| Act {
                 stride,
                 speed: Quat::from_rotation_y(turn) * Vec3::NEG_Z * speed,
                 ..plain
             };
-            out.push(stand(-2., 44., 2.2, walk(0.05, 45., 2.2), Livery::Staff, 2));
-            out.push(stand(12., 44., 2.6, Act { suited: true, ..walk(0.3, 45., 2.6) }, Livery::Second, 2));
+            out.push(stand(-2., 44., 2.2, walk(0.05, 45., 2.2), Livery::Staff, grain));
+            out.push(stand(12., 44., 2.6, Act { suited: true, ..walk(0.3, 45., 2.6) }, Livery::Second, grain));
             let mut gun = Act { suited: true, ..plain };
-            let raider = stand(25., 44., 2.7, gun, Livery::Raider, 2);
+            let raider = stand(25., 44., 2.7, gun, Livery::Raider, grain);
             let hand = |p: Vec3| Some(raider.frame.eye + raider.head * p);
             gun.hold = [hand(Vec3::new(1.8, -7., -4.6)), hand(Vec3::new(0.8, -6.6, -7.6))];
             out.push(Posed { act: gun, ..raider });
@@ -1795,13 +1798,13 @@ fn figures_view(game: &mut Game, view: &str) {
                 (39., 2., 2.4, plain, Livery::First),
                 (53., 4., 1.8, Act { time: 3., ..suited }, Livery::First),
             ] {
-                let mut p = stand(x, 46., turn, act, livery, 2);
+                let mut p = stand(x, 46., turn, act, livery, grain);
                 p.frame.eye.y += y;
                 p.act.floor = None;
                 out.push(p);
             }
             let sit = Act { sit: Some([0.3, 0.2, 0., 0.]), ..plain };
-            out.push(stand(67., 46., 2.2, sit, Livery::Second, 2));
+            out.push(stand(67., 46., 2.2, sit, Livery::Second, grain));
         }
     }
     let base = Vec3::new(hall.x - 20., floor + 26., hall.z);
