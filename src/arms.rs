@@ -438,6 +438,8 @@ fn made(tool: Tool, p: Vec3) -> u8 {
     let post = |z: f32, r: f32, y: [f32; 2]| p.x.hypot(p.z - z) < r && (y[0]..y[1]).contains(&p.y);
     let disk = |y: f32, z: f32, r: f32| (p.y - y).hypot(p.z - z) < r;
     let handle = tool != Tool::Extinguisher && on(0.5, [-1.8, 1.4], [-0.5, 0.6]);
+    // The color that it has in the catalog.
+    let red = crate::press::PAINT + crate::modules::item("EXTINGUISHER").unwrap_or(0) as u8;
     match tool {
         _ if handle => 4,
         Tool::Pistol => match () {
@@ -464,8 +466,8 @@ fn made(tool: Tool, p: Vec3) -> u8 {
             _ if on(0.5, [1.4, 2.2], [-1., 0.7]) => 3,
             _ if along(1.8, 0.4, [-3., -1.]) => 4,
             _ if post(0., 1.5, [-5.6, -4.6]) => 1,
-            _ if post(0., 1.5, [-7.7, -2.3]) => 5,
-            _ if post(0., 1.2, [-8., -1.6]) => 5,
+            _ if post(0., 1.5, [-7.7, -2.3]) => red,
+            _ if post(0., 1.2, [-8., -1.6]) => red,
             _ => 0,
         },
         // A dark housing with a lens in front, cooling ribs and an orange stripe.
