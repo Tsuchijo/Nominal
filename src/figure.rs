@@ -4,7 +4,7 @@
 //! Every piece is described in cells from the joint it turns about, with up along Y and
 //! the front along -Z, and then cut into voxels of whatever size.
 use crate::body::Frame;
-use glam::{IVec3, Quat, Vec3};
+use glam::{IVec3, Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 /// Voxels to a cell, each way, or SMOOTH. People are made of whole cells, like ships.
 pub const GRAIN: i32 = 1;
@@ -629,6 +629,19 @@ fn soften(cells: &[u8], size: IVec3) -> Vec<u8> {
     }
     now.into_iter().map(|v| (v * 255.) as u8).collect()
 }
+/// Where somebody at a desk looks next, right and up in radians, and for how many seconds.
+/// Mostly at the large screen, now and then at those beside it, or down at the panel.
+pub fn glance(id: u32, count: u32) -> (Vec2, f32) {
+    let n = mixed(mixed(id ^ 0x91a2) ^ count.wrapping_mul(7919));
+    let part = |shift: u32| (n >> shift & 255) as f32 / 255.;
+    let (a, b) = (part(8) * 2. - 1., part(16) * 2. - 1.);
+    let time = 0.5 + 1.9 * part(24) * part(24);
+    match n % 10 {
+        0 | 1 => (Vec2::new(0.8 * a.signum(), 0.3 * b), time * 0.8),
+        2 => (Vec2::new(0.3 * a, -0.6), time * 0.8),
+        _ => (Vec2::new(0.45 * a, 0.27 * b), time),
+    }
+}
 /// How far eyes are closed at a time: they blink every few seconds.
 pub fn blink(time: f32) -> f32 {
     let t = time.rem_euclid(4.3) / 0.1 - 1.;
@@ -712,6 +725,8 @@ pub struct Act {
     /// How far the eyes are closed, and what the brows say: 1 is anger and -1 is pain.
     pub shut: f32,
     pub mood: f32,
+    /// Where the pupils are, right and up from the middle, and how hard they look.
+    pub gaze: Vec3,
     /// How far the mouth is open.
     pub open: f32,
     /// Where the right hand holds something, and the left one.
@@ -741,6 +756,7 @@ impl Default for Act {
             idle: false,
             shut: 0.,
             mood: 0.,
+            gaze: Vec3::ZERO,
             open: 0.,
             hold: [None; 2],
             grip: [None; 2],

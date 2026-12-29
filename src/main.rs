@@ -70,7 +70,7 @@ const HANDLES: usize = 48;
 const FOLK_AT: usize = 1 + 6 * HANDLES;
 const HANDLE_ROWS: usize = FOLK_AT + PEOPLE * FOLK_ROWS;
 /// Rows for each of the people, who come after the switches.
-const FOLK_ROWS: usize = 6 + 3 * figure::COUNT;
+const FOLK_ROWS: usize = 7 + 3 * figure::COUNT;
 const SEEN: f32 = 220.;
 /// Seconds that a switch takes to go over.
 const THROW: f32 = 0.16;
@@ -181,6 +181,13 @@ struct Gait {
     wall: [Option<Vec3>; 2],
     palm: [Vec3; 2],
     grasp: [f32; 2],
+    /// How many things on their desk they have looked at, for how much longer they look
+    /// at this one, and how far eyes and head have turned to it, right and up.
+    glances: u32,
+    watch: f32,
+    eyes: glam::Vec2,
+    neck: glam::Vec2,
+    focus: f32,
 }
 /// Somebody as they are drawn: their body, head, what they do, clothes and voxels.
 #[derive(Clone, Copy)]
@@ -381,9 +388,9 @@ impl Game {
             for (k, &(at, turn, size, offset)) in parts.iter().enumerate() {
                 let half = size.as_vec3().length() * 0.5 / fine;
                 round = round.max(at.distance(middle) + half);
-                put(6 + 3 * k, at.extend(((first + offset) / 4) as f32));
-                put(7 + 3 * k, turn.into());
-                put(8 + 3 * k, size.as_vec3().extend(smooth as u8 as f32));
+                put(7 + 3 * k, at.extend(((first + offset) / 4) as f32));
+                put(8 + 3 * k, turn.into());
+                put(9 + 3 * k, size.as_vec3().extend(smooth as u8 as f32));
             }
             // The part after the point is how far the mouth is open.
             let suited = p.act.suited && !p.arms;
@@ -399,6 +406,7 @@ impl Game {
             // No face or badge goes with arms alone, so those are put out of sight.
             let face = p.frame.eye + Vec3::Y * if p.arms { 1e4 } else { 0. };
             put(4, face.extend(p.name.len().min(16) as f32));
+            put(6, p.act.gaze.extend(0.));
             for (k, b) in p.name.bytes().take(16).enumerate() {
                 a[5][k / 4] |= (b.to_ascii_uppercase() as u32) << (8 * (k % 4));
             }
@@ -448,7 +456,7 @@ impl Game {
             let own = nominal::body::Frame::new(m.pos, ahead, m.crew.posture);
             let mut frame = link.map_or(own, |l| own.moved(l, true));
             let back = link.map_or(glam::Quat::IDENTITY, |l| l.turn.inverse());
-            let head = (back * m.head).normalize();
+            let mut head = (back * m.head).normalize();
             let near = |p: Vec3| frame.eye.distance(p) < NEAR;
             if !near(s.pos) && !watched.is_some_and(|w| near(w)) {
                 continue;
@@ -474,6 +482,11 @@ impl Game {
                 wall: [None; 2],
                 palm: [Vec3::ZERO; 2],
                 grasp: [0.; 2],
+                glances: 0,
+                watch: 0.,
+                eyes: glam::Vec2::ZERO,
+                neck: glam::Vec2::ZERO,
+                focus: 0.,
                 speed: m.velocity,
                 stride: 0.,
                 floor: None,
@@ -615,6 +628,35 @@ impl Game {
                 (_, Some(f)) => figure::hair_of(seed ^ f.uid.wrapping_mul(7919), m.id as u32),
                 _ => m.look.map_or(0, |l| l.hair),
             };
+            // At a desk the eyes go from one thing to the next and the head comes after,
+            // unless they really turn it.
+            let arms = seated && m.slot == s.slot && m.id == s.id;
+            let works = post.is_some() && !limp && m.mode != Mode::Console(Role::Passenger);
+            let away = m.head.angle_between(ahead);
+            let ease = |rate: f32| if dt.is_none() { 1. } else { 1. - (-rate * step).exp() };
+            let mut to = glam::Vec2::ZERO;
+            if works && !arms && away < 0.1 {
+                if seen {
+                    g.watch -= step;
+                }
+                if g.watch < 0. {
+                    g.glances = g.glances.wrapping_add(1);
+                    g.watch = figure::glance(m.id as u32, g.glances).1;
+                }
+                to = figure::glance(m.id as u32, g.glances).0;
+            }
+            if seen {
+                g.neck += (to * 0.6 - g.neck) * ease(7.);
+                g.eyes += (to - g.eyes) * ease(28.);
+                // Whoever works on something with a tool looks closely as well.
+                let hard = if works { 1. } else if m.input.trigger && armed { 0.8 } else { 0. };
+                g.focus += (hard - g.focus) * ease(6.);
+            }
+            if g.focus < 0.01 && !works {
+                g.focus = 0.;
+            }
+            head *= glam::Quat::from_rotation_y(-g.neck.x) * glam::Quat::from_rotation_x(g.neck.y);
+            let pupils = ((g.eyes - g.neck) * 0.9).clamp_length_max(0.3);
             let mut grip = [None; 2];
             // Hands on the controllers, as long as those are within reach.
             if let Some((at, ship)) = post.filter(|_| seated && !limp) {
@@ -626,6 +668,8 @@ impl Game {
                     let to = to.map(|p| link.map_or(p, |l| l.back(p)));
                     let from = figure::shoulder(&frame, 1. - 2. * k as f32);
                     grip[k] = to.filter(|p| p.distance(from) < figure::SPAN + 1.).map(|p| (p, 1.));
+                    // Fingers go all the way around these.
+                    grip[k] = grip[k].map(|(p, _)| (p + (p - from).normalize() * 0.9, 1.));
                 }
             }
             // Or on what they carry.
@@ -673,6 +717,7 @@ impl Game {
             }
             gaits.insert(m.id, g);
             let act = Act {
+                gaze: pupils.extend(g.focus),
                 grip,
                 twist,
                 shuffle: g.shuffle,
@@ -706,12 +751,11 @@ impl Game {
                 Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
                 _ => "",
             };
-            let arms = seated && m.slot == s.slot && m.id == s.id;
             if arms && grip == [None; 2] {
                 continue;
             }
             // Nor does a picture with nothing else in it have to begin again for a blink.
-            let act = if arms { Act { shut: 0., open: 0., ..act } } else { act };
+            let act = if arms { Act { shut: 0., open: 0., gaze: Vec3::ZERO, ..act } } else { act };
             out.push(Posed { arms, frame, head, act, livery, grain: figure::grain(), fur, eyes, name });
         }
         self.gaits = gaits;
@@ -1745,7 +1789,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         design,
         7,
         1,
-        matches!(view, "mate" | "mate-seat" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
+        matches!(view, "mate" | "mate-seat" | "mate-desk" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
             || view.starts_with("mate-jump-"),
     );
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
@@ -1829,14 +1873,18 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             m.head = glam::Quat::from_rotation_y(2.6);
         }
         // A friend at the helm, and one outside.
-        "mate-seat" => {
+        "mate-seat" | "mate-desk" => {
             let mount = s.ship.pods[0].mount;
             let m = s.mate.as_mut().unwrap();
             (m.pos, m.head, m.station) = (mount.seat, mount.facing, 0);
             m.mode = Mode::Console(Role::Bridge);
             m.crew.posture.tuck = 1.;
             let side = mount.facing * Vec3::X;
-            look(s, mount.seat + side * 24. + Vec3::new(0., 5., -3.), mount.seat - Vec3::Y * 7.);
+            let from = match view {
+                "mate-desk" => mount.facing * Vec3::new(15., 5., -17.),
+                _ => side * 24. + Vec3::new(0., 5., -3.),
+            };
+            look(s, mount.seat + from, mount.seat - Vec3::Y * if view == "mate-desk" { 3. } else { 7. });
         }
         "mate-eva" => {
             let c = s.ship.pods[0].center + Vec3::new(0., 120., 0.);
@@ -2224,6 +2272,16 @@ fn figures_view(game: &mut Game, view: &str) {
                 out.push(p);
             }
             (at, to) = (Vec3::new(32., -4., 88.), Vec3::new(32., -7., 48.));
+        }
+        // At rest, concentrating, and looking around with that.
+        "figures-focus" => {
+            for (k, gaze) in [[0., 0., 0.], [0., 0., 1.], [0.28, 0.05, 1.], [-0.28, 0., 1.], [0., -0.26, 1.]].into_iter().enumerate() {
+                let act = Act { gaze: gaze.into(), ..plain };
+                let mut p = stand(8. + 12. * k as f32, 48., front, act, Livery::Crew(k as u8), figure::grain());
+                p.fur = [4, 10, 1, 7, 16][k];
+                out.push(p);
+            }
+            (at, to) = (Vec3::new(32., 0., 74.), Vec3::new(32., -2., 48.));
         }
         // Turning on the spot, a landing, and bad legs, standing and walking.
         "figures-steps" => {
@@ -2933,7 +2991,7 @@ fn custom_view(
         "drone-bay" | "drone-open" | "drone-desk" | "drone-tools" | "drone-repair"
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
-        "job" | "mate" | "mate-seat" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
+        "job" | "mate" | "mate-seat" | "mate-desk" | "mate-eva" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"
         | "button" | "cage" | "cage-full" => job_view(s, &design, view),
         // Small asteroids on the way to a hostile ship.

@@ -389,10 +389,10 @@ fn into_ball(e:vec3f,r:vec3f,size:f32)->f32{
 }
 // How far a place on an eye is below the upper lid and above the lower one, and how high
 // the edge of the upper one is there. The lower one only comes up to close the eye.
-fn opening(u:vec3f,shut:f32,mood:f32)->vec3f{
+fn opening(u:vec3f,shut:f32,mood:f32,focus:f32)->vec3f{
     let c=sqrt(max(0.,1.-u.x*u.x/1.3));let tilt=.1*u.x;
     // Shut, both meet in a curve that hangs down.
-    let up=mix(.62-.08*abs(mood),-.45,shut)*c+tilt;
+    let up=mix(.62-.08*abs(mood)-.2*focus,-.45,shut)*c+tilt;
     let low=mix(-1.4,-.45,shut*shut)*c+tilt;
     return vec3f((up-u.y)*max(.5,c),(u.y-low)*max(.5,c),up);
 }
@@ -403,6 +403,7 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     var best=vec4f(0.,0.,0.,most);
     let info=handles.people[i].info;
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
+    let gaze=handles.people[i].gaze;
     // The nose, smaller than whole cells could make it.
     let n0=o-vec3f(0.,-1.32,-4.1);
     var nose=vec4f(0.,0.,0.,-1.);
@@ -421,9 +422,9 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         // They look a little to the sides.
         let way=vec3f(.24*s,0.,-.971);let side=vec3f(.971*s,0.,.24);
         // The brow: level and a little up at rest, down to the nose in anger, and up
-        // there in pain.
-        let tilt=-.02+select(.42,.5,mood>0.)*mood;
-        let high=2.5-.42*max(0.,mood)+.12*max(0.,-mood)-.16*shut;
+        // there in pain. Somebody who concentrates draws it down a little.
+        let tilt=-.02+select(.42,.5,mood>0.)*mood+.07*gaze.z;
+        let high=2.5-.2*gaze.z-.42*max(0.,mood)+.12*max(0.,-mood)-.16*shut;
         let long=vec3f(side.x*cos(tilt),sin(tilt),side.z*cos(tilt));
         let over=cross(way,long)*s;
         let b0=o-vec3f(2.1*s,high,-2.65);
@@ -449,17 +450,17 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         var t=into_ball(e,r,EYE_LID);
         if(t<=0.||t>=best.w){continue;}
         var u=e+r*t;
-        var gap=opening(u,shut,mood);
+        var gap=opening(u,shut,mood,gaze.z);
         var m=1u;
         if(gap.x>0.&&gap.y>0.){
             // Between the lids.
             t=into_ball(e,r,1.);
             if(t<=0.||t>=best.w){continue;}
             u=e+r*t;
-            gap=opening(u,shut,mood);
+            gap=opening(u,shut,mood,gaze.z);
             m=3u;
             // Large round pupils.
-            let q=(u.xy+vec2f(0.,.04))/vec2f(.47,.58);
+            let q=(u.xy-vec2f(gaze.x*s,gaze.y-.04))/vec2f(.47,.58);
             if(u.z<.12){m=1u;}
             else if(dot(q,q)<1.){m=4u;}
             else if(dot(u.xy,u.xy)>.72||gap.x<.12){m=12u;}
