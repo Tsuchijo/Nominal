@@ -7,9 +7,10 @@ use crate::{
     gunnery::Shot,
     sim::{Mode, Sim, Tool, DT},
     torpedo::Flash,
+    tune::*,
 };
 use glam::{IVec3, Vec3};
-/// How one hand weapon works. Everything to adjust for gameplay balance.
+/// How one hand weapon works. The numbers are in balance.toml.
 #[derive(Clone, Copy, Debug)]
 pub struct Make {
     /// Rounds in a magazine, and all that somebody carries.
@@ -25,49 +26,49 @@ pub struct Make {
     pub harm: f32,
     /// Speed it gives whoever fires it, in cells per second.
     kick: f32,
+    /// Metres per second, and seconds before a round is spent.
+    speed: f32,
+    life: f32,
 }
-pub const PISTOL: Make = Make {
-    clip: 12,
-    most: 60,
-    cycle: 0.22,
-    reload: 1.4,
-    pellets: 1,
-    spread: 0.008,
-    harm: 0.3,
-    kick: 4.,
-};
-pub const SHOTGUN: Make = Make {
-    clip: 6,
-    most: 30,
-    cycle: 0.85,
-    reload: 2.4,
-    pellets: 9,
-    spread: 0.06,
-    harm: 0.14,
-    kick: 22.,
-};
-/// Metres per second, and seconds before a round is spent.
-const SPEED: f32 = 280.;
-const LIFE: f32 = 0.8;
-/// Seconds of spray in a full extinguisher, how far that reaches in cells, how
-/// wide, and how quickly it puts a fire out.
-pub const BOTTLE: f32 = 14.;
-const REACH: f32 = 75.;
-const CONE: f32 = 0.3;
-const DOUSE: f32 = 1.1;
+impl Make {
+    fn pistol() -> Self {
+        Self {
+            clip: PISTOL_CLIP.count() as u32,
+            most: PISTOL_MOST.count() as u32,
+            cycle: PISTOL_CYCLE.get(),
+            reload: PISTOL_RELOAD.get(),
+            pellets: PISTOL_PELLETS.count() as u32,
+            spread: PISTOL_SPREAD.get(),
+            harm: PISTOL_HARM.get(),
+            kick: PISTOL_KICK.get(),
+            speed: PISTOL_SPEED.get(),
+            life: PISTOL_LIFE.get(),
+        }
+    }
+    fn shotgun() -> Self {
+        Self {
+            clip: SHOTGUN_CLIP.count() as u32,
+            most: SHOTGUN_MOST.count() as u32,
+            cycle: SHOTGUN_CYCLE.get(),
+            reload: SHOTGUN_RELOAD.get(),
+            pellets: SHOTGUN_PELLETS.count() as u32,
+            spread: SHOTGUN_SPREAD.get(),
+            harm: SHOTGUN_HARM.get(),
+            kick: SHOTGUN_KICK.get(),
+            speed: SHOTGUN_SPEED.get(),
+            life: SHOTGUN_LIFE.get(),
+        }
+    }
+}
 /// Seconds of oxygen in an emergency pack.
 pub const PACK: f32 = 120.;
-/// Farthest a charge can be stuck on, the seconds until it goes off, the hole it
-/// makes and how deep, in cells. A docked wall is about twenty thick.
+/// Farthest a charge can be stuck on, in cells.
 const ARM: f32 = 48.;
-pub const FUSE: f32 = 5.;
-const HOLE: f32 = 21.;
-const DEPTH: f32 = 26.;
 impl Tool {
     pub fn make(self) -> Option<Make> {
         match self {
-            Tool::Pistol => Some(PISTOL),
-            Tool::Shotgun => Some(SHOTGUN),
+            Tool::Pistol => Some(Make::pistol()),
+            Tool::Shotgun => Some(Make::shotgun()),
             _ => None,
         }
     }
@@ -128,7 +129,7 @@ impl Arms {
         if let Some(m) = t.make() {
             *self.hold(t) = Rounds::of(left.unwrap_or(m.most), m);
         } else if t == Tool::Extinguisher {
-            self.bottle = left.unwrap_or(100) as f32 * 0.01 * BOTTLE;
+            self.bottle = left.unwrap_or(100) as f32 * 0.01 * SPRAY_TIME.get();
         }
     }
     /// Fill one up.
@@ -141,7 +142,7 @@ impl Arms {
     /// What is left in one, for putting it away.
     pub(crate) fn left(&self, t: Tool) -> Option<u32> {
         if t == Tool::Extinguisher {
-            return Some((self.bottle / BOTTLE * 100.).ceil() as u32);
+            return Some((self.bottle / SPRAY_TIME.get() * 100.).ceil() as u32);
         }
         t.make().map(|_| self.rounds(t).all())
     }
@@ -238,6 +239,7 @@ impl Sim {
         let r = self.arms.hold(self.tool);
         r.clip -= 1;
         self.arms.wait = m.cycle;
+        self.count_shot();
         self.discharge(m);
     }
     fn discharge(&mut self, m: Make) {
@@ -256,9 +258,9 @@ impl Sim {
             self.ordnance.shots.push(Shot {
                 gunner: self.id,
                 harm: Some(m.harm),
-                life: LIFE,
+                life: m.life,
                 radius: 0.4,
-                ..Shot::shell(from, own + d * SPEED, self.slot)
+                ..Shot::shell(from, own + d * m.speed, self.slot)
             });
         }
         let tip = from + way * 0.25;
@@ -289,10 +291,14 @@ impl Sim {
         let hull = &self.hull;
         for f in &mut self.fires {
             let to = f.pos - eye;
-            let near = to.length() < REACH && to.angle_between(ahead) < CONE.max(6. / to.length());
-            let wall = hull.pick_within(eye, to.normalize_or_zero(), to.length() - 7.);
-            if near && wall.is_none() {
-                f.size -= DOUSE * DT;
+            let far = to.length();
+            // Right at one's feet the cone would be too thin.
+            let near = far < SPRAY_REACH.get() && to.angle_between(ahead) < SPRAY_WIDTH.get().max(6. / far);
+            // It gets around and under furniture, but not through a wall.
+            let solid = |n: &i32| hull.get((eye + to * (*n as f32 / far)).floor().as_ivec3()) != 0;
+            let thick = || (0..(far - 4.) as i32).filter(solid).count();
+            if near && thick() <= SPRAY_THROUGH.count() {
+                f.size -= SPRAY_STRENGTH.get() * DT;
             }
         }
         self.fires.retain(|f| f.size > 0.);
@@ -310,8 +316,9 @@ impl Sim {
             slot: hit.ship,
             at: hit.at - hit.dir,
             dir: hit.dir,
-            left: FUSE,
+            left: CHARGE_FUSE.get(),
         });
+        self.count_shot();
         self.notify("CHARGE SET   /   GET BACK");
         true
     }
@@ -330,7 +337,7 @@ impl Sim {
         }
     }
     fn breach_wall(&mut self, c: Charge) {
-        self.gouge(c.at - c.dir * 3., c.at + c.dir * DEPTH, HOLE);
+        self.gouge(c.at - c.dir * 3., c.at + c.dir * CHARGE_DEPTH.get(), CHARGE_HOLE.get());
         self.crack();
         let at = self.global(c.at);
         for (life, size, hot) in [(0.5, 1.6, true), (0.15, 3., false)] {
@@ -344,9 +351,9 @@ impl Sim {
             });
         }
         let kill = "A BREACHING CHARGE";
-        self.concuss(c.at - c.dir * 4., 26., 1.1, kill);
-        self.concuss(c.at + c.dir * (DEPTH + 6.), 30., 0.8, kill);
-        self.spall(c.at + c.dir * DEPTH, c.dir, 26);
+        self.concuss(c.at - c.dir * 4., CHARGE_SHOCK_REACH.get(), CHARGE_SHOCK.get(), kill);
+        self.concuss(c.at + c.dir * (CHARGE_DEPTH.get() + 6.), 30., CHARGE_SHOCK_INSIDE.get(), kill);
+        self.spall(c.at + c.dir * CHARGE_DEPTH.get(), c.dir, CHARGE_SPLINTERS.count());
     }
     /// Patch up whoever is in view, or else oneself. False if nobody needs it.
     pub(crate) fn patch_up(&mut self) -> bool {
@@ -378,8 +385,9 @@ impl Sim {
 pub(crate) fn wounds(s: &Shot) -> (f32, &'static str) {
     match s.harm {
         Some(h) => (h, "GUNFIRE"),
-        None if s.slug => (3., "A RAILGUN SLUG"),
-        None => (0.7, "CANNON FIRE"),
+        None if s.slug => (RAIL_HARM.get(), "A RAILGUN SLUG"),
+        None if s.bomb => (AUTO_HARM.get(), "AN EXPLOSIVE SHELL"),
+        None => (CHAIN_HARM.get(), "CANNON FIRE"),
     }
 }
 

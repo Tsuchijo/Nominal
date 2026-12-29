@@ -344,7 +344,7 @@ impl Drone {
                 format!("{} / {}", r.clip, r.spare)
             }
             Tool::Extinguisher => {
-                format!("{:.0} %", self.kit.arms.bottle / crate::arms::BOTTLE * 100.)
+                format!("{:.0} %", self.kit.arms.bottle / crate::tune::SPRAY_TIME.get() * 100.)
             }
             _ => String::new(),
         }

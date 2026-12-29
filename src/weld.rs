@@ -8,10 +8,9 @@ use crate::{
     flight::Input,
     index, pack,
     sim::{Mode, Sim, Tool, DT, RADIUS},
+    tune::*,
 };
 use glam::{IVec3, Vec3};
-/// Cells rebuilt per second. A hole 90 cm across takes about 20 seconds.
-const RATE: f32 = 60.;
 /// Seconds a cell is on its way.
 pub const FLIGHT: f32 = 0.4;
 /// And for the plate to come off the back.
@@ -19,14 +18,12 @@ const REACH_OUT: f32 = 0.5;
 /// Wire used up per cell of copper. At 0 copper is free, and nothing in the game
 /// mentions wire. At 1 the tool runs out of it, and storage rooms stock spools.
 pub const WIRE_USE: u32 = 0;
-/// Wire in a full tool, and cells of copper laid per second. A severed trunk is
+/// Wire in a full tool. A severed trunk is
 /// about 150 cells.
 pub const SPOOL: u32 = 600;
-const LAY: f32 = 30.;
 /// Foam cells cleared off finished work per second.
 const CLEAN: f32 = 400.;
-/// How far from the crew member and from the aim it works, in cells.
-const REACH: f32 = 50.;
+/// How far from the aim it works, in cells.
 const WORK: i32 = 18;
 /// Seconds between passes. Each one searches the whole work area.
 const PASS: f32 = 0.1;
@@ -108,7 +105,7 @@ impl Weld {
     /// Seconds to finish what is in reach. Both kinds of work go on at once.
     pub fn time(&self) -> u32 {
         let (plate, wire) = ((self.todo - self.cut) as f32, self.cut as f32);
-        (plate / RATE).max(wire / LAY).ceil() as u32
+        (plate / REPAIR_RATE.get()).max(wire / REPAIR_WIRING.get()).ceil() as u32
     }
 }
 impl Sim {
@@ -130,7 +127,7 @@ impl Sim {
     /// hole and also the middle of one.
     fn workpiece(&self) -> Option<IVec3> {
         let ahead = self.basis()[0];
-        (0..(REACH * 2.) as i32)
+        (0..(REPAIR_REACH.get() * 2.) as i32)
             .map(|k| (self.pos + ahead * k as f32 * 0.5).floor().as_ivec3())
             .find(|&c| self.hull.get(c) != 0 || self.broken(c))
     }
@@ -238,7 +235,7 @@ impl Sim {
             // Copper comes out of the tool.
             let tip = self.pos + self.head * Vec3::new(7., -4.7, -14.);
             let mut done = 0;
-            for (mut ready, rate, stock) in [(plate, RATE, stock), (copper, LAY, wire)] {
+            for (mut ready, rate, stock) in [(plate, REPAIR_RATE.get(), stock), (copper, REPAIR_WIRING.get(), wire)] {
                 ready.sort_unstable_by_key(|r| (r.0, r.1.to_array()));
                 let n = ((rate * PASS) as usize).min(stock as usize);
                 for &(_, c) in ready.iter().take(n) {

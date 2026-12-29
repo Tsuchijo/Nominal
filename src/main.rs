@@ -212,9 +212,13 @@ impl Game {
         }
         if s.arms.spraying {
             let [d, r, u] = s.basis();
-            for k in 0..5 {
-                let t = (s.timer * 3. + k as f32 * 0.2).fract();
-                let at = s.pos + r * 3. - u * 3. + d * (8. + 60. * t);
+            for k in 0..12 {
+                // All over the cone, from the nozzle on.
+                let t = (s.timer * 3. + k as f32 / 12.).fract();
+                let a = k as f32 * 2.4;
+                let wide = nominal::tune::SPRAY_WIDTH.get().min(1.2).tan() * (k as f32 / 12.).sqrt() * 0.8;
+                let way = (d + (r * a.cos() + u * a.sin()) * wide).normalize();
+                let at = s.pos + (r * 3. - u * 3.) * (1. - t) + d * 8. + way * 60. * t;
                 let at = s.global(at);
                 add(at, at, 0.05 + 0.3 * t, -0.7 * (1. - t));
             }
@@ -249,13 +253,24 @@ impl Game {
                 (0.004, 0.015, 5.)
             } else if r.slug {
                 (0.012, 0.08, -9.)
+            } else if r.bomb {
+                (0.009, 0.08, 8.)
+            } else if r.spent {
+                // Wide enough to see from the ship that fired.
+                (0.03, 0.1, 6.)
             } else {
-                (0.007, 0.04, 6.)
+                // No farther back than the barrel, where the camera is.
+                let age = nominal::gunnery::SHELL_LIFE - r.life;
+                (age.clamp(0., 0.007), 0.04, 6.)
             };
             add(r.pos, r.pos - r.velocity * trail, wide, tint);
         }
         for t in s.ordnance.torpedoes.iter().filter(|t| !s.riding(t)) {
-            if t.age < nominal::torpedo::MOTOR {
+            if t.shell {
+                // A streak behind it.
+                let back = t.rotation * Vec3::Z;
+                add(t.pos, t.pos + back * 3.5, 0.13, 7.);
+            } else if t.age < nominal::tune::TORPEDO_MOTOR.get() {
                 let tail = t.pos + t.rotation * Vec3::Z * 0.7;
                 add(tail, tail + t.rotation * Vec3::Z * 0.9, 0.09, 4.);
             }
@@ -1969,6 +1984,31 @@ fn figures_view(game: &mut Game, view: &str) {
 }
 /// Offscreen poses in a fight: the hostile ship from the helm, its crew at work, a
 /// fight aboard, a fire on deck, and a module that blew apart.
+/// range:WEAPON:WHAT:SECONDS, where WHAT is gun or inside, and the trigger is held for
+/// that long.
+fn range_view(s: &mut Sim, view: &str) {
+    use nominal::range::{Arm, Key, Setup};
+    workshop::work();
+    let w: Vec<&str> = view.split(':').collect();
+    let arm = Arm::find(w[1]).expect("a weapon");
+    *s = Sim::begin_range(Setup::new(arm, "raider"), None).expect("a range").0;
+    let seconds: f32 = w.get(3).map_or(2., |n| n.parse().expect("seconds"));
+    for n in 0..(seconds * 60.) as usize {
+        if n % 20 == 0 && s.mode != Mode::Suit {
+            s.act(nominal::coop::Action::Primary);
+        }
+        if n == 2 && arm == Arm::Charge {
+            s.act(nominal::coop::Action::Draw(4));
+        }
+        s.step(nominal::flight::Input { trigger: true, ..Default::default() });
+    }
+    if w.get(2) == Some(&"inside") {
+        s.range_key(Key::Switch);
+        for _ in 0..30 {
+            s.step(Default::default());
+        }
+    }
+}
 fn scenario_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     use nominal::sensors::Page;
     // scenario:NAME@STAGE:WHAT:SECONDS
@@ -2443,6 +2483,7 @@ fn custom_view(
                         operator: 0,
                         owner: 0,
                         base: Vec3::ZERO,
+                        shell: false,
                     });
                     let locked =
                         |s: &Sim| s.guards().iter().any(|g| g.mark.is_some() && g.lock <= 0.);
@@ -2627,6 +2668,7 @@ fn custom_view(
         "hall" | "board" | "shop" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
+        _ if view.starts_with("range:") => range_view(s, view),
         _ if view.starts_with("scenario:") => scenario_view(s, &design, view),
         "enemy" | "heavy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),
         // The shipyard while a friend is connected.
@@ -2854,13 +2896,18 @@ fn custom_view(
             }
         }
         // Each gun at work on the raider, and point defense against a torpedo.
-        "slug" | "chain" | "beam" | "guard" => {
+        "slug" | "chain" | "beam" | "guard" | "auto" | "artillery" | "pulse" | "burst" | "frag" => {
             let mut next = Sim::from_design(&design).with_raider();
             std::mem::swap(s, &mut next);
             let kind = match view {
                 "slug" => System::Railgun,
                 "chain" => System::Chaingun,
                 "beam" => System::Beam,
+                "auto" => System::Autocannon,
+                "artillery" => System::Artillery,
+                "pulse" => System::Pulse,
+                "burst" => System::Burstrail,
+                "frag" => System::Fragcannon,
                 _ => System::Torpedo,
             };
             let k = s
@@ -2874,10 +2921,15 @@ fn custom_view(
             let there = out * far - Vec3::Y * if view == "guard" { 12. } else { 0. };
             o.flight.pos = there;
             s.take_gun(k);
-            if matches!(view, "slug" | "guard") {
+            if !s.guns[k].automatic() {
                 s.fire();
             }
-            let ticks = if view == "slug" { 1 } else { 90 };
+            let ticks = match view {
+                "slug" => 1,
+                "burst" | "frag" => 6,
+                "artillery" => 12,
+                _ => 90,
+            };
             for _ in 0..ticks {
                 s.step(nominal::flight::Input {
                     trigger: true,
@@ -3250,6 +3302,21 @@ fn custom_view(
             s.pos = s.flight.pivot + Vec3::new(260., 150., 300.);
             s.head = glam::Quat::from_rotation_y(0.71) * glam::Quat::from_rotation_x(-0.36);
         }
+        // Outside next to the numbered gun, just as it fires.
+        _ if view.starts_with("mount-") => {
+            let k: usize = view[6..].parse().expect("the number of a gun");
+            s.take_gun(k);
+            s.guns[k].swing([0., -0.12]);
+            s.fire();
+            for _ in 0..2 {
+                s.step(nominal::flight::Input::default());
+            }
+            let g = &s.guns[k];
+            let (base, at) = (g.base, g.pivot + g.ahead() * 24.);
+            s.mode = Mode::Suit;
+            s.pos = g.pivot + base * Vec3::new(58., 34., -62.);
+            s.head = nominal::camera::level((at - s.pos).normalize());
+        }
         // Stand in the numbered part, looking forward or aft.
         _ => {
             let (n, aft) = match view.strip_suffix("-aft") {
@@ -3434,12 +3501,38 @@ fn main() {
         };
         open = desktop::Open::Yard(f.ships.join(format!("{name}.txt")));
     }
+    if a.iter().any(|s| s == "--range") {
+        let root = workshop::work().and_then(|f| f.ships.parent().map(Into::into));
+        let setup = range_setup(&a).unwrap_or_else(|why| quit(&why));
+        match Sim::begin_range(setup.clone(), root.clone()) {
+            Err(why) => quit(&why),
+            Ok((_, faults)) => faults.iter().for_each(|f| eprintln!("balance.toml: {f} makes no sense, so the game keeps its own number")),
+        }
+        open = desktop::Open::Range(setup, root);
+    }
     desktop::launch(
         arg(1, if cfg!(target_os = "macos") { 800 } else { 1120 }).clamp(480, 2560),
         lobby,
         ready,
         open,
     )
+}
+/// What to shoot with and at: --range WEAPON --target SHIP.
+fn range_setup(a: &[String]) -> Result<nominal::range::Setup, String> {
+    use nominal::range::{Arm, Setup};
+    let after = |k: &str| {
+        let next = a.iter().skip_while(|s| *s != k).nth(1);
+        next.filter(|s| !s.starts_with("--")).map(String::as_str)
+    };
+    let all = Arm::all();
+    let arm = match after("--range") {
+        None => all[0],
+        Some(name) => Arm::find(name).ok_or_else(|| {
+            let names: Vec<&str> = all.iter().map(|a| a.name()).collect();
+            format!("there is no weapon \"{name}\". There are: {}", names.join(", "))
+        })?,
+    };
+    Ok(Setup::new(arm, after("--target").unwrap_or("raider")))
 }
 fn quit(why: &str) -> ! {
     eprintln!("{why}");

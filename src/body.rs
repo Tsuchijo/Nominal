@@ -5,6 +5,7 @@
 use crate::{
     encounter::Link,
     sim::{Mode, Sim, DT},
+    tune::*,
 };
 use glam::{Mat3, Quat, Vec3};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -38,32 +39,18 @@ impl Part {
     /// How much worse a hit is here than on the torso.
     fn frail(self) -> f32 {
         match self {
-            Part::Head => 2.5,
+            Part::Head => PEOPLE_HEAD.get(),
             _ => 1.,
         }
     }
 }
-// Everything to adjust for gameplay balance.
-/// A limb with less than this left is of no use.
-pub const CRIPPLED: f32 = 0.35;
-/// Blood lost for each unit of damage, and how quickly wounds close, per second.
-const BLEED: f32 = 0.03;
-const CLOT: f32 = 0.0006;
-/// Below this, in atmospheres, bare skin is in open space. It then takes this
-/// much from every part each second.
+// How much people take is in balance.toml.
+/// Below this, in atmospheres, bare skin is in open space.
 pub const BARE: f32 = 0.04;
-const EXPOSURE: f32 = 0.05;
 /// Air this hot burns, in Celsius, and how much each degree more does.
 const SCALD: f32 = 60.;
 const WARMTH: f32 = 0.6;
 const SEAR: f32 = 0.0006;
-/// Standing in a fire, and the share of heat and of blasts that a suit lets by.
-const FLAME: f32 = 0.16;
-const INSULATED: f32 = 0.3;
-/// Share of a bullet or a pellet that gets through a suit, and through its helmet.
-/// Heavier things go through as if it were not there.
-const ARMOR: f32 = 0.5;
-const HELMET: f32 = 0.3;
 /// Pull that a person can take for as long as they like, in g, and how quickly
 /// any more than that wears them down. At 1 they are out, and past the last
 /// number their heart gives up.
@@ -72,8 +59,6 @@ const STRAIN: f32 = 0.09;
 const REVIVE: f32 = 0.22;
 const FAILING: f32 = 1.6;
 const FAILURE: f32 = 0.12;
-/// Share of a blast that reaches the other side of a wall.
-const MUFFLED: f32 = 0.35;
 /// Share of a stun that wears off each second.
 const CLEAR: f32 = 0.3;
 /// They come to once it has worn off this far.
@@ -130,7 +115,7 @@ impl Health {
         self.parts[p as usize]
     }
     pub fn works(&self, p: Part) -> bool {
-        self.part(p) >= CRIPPLED
+        self.part(p) >= PEOPLE_CRIPPLED.get()
     }
     pub fn dead(&self) -> bool {
         self.part(Part::Head) <= 0. || self.part(Part::Torso) <= 0.
@@ -181,7 +166,7 @@ impl Health {
             *t = (*t - rest * 0.4).max(0.);
         }
         if cuts {
-            self.bleed += amount * BLEED;
+            self.bleed += amount * PEOPLE_BLEED.get();
         }
         self.pain = (self.pain + 0.3 + amount).min(1.5);
         if self.dead() && !was {
@@ -220,19 +205,19 @@ impl Health {
             let was = self.dead();
             let t = &mut self.parts[Part::Torso as usize];
             *t = (*t - self.bleed * DT).max(0.);
-            self.bleed = (self.bleed - CLOT * DT).max(0.);
+            self.bleed = (self.bleed - PEOPLE_CLOT.get() * DT).max(0.);
             if self.dead() && !was {
                 self.cause = "BLED OUT";
             }
         }
         self.bare = !suited && a.pressure < BARE;
         if self.bare {
-            self.all(EXPOSURE * DT, "OPEN SPACE WITHOUT A SUIT");
+            self.all(PEOPLE_EXPOSURE.get() * DT, "OPEN SPACE WITHOUT A SUIT");
         }
-        let share = if suited { INSULATED } else { 1. };
+        let share = if suited { PEOPLE_INSULATED.get() } else { 1. };
         // Hot air needs to be there to burn.
         let air = (a.pressure / 0.1).min(1.);
-        let burn = a.flames * FLAME + (a.heat - SCALD).max(0.) * SEAR * air;
+        let burn = a.flames * PEOPLE_FLAME.get() + (a.heat - SCALD).max(0.) * SEAR * air;
         self.burning = burn * share > 0.004;
         if burn > 0. {
             self.all(burn * share * DT, "BURNS");
@@ -443,8 +428,8 @@ impl Sim {
         let suited = self.body_of(who).is_some_and(|c| c.suited);
         let share = match part {
             _ if !small || !suited => 1.,
-            Part::Head => HELMET,
-            _ => ARMOR,
+            Part::Head => PEOPLE_HELMET.get(),
+            _ => PEOPLE_ARMOR.get(),
         };
         self.wound(who, part, harm * share, true, cause);
     }
@@ -484,9 +469,9 @@ impl Sim {
                 continue;
             }
             let walled = wall.is_some();
-            let hard = hard * if walled { MUFFLED } else { 1. };
+            let hard = hard * if walled { PEOPLE_MUFFLED.get() } else { 1. };
             let suited = self.body_of(who).is_some_and(|c| c.suited);
-            let share = if suited { 0.6 } else { 1. };
+            let share = if suited { PEOPLE_BLAST_SUITED.get() } else { 1. };
             self.stun(who, hard * 0.9 * share);
             self.wound(
                 who,

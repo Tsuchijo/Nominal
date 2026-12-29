@@ -72,7 +72,10 @@ impl Ship {
         };
         let on = |id: u16| self.pods.iter().any(|p| p.spec.id == id && p.connected);
         let guns = self.circuits.iter().filter(|c| {
-            matches!(c.device, Device::Rail | Device::Beam | Device::Crafter)
+            matches!(
+                c.device,
+                Device::Rail | Device::Beam | Device::Pulse | Device::Crafter
+            )
                 && c.live
                 && c.mw > 0.
                 && on(c.pod)

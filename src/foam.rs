@@ -9,20 +9,14 @@ use crate::{
     index,
     maths::{cos, sin},
     sim::{Mode, Sim, Tool, DT, RADIUS},
+    tune::*,
 };
 use glam::{IVec3, Vec3};
 use std::collections::HashSet;
 /// Globs in a full sprayer.
 pub const FULL: u32 = 120;
-/// Cells in the lump that one glob makes.
-pub const SWELL: u32 = 55;
 /// Largest radius of one lump, in cells.
 const BULGE: f32 = 5.;
-/// Globs per second.
-const RATE: f32 = 20.;
-/// Muzzle speed, in cells per second, and how far globs stray from the aim.
-const SPEED: f32 = 170.;
-const SPREAD: f32 = 0.035;
 /// Cells a glob fills each tick while it swells.
 const PACE: u32 = 4;
 /// How close to a hole a glob must land to run into it, in cells, and how close to
@@ -170,15 +164,15 @@ impl Sim {
         let ahead = (self.pos + ahead * target - muzzle).normalize_or(ahead);
         let f = &mut self.foam;
         f.left -= 1;
-        f.wait += 1. / RATE;
+        f.wait += 1. / FOAM_RATE.get();
         f.shots += 1;
         // An even spiral, so the same aim always gives the same spray.
         let angle = f.shots as f32 * 2.4;
-        let off = SPREAD * ((f.shots * 7 % 16) as f32 / 16.).sqrt();
+        let off = FOAM_SPREAD.get() * ((f.shots * 7 % 16) as f32 / 16.).sqrt();
         let aim = ahead + (right * cos(angle) + up * sin(angle)) * off;
         f.globs.push(Glob {
             pos: muzzle,
-            velocity: self.velocity + aim * SPEED,
+            velocity: self.velocity + aim * FOAM_SPEED.get(),
             life: LIFE,
             missed: false,
         });
@@ -235,7 +229,7 @@ impl Sim {
                     self.foam.shots += 1;
                     self.foam.swells.push(Swell {
                         at: c.as_vec3() + 0.5,
-                        left: SWELL,
+                        left: FOAM_SWELL.count() as u32,
                         seed: self.foam.shots,
                         edge: vec![c],
                     });

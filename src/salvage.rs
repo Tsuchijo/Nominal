@@ -63,6 +63,21 @@ pub struct Fitting {
     pub hi: IVec3,
     pub out: IVec3,
 }
+/// All that is mounted on a ship.
+pub(crate) fn fittings(b: &Sim) -> Vec<Fitting> {
+    let gear = b.ship.pods.iter().filter(|p| !p.inside);
+    let gear = gear.filter_map(|p| {
+        let (lo, hi) = p.bounds?;
+        Some(Fitting {
+            lot: b.slot,
+            name: p.spec.name,
+            lo,
+            hi,
+            out: p.normal,
+        })
+    });
+    gear.collect()
+}
 /// What a piece would fetch.
 #[derive(Clone, Default, Debug)]
 pub struct Worth {
@@ -362,19 +377,7 @@ impl Sim {
     pub(crate) fn list_goods(&mut self, b: &Sim) {
         let job = self.job.as_mut().expect("a job");
         job.finds.extend(finds(&b.ship, &b.hull, b.slot));
-        let gear = b.ship.pods.iter().filter(|p| !p.inside);
-        let gear = gear
-            .filter_map(|p| {
-                let (lo, hi) = p.bounds?;
-                Some(Fitting {
-                    lot: b.slot,
-                    name: p.spec.name,
-                    lo,
-                    hi,
-                    out: p.normal,
-                })
-            });
-        job.mounts.extend(gear);
+        job.mounts.extend(fittings(b));
     }
     /// Nothing on a ship is for the taking.
     pub(crate) fn spare_goods(&mut self, slot: usize) {

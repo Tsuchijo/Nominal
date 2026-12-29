@@ -45,11 +45,12 @@ const fn made(
 /// Everything weighs as much as what goes into it. Water is split into hydrogen and
 /// oxygen for fuel, so all of it burns.
 #[rustfmt::skip]
-pub const RECIPES: [Recipe; 7] = [
+pub const RECIPES: [Recipe; 8] = [
     made(METAL, 0.2, 6., 0.3, Some("PLATES"), "HULL PLATES"),
     made(METAL, 0.6, 20., 1., Some("SLUGS"), "SLUG CASE"),
     made(METAL, 0.5, 15., 0.6, Some("SHELLS"), "SHELL CASE"),
     made(METAL, 0.4, 20., 0.6, Some("TORPEDO"), "TORPEDO CASE"),
+    made(METAL, 0.4, 20., 0.6, Some("HEAVY_SHELL"), "HEAVY SHELL"),
     made(ICE, 0.25, 5., 0.6, None, "SHIP FUEL"),
     made(ICE, 0.06, 5., 0.2, Some("FOAM"), "FOAM CANISTER"),
     made(ICE, 0.01, 5., 0.2, Some("OXYGEN_PACK"), "OXYGEN PACK"),

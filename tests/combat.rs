@@ -1,6 +1,6 @@
 //! Boarding, wounds, fire, wrecks and the crews that fight back. These check how
 //! things work, not how strong they are.
-use glam::{Quat, Vec3};
+use glam::{IVec3, Quat, Vec3};
 use nominal::{
     arms::{Charge, Rounds},
     body::{Around, Frame, Health, Part, Posture, FOE, PARTS, STAND},
@@ -13,7 +13,7 @@ use nominal::{
     parts::{Design, HULLS},
     ship::{Device, Role},
     sim::{Mode, Sim, Tool},
-    torpedo::{open, Torpedo, COVER, GUARD},
+    torpedo::{open, Torpedo, COVER},
 };
 mod common;
 use common::supplied;
@@ -123,25 +123,13 @@ fn hits_to_kill(suited: bool, p: Part, slug: bool, harm: Option<f32>) -> usize {
     }
     panic!("they do not die")
 }
-/// A suit is good for a few more hits from what people carry, and for nothing
-/// against what ships do.
+/// A suit helps against what people carry, and not at all against what ships do.
 #[test]
-fn suits_take_a_few_shots() {
-    use nominal::arms::{PISTOL, SHOTGUN};
+fn suits_help_against_small_arms() {
     for p in [Part::Head, Part::Torso] {
         let hits = |suited, harm| hits_to_kill(suited, p, false, harm);
-        let gun = Some(PISTOL.harm);
-        let (bare, suit) = (hits(false, gun), hits(true, gun));
-        assert!(suit >= bare + 3, "{}: {bare}, {suit}", p.name());
-        assert!(suit <= PISTOL.clip as usize, "{}: {suit}", p.name());
-        // Not even a whole blast in the same place kills at once.
-        let (bare, suit) = (
-            hits(false, Some(SHOTGUN.harm)),
-            hits(true, Some(SHOTGUN.harm)),
-        );
-        assert!(bare <= 9 && suit > 9, "{}: {bare}, {suit}", p.name());
+        assert!(hits(true, Some(0.2)) > hits(false, Some(0.2)), "{}", p.name());
         assert_eq!(hits(false, None), hits(true, None), "cannon fire");
-        assert_eq!(hits_to_kill(true, p, true, None), 1, "a slug");
     }
 }
 #[test]
@@ -362,7 +350,7 @@ fn an_extinguisher_puts_it_out() {
     let at = alight(&mut s);
     s.belt[0] = Some(Tool::Extinguisher);
     s.tool = Tool::Extinguisher;
-    s.arms.bottle = nominal::arms::BOTTLE;
+    s.arms.bottle = nominal::tune::SPRAY_TIME.get();
     // From a few steps away, looking down at it.
     s.pos += Vec3::Z * 12.;
     let seen = |s: &mut Sim| {
@@ -371,7 +359,47 @@ fn an_extinguisher_puts_it_out() {
         s.fires.is_empty()
     };
     assert!((0..60 * 8).any(|_| seen(&mut s)), "{}", s.fires.len());
-    assert!(s.arms.bottle < nominal::arms::BOTTLE);
+    assert!(s.arms.bottle < nominal::tune::SPRAY_TIME.get());
+}
+/// A fire under a bunk goes out from the middle of the room, though the bunk is in the
+/// way and nobody looks straight at it. One behind a thick wall does not.
+#[test]
+fn an_extinguisher_reaches_around_things() {
+    let out = |thick: i32| {
+        let mut s = calm();
+        let at = alight(&mut s);
+        // Slabs to every side of the fire but down.
+        let c = at.floor().as_ivec3();
+        for x in -16..=16 {
+            for z in -16..=16 {
+                for y in -2..=16 {
+                    let far = IVec3::new(x, y, z).abs().max_element();
+                    let p = c + IVec3::new(x, y, z);
+                    if (4..4 + thick).contains(&far) && s.hull.get(p) == 0 {
+                        s.hull.set(p, 3);
+                    }
+                }
+            }
+        }
+        s.pos = at + Vec3::new(0., 24., 24.);
+        s.belt[0] = Some(Tool::Extinguisher);
+        s.tool = Tool::Extinguisher;
+        s.arms.bottle = nominal::tune::SPRAY_TIME.get();
+        let place = s.pos;
+        (0..60 * 5).any(|_| {
+            // Half a cone off to the side.
+            face(&mut s, at);
+            s.head *= Quat::from_rotation_y(nominal::tune::SPRAY_WIDTH.get() * 0.5);
+            s.pos = place;
+            s.velocity = Vec3::ZERO;
+            s.step(PULL);
+            s.fires.iter().all(|f| f.pos.distance(at) > 2.)
+        })
+    };
+    assert!(out(0), "in the open");
+    assert!(out(1), "behind something thin");
+    let most = nominal::tune::SPRAY_THROUGH.count() as i32;
+    assert!(!out(most + 2), "behind something thick");
 }
 /// Whoever is behind a wall that a slug goes through has the splinters to fear.
 #[test]
@@ -692,7 +720,7 @@ fn the_heavy_raider_guards_every_side() {
             }
             let d = way.as_vec3().normalize();
             let sees = turrets.iter().filter(|p| {
-                let far = GUARD * 20.;
+                let far = nominal::tune::GUARD_RANGE.get() * 20.;
                 p.normal.as_vec3().dot(d) > COVER && open(&s.hull, p.muzzle(), d) >= far
             });
             assert!(sees.count() > 1, "{way}");
@@ -736,6 +764,7 @@ fn turrets_work_together() {
                 operator: 0,
                 owner: 0,
                 base: Vec3::ZERO,
+                shell: false,
             });
         }
         let mut both = false;

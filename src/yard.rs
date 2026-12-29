@@ -8,7 +8,7 @@ use crate::{
     hatch::{opening, Hatch},
     items::{Item, Slot},
     life::{BAND, PIPE},
-    modules::{item, Class, Module, Shape, Size, Stat, System, CASES},
+    modules::{item, Class, Module, Shape, Size, Stat, System, CASES, KINDS},
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
     press::{Pile, Tray},
     ship::{Circuit, Device, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
@@ -160,7 +160,7 @@ pub fn assemble(design: &Design) -> Built {
                 device,
                 pod: id,
                 label,
-                row: rank * 8,
+                row: rank * 10,
                 mw,
                 requested,
                 live: false,
@@ -200,13 +200,13 @@ pub fn assemble(design: &Design) -> Built {
                     device: Device::Boost,
                     pod: id,
                     label: "OVERDRIVE",
-                    row: 24,
+                    row: 30,
                     mw: draw * 0.6,
                     requested: false,
                     live: false,
                 });
             }
-            System::Railgun => {
+            System::Railgun | System::Burstrail => {
                 let n = guns.min(2);
                 guns += 1;
                 let label = ["RAILGUN", "RAILGUN 2", "OTHER GUNS"][n];
@@ -220,6 +220,14 @@ pub fn assemble(design: &Design) -> Built {
             System::Beam => {
                 add(Device::Beam, "CUTTER", 4, 0., true);
                 circuits.last_mut().unwrap().row += 5;
+            }
+            System::Pulse => {
+                add(Device::Pulse, "PULSE LAS", 4, 0., true);
+                circuits.last_mut().unwrap().row += 7;
+            }
+            System::Autocannon | System::Artillery | System::Fragcannon => {
+                add(Device::Cannon, "CANNONS", 4, draw, true);
+                circuits.last_mut().unwrap().row += 8;
             }
             System::Torpedo => {
                 add(Device::Tube, "TORPEDOES", 4, draw, true);
@@ -787,7 +795,7 @@ fn christen(design: &Design, pods: &mut [Pod]) {
     }
 }
 /// Fill the places of a magazine with so many cases of each kind.
-fn stock_up(shelves: &mut [(Slot, Option<usize>)], cases: [u8; 3]) {
+fn stock_up(shelves: &mut [(Slot, Option<usize>)], cases: [u8; KINDS]) {
     let kinds = cases.into_iter().zip(CASES);
     let mut cases = kinds.flat_map(|(n, id)| (0..n).map(move |_| item(id)));
     for (_, held) in shelves {

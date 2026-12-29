@@ -31,7 +31,7 @@ fn main() {
     fs::write(Path::new(&to).join("modules.rs"), modules).unwrap();
     let scenarios = embed("SCENARIOS", "scenarios", "toml") + &embed("SHIPS", "ships", "txt");
     fs::write(Path::new(&to).join("scenarios.rs"), scenarios).unwrap();
-    let mut all = vec!["Cargo.toml".into(), "Cargo.lock".into()];
+    let mut all = vec!["Cargo.toml".into(), "Cargo.lock".into(), "balance.toml".into()];
     for dir in ["src", "modules", "ships", "scenarios"] {
         println!("cargo:rerun-if-changed={dir}");
         all.extend(fs::read_dir(Path::new(&root).join(dir)).unwrap().map(|f| {

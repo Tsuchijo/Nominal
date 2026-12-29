@@ -148,14 +148,22 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
     let ray=transpose(basis)*d;
     let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
     let eye=transpose(basis)*(o-pivot.xyz);
-    // Railgun, chain gun, beam cutter and torpedo tubes: spacing and half sizes.
-    let apart=array<f32,4>(7.,3.2,6.,7.)[u32(make.w)];
-    let thick=array<vec2f,4>(vec2f(1.9,1.7),vec2f(1.3,1.3),vec2f(1.1,2.6),vec2f(4.5,4.5))[u32(make.w)];
+    // Railgun, chain gun, beam cutter, torpedo tubes, autocannon, artillery, pulse
+    // laser, burst railgun and frag cannon: spacing and half sizes.
+    let apart=array<f32,9>(7.,3.2,6.,7.,0.,0.,0.,4.6,0.)[u32(make.w)];
+    let thick=array<vec2f,9>(vec2f(1.9,1.7),vec2f(1.3,1.3),vec2f(1.1,2.6),vec2f(4.5,4.5),
+        vec2f(1.8,1.8),vec2f(3.1,3.1),vec2f(2.4,2.4),vec2f(2.6,1.3),vec2f(6.,4.6))[u32(make.w)];
+    // Those with one barrel have something around it instead of the second: from and
+    // to, back from the front, and how much thicker.
+    let single=make.w>3.5&&make.w!=7.;
+    let ring=array<vec3f,5>(vec3f(8.,0.,1.2),vec3f(11.,0.,1.7),vec3f(22.,6.,1.8),vec3f(0.),vec3f(14.,9.,1.))[u32(clamp(make.w-4.,0.,4.))];
     for(var k=0;k<2;k++){
         let side=select(-1.,1.,k==1);
         let local=eye-vec3f(side*apart,-4.,0.);
-        let a=(vec3f(-thick,make.y-slide)-local)*inv;
-        let b=(vec3f(thick,make.z-slide)-local)*inv;
+        let extra=single&&k==1;
+        let half=thick+select(0.,ring.z,extra);
+        let a=(vec3f(-half,select(make.y,make.z-ring.x,extra)-slide)-local)*inv;
+        let b=(vec3f(half,make.z-select(0.,ring.y,extra)-slide)-local)*inv;
         let lo=min(a,b);let hi=max(a,b);
         let t=max(lo.x,max(lo.y,lo.z));
         if(t>0. && t<h.t && t<min(hi.x,min(hi.y,hi.z))){
@@ -170,6 +178,12 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
                 m=select(1u,5u,fract(p.z*.05)<.15);
                 if(p.z>make.z-.1&&max(abs(p.x),abs(p.y))<3.4){m=22u;}
             }
+            let front=p.z>make.z-slide-.1;let wide=max(abs(p.x),abs(p.y));
+            if(make.w==4.){m=select(3u,4u,extra);if(front&&wide<1.3){m=22u;}}
+            if(make.w==5.){m=select(2u,4u,extra);if(fract((p.z+slide)*.05)<.1){m=5u;}if(front&&wide<2.6){m=22u;}}
+            if(make.w==6.){m=select(1u,9u,extra);if(front&&wide<1.8){m=8u;}}
+            if(make.w==7.){m=select(3u,9u,fract((p.z+slide)*.2)<.4);}
+            if(make.w==8.){m=select(3u,5u,extra);if(front&&abs(p.x)<5.&&abs(p.y)<3.6){m=22u;}}
             h=Hit(o+d*t,n,m,t);
         }
     }

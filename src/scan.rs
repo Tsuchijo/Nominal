@@ -12,8 +12,9 @@ use crate::{
     sim::{Sim, DT},
     station::Place,
     systems::DENSITY,
-    torpedo::{open, COVER, GUARD},
+    torpedo::{open, COVER},
     track::Target,
+    tune::GUARD_RANGE,
 };
 use glam::{IVec3, Vec3};
 /// Share of a part's cells that must be left for it to be worth its price.
@@ -90,7 +91,7 @@ impl Sim {
         let at = link.point(p);
         let facing = |g: &&Pod| {
             let to = at - g.muzzle();
-            let (far, way) = (to.length().min(GUARD * 20.), to.normalize_or_zero());
+            let (far, way) = (to.length().min(GUARD_RANGE.get() * 20.), to.normalize_or_zero());
             way.dot(g.normal.as_vec3()) > COVER && open(&o.hull, g.muzzle(), way) >= far
         };
         self.guards().iter().filter(|g| facing(g)).count()

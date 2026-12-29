@@ -116,7 +116,7 @@ pub struct Editor {
     /// Whether that is only for the sake of what is being placed.
     peek: bool,
     /// What the next magazine will be stocked with.
-    pub cases: Option<[u8; 3]>,
+    pub cases: Option<[u8; crate::modules::KINDS]>,
     pub message: String,
     /// The preview no longer matches the design.
     pub stale: bool,
@@ -612,8 +612,8 @@ impl Editor {
         self.design.fits_gear(gear).map(|_| gear)
     }
     /// What goes into a new magazine, if this is one.
-    fn stocked(&self, module: Module) -> Option<[u8; 3]> {
-        let fits = |c: &[u8; 3]| module.system == System::Magazine && sound_stock(module, Some(*c));
+    fn stocked(&self, module: Module) -> Option<[u8; crate::modules::KINDS]> {
+        let fits = |c: &[u8; crate::modules::KINDS]| module.system == System::Magazine && sound_stock(module, Some(*c));
         self.cases.filter(fits)
     }
     /// Equipment on the inside of a room, as close to the mouse as it fits.
@@ -937,7 +937,7 @@ impl Editor {
         self.change(d);
     }
     /// The magazine under the mouse, or else the one about to be placed.
-    pub fn magazine(&self) -> Option<[u8; 3]> {
+    pub fn magazine(&self) -> Option<[u8; crate::modules::KINDS]> {
         let is = |m: Module| m.system == System::Magazine;
         let over = self.hover.map(|h| match h.gear {
             Some(g) => (self.design.gear[g].module, self.design.gear[g].stock),
@@ -977,13 +977,13 @@ impl Editor {
                 return;
             }
         };
-        let [a, b, c] = held;
+        let [a, b, c, heavy] = held;
         if d != self.design {
             self.change(d);
         } else {
             self.refresh();
         }
-        self.message = format!("SLUGS {a}   SHELLS {b}   TORPEDOES {c}");
+        self.message = format!("SLUGS {a}   SHELLS {b}   TORPEDOES {c}   HEAVY {heavy}");
     }
     pub fn select(&mut self, i: usize) {
         let c = catalog();

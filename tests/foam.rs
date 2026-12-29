@@ -191,7 +191,7 @@ fn foam_finds_the_rim() {
             step(&mut s, 1, t < 60);
         }
         let cells = s.hull.cells.iter().filter(|c| **c == 14).count();
-        cells as f32 / ((FULL - s.foam.left) * nominal::foam::SWELL) as f32
+        cells as f32 / ((FULL - s.foam.left) * nominal::tune::FOAM_SWELL.count() as u32) as f32
     };
     assert!(held(7., 0.) > 0.5 && held(10., 0.) > 0.5, "the middle");
     assert!(held(10., 20.) > 0.3, "half a metre beside it");

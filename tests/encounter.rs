@@ -269,7 +269,7 @@ fn magazines_are_stocked_in_the_yard() {
     assert_eq!(count("SLUGS"), cases[0] as usize);
     // Only magazines take a load, and never more than fits.
     assert!(Design::from_text("BRIDGE 0 0 0 0 0 1,1,1").is_none());
-    let [a, b, c] = cases;
+    let [a, b, c, _] = cases;
     let mine = d.to_text();
     let full = mine.replace(&format!("{a},{b},{c}"), "99,99,99");
     assert_ne!(full, mine);

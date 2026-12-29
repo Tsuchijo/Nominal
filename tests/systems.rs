@@ -605,7 +605,7 @@ fn point_defense_fires_and_is_reloaded_by_hand() {
     let top = s.ship.pods[g].center;
     for owner in [s.slot, 1] {
         let up = s.ship.pods[g].normal.as_vec3();
-        let pos = s.global(top) + up * nominal::torpedo::GUARD * 0.8;
+        let pos = s.global(top) + up * nominal::tune::GUARD_RANGE.get() * 0.8;
         let inbound = Quat::from_rotation_arc(Vec3::NEG_Z, -up);
         s.ordnance.torpedoes.push(Torpedo {
             id: 0,
@@ -618,6 +618,7 @@ fn point_defense_fires_and_is_reloaded_by_hand() {
             operator: 0,
             owner,
             base: Vec3::ZERO,
+            shell: false,
         });
         for _ in 0..300 {
             s.step(Input::default());
@@ -685,6 +686,7 @@ fn torpedoes_from_close_by_beat_point_defense() {
             operator: 0,
             owner: 1,
             base: Vec3::ZERO,
+            shell: false,
         });
         let mut nearest = far;
         for _ in 0..600 {

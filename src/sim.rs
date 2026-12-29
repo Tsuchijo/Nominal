@@ -3,6 +3,7 @@ use super::{
     flight::{Flight, Input},
     modules::System,
     ship::{Device, Role, Ship, MANIFEST},
+    tune::*,
     Volume,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -12,16 +13,10 @@ pub(crate) const RADIUS: f32 = 5.2;
 /// Strongest zoom, and the one a single key gives.
 const ZOOM: f32 = 10.;
 const QUICK: f32 = 4.;
-/// How far the laser cutter reaches, and how deep it goes, in cells.
-const TORCH: f32 = 60.;
-const DEPTH: f32 = 50.;
 use crate::airlock::FLING;
 use crate::drone::FOCUS;
 /// Most lines it burns in a tick to keep up with a sweep.
 const LINES: i32 = 32;
-/// Reach of the mount saw, and the seconds it takes to free something.
-const SAW: f32 = 60.;
-pub const SAWING: f32 = 0.8;
 /// A line the laser burned: into which piece or ship, and from where and which
 /// way in the axes of that.
 #[derive(Clone, Copy)]
@@ -55,6 +50,8 @@ pub struct Sim {
     pub mate: Option<Box<crate::encounter::Crew>>,
     /// The wreck being taken apart, and what it pays.
     pub job: Option<crate::salvage::Job>,
+    /// The gun range, if this is there.
+    pub range: Option<Box<crate::range::Range>>,
     /// The piece this crew member has hold of.
     pub grab: Option<crate::haul::Grab>,
     /// Seconds the saw has been held on one spot.
@@ -307,6 +304,7 @@ impl Sim {
             id: 0,
             mate: None,
             job: None,
+            range: None,
             grab: None,
             sawing: 0.,
             remote: false,
@@ -868,9 +866,9 @@ impl Sim {
     /// How far the laser cutter in use reaches, in cells.
     pub fn torch(&self) -> f32 {
         if self.remote {
-            TORCH * FOCUS
+            LASER_REACH.get() * FOCUS
         } else {
-            TORCH
+            LASER_REACH.get()
         }
     }
     /// Hold the laser on scrap. It burns deep at once, and joins this tick's line
@@ -884,11 +882,11 @@ impl Sim {
             if self.remaining <= 0. {
                 let near = self.reach(self.pos, self.basis()[0], self.torch());
                 self.notify(if near.is_some() {
-                    "THE LASER ONLY CUTS SCRAP"
+                    "THE LASER ONLY CUTS SCRAP".to_owned()
                 } else if self.remote {
-                    "GET CLOSER   /   THIS LASER REACHES 6 M"
+                    format!("GET CLOSER   /   THIS LASER REACHES {:.0} M", self.torch() * 0.05)
                 } else {
-                    "GET CLOSER   /   THE LASER REACHES 3 M"
+                    format!("GET CLOSER   /   THE LASER REACHES {:.0} M", self.torch() * 0.05)
                 });
             }
             return;
@@ -904,7 +902,7 @@ impl Sim {
             .filter(|l| (l.body, l.ship) == (now.body, now.ship))
             .unwrap_or(now);
         let radius = self.radius;
-        let depth = if self.remote { DEPTH * FOCUS } else { DEPTH };
+        let depth = if self.remote { LASER_DEPTH.get() * FOCUS } else { LASER_DEPTH.get() };
         let along = from.dir.distance(now.dir) * (now.range + depth);
         let moved = from.eye.distance(now.eye) + along;
         let n = (moved / radius).ceil().clamp(1., LINES as f32) as i32;
@@ -953,14 +951,24 @@ impl Sim {
         let owner = |id: u32| self.debris.find(id).map(|i| self.debris.bodies[i].owner);
         let goods = |id: u32| owner(id).is_some_and(crate::salvage::special);
         let piece = hit.body.is_some_and(|id| !own(id) && !goods(id));
-        (piece || wreck).then_some(hit)
+        // At the range it cuts what there is.
+        let range = self.range.is_some() && hit.ship == crate::range::TARGET;
+        (piece || wreck || range).then_some(hit)
+    }
+    /// Equipment on the outside of the ships here that may be taken off.
+    pub fn mounts(&self) -> &[crate::salvage::Fitting] {
+        match (&self.range, &self.job) {
+            (Some(r), _) => &r.mounts,
+            (_, Some(j)) => &j.mounts,
+            _ => &[],
+        }
     }
     /// Equipment on the outside of the wreck, or of a piece of it, that the saw
     /// would free: what was hit and which mount.
     pub fn aimed_mount(&self) -> Option<(crate::encounter::Strike, usize)> {
-        let hit = self.scrap_ahead(SAW)?;
+        let hit = self.scrap_ahead(SAW_REACH.get())?;
         let c = hit.at.floor().as_ivec3();
-        let mounts = &self.job.as_ref()?.mounts;
+        let mounts = self.mounts();
         // The ship itself, or the one that the piece is from.
         let piece = hit.body.and_then(|id| self.debris.find(id));
         let lot = piece.map_or(hit.ship, |i| self.debris.bodies[i].owner);
@@ -980,7 +988,7 @@ impl Sim {
     }
     /// Share of the work done on what the saw is held against.
     pub fn sawn(&self) -> f32 {
-        self.sawing / SAWING
+        self.sawing / SAW_TIME.get()
     }
     /// Hold the saw on something mounted outside to take it off in one piece.
     pub(crate) fn step_saw(&mut self, i: Input) {
@@ -1000,11 +1008,11 @@ impl Sim {
             self.pos + d * (hit.range - 1.) + (right * c + up * s) * 4.,
             0.06,
         );
-        if self.sawing < SAWING {
+        if self.sawing < SAW_TIME.get() {
             return;
         }
         self.sawing = 0.;
-        let m = &self.job.as_ref().expect("a job").mounts[k];
+        let m = &self.mounts()[k];
         let (name, lo, hi, out) = (m.name, m.lo, m.hi, m.out);
         let free = match hit.body {
             Some(id) => self.debris.free_from_piece(id, (lo, hi), out),
@@ -1102,6 +1110,7 @@ impl Sim {
         self.step_haul();
         self.step_job();
         self.step_voyage();
+        self.step_range();
     }
     /// One tick of a ship with people on it.
     fn step_crewed(&mut self) {
@@ -1233,12 +1242,13 @@ impl Sim {
             g.cooldown = (g.cooldown - DT).max(0.);
             if g.pulse > 0. {
                 g.pulse = (g.pulse - DT).max(0.);
-                if g.pulse == 0. && g.kind != System::Chaingun {
+                if g.pulse == 0. && g.pulsed() {
                     let id = self.ship.pods[g.pod].spec.id;
                     self.ship.set_load(g.device(), id, 0.);
                 }
             }
         }
+        self.step_volleys();
         let custom = self.design.is_some();
         if custom {
             let rig = &self.rig;

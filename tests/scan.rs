@@ -165,6 +165,7 @@ fn a_defense_sensor_shows_what_point_defense_can_hit() {
             operator: 0,
             owner: 0,
             base: s.flight.velocity,
+            shell: false,
         });
         step(&mut s, 1);
         let aimed = s.guards()[0].mark.is_some();

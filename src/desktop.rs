@@ -30,9 +30,15 @@ pub enum Open {
     Scenario(String, Option<String>),
     /// The shipyard, for a ship in a file of its own.
     Yard(std::path::PathBuf),
+    /// The gun range, and the project whose numbers it changes.
+    Range(nominal::range::Setup, Option<std::path::PathBuf>),
 }
 impl Open {
     fn sim(&self, design: &nominal::parts::Design) -> Sim {
+        if let Open::Range(setup, root) = self {
+            let s = Sim::begin_range(setup.clone(), root.clone());
+            return s.unwrap_or_else(|why| panic!("{why}")).0;
+        }
         let Open::Scenario(id, stage) = self else {
             return arrive(design);
         };
@@ -78,6 +84,28 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool, open: Open
     EventLoop::new().unwrap().run_app(&mut client).unwrap();
     diagnostics::note("Closed");
     diagnostics::finish();
+}
+/// What a key does at the gun range, and whether it does so again while it is held.
+fn range_key(k: K, shift: bool) -> Option<(nominal::range::Key, bool)> {
+    use nominal::range::Key;
+    let by = if shift { -1 } else { 1 };
+    let step = if shift { 5 } else { 1 };
+    Some(match k {
+        K::ArrowUp => (Key::Row(-1), true),
+        K::ArrowDown => (Key::Row(1), true),
+        K::ArrowLeft => (Key::Change(-step), true),
+        K::ArrowRight => (Key::Change(step), true),
+        K::Backspace => (Key::Undo, false),
+        K::F3 => (Key::Switch, false),
+        K::F4 => (Key::Arm(by), false),
+        K::F2 | K::F5 => (Key::Reset, false),
+        K::F6 => (Key::Target(by), false),
+        K::F7 => (Key::Far(by), false),
+        K::F8 => (Key::Guard, false),
+        K::KeyK => (Key::Turn, false),
+        K::F12 => (Key::Save, false),
+        _ => return None,
+    })
 }
 /// The ship everyone starts with.
 fn tug() -> nominal::parts::Design {
@@ -651,6 +679,7 @@ impl Client {
                     K::Digit1 => e.stock(0),
                     K::Digit2 => e.stock(1),
                     K::Digit3 => e.stock(2),
+                    K::Digit4 => e.stock(3),
                     K::Backspace => e.act(Act::Clear),
                     K::Delete | K::KeyX => e.remove(),
                     K::Enter | K::NumpadEnter | K::F2 => after = act(e, Act::Launch, work),
@@ -928,6 +957,18 @@ impl ApplicationHandler for Client {
         let together = self.net.as_ref().is_some_and(Net::playing);
         if let WindowEvent::KeyboardInput { event: key, .. } = &event {
             let pressed = key.state.is_pressed() && !key.repeat;
+            if key.state.is_pressed() && self.grab && game.sim.range.is_some() {
+                let shift = self.keys.contains(&K::ShiftLeft) || self.keys.contains(&K::ShiftRight);
+                if let PhysicalKey::Code(k) = key.physical_key {
+                    // Arrows repeat while they are held.
+                    if let Some((k, _)) = range_key(k, shift).filter(|k| pressed || k.1) {
+                        if let Some(next) = game.sim.range_key(k) {
+                            game.replace(next);
+                        }
+                        return;
+                    }
+                }
+            }
             if pressed && key.physical_key == PhysicalKey::Code(K::F10) {
                 e.exit();
                 return;
