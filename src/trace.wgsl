@@ -330,7 +330,7 @@ fn paper(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
         let p=(eye+ray*best.w).xy;
         if(min(w.size.x-abs(p.x),w.size.y-abs(p.y))>.13){
             m=select(99u,92u,w.right.w>.5);
-            if(!SHARP&&inked(p,w,.02)>.5){m=select(select(92u,93u,w.up.w>.5),91u,w.right.w>.5);}
+            if(!SHARP&&inked(p,w,.02)>.5){m=select(92u,91u,w.right.w>.5);}
         }
     }
     held=i;
@@ -1323,6 +1323,13 @@ fn main(@builtin(global_invocation_id) id:vec3u){
         // Never thinner than a pixel or so.
         let wide=max(a.w,t*.0022);
         let g=exp(-dot(off,off)/(wide*wide))*abs(b.w)*min(1.,a.w*a.w/(wide*wide)+.25);
+        if(b.w<-50.){
+            // Not a light but a line with a hook on it.
+            let there=smoothstep(1.15,.75,length(off)/wide)*step(t,depth+a.w);
+            let n=dot(normalize(off+vec3f(1e-5)),cam.up.xyz)*.5+.5;
+            sample_color=mix(sample_color,select(vec3f(.5,.17,.03),vec3f(.2,.2,.21),b.w<-65.)*(.45+.55*n),there);
+            continue;
+        }
         if(g<.004){continue;}
         guide=700.;
         sample_color+=g*select(vec3f(.35,.75,1.2),mix(vec3f(1.4,.42,.06),vec3f(1.5,1.2,.8),clamp(g*.25,0.,1.)),b.w>0.);

@@ -14,7 +14,7 @@ use glam::{IVec3, Vec2, Vec3};
 const SHELF: f32 = 45.;
 /// Letters on a line of a tag.
 pub const WIDE: usize = 16;
-/// What one of the tags shows.
+/// What one of the tags shows: only what the slot is for. The depot tells what is there.
 #[derive(Clone, Debug)]
 pub struct Tag {
     pub slot: usize,
@@ -23,8 +23,6 @@ pub struct Tag {
     /// How far it goes back to what it hangs on.
     pub deep: f32,
     pub name: String,
-    pub state: &'static str,
-    pub red: bool,
 }
 /// As much of a name as fits on a line, in whole words.
 fn short(name: &str) -> String {
@@ -217,23 +215,15 @@ impl Sim {
                 (tray + front * (h + 0.55 + lip) - Vec3::Y * 0.2, 0.6)
             };
             let kind = self.label(s);
-            let inside = self.held_by(s).map(|i| self.items[i].kind);
-            let name = |k: usize| short(&catalog().items[k].name);
-            let (name, state, red) = match (offer.filter(|o| o.0 == s).and_then(|o| o.1), kind) {
-                (Some(new), _) => (name(new), "T TO LABEL", false),
-                (_, None) => (String::new(), "", false),
-                (_, Some(k)) if inside == Some(k) => (name(k), "STOCKED", false),
-                (_, Some(k)) if inside.is_some() => (name(k), "WRONG ITEM", true),
-                (_, Some(k)) => (name(k), "EMPTY", true),
-            };
+            // Whatever is in hand shows on the tag ahead.
+            let shown = offer.filter(|o| o.0 == s).map_or(kind, |o| o.1);
+            let name = shown.map_or(String::new(), |k| short(&catalog().items[k].name));
             out.push(Tag {
                 slot: s,
                 plate: Plate::new(at, front, Vec3::Y),
                 half: Vec2::new(h - 0.5, 1.15),
                 deep,
                 name,
-                state,
-                red,
             });
         }
         out.sort_by(|a, b| a.plate.at.distance(self.pos).total_cmp(&b.plate.at.distance(self.pos)));

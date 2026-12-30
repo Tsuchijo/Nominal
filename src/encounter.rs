@@ -130,6 +130,8 @@ crew! {
     carry: Option<usize>,
     /// The piece they have hold of.
     grab: Option<crate::haul::Grab>,
+    /// Their grapple, while it is out.
+    hook: Option<crate::grapple::Hook>,
     sawing: f32,
     assist: bool,
     footing: crate::suit::Footing,

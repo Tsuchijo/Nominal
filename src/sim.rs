@@ -54,6 +54,7 @@ pub struct Sim {
     pub range: Option<Box<crate::range::Range>>,
     /// The piece this crew member has hold of.
     pub grab: Option<crate::haul::Grab>,
+    pub hook: Option<crate::grapple::Hook>,
     /// Seconds the saw has been held on one spot.
     pub(crate) sawing: f32,
     /// Set while a drone's tools are used in place of the crew's own.
@@ -313,6 +314,7 @@ impl Sim {
             job: None,
             range: None,
             grab: None,
+            hook: None,
             sawing: 0.,
             remote: false,
             arm: None,
@@ -1148,6 +1150,7 @@ impl Sim {
             s.step_crew(&motion);
             s.step_mirror();
             s.sense();
+            s.step_hook();
             if s.mode == Mode::Suit {
                 s.step_suit(s.input, &motion);
             }

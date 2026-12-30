@@ -1111,6 +1111,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.line(x, 54, 4, &text);
                 x += text.len() + 1;
             }
+            if s.hook.is_some() {
+                h.center(47, 4, " H   LET GO OF THE LINE ");
+            } else if s.wants_line() && s.grab.is_none() {
+                if let Some(far) = s.hook_range().filter(|f| *f > 60.) {
+                    h.center(47, 4, &format!(" H   GRAPPLE {:.0} M ", far * 0.05));
+                }
+            }
             if let Some((at, new)) = s.label_offer() {
                 let name = |k: usize| nominal::modules::catalog().items[k].name.as_str();
                 let text = match new {

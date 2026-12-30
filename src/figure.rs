@@ -922,10 +922,17 @@ pub fn shoulder(f: &Frame, side: f32) -> Vec3 {
 /// From the wrist to the palm, and how far from the shoulder that gets.
 const PALM: f32 = 1.9;
 pub const SPAN: f32 = ARM.0 + ARM.1 + PALM;
+/// Where the left hand holds a line that goes to a place.
+pub fn line(f: &Frame, to: Vec3) -> Vec3 {
+    let from = shoulder(f, -1.);
+    from + (to - from).normalize_or(f.trunk * Vec3::NEG_Z) * (SPAN - 1.6)
+}
 /// Where somebody carries a thing so large, and where their hands are on it. The one who
 /// looks out over it has it lower and farther away.
-pub fn cargo(f: &Frame, half: f32, own: bool) -> (Vec3, [(Vec3, Clasp); 2]) {
-    let middle = match own {
+/// `haul` is 1 for somebody who pushes it ahead and -1 for one who pulls it along.
+pub fn cargo(f: &Frame, half: f32, own: bool, haul: f32) -> (Vec3, [(Vec3, Clasp); 2]) {
+    let stretch = Vec3::Z * if haul > 0. { 0.9 * haul } else { 1.3 * haul };
+    let middle = stretch + match own {
         true => Vec3::new(0., -4. - 0.9 * half, -half - 7.5),
         false => Vec3::new(0., -10.8, -half - 4.4),
     };
@@ -933,8 +940,17 @@ pub fn cargo(f: &Frame, half: f32, own: bool) -> (Vec3, [(Vec3, Clasp); 2]) {
     let hand = |side: f32| match half < 5.6 {
         // On both sides of it.
         true => (at(Vec3::new(half * side, 0., 0.25 * half)), Clasp::Flat(f.trunk * Vec3::X * -side)),
-        // Or against the front, if that is too wide.
-        false => (at(Vec3::new(5.2 * side, half * 0.6, half)), Clasp::Loose),
+        // Or against the front, if that is too wide: palms flat on it to push, and around
+        // its edges otherwise.
+        false => {
+            let push = haul.clamp(0., 1.);
+            let wide = (half - 0.4).min(5.4) + (4.2 - (half - 0.4).min(5.4)) * push;
+            let clasp = match haul > 0.4 {
+                true => Clasp::Flat(f.trunk * Vec3::NEG_Z),
+                false => Clasp::Flat(f.trunk * Vec3::new(-0.8 * side, 0., -0.6)),
+            };
+            (at(Vec3::new(wide * side, half * (0.55 - 0.25 * push), half + 0.2)), clasp)
+        }
     };
     (at(Vec3::ZERO), [hand(1.), hand(-1.)])
 }

@@ -302,7 +302,7 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     if(h.m==1099u){
         // E-paper has no light of its own.
         mark=100.5+f32(mine);
-        extra=select(vec3f(.018,.018,.02),vec3f(.5,.025,.015),handles.list[mine].up.w>.5)*(light.sun+light.lamp+fill*gap);
+        extra=vec3f(.018,.018,.02)*(light.sun+light.lamp+fill*gap);
     }
     // Badges and tags are printed on by sharp.wgsl.
     if(h.m>=2000u){

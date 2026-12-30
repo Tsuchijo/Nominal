@@ -314,6 +314,7 @@ impl Sim {
         person.assist = true;
         person.carry = None;
         person.grab = None;
+        person.hook = None;
         person.back = None;
         person.pockets = Default::default();
         person.talk = None;

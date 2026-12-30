@@ -966,6 +966,12 @@ impl Sim {
         self.cabin = Some(cabin);
     }
 }
+impl Sim {
+    /// How hard air rushes by somebody.
+    pub fn draft(&self) -> f32 {
+        self.cabin.as_ref().map_or(0., |c| c.pull(&self.hatches, self.pos).length())
+    }
+}
 impl Cabin {
     /// Announce the worst pod that just started leaking faster, or one that
     /// has stopped.

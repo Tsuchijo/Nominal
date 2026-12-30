@@ -46,11 +46,9 @@ fn bat_at(half:vec2f)->f32{return select(0.,-.38*half.y,half.y>.8);}
 fn inked(p:vec2f,w:Handle,soft:f32)->f32{
     let half=w.size.xy;
     if(w.at.w>3.5){
-        // The tag of a shelf: a name, and a line below that. How long that is goes with
-        // its kind.
-        let a=min(.78,(2.*half.x-.7)/max(w.size.z,1.));let n=round((w.at.w-4.)*100.);
-        return max(engraved((p-vec2f(0.,.34))/vec2f(a,1.15),w.label,0u,w.size.z,soft/a),
-            engraved((p-vec2f(0.,-.68))/vec2f(.46,.6),w.words,0u,n,soft/.46));
+        // The tag of a shelf.
+        let a=min(.78,(2.*half.x-.7)/max(w.size.z,1.));
+        return engraved(p/vec2f(a,1.3),w.label,0u,w.size.z,soft/a);
     }
     let on=letters(w.words,0u);let away=letters(w.words,8u);
     if(w.size.w>.5){
