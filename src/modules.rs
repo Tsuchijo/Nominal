@@ -222,6 +222,8 @@ pub enum Shape {
     Truss,
     /// A large bay without a front wall. Never holds air.
     Hangar,
+    /// Large open structures of a station, which their fixtures draw. Nobody gets in.
+    Works,
 }
 impl Shape {
     /// Cells from the tile center to the outer surface.
@@ -506,6 +508,16 @@ impl Spec {
             )
             && wide.x.max(wide.z) <= INDOORS
     }
+    /// Only stations have these.
+    pub fn civil(&self) -> bool {
+        self.group == "STATION"
+    }
+    /// Whether a tile of a room, from its first one, has a ceiling at the height of
+    /// one deck. The middle of a hall is open to the roof.
+    pub fn roofed(&self, t: IVec3) -> bool {
+        let edge = t.x == 0 || t.z == 0 || t.x == self.size.x - 1 || t.z == self.size.z - 1;
+        self.shape != Shape::Room || self.size.y == 1 || t.y == 0 && edge
+    }
     pub fn enclosed(&self) -> &[IVec3] {
         &self.tiles[..(self.size.element_product()) as usize]
     }
@@ -650,10 +662,11 @@ pub fn material(name: &str) -> Option<u8> {
         "flood" => 23,
         "radiator" => 24,
         "solar" => 25,
+        "leaf" => 246,
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 30] = [
+pub const FIXTURES: [&str; 33] = [
     "reactor unit",
     "life unit",
     "repair station",
@@ -684,6 +697,9 @@ pub const FIXTURES: [&str; 30] = [
     "buyer",
     "shop counter",
     "cargo bay",
+    "fuel sphere",
+    "solar array",
+    "comms dish",
 ];
 fn side(name: &str) -> Result<IVec3, String> {
     Ok(match name {
@@ -759,11 +775,13 @@ fn build(raw: Raw) -> Result<Spec, String> {
         return Err("size must be 1 or more each way".into());
     }
     let hangar = raw.shape == Shape::Hangar;
-    if size != IVec3::ONE && !hangar && !matches!(raw.shape, Shape::Room | Shape::Tube) {
-        return Err("only rooms, tubes and hangars can cover several tiles".into());
+    if size != IVec3::ONE && !hangar && !matches!(raw.shape, Shape::Room | Shape::Tube | Shape::Works) {
+        return Err("only rooms, tubes, hangars and works can cover several tiles".into());
     }
-    if size.y != 1 && !hangar {
-        return Err("modules are one deck high".into());
+    // The edges of a tall room have a gallery, so there has to be a middle.
+    let hall = raw.shape == Shape::Room && size.y == 2 && size.x > 2 && size.z > 2;
+    if size.y != 1 && !hangar && !hall && raw.shape != Shape::Works {
+        return Err("modules are one deck high, or two for rooms of 3 by 3 and up".into());
     }
     if raw.id.is_empty()
         || raw

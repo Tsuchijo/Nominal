@@ -2864,6 +2864,18 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     };
     match view {
         "hall" => {}
+        // Up at the roof, from a gallery, and the whole station from two sides.
+        "hall-up" | "hall-gallery" | "station" | "station-aft" => {
+            let c = room(s, "CONCOURSE");
+            let (at, to) = match view {
+                "hall-up" => (Vec3::new(10., 3., 86.), Vec3::new(0., 62., -20.)),
+                "hall-gallery" => (Vec3::new(-76., 56., 78.), Vec3::new(30., 20., -40.)),
+                "station" => (Vec3::new(-430., 260., 260.), Vec3::new(0., 70., 0.)),
+                _ => (Vec3::new(-260., 200., 470.), Vec3::new(0., 70., 0.)),
+            };
+            s.crew.suited = view.starts_with("station");
+            look(s, c + at, c + to);
+        }
         "map" | "map-galaxy" | "map-board" | "map-end" => {
             *s = Sim::station(&nominal::parts::starter(0), 5, false);
             s.choose(1);
@@ -3378,7 +3390,7 @@ fn custom_view(
             station_view(s, &design, "hall");
             figures_view(game, view);
         }
-        "hall" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
+        "hall" | "hall-up" | "hall-gallery" | "station" | "station-aft" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         _ if view.starts_with("range:") => range_view(s, view),

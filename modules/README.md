@@ -27,7 +27,7 @@ After adding one, run `cargo test --release`. It checks that every file can be r
 | --- | --- |
 | `id` | Used in saved ships. Do not change it later. No spaces |
 | `name` | Up to 16 characters |
-| `group` | Heading in the parts list. New names make new headings |
+| `group` | Heading in the parts list. New names make new headings. Parts in `STATION` are only for stations: no ship with one can fly |
 | `note` | One line shown in the shipyard |
 | `system` | What it does. See below. Leave out for plain rooms |
 | `stats` | See below |
@@ -42,8 +42,8 @@ Hull modules also have:
 
 | Field | Meaning |
 | --- | --- |
-| `shape` | `room`, `tube`, `shaft`, `truss`, or `hangar`, which is open in front and never holds air |
-| `size` | Tiles as `[wide, 1, long]`, or more than one high for a hangar. A tile is 3.2 m |
+| `shape` | `room`, `tube`, `shaft`, `truss`, `hangar`, which is open in front and never holds air, or `works`, a large open structure that its fixtures draw |
+| `size` | Tiles as `[wide, 1, long]`, or more than one high for a hangar or works. A room of at least 3 by 3 can be 2 high, and gets a gallery all around. A tile is 3.2 m |
 | `reserve` | Extra tiles without a hull, such as a nozzle |
 | `ports` | Where other parts dock, such as `"aft"` or `"port@0,0,1"` for another tile. `"cargo:aft"` makes a cargo port |
 | `clear` | Tiles that must stay empty, such as the space in front of a gun |
@@ -53,7 +53,7 @@ Hull modules also have:
 | `fixed` | `true` if it may not be turned or tipped |
 | `open` | `true` if crew cannot pass through |
 | `retired` | `true` to hide it from the parts list while old ships can still use it |
-| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, and for the station `concourse`, `contract board`, `shipyard desk`, `buyer` |
+| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, and for the station `concourse`, `contract board`, `shipyard desk`, `buyer`, `fuel sphere`, `solar array`, `comms dish` |
 | `pack` | Position of the wall battery as `[x, z]` |
 
 Equipment that goes inside rooms, in `interior.toml`, also has:

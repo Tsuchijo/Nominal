@@ -905,8 +905,10 @@ impl Design {
     }
     /// Rejects anything the editor itself could not have produced, since the
     /// assembler relies on those rules. Loose parts are allowed.
+    /// Nothing that flies may have parts of a station.
     pub fn from_text(text: &str) -> Option<Self> {
-        Self::read(text).filter(|d| d.with(System::Helm) == 1)
+        let own = |d: &Self| d.parts.iter().all(|p| !p.module.civil()) && d.gear.iter().all(|g| !g.module.civil());
+        Self::read(text).filter(|d| d.with(System::Helm) == 1 && own(d))
     }
     /// The same, for something that nobody flies.
     pub fn read(text: &str) -> Option<Self> {

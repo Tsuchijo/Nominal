@@ -889,6 +889,7 @@ fn albedo(h:Hit)->vec3f{
         return tint[min(h.m-90u,8u)];
     }
     if(h.m==247u||h.m==248u){return vec3f(.3);}
+    if(h.m==246u){return vec3f(.07,.22,.035)*(.55+.9*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=100u){return paint(h.m-100u)*(0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=32u){
         let i=3u*(h.m-32u);let c=cam.items[i];let q=cam.items[i+1u];

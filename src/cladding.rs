@@ -689,7 +689,7 @@ impl Layout {
                     Shape::Truss => {
                         slim.insert(t, (i, Vec::new()));
                     }
-                    Shape::None => {}
+                    Shape::None | Shape::Works => {}
                 }
             }
         }

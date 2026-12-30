@@ -385,6 +385,8 @@ pub fn assemble(design: &Design) -> Built {
         let tall = own[..part.module.enclosed().len()]
             .iter()
             .any(|t| t.with_y(part.at.y) == part.at && t.y != part.at.y);
+        let hall = part.module.shape == Shape::Room && tall;
+        let tall = tall && !hall;
         let hub = if part.module.shape == Shape::Hangar {
             let deck = own.iter().map(|t| t.y).min().unwrap_or(0);
             trunk_hub(part.at.with_y(deck), false)
@@ -409,7 +411,10 @@ pub fn assemble(design: &Design) -> Built {
             }
         }
         let mut p = pod(i as u16, part.module, part.run, mount);
-        p.center = own.iter().map(|t| middle(*t).as_vec3()).sum::<Vec3>() / own.len() as f32;
+        // People stand on the lower deck of a hall.
+        let floor = own.iter().map(|t| t.y).min().unwrap_or(0);
+        let on: Vec<Vec3> = (own.iter().filter(|t| !hall || t.y == floor)).map(|t| middle(*t).as_vec3()).collect();
+        p.center = on.iter().sum::<Vec3>() / on.len() as f32;
         p.facing = front;
         let place = |(a, b): (IVec3, IVec3)| {
             let (a, b) = (pen.cell(a), pen.cell(b));
@@ -475,11 +480,20 @@ pub fn assemble(design: &Design) -> Built {
             bay_pipes(&mut v, own, ways, m, Basis::of(part.rot).apply(IVec3::Z));
             continue;
         }
-        for &t in own {
+        if part.module.shape == Shape::Works {
+            continue;
+        }
+        let hall = part.module.shape == Shape::Room && part.module.size.y > 1;
+        let floor = own.iter().map(|t| t.y).min().unwrap_or(0);
+        for (k, &t) in own.iter().enumerate() {
+            // Everything runs under the lower deck and the galleries of a hall.
+            if hall && t.y > floor {
+                continue;
+            }
             let mut dirs: Vec<IVec3> = own
                 .iter()
                 .map(|o| *o - t)
-                .filter(|d| d.length_squared() == 1)
+                .filter(|d| d.length_squared() == 1 && !(hall && d.y != 0))
                 .collect();
             for j in &joints {
                 if j.parts.0 == i && j.tile == t {
@@ -490,6 +504,14 @@ pub fn assemble(design: &Design) -> Built {
             }
             let slim = matches!(part.module.shape, Shape::Tube | Shape::Shaft);
             copper(&mut v, t, &dirs, slim);
+            let roofed = |t: IVec3| {
+                let i = own.iter().position(|o| *o == t);
+                i.is_none_or(|i| part.module.roofed(part.module.enclosed()[i]))
+            };
+            if !part.module.roofed(part.module.enclosed()[k]) {
+                continue;
+            }
+            dirs.retain(|d| roofed(t + *d));
             pipes(&mut v, t, &dirs, slim);
         }
     }
@@ -1532,7 +1554,7 @@ fn shell(p: &mut Pen, module: Module) {
         Shape::Truss => truss(p),
         Shape::Room => room(p, module.size),
         Shape::Hangar => hangar(p, module.size),
-        Shape::None => {}
+        Shape::None | Shape::Works => {}
     }
     // Mint rings mark every place another part can dock. Mating covers them.
     for port in &module.ports {
@@ -1557,12 +1579,12 @@ fn room(p: &mut Pen, n: IVec3) {
     let far = (n - 1) * TILE;
     let local = |q: i32| (q + 32).rem_euclid(TILE) - 32;
     for z in -30..=far.z + 30 {
-        for y in -30i32..=30 {
+        for y in -30i32..=far.y + 30 {
             for x in -30..=far.x + 30 {
                 // Distance outside each pair of faces. Negative is inside.
                 let e = IVec3::new(
                     (-28 - x).max(x - 28 - far.x),
-                    y.abs() - 28,
+                    (-28 - y).max(y - 28 - far.y),
                     (-28 - z).max(z - 28 - far.z),
                 );
                 let f = e
@@ -1614,9 +1636,9 @@ fn room(p: &mut Pen, n: IVec3) {
                         8..=15 if lz.abs() < 18 => 4,
                         _ => 1,
                     }
-                } else if y == 13 {
+                } else if local(y) == 13 {
                     7
-                } else if y == -14 || (lx + lz) % 16 == 0 {
+                } else if local(y) == -14 || (lx + lz) % 16 == 0 {
                     2
                 } else {
                     1
@@ -1624,6 +1646,169 @@ fn room(p: &mut Pen, n: IVec3) {
                 p.dot(x, y, z, m);
             }
         }
+    }
+    if n.y > 1 {
+        galleries(p, far);
+    }
+}
+/// How far the galleries of a hall reach from the middle of the outer tiles, and the
+/// height of their deck.
+const LEDGE: i32 = 16;
+const GALLERY: i32 = 29;
+/// A walk all around a hall on the height of its second deck, with a rail.
+fn galleries(p: &mut Pen, far: IVec3) {
+    let local = |q: i32| (q + 32).rem_euclid(TILE) - 32;
+    let plain = crate::dress::look() == crate::dress::Look::Classic;
+    let (deck, ceiling) = if plain { (2, 1) } else { (crate::dress::FLOOR, crate::dress::CEILING) };
+    for z in -24..=far.z + 24 {
+        for x in -24..=far.x + 24 {
+            // Cells from the open middle.
+            let d = (LEDGE - x).max(x - far.x + LEDGE).max(LEDGE - z).max(z - far.z + LEDGE);
+            if d < 0 {
+                continue;
+            }
+            for y in 24..=GALLERY {
+                let m = match (d, y) {
+                    (0, _) => 5,
+                    (_, 24) => match (local(x).abs(), local(z).abs()) {
+                        (9..=14, 0..=16) if d > 8 => 6,
+                        _ => ceiling,
+                    },
+                    (_, GALLERY) => deck,
+                    _ => 3,
+                };
+                p.dot(x, y, z, m);
+            }
+            if d == 1 {
+                let post = (x + z).rem_euclid(12) == 0;
+                for y in GALLERY + 1..=GALLERY + 19 {
+                    if post || y == GALLERY + 10 {
+                        p.dot(x, y, z, 2);
+                    } else if y >= GALLERY + 18 {
+                        p.dot(x, y, z, 5);
+                    }
+                }
+            }
+        }
+    }
+}
+/// Glass between ribs over the open middle of the concourse.
+fn skylight(p: &mut Pen) {
+    for z in 22..=170 {
+        for x in 22..=106 {
+            let rib = (z - 22) % 37 == 0 || (x - 22) % 42 == 0;
+            for y in 87..=94 {
+                let m = match y {
+                    _ if rib && (88..=92).contains(&y) => 3,
+                    90 => 10,
+                    _ => 0,
+                };
+                p.dot(x, y, z, m);
+            }
+        }
+    }
+}
+fn tree(p: &mut Pen, at: IVec3) {
+    let IVec3 { x, y, z } = at;
+    p.rect([x - 13, y - 7, z - 13], [x + 13, y, z + 13], 3);
+    p.rect([x - 13, y, z - 13], [x + 13, y, z + 13], 5);
+    p.rect([x - 11, y, z - 11], [x + 11, y, z + 11], 246);
+    p.rect([x - 2, y, z - 2], [x + 1, y + 44, z + 1], 24);
+    // Clumps of leaves: where each is, and how large.
+    let clumps = [(0, 52, 0, 13), (-11, 42, 4, 10), (10, 45, -6, 10), (3, 38, 11, 9), (-4, 44, -12, 9), (2, 64, 2, 8)];
+    for (a, b, c, r) in clumps {
+        for d in crate::ship::cells((IVec3::splat(-r), IVec3::splat(r))) {
+            let rough = (d * IVec3::new(7, 13, 5)).element_sum().rem_euclid(5) * r / 2;
+            let q = at + IVec3::new(a, b, c) + d;
+            if d.length_squared() < r * r - rough && p.v.get(p.cell(q)) == 0 {
+                p.dot(q.x, q.y, q.z, 246);
+            }
+        }
+    }
+}
+/// A tank six metres across in a cradle, two tiles each way.
+fn sphere(p: &mut Pen) {
+    let mid = 32;
+    for d in crate::ship::cells((IVec3::splat(-58), IVec3::splat(58))) {
+        let r = d.as_vec3().length();
+        let belt = d.y.abs() <= 5 && r >= 54.;
+        if !(51. ..if belt { 57.5 } else { 55. }).contains(&r) {
+            continue;
+        }
+        let m = match () {
+            _ if belt && d.y.abs() >= 4 => 5,
+            _ if belt => 3,
+            _ if d.y.abs() == 30 || d.x == 0 || d.z == 0 => 2,
+            _ if d.y > 40 => 5,
+            _ => 1,
+        };
+        p.dot(mid + d.x, mid + d.y, mid + d.z, m);
+    }
+    // Legs around it, down to whatever is below.
+    for (a, b) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
+        let (x, z) = (mid + a * 40, mid + b * 40);
+        p.rect([x - 3, -32, z - 3], [x + 3, mid + 4, z + 3], 3);
+        p.rect([x - 5, -32, z - 5], [x + 5, -29, z + 5], 4);
+    }
+    // Pipes to the hall, and a neck for what stands on top.
+    p.rect([-9, -9, -32], [9, 9, 4], 3);
+    p.rect([-6, 10, -30], [6, 13, 4], 24);
+    p.rect([-12, 66, -12], [12, 96, 12], 3);
+    p.rect([-14, 92, -14], [14, 96, 14], 4);
+}
+/// Panels six tiles wide and three high, on both sides of a mast.
+fn array(p: &mut Pen) {
+    let (long, high) = (5 * TILE + 28, 2 * TILE + 28);
+    let mast = 3 * TILE;
+    p.rect([mast - 12, -32, -12], [mast + 12, -8, 12], 3);
+    p.rect([mast - 15, -12, -15], [mast + 15, -4, 15], 5);
+    p.rect([mast - 4, -4, -4], [mast + 4, high, 4], 2);
+    for k in 0..3 {
+        let y = k * TILE;
+        p.rect([-28, y - 2, -4], [long, y + 2, -1], 2);
+        p.rect([mast - 9, y - 7, -7], [mast + 9, y + 7, 7], 3);
+    }
+    for x in -28..=long {
+        // Room for the mast between the two wings.
+        if (x - mast).abs() < 14 {
+            continue;
+        }
+        for y in -22..=high {
+            let (a, b) = ((x + 28).rem_euclid(29), (y + 22).rem_euclid(25));
+            let frame = a < 2 || b < 2 || y == high || x == long || (x - mast).abs() < 16;
+            for z in 0..2 {
+                p.dot(x, y, z, if frame { 2 } else { 25 });
+            }
+        }
+    }
+}
+/// Five metres across, turned up and away from the station.
+fn dish(p: &mut Pen) {
+    let (foot, way) = (Vec3::new(20., 6., 26.), Vec3::new(0.25, 0.8, 0.55).normalize());
+    p.rect([-12, -32, -12], [12, -24, 12], 4);
+    p.rect([-7, -24, -7], [7, -12, 7], 3);
+    for c in crate::ship::cells((IVec3::splat(-31), IVec3::splat(95))) {
+        let q = c.as_vec3() - foot;
+        let up = q.dot(way);
+        let side = (q - way * up).length();
+        let bowl = side * side / 95.;
+        // An arm from the foot, the bowl with its rim, and the horn over it.
+        let arm = {
+            let from = Vec3::new(0., -16., 0.);
+            let to = foot - from;
+            let t = ((c.as_vec3() - from).dot(to) / to.length_squared()).clamp(0., 1.);
+            (c.as_vec3() - from - to * t).length() < 5.
+        };
+        let m = match () {
+            _ if side <= 50. && (up - bowl).abs() <= 1.3 => {
+                if side > 47. { 5 } else if side as i32 % 16 == 0 { 2 } else { 1 }
+            }
+            _ if side < 1.6 && (0. ..44.).contains(&up) => 2,
+            _ if side < 5. && (40. ..48.).contains(&up) => 5,
+            _ if arm && up < bowl => 3,
+            _ => continue,
+        };
+        p.dot(c.x, c.y, c.z, m);
     }
 }
 /// A thin ribbed bay covering `n` tiles, with no wall in front.
@@ -2313,8 +2498,13 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
         }
         "concourse" => {
             // In from the aft end, looking down the hall.
-            m.spawn = Some(p.point(Vec3::new(32.5, 2.5, 172.5)));
+            m.spawn = Some(p.point(Vec3::new(64.5, 2.5, 172.5)));
+            skylight(p);
+            tree(p, IVec3::new(64, -16, 44));
         }
+        "fuel sphere" => sphere(p),
+        "solar array" => array(p),
+        "comms dish" => dish(p),
         "contract board" => {
             // The whole wall is the board, over a counter.
             p.rect([-21, -12, -23], [21, 17, -23], 4);
