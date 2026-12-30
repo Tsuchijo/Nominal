@@ -569,7 +569,9 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     let still = gpu.screen.is_none();
     let Game { shower, sim, .. } = &mut *game;
     shower.step(sim, still);
-    let leaks = game.leak_params(time);
+    let light = game.visor_light(time);
+    let mut leaks = game.leak_params(time);
+    leaks[0][2] = light;
     gpu.queue
         .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));
     // Without a screen nothing is seen to move.

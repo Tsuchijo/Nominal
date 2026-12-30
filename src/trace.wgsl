@@ -120,6 +120,11 @@ fn axis(v:vec3f,k:f32)->vec3f{
 }
 // Skip empty 8^3 bricks, otherwise step to the nearest cell face.
 // Recompute t from the original ray to avoid accumulating roundoff.
+// Whether windows are being looked for, and the one found: how it faces, how far it is
+// and which ship it is on.
+var<private> glazing:bool=false;
+var<private> glazed:vec4f=vec4f(0.,0.,0.,1e6);
+var<private> glazed_deck:u32=0u;
 fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
     // Begin at the box. Far away, single cells are lost to rounding.
     let e=select(dir,vec3f(0.0000001),abs(dir)<vec3f(1e-7));
@@ -149,6 +154,8 @@ fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
         if(!empty){
             let m=material(c,id);
             if(m!=0u && m!=10u){return Hit(o+d*t,n,m,t+skip,0u);}
+            // The first window in the way, for its glare.
+            if(m==10u&&glazing&&t+skip<glazed.w){glazed=vec4f(n,t+skip);glazed_deck=deck;}
         }
         let size=select(1.,8.,empty);
         let face=(floor(p/size)+positive)*size;
@@ -842,13 +849,13 @@ fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
         var mirror=vec3f(.42,.45,.48)*(.1+.9*smoothstep(-.4,.7,r.y))*room;
         let lamp=smoothstep(.6,.66,r.y)*(1.-smoothstep(.86,.92,r.y))*(1.-smoothstep(.3,.36,abs(r.x)));
         mirror+=vec3f(6.)*lamp*room;
+        // A soft streak up on one side, so that it looks like glass from anywhere.
+        let across=vec2f(dot(n,cam.right.xyz)+.36,dot(n,cam.up.xyz)-.46);
+        let bent=vec2f(across.x*.8+across.y*.6,across.y*.8-across.x*.6);
+        mirror+=vec3f(1.3,1.4,1.5)*(1.-smoothstep(.5,1.,length(bent/vec2f(.24,.075))))*select(1.,.9*room,room>0.);
         // Outside it is the sky, and the sun with a glow around it.
         if(room<=0.){
             mirror+=min(sky(r),vec3f(2.))+vec3f(.05,.06,.075)*smoothstep(-.3,.9,dot(r,cam.sun.xyz));
-            // A soft streak up on one side, so that it looks like glass from anywhere.
-            let across=vec2f(dot(n,cam.right.xyz)+.36,dot(n,cam.up.xyz)-.46);
-            let bent=vec2f(across.x*.8+across.y*.6,across.y*.8-across.x*.6);
-            mirror+=vec3f(1.3,1.4,1.5)*(1.-smoothstep(.5,1.,length(bent/vec2f(.24,.075))));
             let near=max(0.,dot(r,cam.sun.xyz));
             let sun=60.*pow(near,400.)+2.5*pow(near,24.);
             if(sun>.02){if(trace(p+n*.6,cam.sun.xyz,600.).m==0u){mirror+=vec3f(1.,.95,.86)*sun;}}
@@ -1221,7 +1228,9 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         if(d.y>=-.0001){return sky(d);}
         o+=d*((cam.cfg.w-eye.y)/d.y);
     }
+    glazing=cam.cfg.w==0.;
     var h=switches(o,d,trace(o,d,1e5));
+    glazing=false;
     // Rows of screens in view are at most 720 or so, and a cell is about a letter.
     pixel=clamp(h.t*.0014,.02,.4);
     var past=0.;
@@ -1294,7 +1303,9 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
         deck=k;
         let there=over(start);let ray=along(toward);
         if(!boxed(there,ray,fleet.ships[k-1u].lo.xyz,fleet.ships[k-1u].hi.xyz,h.t)){continue;}
+        glazing=feed==0.&&cam.cfg.w==0.;
         let h2=mainHull(there,ray,h.t);
+        glazing=false;
         if(h2.m!=0u){h=h2;o=there;d=ray;found=k;}
     }
     deck=found;
@@ -1418,7 +1429,44 @@ fn jets(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
     }
     return c;
 }
-// Glowing edges around the tiles a new part would fill.
+// What a window reflects, for looks that have no better idea.
+fn reflected(p:vec3f,r:vec3f)->vec3f{
+    let room=zone(p).y;
+    if(room<=0.){return min(sky(r),vec3f(1.));}
+    return vec3f(.42,.45,.48)*room*(.3+.7*smoothstep(-.4,.7,r.y));
+}
+// The glare of the window in front of this pixel: the room in it, streaks that slide
+// along as one walks by, and the sun, either in it or behind it.
+fn window_glare(d0:vec3f)->vec3f{
+    if(glazed.w>=min(depth,1e5)){return vec3f(0);}
+    deck=glazed_deck;
+    var o=cam.eye.xyz;var d=d0;
+    if(deck>0u){o=over(o);d=along(d0);}
+    let n=glazed.xyz;let p=o+d*glazed.w+n*.05;let r=reflect(d,n);
+    let flat=1.-max(0.,-dot(d,n));
+    let f=.05+.6*pow(flat,4.);
+    var c=min(reflected(p,r),vec3f(1.6))*f;
+    // The light on this side of it. Out in space there is only the sun.
+    let room=zone(p+n).y;
+    let l=sunlight();let side=dot(l,n);
+    var sun=0.;
+    let near=max(0.,dot(select(d,r,side>0.),l));
+    if(near>.3||(room<=0.&&side>0.)){
+        sun=select(0.,1.,mainHull(p+n*select(-1.2,.6,side>0.),l,900.).m==0u);
+    }
+    let across=select(vec3f(1.,0.,0.),vec3f(0.,0.,1.),abs(n.x)>.5);
+    let up=select(vec3f(0.,1.,0.),vec3f(1.,0.,0.),abs(n.y)>.5);
+    let s=dot(p,across+up*.55)/22.+dot(r,across+up*.55)*.9;
+    let k=fract(s);
+    let streak=smoothstep(.12,.2,k)*(1.-smoothstep(.42,.5,k))+.6*smoothstep(.56,.6,k)*(1.-smoothstep(.66,.7,k));
+    let lit=max(.8*room,select(.12,.9*sun,side>0.)*step(room,0.));
+    c+=vec3f(.038,.041,.044)*streak*lit;
+    // Seen against the sun, dust on it lights up.
+    let glint=select(.5*pow(near,10.),14.*pow(near,500.)+.55*pow(near,20.),side>0.);
+    c+=vec3f(1.,.9,.74)*glint*sun;
+    deck=0u;
+    return c;
+}
 // The lamp on the head of the one who plays, which is not where the picture is taken
 // from if they are seen from behind.
 fn headlamp(p:vec3f,n:vec3f)->f32{
@@ -1506,6 +1554,10 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     }
     // Seen on another screen, or behind a flame.
     if(feed>0.||(guide>=690.&&guide<=720.)){mark=0.;}
+    let gleam=window_glare(d);
+    sample_color+=gleam;
+    // Screens behind it are drawn again later, without this.
+    if(mark>0.&&mark<100.){extra+=gleam;}
     let linear=mix(history[i].rgb,sample_color,1./(1.+cam.frame.z));
     history[i]=vec4f(linear,guide);
 }

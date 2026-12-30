@@ -45,6 +45,8 @@ struct Game {
     leaning: std::collections::HashMap<(usize, usize, bool), [f32; 4]>,
     /// Trackballs: how far they had been rolled, and how they lie now.
     balls: std::collections::HashMap<(usize, usize), ([f32; 2], glam::Quat)>,
+    /// How bright the inside of the own helmet is, and how much of the sun falls on it.
+    glint: Option<(f32, [f32; 2])>,
     /// Sparks from welding.
     shower: shower::Shower,
     /// How everybody moves along, by their number.
@@ -1202,6 +1204,32 @@ impl Game {
     }
     /// Leaks for resolve.wgsl. Kept out of the View uniform because a change there
     /// restarts the image, and this one moves every frame.
+    /// Light on the visor of whoever looks through it, for display.wgsl.
+    fn visor_light(&mut self, time: f32) -> f32 {
+        let s = &self.sim;
+        if self.yard.is_some() || s.visor() == 0. {
+            self.glint = None;
+            return 0.;
+        }
+        let eye = s.eye().0;
+        let way = s.flight.attitude.inverse() * sun();
+        let links = s.links();
+        let free = links.iter().zip(s.others()).all(|((_, l), o)| {
+            o.hull.pick_within(l.point(eye), l.turn * way, 900.).is_none()
+        });
+        let bright = (free && shower::clear(s, eye, eye + way * 900.)) as u8 as f32;
+        let room = match s.ship.tile_pod(eye) {
+            Some(p) if s.ship.live(Device::Light(s.ship.pods[p].spec.id)) => s.ship.brightness(s.timer).min(1.),
+            Some(_) => 0.05,
+            None => 0.2 + 0.7 * bright,
+        };
+        let (last, was) = self.glint.unwrap_or((time - 9., [room, bright]));
+        let ease = 1. - (-9. * (time - last).max(0.)).exp();
+        let now = [room, bright].map(|v| v.clamp(0., 0.99));
+        let now = [0, 1].map(|k| was[k] + (now[k] - was[k]) * ease);
+        self.glint = Some((time, now));
+        (now[0] * 100.).floor() + now[1].min(0.99)
+    }
     fn leak_params(&self, time: f32) -> [[f32; 4]; LEAK_ROWS] {
         let mut a = [[0.; 4]; LEAK_ROWS];
         let s = &self.sim;
@@ -1888,6 +1916,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
         thrown: Default::default(),
         leaning: Default::default(),
         balls: Default::default(),
+        glint: None,
         shower: Default::default(),
         gaits: Default::default(),
         lineup: Vec::new(),

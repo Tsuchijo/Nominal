@@ -7,7 +7,7 @@
 @group(0) @binding(4) var<uniform> window:vec4f; // size of the picture there
 var<private> screen:vec2f;
 struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
-struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, unused and lack of air
+struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, light on the visor and lack of air
     marks:vec4f, mark:array<vec4f,8>, // count, pain and the nose; place, kind, size or angle
     // Welding: how many arcs, sparks and hot cells, and the box they are in. Then place,
     // size and power of arcs, both ends, width and heat of sparks, and place, size and
@@ -128,6 +128,39 @@ fn glare(p:vec2f,rgb:vec3f)->vec3f{
     // Bright on bright gets whiter, not flat.
     return 1.-(1.-min(rgb,vec3f(1.)))*exp(-add*1.35);
 }
+// The inside of one's own helmet. The light on it comes in hundredths, and after the
+// point is how much of the sun gets there.
+fn visor_glare(p:vec2f,rgb:vec3f)->vec3f{
+    if(cam.up.w<=0.){return rgb;}
+    let uv=(2.*p-screen)/screen.y;
+    let room=floor(leaks.info.z)*.01;let sun=fract(leaks.info.z);
+    var add=vec3f(0);
+    // Bright arcs along the rim, which slide as the head turns.
+    let e=length(uv/vec2f(1.7777778,1.));let a=atan2(-uv.y,uv.x/1.7777778);
+    let turned=.22*sin(2.*atan2(cam.forward.x,-cam.forward.z))+.25*cam.forward.y;
+    let q=abs(a-2.3-turned);let q2=abs(a+.8-turned);
+    let one=exp(-pow((e-.99)/.045,2.))*(1.-smoothstep(.12,.5,q))+.5*exp(-pow((e-.88)/.014,2.))*(1.-smoothstep(.05,.36,q));
+    let two=.5*exp(-pow((e-1.03)/.035,2.))*(1.-smoothstep(.05,.34,q2));
+    add+=vec3f(.17,.185,.2)*(one+two)*room;
+    if(sun>0.){
+        let l=cam.sun.xyz;
+        let s=vec3f(dot(l,cam.right.xyz),-dot(l,cam.up.xyz),dot(l,cam.forward.xyz));
+        // The glass scatters some of it all over.
+        add+=vec3f(1.,.9,.74)*.05*sun*smoothstep(.1,1.,s.z);
+        if(s.z>.15){
+            let at=s.xy/(s.z*cam.forward.w);let r=length(uv-at);
+            let there=sun*smoothstep(.15,.5,s.z);
+            add+=vec3f(1.,.88,.68)*there*(.5*exp(-r*2.6)+.6*exp(-r*r*60.));
+            // It bounces back and forth between the layers.
+            for(var i=0;i<3;i++){
+                let k=f32(i);let wide=.06+.05*k;
+                let g=length(uv+at*(.35+.38*k))/wide;
+                add+=mix(vec3f(.5,.8,1.),vec3f(1.,.6,.3),k*.5)*.055*there*(1.-smoothstep(.85,1.,g))*(.5+.5*g*g);
+            }
+        }
+    }
+    return 1.-(1.-min(rgb,vec3f(1.)))*exp(-add);
+}
 fn stroke(d:f32,w:f32)->f32{return 1.-smoothstep(w,w*2.,abs(d));}
 fn segment(p:vec2f,a:vec2f,b:vec2f)->f32{
     let t=clamp(dot(p-a,b-a)/dot(b-a,b-a),0.,1.);
@@ -245,7 +278,7 @@ struct Output { @builtin(position) p:vec4f, @location(0) uv:vec2f }
     let i=vec2u(clamp(in.uv*cam.frame.xy,vec2f(0),cam.frame.xy-1.));
     var rgb=unpack4x8unorm(pixels[i.y*u32(cam.frame.x)+i.x]).rgb;
     rgb=sharpen(p,i,rgb);
-    rgb=overlay(p,flight_marks(p,people(p,leak_vision(p,glare(p,faint(p,ache(p,rgb)))))));
+    rgb=overlay(p,flight_marks(p,people(p,leak_vision(p,visor_glare(p,glare(p,faint(p,ache(p,rgb))))))));
     if(SRGB_TARGET){rgb=select(rgb/12.92,pow((rgb+.055)/1.055,vec3f(2.4)),rgb>vec3f(.04045));}
     return vec4f(rgb,1.);
 }

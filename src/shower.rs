@@ -38,7 +38,7 @@ pub struct Shower {
     slot: usize,
 }
 /// Whether nothing but glass is between two places.
-fn clear(s: &Sim, mut from: Vec3, to: Vec3) -> bool {
+pub fn clear(s: &Sim, mut from: Vec3, to: Vec3) -> bool {
     let way = (to - from).normalize_or_zero();
     for _ in 0..24 {
         let Some(hit) = s.hull.pick_within(from, way, (to.distance(from) - 0.6).max(0.)) else {

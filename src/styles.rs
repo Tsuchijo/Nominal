@@ -29,6 +29,7 @@ pub fn trace(shader: String, compact: bool) -> String {
     for f in ["albedo", "sky", "glass"] {
         s = swap(s, &format!("fn {f}("), &format!("fn {f}0("));
     }
+    s = swap(s, "min(reflected(p,r),", "min(glimpse(p,r),");
     s = swap(s, "const SUN=", "const SUN0=");
     s = swap(s, "return SUN*nl*brdf;", "return SUN0*nl*brdf;");
     // The original colors ask for each other by the old names.
