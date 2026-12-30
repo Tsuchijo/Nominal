@@ -1,17 +1,19 @@
 //! Draws the pages of the sensor station that are not the radar.
 use crate::{
     hud::Hud,
-    radar::{Picture, ID},
+    radar::{Picture, Print, ID},
 };
 use glam::{Vec2, Vec3};
 use nominal::{
     journey::{Kind, Run, SIZE},
     life::{Supply, LOW},
+    scan::{Layer, Pick, LAYERS, LAYERS_AT, RIGHT, ROWS},
     sensors::{
         wrap, Key, Model, Page, ANSWERS, CHART, DEPART, DOOR, LAST, LEAF, MORE, NAME, ORDERS, PAGES, TABS,
         VIEWS,
     },
     sim::Sim,
+    track::{Blip, Target},
 };
 /// `ringing` makes the last tab blink.
 pub fn tabs(h: &mut Hud, open: Page, ringing: bool) {
@@ -31,13 +33,7 @@ pub fn plain(h: &mut Hud, s: &Sim, page: Page) {
     let mut put = |row, text: &str| h.screen(ID, row, 1, text);
     put(0, "");
     match page {
-        Page::Radar | Page::Scan => {
-            let text = match s.scanned() {
-                Some(m) if s.scanning() => format!("       SCANNING   {m:4.0} M"),
-                _ => String::new(),
-            };
-            put(23, &text);
-        }
+        Page::Radar => put(23, ""),
         Page::Tasks | Page::Comms => {}
         Page::Camera => {
             put(22, "");
@@ -68,7 +64,7 @@ pub fn plain(h: &mut Hud, s: &Sim, page: Page) {
             }
         }
     }
-    if page != Page::Camera {
+    if page == Page::Rooms {
         h.cells(ID, 1, 21, 1, "           ");
     }
 }
@@ -98,7 +94,6 @@ fn life(s: &Sim, pod: usize) -> String {
 }
 pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
     match page {
-        Page::Scan => return scan(h, s),
         Page::Tasks => return map(h, s),
         Page::Comms => return comms(h, s),
         _ => {}
@@ -389,93 +384,232 @@ fn camera(h: &mut Hud, s: &Sim, pod: usize) {
     h.screen(ID, 22, 4, " <  PREVIOUS           NEXT  >");
     h.screen(ID, 23, 3, "   CONTROLS FOR THIS ROOM");
 }
-/// The ship nearby, as far as the sensors aboard can tell.
-fn scan(h: &mut Hud, s: &Sim) {
-    let button = |h: &mut Hud, text| h.screen(ID, 23, 3, text);
-    if !s.sensing() {
-        return h.screen(ID, 9, 2, "        SENSORS OFFLINE");
+/// Letters across the lists at the right.
+const WIDTH: usize = ((32. - RIGHT) * 2.) as usize;
+/// Plain lines at the right, one below the other: hot, name and value.
+fn facts(p: &mut Picture, row: usize, all: &[(bool, &str, String)]) {
+    for (k, (hot, name, value)) in all.iter().enumerate() {
+        let row = (row + k) as f32;
+        p.entry(RIGHT, row, WIDTH, if *hot { Print::Hot } else { Print::Plain }, name, value);
     }
-    let Some(o) = s.subject() else {
-        return h.screen(ID, 9, 1, "       NO SHIP TO SCAN");
+}
+fn money(c: f32) -> String {
+    format!("{c:.0} CR")
+}
+/// What is known of the contact that the ship is locked onto.
+pub fn contact(p: &mut Picture, s: &Sim, all: &[Blip], scale: f32) {
+    let rim = [(false, "RIM", format!("{scale:.0} M"))];
+    let Some(b) = all.iter().find(|b| Some(b.target) == s.lock) else {
+        p.entry(RIGHT, 2., WIDTH, Print::Plain, "NOTHING LOCKED", "");
+        p.entry(RIGHT, 3., WIDTH, Print::Plain, "CLICK A CONTACT", "");
+        return facts(p, 5, &rim);
     };
-    let far = o.flight.pos.distance(s.flight.pos);
-    h.screen(ID, 1, 3, &format!(" {:19.19}", s.other_name()));
-    h.cells(ID, 1, 21, 4, " TURN VIEW ");
-    if !s.read() {
-        let text = match s.scanned() {
-            Some(m) if s.scanning() => format!("       SCANNING   {m:4.0} M"),
-            Some(_) => "          OUT OF RANGE".into(),
-            None => "        NOT SCANNED YET".into(),
-        };
-        h.screen(ID, 9, 1, &text);
-        h.screen(ID, 11, 1, &format!("          {far:6.0} M AWAY"));
-        return button(h, "           SCAN IT");
+    p.entry(RIGHT, 2., WIDTH, Print::HotPicked, b.name, "");
+    let mut lines = vec![(false, "RANGE", format!("{:.0} M", b.range)), (false, "CLOSING", format!("{:+.1}", b.closing))];
+    if let Some(n) = b.life {
+        lines.push((n > 0, "ALIVE", n.to_string()));
     }
-    let n = s.head_count().unwrap_or(0);
-    let crew = match n {
-        0 => "NOBODY ABOARD".to_owned(),
-        n => format!("{n} ABOARD"),
-    };
-    h.screen(ID, 12, 5, &format!(" {crew:18}{far:8.0} M"));
-    let (survey, people) = (s.survey_of_other(), s.located());
-    let (at, top) = s.listed_part();
-    let (first, rows) = nominal::scan::ROWS;
-    if let Some(v) = survey {
-        let rock = s.surveying_rock();
-        let head = match rock {
-            true => " SEAMS                     VALUE",
-            false => " PARTS            WHOLE    VALUE",
-        };
-        h.screen(ID, 13, 1, head);
-        for (k, e) in v.entries.iter().enumerate().skip(top).take(rows) {
-            let style = match (k == at, e.weapon) {
-                (true, _) => 3,
-                (_, true) => 5,
-                _ => 4,
-            };
-            let share = match rock {
-                true => String::new(),
-                false => format!("{}/{}", e.whole, e.count),
-            };
-            let text = format!(" {:17.17}{share:>5}{:9.0}", e.name, e.price);
-            h.screen(ID, first + k - top, style, &text);
-        }
-        let hull = format!("{} {:.0} T", if rock { "ROCK" } else { "HULL" }, v.tonnes);
-        h.screen(ID, 22, 1, &format!(" {hull:13}ALL {:10.0} CR", v.total()));
-    } else {
-        h.screen(ID, 16, 1, " FIT A SYSTEM SENSOR TO LIST");
-        h.screen(ID, 17, 1, " WEAPONS, SYSTEMS AND VALUE");
+    if matches!(b.target, Target::Ship(_)) {
+        lines.push((false, "SCANNED", format!("{:.0}%", s.depth() * 100.)));
     }
-    if !s.life_sensor() {
-        let row = if survey.is_some() { 11 } else { 19 };
-        h.screen(ID, row, 1, " FIT A LIFE SENSOR TO SEE WHERE");
-        if survey.is_none() {
-            h.screen(ID, 20, 1, " PEOPLE ARE");
-        }
-    }
-    button(h, "            SCAN AGAIN");
-    let Some(m) = s.other_model() else { return };
+    lines.extend(rim);
+    facts(p, 3, &lines);
+}
+/// The ship that is looked at, as far as the sensors aboard can tell.
+pub fn ship(h: &mut Hud, s: &Sim) {
+    let Some(o) = s.subject() else { return };
     let mut p = Picture(h.picture());
-    for b in s.other_rooms() {
-        shape(&mut p, &m, b, false, Look::Near);
-    }
-    for (k, e) in survey.iter().flat_map(|v| v.entries.iter().enumerate()) {
-        for c in &e.at {
-            let c = m.place(*c / 64.).0;
-            let (r, light) = if k == at { (2.4, 7.) } else { (1.2, 5.) };
-            p.spot(c, r, e.weapon, light);
-            if k == at {
-                p.frame(c, 5., e.weapon);
+    let (end, rock) = (s.swept(), s.surveying_rock());
+    let (layer, pick) = (s.nav.layer, s.nav.pick);
+    let aim = s.nav_aim();
+    let far = o.flight.pos.distance(s.flight.pos);
+    let lines = s.scan_lines();
+    if let Some(m) = s.other_model().filter(|_| s.read()) {
+        crate::holo::draw(&mut p, &o.hull, &o.blueprint, &m, end);
+        // The room under the pointer, the picked one, and those with people in them.
+        let mut boxes: Vec<(usize, bool, Look)> = Vec::new();
+        for l in lines.iter().filter(|_| layer == Layer::Crew) {
+            if let Some(Pick::Room(pod)) = l.picks.first() {
+                boxes.push((*pod, l.hot, Look::Outline));
+            }
+        }
+        if let Some(Key::Part(Pick::Room(pod))) = aim {
+            boxes.push((pod, false, Look::Outline));
+        }
+        if let Some(Pick::Room(pod)) = pick {
+            boxes.push((pod, false, Look::Picked));
+        }
+        for (pod, hot, look) in boxes {
+            if let Some(b) = s.other_box(pod) {
+                shape(&mut p, &m, b, hot, look);
+            }
+        }
+        if layer == Layer::Doors && s.system_sensor() {
+            for (i, d) in o.hatches.iter().enumerate().filter(|d| (d.1.center.z as f32) < end) {
+                let light = if d.outer { 7. } else { 5. };
+                doorway(&mut p, &m, d, light, pick == Some(Pick::Door(i)));
+            }
+        }
+        for e in s.shown_entries() {
+            for part in e.parts.iter().filter(|q| q.at.z < end) {
+                let c = m.place(part.at / 64.).0;
+                let broken = part.left < 0.9;
+                let r = if e.weapon { 2.6 } else { 1.6 };
+                p.spot(c, r, e.weapon, if broken { 3. } else { 7. });
+                if e.weapon && !broken {
+                    p.frame(c, 4.4, true);
+                }
+            }
+        }
+        if matches!(layer, Layer::All | Layer::Crew) {
+            for (c, hostile) in s.located().into_iter().filter(|c| c.0.z < end) {
+                // Somebody standing up, with a head.
+                let (c, foot) = (m.place(c / 64.).0, m.place(c / 64. - Vec3::Y * 0.3).0);
+                p.stroke(c, foot, hostile, 7., 4., 0.);
+                p.spot(c, 1.7, hostile, 7.);
+            }
+        }
+        let aimed = match aim {
+            Some(Key::Part(k)) => Some(k),
+            _ => None,
+        };
+        for k in [aimed, pick].into_iter().flatten().filter(|k| !matches!(k, Pick::Room(_))) {
+            if let Some(at) = s.spot_of(k) {
+                p.frame(m.place(at).0, 7., false);
             }
         }
     }
-    for (c, hostile) in people {
-        // Somebody standing up, with a head.
-        let (c, foot) = (m.place(c / 64.).0, m.place(c / 64. - Vec3::Y * 0.3).0);
-        p.stroke(c, foot, hostile, 7., 3., 0.);
-        p.spot(c, 1.3, hostile, 7.);
+    // What it is.
+    p.plate(RIGHT, 1., 32. - RIGHT, 23., false, 0);
+    p.plate(0., 1., 32., 1., false, 0);
+    for (k, (l, name)) in LAYERS.iter().enumerate() {
+        let (col, row) = (RIGHT + (k % 2) as f32 * WIDTH as f32 * 0.25, LAYERS_AT + k / 2);
+        let look = Print::of(false, *l == layer);
+        p.entry(col, row as f32, WIDTH / 2, look, name, "");
     }
-    p.keep(8 * 11, 0);
+    if !s.read() {
+        let text = if s.scanning() { "SWEEPING" } else { "OUT OF RANGE" };
+        p.entry(RIGHT, ROWS.0 as f32, WIDTH, Print::Hot, text, "");
+        return facts(&mut p, ROWS.0 + 1, &[(false, "RANGE", format!("{far:.0} M"))]);
+    }
+    let head = match (layer, rock) {
+        (_, true) => ("SEAMS", "VALUE"),
+        (Layer::Crew, _) => ("ROOM", "ALIVE"),
+        (Layer::Doors, _) => ("DOORS", ""),
+        (Layer::Value, _) => ("PARTS", "VALUE"),
+        _ => ("PARTS", "WHOLE"),
+    };
+    let missing = match layer {
+        Layer::Crew if !rock => (!s.life_sensor()).then_some("LIFE SENSOR"),
+        _ => (!s.system_sensor()).then_some("SYSTEM SENSOR"),
+    };
+    let first = ROWS.0;
+    p.entry(RIGHT, first as f32 - 1., WIDTH, Print::Plain, head.0, head.1);
+    if let Some(what) = missing {
+        p.entry(RIGHT, first as f32, WIDTH, Print::Hot, &format!("NO {what}"), "");
+    } else if lines.is_empty() {
+        let text = if s.depth() < 1. { "SCANNING" } else { "NOTHING" };
+        p.entry(RIGHT, first as f32, WIDTH, Print::Plain, text, "");
+    }
+    let (at, top) = s.listed_line(&lines);
+    for (k, l) in lines.iter().enumerate().skip(top).take(ROWS.1) {
+        let picked = Some(k) == at || aim == Some(Key::Entry(k));
+        p.entry(RIGHT, (first + k - top) as f32, WIDTH, Print::of(l.hot, picked), &l.name, &l.note);
+    }
+    // More about what is picked, or else about all of it.
+    let row = first + ROWS.1;
+    let title = |p: &mut Picture, name: &str| p.entry(RIGHT, row as f32 + 0.5, WIDTH, Print::Picked, name, "");
+    let row = row + 2;
+    if let Some((e, part)) = s.picked_part() {
+        title(&mut p, e.name);
+        let mut all = vec![];
+        if !rock {
+            all.push((part.left < 0.9, "LEFT", format!("{:.0}%", part.left * 100.)));
+            if let Pick::Part(pod) = part.pick {
+                let q = &o.ship.pods[pod];
+                let on = o.ship.supply && !o.ship.tripped && q.connected;
+                all.push((false, "POWER", if on { "ON" } else { "OFF" }.into()));
+                if e.weapon {
+                    all.push((false, "ROUNDS", format!("{:.0}", q.rounds)));
+                }
+            }
+        }
+        all.push((false, "WORTH", money(part.price)));
+        return facts(&mut p, row, &all);
+    }
+    match pick {
+        Some(Pick::Room(pod)) if !rock => {
+            title(&mut p, s.other_room_name(pod));
+            let mut all = vec![];
+            if s.life_sensor() {
+                let inside = |c: &(Vec3, bool)| o.ship.tile_pod(c.0) == Some(pod);
+                let n = s.located().iter().filter(|c| inside(c)).count();
+                all.push((n > 0, "ALIVE", n.to_string()));
+            }
+            if s.system_sensor() {
+                let air = o.cabin.as_ref().map_or(0., |c| c.air.pressure(pod));
+                all.push((air < LOW, "AIR", format!("{air:.2}")));
+                let on = o.ship.supply && !o.ship.tripped && o.ship.pods[pod].connected;
+                all.push((!on, "POWER", if on { "ON" } else { "OFF" }.into()));
+            }
+            facts(&mut p, row, &all);
+        }
+        Some(Pick::Door(i)) if o.hatches.len() > i => {
+            title(&mut p, if o.hatches[i].outer { "WAY IN" } else { "DOOR" });
+            let sides = s.other_sides(i).into_iter().flatten();
+            let mut all: Vec<_> = sides.map(|pod| (false, s.other_room_name(pod), String::new())).collect();
+            let d = &o.hatches[i];
+            let lock = if d.locked { "LOCKED" } else { "UNLOCKED" };
+            all.push((d.locked, if d.closing { "SHUT" } else { "OPEN" }, lock.into()));
+            facts(&mut p, row, &all);
+        }
+        _ => {
+            title(&mut p, s.other_name());
+            let mut all = vec![(false, "RANGE", format!("{far:.0} M"))];
+            if s.depth() < 1. {
+                all.push((true, "SCANNING", format!("{:.0}%", s.depth() * 100.)));
+            }
+            let n = s.head_count().unwrap_or(0);
+            all.push((n > 0, "ALIVE", n.to_string()));
+            if let Some(v) = s.survey_of_other().filter(|_| s.depth() >= 1.) {
+                all.push((false, if rock { "ROCK" } else { "HULL" }, format!("{:.0} T", v.tonnes)));
+                all.push((false, "WORTH", money(v.total())));
+            }
+            facts(&mut p, row, &all);
+        }
+    }
+}
+/// The outline of a doorway, filled in while it is shut.
+fn doorway(p: &mut Picture, m: &Model, h: &nominal::hatch::Hatch, light: f32, chosen: bool) {
+    let c = (h.center.as_vec3() + 0.5) / 64.;
+    let hot = h.locked || h.dead;
+    let (a, b) = [(Vec3::Z, Vec3::Y), (Vec3::X, Vec3::Z), (Vec3::X, Vec3::Y)][h.axis];
+    let round = |size: f32| {
+        [
+            (-1., -0.45),
+            (-0.45, -1.),
+            (0.45, -1.),
+            (1., -0.45),
+            (1., 0.45),
+            (0.45, 1.),
+            (-0.45, 1.),
+            (-1., 0.45),
+        ]
+        .map(|(x, y): (f32, f32)| m.place(c + (a * x + b * y) * size).0)
+    };
+    let edge = round(0.24);
+    for k in 0..8 {
+        p.stroke(edge[k], edge[(k + 1) % 8], hot, light, 1.6, 0.);
+    }
+    if h.closing {
+        p.tint(&edge, hot, if light > 6. { 3. } else { 1. });
+    }
+    if chosen {
+        let ring = round(0.32);
+        for k in 0..8 {
+            p.stroke(ring[k], ring[(k + 1) % 8], hot, 7., 3., 0.);
+        }
+    }
 }
 fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
     let p = &s.ship.pods[pod];
@@ -580,37 +714,7 @@ fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
         if !own && !s.door_shown(i) {
             continue;
         }
-        let c = (h.center.as_vec3() + 0.5) / 64.;
-        let hot = h.locked || h.dead;
-        // The outline of the opening, filled in while it is shut.
-        let (a, b) = [(Vec3::Z, Vec3::Y), (Vec3::X, Vec3::Z), (Vec3::X, Vec3::Y)][h.axis];
-        let round = |size: f32| {
-            [
-                (-1., -0.45),
-                (-0.45, -1.),
-                (0.45, -1.),
-                (1., -0.45),
-                (1., 0.45),
-                (0.45, 1.),
-                (-0.45, 1.),
-                (-1., 0.45),
-            ]
-            .map(|(x, y): (f32, f32)| m.place(c + (a * x + b * y) * size).0)
-        };
-        let edge = round(0.24);
-        let light = if own { 7. } else { 4. };
-        for k in 0..8 {
-            p.stroke(edge[k], edge[(k + 1) % 8], hot, light, 1.6, 0.);
-        }
-        if h.closing {
-            p.tint(&edge, hot, if own { 3. } else { 1. });
-        }
-        if Some(i) == chosen {
-            let ring = round(0.32);
-            for k in 0..8 {
-                p.stroke(ring[k], ring[(k + 1) % 8], hot, 7., 3., 0.);
-            }
-        }
+        doorway(&mut p, &m, h, if own { 7. } else { 4. }, Some(i) == chosen);
     }
     if s.scanned().is_some() {
         for (_, at) in s.living() {
@@ -625,6 +729,9 @@ fn rooms(h: &mut Hud, s: &Sim, pod: usize) {
 #[derive(Clone, Copy, PartialEq)]
 enum Look {
     Chosen,
+    /// Only lines, over the hull of another ship.
+    Picked,
+    Outline,
     /// On the same deck.
     Near,
     Far,
@@ -646,7 +753,8 @@ fn shape(p: &mut Picture, m: &Model, b: (Vec3, Vec3), hot: bool, look: Look) {
         p.tint(&wall, hot, if n == 1 { 2. } else { 1. });
     }
     let (light, wide) = match look {
-        Look::Chosen => (7., 3.),
+        Look::Chosen | Look::Picked => (7., 3.),
+        Look::Outline => (6., 1.8),
         Look::Near => (4., 1.6),
         Look::Far => (2., 1.2),
     };

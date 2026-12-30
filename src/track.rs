@@ -13,9 +13,12 @@ const SCALES: [f32; 7] = [50., 100., 200., 400., 800., 1500., RANGE];
 /// Pixels of the radar screen, the middle of its sphere, and how far that
 /// may reach across and up.
 pub const SCREEN: (usize, usize) = (256, 192);
-pub const DISC: (Vec2, Vec2) = (Vec2::new(128., 72.), Vec2::new(112., 50.));
-/// First text row of the contact list, and how many fit.
-pub const LIST: (usize, usize) = (17, 6);
+pub const DISC: (Vec2, Vec2) = (Vec2::new(120., 98.), Vec2::new(64., 80.));
+/// First text row of the contact list at the left, how many fit, and how wide it is.
+/// There are fewer up close, where the radar goes below them.
+pub const LIST: (usize, usize) = (3, 19);
+pub const FEW: usize = 10;
+pub const LEFT: f32 = 9.;
 /// A number no other tracked thing has.
 pub fn serial() -> u32 {
     static NEXT: AtomicU32 = AtomicU32::new(1);
@@ -370,7 +373,7 @@ impl Sim {
     pub fn radar_pick(&self, u: f32, v: f32) -> Option<Target> {
         let all = self.contacts();
         let row = v as usize;
-        if (LIST.0..LIST.0 + LIST.1).contains(&row) {
+        if u < LEFT && (LIST.0..LIST.0 + self.rows()).contains(&row) {
             return all.get(self.listed(&all) + row - LIST.0).map(|b| b.target);
         }
         let (at, scope) = (Vec2::new(u, v) * 8., self.scope(&all));
@@ -380,10 +383,18 @@ impl Sim {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|b| b.1)
     }
+    /// How many of them the list has space for.
+    pub fn rows(&self) -> usize {
+        if self.nav.close {
+            FEW
+        } else {
+            LIST.1
+        }
+    }
     /// First contact shown in the list, which scrolls to keep the lock in it.
     pub fn listed(&self, all: &[Blip]) -> usize {
         let at = all.iter().position(|b| Some(b.target) == self.lock);
-        at.map_or(0, |i| (i + 1).saturating_sub(LIST.1))
+        at.map_or(0, |i| (i + 1).saturating_sub(self.rows()))
     }
     /// Direction of a point in space on the helm's view, in ship axes.
     pub fn bearing(&self, p: Vec3) -> Vec3 {

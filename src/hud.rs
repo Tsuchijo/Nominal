@@ -1682,14 +1682,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             h.center(
                 53,
                 3,
-                if s.nav.page == nominal::sensors::Page::Radar {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT CONTACT    1 TO 6 PAGES    F RELEASE "
+                if s.nav.page == nominal::sensors::Page::Radar && s.nav.close {
+                    " WASD TURN    SPACE / C ZOOM    T NEXT LINE    1 TO 5 PAGES    F RELEASE "
+                } else if s.nav.page == nominal::sensors::Page::Radar {
+                    " WASD TURN    SPACE / C ZOOM    T NEXT CONTACT    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Rooms {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 TO 6 PAGES    F RELEASE "
+                    " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Comms && s.call().is_some() {
                     " 1 TO 4 OR CLICK   ANSWER    F RELEASE "
                 } else {
-                    " SENSORS    1 TO 6 PAGES    T NEXT    F RELEASE "
+                    " SENSORS    1 TO 5 PAGES    T NEXT    F RELEASE "
                 },
             );
             use nominal::sensors::Key;
@@ -2469,6 +2471,10 @@ fn valves(h: &mut Hud, s: &Sim) {
 }
 /// Range and closing speed of the lock.
 fn lock_line(h: &mut Hud, s: &Sim) {
+    // The sensor station has it on the glass.
+    if s.mode == Mode::Console(Role::Nav) {
+        return;
+    }
     if let Some(text) = lock_text(s) {
         h.center(2, 2, &format!(" {text} "));
     }
