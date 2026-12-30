@@ -20,12 +20,11 @@ const HUNTED: [Quarry; 2] = [
     ("RAIDER", 8, REGULAR, 12000., 4),
     ("GUNSHIP", 8, REGULAR, 16000., 0),
 ];
-/// A harder one, always on the board. Nobody sells these. Its point defense looks
-/// every way, several turrets deep, so torpedoes only get through where some of it
-/// has been shot away.
+/// A harder one. Nobody sells these. Its point defense looks every way, several
+/// turrets deep, so torpedoes only get through where some of it has been shot away.
 const FEARED: Quarry = ("HEAVY RAIDER", 11, VETERAN, 30000., 8);
-/// Their own ships, armed differently from what the yard sells by that name. Only
-/// the hard one has torpedoes.
+/// Their own ships, which are not what the yard sells by that name. Raiders have
+/// chain guns and frag cannons, and the larger two add autocannons.
 const OWN: [(&str, &str); 3] = [
     ("RAIDER", include_str!("../ships/armed_raider.txt")),
     ("GUNSHIP", include_str!("../ships/pirate_gunship.txt")),
@@ -89,7 +88,6 @@ pub(crate) fn offer(round: u32, hard: bool) -> Contract {
         loot: gold as f32 * ORES[GOLD].load * ORES[GOLD].pay,
         freight: 0,
         metals: Default::default(),
-        fee: 0.,
     }
 }
 pub(crate) fn hunted(number: u32) -> bool {

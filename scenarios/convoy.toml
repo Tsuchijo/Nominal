@@ -1,5 +1,5 @@
 title = "Convoy Run"
-summary = "Raiders are going after a convoy of two freighters. Every hull that gets away pays."
+summary = "Raiders are going after a convoy of two freighters."
 notes = """
 Many ships in one place: two freighters and their armed escort against three raiders, the
 last of which comes late. The convoy's guns shoot at the raiders and the other way round.
@@ -8,8 +8,8 @@ The pay goes by how many freighters are left.
 
 [start]
 kind = "signal"
-chance = 0.3
 after = 2
+chance = 0.3
 repeat = true
 
 [[site]]
@@ -17,8 +17,8 @@ id = "lead"
 name = "Long Haul"
 ship = "freighter"
 side = "friendly"
-crew = 3
 at = [90, 0, -180]
+crew = 3
 turn = 90
 with = ["second", "guard", "wolf", "jackal"]
 
@@ -27,8 +27,8 @@ id = "second"
 name = "Second Wind"
 ship = "freighter"
 side = "friendly"
-crew = 2
 at = [-60, 20, -240]
+crew = 2
 turn = 90
 
 [[site]]
@@ -36,35 +36,35 @@ id = "guard"
 name = "Picket"
 ship = "armed_raider"
 side = "friendly"
-crew = 5
 at = [20, 40, -320]
+crew = 5
 
 [[site]]
 id = "wolf"
 name = "Grey Wolf"
-ship = "raider"
+ship = "armed_raider"
 side = "hostile"
-crew = 4
-bounty = 4000
 at = [-120, 10, -620]
+bounty = 4000
+crew = 4
 
 [[site]]
 id = "jackal"
 name = "Jackal"
-ship = "raider"
+ship = "armed_raider"
 side = "hostile"
-crew = 4
-bounty = 4000
 at = [180, 60, -640]
+bounty = 4000
+crew = 4
 
 [[site]]
 id = "late"
 name = "Black Dog"
 ship = "armed_raider"
 side = "hostile"
-crew = 5
-bounty = 6000
 at = [0, 120, 600]
+bounty = 6000
+crew = 5
 turn = 180
 
 [[person]]
@@ -80,7 +80,7 @@ task = "Answer the call on the COMM page of the sensor station"
 
 [[stage]]
 id = "go"
-task = "Help the convoy. The ring leads there"
+task = "Help the convoy. It is marked on your MAP page"
 go = "lead"
 
 [[stage]]
@@ -104,7 +104,9 @@ text = "Freighter Long Haul to any armed ship. There are raiders on our tail, an
 
 [[talk.option]]
 text = "Hold on. We are on our way"
-do = [{ stage = "go" }, "track"]
+do = [
+  { stage = "go" },
+]
 
 [[talk.option]]
 text = "This is not our fight"
@@ -155,11 +157,17 @@ do = [{ fail = "The convoy has stopped calling" }]
 [[rule]]
 stage = ["go"]
 when = [{ at = "lead" }]
-do = [{ stage = "fight" }, { notice = "RAIDERS ARE CLOSING ON THE CONVOY" }]
+do = [
+  { stage = "fight" },
+  { notice = "RAIDERS ARE CLOSING ON THE CONVOY" },
+]
 
 [[rule]]
 stage = ["fight", "last"]
-when = [{ beaten = "lead" }, { beaten = "second" }]
+when = [
+  { beaten = "lead" },
+  { beaten = "second" },
+]
 do = [{ fail = "Both freighters are lost" }]
 
 [[rule]]
@@ -170,7 +178,11 @@ do = [{ fail = "You left the convoy to the raiders" }]
 [[rule]]
 stage = ["fight"]
 when = [{ any = [{ after = 100 }, { beaten = "wolf" }, { beaten = "jackal" }] }]
-do = [{ stage = "last" }, { join = "late" }, { call = "warn" }]
+do = [
+  { stage = "last" },
+  { join = "late" },
+  { call = "warn" },
+]
 
 [[rule]]
 stage = ["last"]
@@ -189,12 +201,20 @@ do = [
 [[rule]]
 stage = ["last"]
 when = ["beaten"]
-do = [{ stage = "over" }, { pay = 5000 }, { call = "one" }]
+do = [
+  { stage = "over" },
+  { pay = 5000 },
+  { call = "one" },
+]
 
 [[rule]]
 stage = ["over"]
 when = [{ after = 25 }]
-do = [{ leave = "lead" }, { leave = "second" }, { leave = "guard" }]
+do = [
+  { leave = "lead" },
+  { leave = "second" },
+  { leave = "guard" },
+]
 
 [[rule]]
 stage = ["over"]

@@ -1,5 +1,6 @@
-//! Deliveries. Containers wait on the racks of a depot. The crew loads them,
-//! flies on to an outpost and puts them on the racks there, which pays for each.
+//! Deliveries. Containers wait on the racks of a depot. The crew loads them and puts
+//! them on the racks of an outpost, which pays for each. They stay aboard until then,
+//! wherever the crew goes in the meantime, and any outpost will do.
 use crate::{
     encounter::Vessel,
     parts::Design,
@@ -27,13 +28,15 @@ const POST: Vec3 = Vec3::new(0., -4., -75.);
 /// A delivery that is under way.
 #[derive(Clone, Debug)]
 pub struct Haul {
-    pub crates: Vec<u32>,
-    /// The ones that have been handed over.
+    /// The containers, and what each pays if it arrives whole.
+    pub crates: Vec<(u32, f32)>,
+    /// The ones that have been handed over here.
     pub paid: Vec<u32>,
-    /// For each of them, if it arrives whole.
-    pub pay: f32,
     pub earned: f32,
-    /// At the second place, where they go.
+    /// How many were aboard already on arrival at this depot.
+    had: usize,
+    /// At a depot, or at an outpost, where they go.
+    pub here: bool,
     pub unloading: bool,
 }
 /// A delivery for the board.
@@ -48,7 +51,6 @@ pub(crate) fn offer(round: u32) -> Contract {
         loot: 0.,
         freight: count,
         metals: Default::default(),
-        fee: 0.,
     }
 }
 pub(crate) fn booked(number: u32) -> bool {
@@ -98,17 +100,19 @@ impl Sim {
     /// Whether the crew is at one of the two places of a delivery.
     pub fn at_depot(&self) -> bool {
         let away = self.job.as_ref().is_some_and(|j| j.place == Place::Wreck);
-        self.haul().is_some() && away && !self.at_site()
+        self.haul().is_some_and(|h| h.here) && away && !self.at_site()
     }
     /// Containers on the crew's ship.
     pub fn stowed(&self) -> usize {
         let Some(h) = self.haul() else { return 0 };
         let all = self.pieces_aboard();
-        h.crates.iter().filter(|c| all.contains(c)).count()
+        h.crates.iter().filter(|c| all.contains(&c.0)).count()
     }
-    /// Whether the ring leads on to where the freight goes, and not home.
-    pub fn onward(&self) -> bool {
-        self.haul().is_some_and(|h| !h.unloading) && self.stowed() > 0
+    /// Those that nobody has paid for yet.
+    pub fn carrying(&self) -> usize {
+        let Some(h) = self.haul() else { return 0 };
+        let all = self.pieces_aboard();
+        h.crates.iter().filter(|c| all.contains(&c.0) && !h.paid.contains(&c.0)).count()
     }
     /// Swap whatever is nearby for a place with racks.
     fn find_racks(&mut self, text: &str, name: &'static str, number: u32) {
@@ -146,7 +150,9 @@ impl Sim {
             })
             .collect();
         let cells = container();
-        let mut crates = Vec::new();
+        // Together with what is aboard from another depot.
+        let mut crates = self.haul().map_or(Vec::new(), |h| h.crates.clone());
+        let had = crates.len();
         for (space, rest) in places {
             let Some(id) = self.debris.build(&cells, BOX, space, rest) else {
                 break;
@@ -154,41 +160,58 @@ impl Sim {
             let b = self.debris.bodies.last_mut().expect("a container");
             b.drone = false;
             b.owner = FREIGHT;
-            crates.push(id);
+            crates.push((id, pay));
         }
         self.job.as_mut().expect("a job").haul = Some(Haul {
             crates,
             paid: Vec::new(),
-            pay,
             earned: 0.,
+            had,
+            here: true,
             unloading: false,
         });
     }
-    /// On to the second place, with whatever has been loaded.
+    /// Where containers go, whichever depot they are from.
     pub(crate) fn find_outpost(&mut self) {
         let aboard = self.pieces_aboard();
         let job = self.job.as_mut().expect("a job");
         let number = FIRST + ONWARD + job.round;
         if let Some(h) = &mut job.haul {
-            h.crates.retain(|c| aboard.contains(c));
-            h.unloading = true;
+            h.crates.retain(|c| aboard.contains(&c.0));
+            (h.here, h.unloading) = (true, true);
         }
         self.find_racks(include_str!("../ships/outpost.txt"), "OUTPOST", number);
     }
-    /// The contract is over, and containers nobody delivered go back.
-    pub(crate) fn drop_freight(&mut self) {
-        self.job.as_mut().expect("a job").haul = None;
-        while let Some(b) = self.debris.bodies.iter().find(|b| b.owner == FREIGHT) {
-            let id = b.id;
+    /// The crew leaves a depot or an outpost. What is aboard comes along until it is
+    /// handed over. A depot that they took nothing from can be visited again.
+    pub(crate) fn leave_racks(&mut self) {
+        let aboard = self.pieces_aboard();
+        let Some(job) = &mut self.job else { return };
+        let Some(h) = job.haul.as_mut().filter(|h| h.here) else {
+            return;
+        };
+        let at = &mut job.run.stops[job.run.at];
+        if at.kind == crate::journey::Kind::Freight && !h.crates[h.had..].iter().any(|c| aboard.contains(&c.0)) {
+            at.seen = false;
+        }
+        let paid = std::mem::take(&mut h.paid);
+        h.crates.retain(|c| aboard.contains(&c.0) && !paid.contains(&c.0));
+        (h.here, h.unloading, h.earned) = (false, false, 0.);
+        if h.crates.is_empty() {
+            job.haul = None;
+        }
+        // Nobody walks off with one that was paid for.
+        for id in paid {
             self.free_piece(id);
-            let i = self.debris.find(id).expect("just found");
-            self.debris.remove(i);
+            if let Some(i) = self.debris.find(id) {
+                self.debris.remove(i);
+            }
         }
     }
     /// Pay for whatever has been put on the racks where it belongs.
     pub(crate) fn step_freight(&mut self) {
         let under_way = self.trip().is_some_and(|t| t.leg != Leg::Spool);
-        let Some(h) = self.haul().filter(|h| h.unloading && !under_way) else {
+        let Some(h) = self.haul().filter(|h| h.here && h.unloading && !under_way) else {
             return;
         };
         let there = |id: &u32| {
@@ -196,19 +219,19 @@ impl Sim {
             let on = b.rest.is_some_and(|r| r.0 == 1) && !h.paid.contains(id);
             on.then_some((*id, b.cells))
         };
-        let Some((id, cells)) = h.crates.iter().find_map(there) else {
+        let Some(((id, cells), pay)) = h.crates.iter().find_map(|(id, pay)| Some((there(id)?, *pay))) else {
             return;
         };
         let whole = container().len();
         let job = self.job.as_mut().unwrap();
         let h = job.haul.as_mut().unwrap();
-        let pay = h.pay * (cells as f32 / whole as f32).min(1.);
+        let pay = pay * (cells as f32 / whole as f32).min(1.);
         h.paid.push(id);
         h.earned += pay;
         job.bank += pay;
         let left = h.crates.len() - h.paid.len();
         let text = match left {
-            0 => format!("ALL DELIVERED   /   {pay:.0} CR   /   THE RING LEADS ON FROM HERE"),
+            0 => format!("ALL DELIVERED   /   {pay:.0} CR   /   CHART YOUR NEXT COURSE ON THE MAP"),
             _ => format!("DELIVERED   /   {pay:.0} CR   /   {left} TO GO"),
         };
         self.each_crew(|s| {

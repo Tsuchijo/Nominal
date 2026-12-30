@@ -386,7 +386,8 @@ pub fn assemble(design: &Design) -> Built {
         let tall = own[..part.module.enclosed().len()]
             .iter()
             .any(|t| t.with_y(part.at.y) == part.at && t.y != part.at.y);
-        let hall = part.module.shape == Shape::Room && tall;
+        // The same as where the copper is laid, or a room on its end gets no power.
+        let hall = part.module.shape == Shape::Room && part.module.size.y > 1;
         let tall = tall && !hall;
         let hub = if part.module.shape == Shape::Hangar {
             let deck = own.iter().map(|t| t.y).min().unwrap_or(0);
@@ -540,10 +541,13 @@ pub fn assemble(design: &Design) -> Built {
                 }
                 continue;
             }
-            let (n, m): (i32, u8) = match h.size {
-                Size::Small => (6, 4),
-                Size::Medium => (11, 4),
-                Size::Large => (20, 5),
+            // One mark for the whole face, whatever goes on it.
+            if h.size != Size::Large {
+                continue;
+            }
+            let (n, m): (i32, u8) = match p.module.shape {
+                Shape::Tube | Shape::Shaft => (11, 4),
+                _ => (20, 5),
             };
             let c = middle(h.tile) + h.cell - h.dir;
             for a in -n..=n {
@@ -628,6 +632,11 @@ pub fn assemble(design: &Design) -> Built {
         );
         pen.drawing(g.module);
         let mut shelves = pen.shelves(g.module);
+        if !g.inside() {
+            let truss = design.parts.iter().any(|p| p.module.shape == Shape::Truss && p.tiles().any(|t| t == g.tile));
+            let foot = (lo + shift * TILE, hi + shift * TILE);
+            stand(pen.v, foot, middle(g.tile + shift), &g, h.cell, truss);
+        }
         for (c, m) in lines {
             pen.v.set(c, m);
         }
@@ -1951,6 +1960,35 @@ fn tubes(p: &mut Pen, module: Module) {
     if module.shape == Shape::Shaft {
         for y in -4..=4 {
             p.rect([-6, y * 6, -19], [6, y * 6 + 1, -18], 5);
+        }
+    }
+}
+/// Fills the gap between the foot of equipment and a hull that is not flat under it.
+/// `mid` is the middle of its tile and `cell` where it stands from there.
+fn stand(v: &mut Volume, foot: (IVec3, IVec3), mid: IVec3, g: &crate::parts::Gear, cell: IVec3, truss: bool) {
+    /// As far down as there is a hull to look for.
+    const DEEP: i32 = 9;
+    let k = normal_axis(g.dir);
+    if truss && (g.slot > 0 || cell[k].abs() > Shape::Truss.surface() + 1) {
+        // A frame has no skin, so it gets a plate to stand on.
+        for (a, b) in (-19..=19).flat_map(|a| (-19..=19).map(move |b| (a, b))) {
+            let p = mid + across(g.dir, cell[k].abs() - 1, a, b);
+            if v.get(p) == 0 {
+                v.set(p, 3);
+            }
+        }
+        return;
+    }
+    let (mut a, mut b) = foot;
+    a[k] = mid[k] + cell[k];
+    b[k] = a[k];
+    for p in crate::ship::cells((a, b)) {
+        if v.get(p) == 0 {
+            continue;
+        }
+        let gap = (1..=DEEP).take_while(|n| v.get(p - g.dir * *n) == 0).count() as i32;
+        if gap < DEEP {
+            (1..=gap).for_each(|n| v.set(p - g.dir * n, 3));
         }
     }
 }

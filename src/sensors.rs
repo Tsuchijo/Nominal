@@ -750,7 +750,7 @@ impl Sim {
             Page::Tasks if row == VIEWS => Some(Key::Galaxy(u >= 16.)),
             Page::Tasks if row == DEPART => match self.gate_ahead() {
                 Some(_) => Some(Key::Warp),
-                None => self.story()?.tracked.map(|_| Key::Drop),
+                None => self.chosen_task().map(|_| Key::Drop),
             },
             Page::Tasks => {
                 let (run, at) = (self.run()?, Vec2::new(u, v - CHART as f32));
@@ -1007,7 +1007,7 @@ impl Sim {
             Key::Warp => self.set_warp(),
             Key::Answer(n) => self.answer_call(n),
             Key::Drop => {
-                let Some(uid) = self.story().and_then(|s| s.tracked) else {
+                let Some(uid) = self.chosen_task() else {
                     return;
                 };
                 if self.certain(Key::Drop, "GIVE UP THIS TASK".into()) {

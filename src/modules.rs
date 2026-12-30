@@ -91,12 +91,15 @@ impl Size {
             Size::Large => "LARGE",
         }
     }
-    /// Where slots of this size sit on a 64 cell face.
-    fn layout(self, shape: Shape) -> &'static [(i32, i32)] {
+    /// The places on a 64 cell face, and the largest thing that goes on each. They
+    /// overlap, so it is either something large or several smaller things. `self` only
+    /// decides which come first, so that slots in saved ships keep their numbers.
+    fn layout(self, shape: Shape) -> [(i32, i32, Size); 7] {
+        let [l, a, b] = [(0, 0, Size::Large), (-14, 0, Size::Medium), (14, 0, Size::Medium)];
+        let [c, d, e, f] = [(-12, -12), (12, -12), (-12, 12), (12, 12)].map(|(x, y)| (x, y, Size::Small));
         match (self, shape) {
-            (Size::Medium, Shape::Room) => &[(-14, 0), (14, 0)],
-            (Size::Small, _) => &[(-12, -12), (12, -12), (-12, 12), (12, 12)],
-            _ => &[(0, 0)],
+            (Size::Medium, Shape::Room) => [a, b, l, c, d, e, f],
+            _ => [l, a, b, c, d, e, f],
         }
     }
 }
@@ -861,10 +864,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         (None, None) => {
             for &t in &tiles[..size.element_product() as usize] {
                 for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
-                    let arm = !matches!(raw.shape, Shape::Room | Shape::Hangar)
-                        && (ports.iter().any(|p| (p.tile, p.dir) == (t, d))
-                            || tiles.contains(&(t + d)));
-                    if tiles.contains(&(t + d)) || clear.contains(&(t + d)) || arm {
+                    if tiles.contains(&(t + d)) || clear.contains(&(t + d)) {
                         continue;
                     }
                     let size = match raw.shape {
@@ -877,20 +877,23 @@ fn build(raw: Raw) -> Result<Spec, String> {
             }
         }
     }
-    let surface = raw.shape.surface();
+    // The end of a passage is as far out as the wall of a room.
+    let surface = |t: IVec3, d: IVec3| match ports.iter().any(|p| (p.tile, p.dir) == (t, d)) {
+        true => 28,
+        false => raw.shape.surface(),
+    };
     let mut hardpoints: Vec<_> = faces
         .into_iter()
         .flat_map(|(tile, dir, size)| {
-            size.layout(raw.shape)
-                .iter()
-                .enumerate()
-                .map(move |(i, &(a, b))| Hardpoint {
-                    tile,
-                    dir,
-                    slot: i as u16,
-                    size,
-                    cell: across(dir, surface + 1, a, b),
-                })
+            let out = surface(tile, dir) + 1;
+            let all = size.layout(raw.shape).into_iter().enumerate();
+            all.map(move |(i, (a, b, size))| Hardpoint {
+                tile,
+                dir,
+                slot: i as u16,
+                size,
+                cell: across(dir, out, a, b),
+            })
         })
         .collect();
     // How far the inner side of a wall is from the middle of its tile.

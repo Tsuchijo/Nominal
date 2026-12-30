@@ -267,7 +267,7 @@ pub(crate) fn shell(v: &Volume) -> Vec<IVec3> {
 impl Sim {
     /// Your ship, with a powered raider holding position nearby.
     pub fn with_raider(mut self) -> Self {
-        let text = include_str!("../ships/raider.txt");
+        let text = include_str!("../ships/armed_raider.txt");
         let mut s = Sim::from_design(&Design::from_text(text).expect("raider"));
         s.name = "RAIDER";
         s.mine = false;

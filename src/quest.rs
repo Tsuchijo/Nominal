@@ -184,7 +184,7 @@ pub struct Stage {
     pub id: String,
     /// What there is to do, for the task board.
     pub task: String,
-    /// Where the ring leads while the task is chosen: a site, or "station".
+    /// Where it goes on, which the map marks: a site, or "station" for any of them.
     pub go: Option<String>,
 }
 /// Something that happens by itself, once each time one of its stages begins.
@@ -357,8 +357,6 @@ pub enum Act {
     Take(String),
     /// Begin another scenario.
     Start(String),
-    /// Choose this task on the board.
-    Track,
     /// It is over, one way or the other.
     Win(String),
     Fail(String),

@@ -53,10 +53,11 @@ fn board_and_steal_the_raider() {
     for _ in 0..90 {
         s.step(ahead);
     }
-    assert!(s.bay().is_none(), "the outer hatch is shut");
+    let deep = |s: &Sim| s.pos.distance(s.ship.pods[lock].center);
+    assert!(deep(&s) > 30., "the outer hatch is shut");
     s.hatch();
     step(&mut s, 60);
-    assert!(until(&mut s, ahead, 20, |s| s.bay() == Some(lock)));
+    assert!(until(&mut s, ahead, 20, |s| s.bay() == Some(lock) && deep(s) < 20.));
     // Its own machinery works for whoever is aboard.
     s.pos = s.ship.pods[0].mount.seat;
     s.head = Quat::from_rotation_x(-0.6);

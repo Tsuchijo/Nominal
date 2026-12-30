@@ -16,7 +16,7 @@ note = "TWO TILE HALL WITH WINDOWS"
 shape = "tube"
 size = [1, 1, 2]
 ports = ["fore", "aft@0,0,1"]
-hardpoints = ["medium up", "medium down", "medium up@0,0,1", "medium down@0,0,1"]
+hardpoints = ["large up", "large down", "large up@0,0,1", "large down@0,0,1", "large fore", "large aft@0,0,1"]
 fixtures = ["windows"]
 
 [[module]]
@@ -147,7 +147,7 @@ draw = [
 id = "TRUSS"
 name = "TRUSS"
 group = "CONNECTORS"
-note = "OPEN FRAME WITH FOUR LARGE MOUNTS. NO CREW"
+note = "OPEN FRAME THAT CARRIES EQUIPMENT ON EVERY SIDE. NO CREW"
 shape = "truss"
 open = true
 ports = ["aft", "fore"]
@@ -160,7 +160,7 @@ group = "ROOMS"
 note = "GLASS OBSERVATION ROOM"
 shape = "room"
 ports = ["aft"]
-hardpoints = ["large down"]
+hardpoints = ["large down", "medium aft"]
 fixtures = ["cupola"]
 
 [[module]]

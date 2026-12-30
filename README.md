@@ -27,7 +27,7 @@ A run begins with a choice of three ships, at the bottom of the menu. Press 1, 2
 - **The system map** is on the MAP page of the [sensor station](#the-sensor-station). It shows the gates, the stations, wrecks, asteroids, unknown signals, and how far your fuel goes. Point at a place to see what it is and what the way there takes. Click it to chart a course, and the ring leads to one stop after the other until you are there. You can go anywhere, in any order, but only stations are worth a second visit.
 - **The galaxy map** is behind the GALAXY button on the same page. It shows every system, the ways between them, and the last one, where all of them lead. Click one next to yours to chart a course to its gate.
 - **Fuel.** A jump burns it by its length and the weight of the ship. Docking fills the tanks and charges you for it. If you cannot pay, you get enough for the next jump on credit. Out there a tanker helps, for three times the price.
-- **Contracts** are on the board at every station, with new ones each time you arrive: deliveries, bounties and salvage orders, which pay for bringing 8 t of a wreck aboard. Take as many as you like. Each one puts a place on your map.
+- **Contracts** are on the board at every station, with new ones each time you arrive: deliveries and bounties. Take as many as you like. Each one puts a red ring around a place on your map, and never changes your course. Wrecks and asteroids need no contract: they are on the map, and every station buys what you bring back.
 - **Stations** buy your scrap and sell supplies. Charge and cooling are free. Those at the warp gates also have a shipyard for parts and repairs. It shows what your order comes to before you place it, and pays back a share for old parts.
 - **Warp gates** want a toll, which rises from system to system. Dock there, pick WARP on the board or on the map, and fly into the ring. There is no way back.
 - **Dying.** With a friend, whoever dies stays dead until the ship docks at the next station, and sees through the other one's eyes until then. The run ends when nobody is left alive, or when the ship loses every bridge, engine or trunk hub for good.
@@ -38,10 +38,10 @@ Press F2 twice to give up and go back to the main menu. The prices are under `[j
 
 You start in the hall of a space station, with your ship in the berth outside. Pick a wreck, fly out to it, take it apart, load as much as you can and sell it at the next station. Scrap pays by weight, and parts that still work pay a lot more. It is made for two, see [Working with a friend](#working-with-a-friend), but one person can do every job in turn.
 
-1. **Take a contract.** These steps are for the SALVAGER. Labels point the way. The CONTRACTS office is on the left of the hall. Click the SALVAGE ORDER on the board to begin with, and your course is set. See [Bounties](#bounties), [Asteroids](#asteroids) and [Deliveries](#deliveries) for the other kinds. You can set another course on your ship at any time.
+1. **Look at the contracts.** These steps are for the SALVAGER. Labels point the way. The CONTRACTS office is on the left of the hall. See [Bounties](#bounties) and [Deliveries](#deliveries). You do not need one for a wreck.
 2. **Look at the yard.** The SHIPYARD is across the hall, with a window on the berth. Click its desk to see the plans and change your ship, if you can pay for it. See [Shipyard](#shipyard).
 3. **Go aboard.** Hatches start shut, so press G at each one. An AIRBRIDGE full of air reaches from the station's AIRLOCK to that of your ship whenever it is in the berth, so you can float across without a suit. Push the ship away from the helm and the bridge comes in first, unless somebody is in it. It works with every ship that has an airlock or a LOADING BAY, on any side. If the one it would use is wrecked it takes another, and if none is left you have to put on a suit and cross over outside.
-4. **Fly to the exit.** Click the captain's chair to take the helm and push forward. The clamps let go. J locks onto the EXIT, a ring of light 150 m out. Fly into it, and once everybody is seated at a console, with one of you at the helm, a countdown starts. Then the ship burns for the wreck and brakes hard at the other end. Standing up during the countdown calls it off.
+4. **Chart a course and fly to the exit.** Click a wreck on the MAP page of the [sensor station](#the-sensor-station). Click the captain's chair to take the helm and push forward. The clamps let go. J locks onto the EXIT, a ring of light 150 m out. Fly into it, and once everybody is seated at a console, with one of you at the helm, a countdown starts. Then the ship burns for the wreck and brakes hard at the other end. Standing up during the countdown calls it off.
 5. **Come in close.** The bridge has no windows. You fly by six cameras on the hull: press 1 to 6 to put one on the large screen. Point with the mouse and the ship turns to face the mint ring, then stops. WASD, Space and C push it, and it keeps drifting until you push back. Center the wreck and press T to lock on. X then matches its speed and H keeps the nose on it. Stop about 20 m away. When you leave the helm the ship holds its position. See [Flying](#flying).
 6. **Slice.** The WEAPONS STATION is in the room in front of the bridge, and it aims the BEAM CUTTER on the bow. Hold the button and sweep across the wreck to cut off a chunk. The cut trails a fast sweep, so hold the button until it catches up. It reaches 30 m. Point at something to see its name and price if it is worth saving, and cut around it.
 7. **Bring it in.** The ARM STATION is next door, to starboard. It looks through a camera on the robot arm. WASD, Space and C move the gripper the way the picture faces, the mouse and Q and E turn it, and a click grabs whatever is within 2 m or lets it go. Heavy chunks move more slowly. It reaches about 16 m, and tells you when it is at full stretch. Carry the chunk into the hangar under the bridge and let go, and magnets in the floor take hold. The hangar mouth is 8 m wide and 5 m high, so cut to fit. The arm can also hold the wreck itself steady, or pull the ship along it.
@@ -84,7 +84,7 @@ Click the desk in the station's SHIPYARD to see the plans of your ship and chang
 To begin with you are inspecting: every room in view has its name on it, and pointing at a room or a piece of equipment outlines it and lists its stats and what it is docked to. Click a room to look inside with the decks above cut away, and click again to step back. Picking a part from the list starts building, and **I** goes back to inspecting.
 
 1. Pick a part from the list with the mouse or the up and down arrows. Click a heading to open it, or press **/** and type to search by name, group, size or description.
-2. Hull modules dock at mint rings. Orange and mint striped rings are wide cargo ports. Two of them make a wide door, and one with an ordinary port makes an ordinary door. Equipment goes on hardpoints, marked by corner brackets on the hull. Small ones come in fours, medium in pairs on rooms and large singly. The part appears in place with a mint frame. An orange frame means it cannot go there, and the reason is shown at the bottom.
+2. Hull modules dock at mint rings. Orange and mint striped rings are wide cargo ports. Two of them make a wide door, and one with an ordinary port makes an ordinary door. Equipment goes on hardpoints, marked by corner brackets on the hull. Every outside face has one, also where a door would be, as long as nothing is docked there. The same face takes one large item, two medium ones or four small ones, or a mix that fits side by side. It goes to the free place closest to the mouse. Only glass, outer doors, muzzles and exhausts have to stay clear. A face with something on it cannot dock. The part appears in place with a mint frame. An orange frame means it cannot go there, and the reason is shown at the bottom.
 3. Click to place it. T rolls it about the port it docks with and R picks another of its ports, so any module can stand on end or lie on its side. Dock to a port on top of something to build upward. Right-click removes what is under the mouse. Z undoes.
 4. Fit out the rooms from the INSIDE list, as described below.
 5. Drag to orbit, use the wheel to zoom, and press V to slice the decks away and look inside.
@@ -107,7 +107,7 @@ Press N to step through the example ships:
 
 - **SALVAGE TUG**: a hangar with a compactor and crafter, and a robot arm. For wrecks and asteroids.
 - **GUNSHIP**: four guns and two weapons stations. For bounties.
-- **DRONE SHIP**: two guns, two drones and a viewing room.
+- **DRONE SHIP**: two guns and two drones.
 - **FREIGHTER**: a robot arm over a CARGO BAY 12 m long, with four engines to move it all. For deliveries. Its bay has no compactor.
 
 A ship for salvage needs a hangar with a BAY LOCK, a ROBOT ARM on the hull and an ARM STATION in some room to work it from. Those and the scrap racks are in the parts list.
@@ -146,7 +146,7 @@ These rules apply to ships from the yard. The stock ship flies as before.
 - **Engines** An engine pushes away from its nozzle, and can face any way. Anything that does not push through the center of mass also turns the ship, harder the farther out it is. The flight computer combines engines, thrusters and flywheels to do what you ask and cancels unwanted spin when it can. Point at an engine or thruster in the shipyard to see what it gives. Up to eight engines, with a breaker for each direction.
 - **Thrusters** An RCS cluster pushes both ways along the surface it sits on. The helm has flywheels that turn the ship slowly without fuel.
 - **Heat** Reactors, engines, thrusters and guns heat up, and coolant carries heat to the radiators. Radiators glow and work better when hot. Anything above 120 °C shuts down until it cools to 95 °C. An evaporator burns fuel for extra cooling and starts switched off.
-- **Toughness** Tough modules take shallower and narrower cuts. Armor slabs protect the hull below.
+- **Toughness** Tough modules take shallower and narrower cuts. Armor protects the hull below: an ARMOR SLAB covers a whole face, and an ARMOR PLATE or ARMOR TILE what is left beside other equipment. Pieces of any size that lie next to each other grow together, also around the edges of the hull.
 - **Power ports** The command deck has one on the front of its lockers. Any other POWER PORT goes on any inner wall of a plain room, and on the side walls of others, where there is space and no door. Press V to cut the decks away and point at the wall. EMERGENCY LIFE SUPPORT runs off them. A thin copper wire runs from it to the trunk of the room. Cut that and the port is dead until the REPAIR TOOL mends it. Look at a port to see whether it is live.
 - **Power** Reactors come in four sizes, from 6 to 45 MW, and need no fuel. The smaller three go inside a room. The LARGE REACTOR takes two by two tiles, with the vessel in the middle, a walkway around it and doors on every side. It needs a lot of radiators. Solar wings work only when they face the sun. Each kind of equipment has its own switch on the breaker panel: green while it has power, amber when it is on but gets none, and dark when it is off. The MAIN BREAKER is the lever beside the panel, and cuts everything.
 - **Drive power** Engines take power for the 3 seconds they need to start, and none after that. While they push they feed the ship, up to 9 MW each for the largest at full thrust, and the panel shows it with a plus sign. They make nothing while they idle. An engine without power goes cold in 6 seconds, and has to start again.
@@ -320,10 +320,10 @@ There are people at the station and aboard some ships who do not want to shoot y
 
 Others call by radio. A line on the visor tells you who, and you answer at the [sensor station](#the-sensor-station), on the COMM page. Not everybody tells the truth. Some calls come in after a trip, and sometimes a ship stops you on your way. What you say decides what happens next, and so does what you do: whoever you attack fights back.
 
-What comes of it is a task. Its place shows up on the MAP page with an exclamation mark, and you can chart a course there like anywhere else. The visor shows what to do next. You can fly somewhere else first and come back to a task later. If somebody stops you on the way to a stop, the ring leads on to it afterwards.
+What comes of it is a task. Its place shows up on the MAP page with an exclamation mark, and you can chart a course there like anywhere else. Your course stays as it is until you do. If any station will do, all of them are marked. The visor shows what to do next. You can fly somewhere else first and come back to a task later. If somebody stops you on the way to a stop, the ring leads on to it afterwards.
 
 - **Raiders** may ask for your cargo before they shoot. If you let them, two of them come aboard, take what they can carry and go. You can change your mind at any time.
-- **Maydays** come from ships in trouble. If they are honest, the people come over in their suits and ride along to the next station, which pays a reward.
+- **Maydays** come from ships in trouble. If they are honest, the people come over in their suits and ride along until you dock. Any station pays the reward.
 - **A red beacon** aboard some raiders shows where they come from. Pick it up if you want to go there. Their home is dug into an asteroid, and nothing you can shoot gets through the rock. Fly up to the tunnel, board it and clear it by hand.
 
 ### Gun range
@@ -356,13 +356,13 @@ A bounty from the board, a diamond on the map, is a hostile ship with a crew abo
 
 You win once everyone over there is dead or out of the fight, whichever way you do it. The top right shows how many are left. They also give up when their ship can neither fly nor shoot any more. After that the ship is yours to scrap.
 
-Both raiders keep cubes of gold in a storeroom, marked MEDIUM STORAGE. Carry them over to your ship and sell them like any metal. A storeroom that is blown up takes its gold with it, so it pays to board.
+Both raiders keep cubes of gold: the HEAVY RAIDER in a storeroom marked MEDIUM STORAGE, and the RAIDER on its shelves and magazine. Carry them over to your ship and sell them like any metal. Whatever is blown up takes its gold with it, so it pays to board.
 
 - **Shoot them out.** Slugs and torpedoes hurt people as well as hulls. A hole throws splinters into the room behind it, and a blast stuns and hurts through a wall. Open the rooms to space and whoever has no suit is in trouble.
 - **Blow the ship up.** A module or a piece of equipment that loses too much to shots and blasts is destroyed. It bursts into its walls and whatever stood in it, and no repair tool brings it back. Laser and beam cutters never do that.
 - **Board.** Put on a suit, take a gun from the lockers and cross over. A BREACHING CHARGE makes a door where there is none: with one on your back, press 4 at a hull, and get well away within 5 seconds. Their doors are [locked](#locked-doors).
 
-Only the HEAVY RAIDER has torpedoes. It has three railguns, two torpedo launchers and a chain gun, four of them manned at once, a crew of eleven and eighteen point defense turrets that cover every side. Torpedoes do not get through at first, even two at once. One hit puts a turret out, so clear a side with the railgun or the chain gun, keep that side toward you and then send torpedoes in. Turrets on one ship track together: the more of them work, the faster each one locks on. That goes for your own ship too.
+None of them has railguns or torpedoes. The RAIDER has a chain gun and a frag cannon, and one gunner who uses them in turn. The GUNSHIP is larger, with two chain guns, a frag cannon and an autocannon, two of them manned at once. The HEAVY RAIDER has two of each, four manned at once, a crew of eleven and sixteen point defense turrets that cover every side. Torpedoes do not get through to her at first, even two at once. One hit puts a turret out, so clear a side with the railgun or the chain gun, keep that side toward you and then send torpedoes in. Stay inside while they shoot, frag cannons kill anybody on the hull. Turrets on one ship track together: the more of them work, the faster each one locks on. That goes for your own ship too.
 
 The enemy crew are people like you. A pilot and gunners sit at their consoles, engineers put out fires, patch holes, mend what is broken and load guns, and marines come after boarders. The pilot turns the side with the most guns toward you. If a pilot or gunner dies somebody else takes the seat, and they fight on in suits when their air is gone, so waiting does not beat them. The last two leave their seats to hunt down whoever boards.
 
@@ -394,7 +394,7 @@ Every hangar has a CRAFTER, in the corner beside the doors. Another one, under I
 
 Small asteroids, up to 3 m across, also drift about near wrecks, in fights and around larger asteroids. There are up to four of them in one place, and most hold some metal or ice. They are loose pieces like any other, so grab them by hand or with the arm. The radar calls them ROCK.
 
-There is always an asteroid on the board too, either METAL or ICE. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes, or put them in the [crafter](#the-crafter). The rock pays nothing, and the compactor throws it away. Some small ones are nothing but rock.
+Larger asteroids are on the map, either METAL or ICE. No contract is needed. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes, or put them in the [crafter](#the-crafter). The rock pays nothing, and the compactor throws it away. Some small ones are nothing but rock.
 
 | | A tonne pays | A cube holds | The crafter makes |
 | --- | --- | --- | --- |
@@ -410,12 +410,12 @@ There is always an asteroid on the board too, either METAL or ICE. The job goes 
 
 ### Deliveries
 
-Deliveries come from the board, and are a box on the map. The ring takes you to a FREIGHT DEPOT, where the containers wait on magnetic racks. Each is 2.2 m wide and weighs several tonnes, so bring a ship with an open bay and either a ROBOT ARM or a drone. The SALVAGER does it with its arm and the EXPLORER with its drone.
+Deliveries come from the board, and are a box on the map. Chart a course to it. It is a FREIGHT DEPOT, where the containers wait on magnetic racks. Each is 2.2 m wide and weighs several tonnes, so bring a ship with an open bay and either a ROBOT ARM or a drone. The SALVAGER does it with its arm and the EXPLORER with its drone.
 
 1. Take each container with the arm, or with the manipulator of a drone, set it down in your bay and let go. The floor holds it.
-2. With at least one aboard, the ring leads on to the OUTPOST. Whatever you leave behind is lost.
+2. With at least one aboard, the OUTPOST is marked on the map. Go there whenever you like, the containers stay in your bay until then. Any outpost takes them, also in another system. Whatever you leave behind is lost.
 3. Put each container on a free rack there and let go. It pays as soon as the rack has it, and less if it is damaged.
-4. Then chart your next course. Containers you still have are gone, without pay.
+4. Then chart your next course. Containers you still have come along to the next outpost.
 
 ### Wounds
 
@@ -454,7 +454,7 @@ Inside rooms, a SHELF has 9 small slots, a SMALL SHELF 3, a MEDIUM SHELF 2 mediu
 
 Point defense is on from the start. It fires by itself at torpedoes from other ships within 120 m, inside a cone that reaches 75 degrees to each side of straight out from its mount, and only if its own hull is not in the way. Every ship that the yard sells has at least three turrets. A turret has to follow each torpedo for half a second to lock on, and swing around and steady, before it opens fire. Only a torpedo launched from very close gets there first. A second torpedo needs a lock of its own. From farther out it stops nearly all of them, though several at once can swamp it, and one from outside the cone meets no fire at all. Cover each side you care about with its own turret. It sees heavy shells coming from 230 m and locks onto them faster, since they fly straight. From far away one turret stops nearly all of them, and from within about 60 m they get through. It cannot stop slugs. The turret is delicate: one hit from anything, even a single chain gun shell, puts it out, and a few tear it off. The repair tool can rebuild it.
 
-Guns go on the outside of the hull, on any medium or large hardpoint, and the HEAVY ARTILLERY only on a large one. Each one brings its own camera. A WEAPONS STATION in any room on the same copper trunk works all of them, up to six. Its large screen shows the gun you are aiming, and the small ones show the rest. Press 1 to 6 to change guns. A ship can have up to four stations, so several people can work different guns at once. A gun on the roof or belly turns all the way around and starts out facing the way T turned it in the yard. One on a side covers everything on that side. A torpedo's camera takes over the large screen while you steer it, and changing guns lets go of it.
+Guns go on the outside of the hull, on any free face, and the HEAVY ARTILLERY takes up a whole one. Each one brings its own camera. A WEAPONS STATION in any room on the same copper trunk works all of them, up to six. Its large screen shows the gun you are aiming, and the small ones show the rest. Press 1 to 6 to change guns. A ship can have up to four stations, so several people can work different guns at once. A gun on the roof or belly turns all the way around and starts out facing the way T turned it in the yard. One on a side covers everything on that side. A torpedo's camera takes over the large screen while you steer it, and changing guns lets go of it.
 
 | Weapon | Takes | What it does |
 | --- | --- | --- |

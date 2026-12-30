@@ -314,7 +314,7 @@ impl Sim {
             add(&j.cart.digest());
             if let Some(h) = &j.haul {
                 add(&[h.crates.len() as f32, h.paid.len() as f32, h.earned]);
-                add(&[h.unloading as u8 as f32]);
+                add(&[h.here as u8 as f32, h.unloading as u8 as f32]);
             }
             Self::story_digest(j, &mut add);
             add(&j.run.digest());

@@ -1,5 +1,5 @@
 title = "Raiders"
-summary = "Raiders have stopped you on your way. They want to come aboard."
+summary = "Raiders have stopped you on your way."
 notes = """
 The usual kind of robbery. They hail you and demand to be let aboard.
 If you comply, two of them come across and carry off what they find.
@@ -8,8 +8,8 @@ If you refuse, do not answer, or attack at any time, they fight.
 
 [start]
 kind = "ambush"
-chance = 0.15
 after = 1
+chance = 0.15
 repeat = true
 
 [[site]]
@@ -17,9 +17,9 @@ id = "raider"
 name = "Raider"
 ship = "armed_raider"
 side = "wary"
-crew = 6
 at = [50, 10, -210]
 bounty = 8000
+crew = 6
 
 [[person]]
 id = "boss"
@@ -50,7 +50,11 @@ text = "Cut your drive and keep your hands off the guns. My people are coming ov
 [[talk.option]]
 text = "All right. Come aboard, just don't shoot"
 to = "wise"
-do = ["approach", { board = { crew = 2, trips = 2 } }, { stage = "robbed" }]
+do = [
+  "approach",
+  { board = { crew = 2, trips = 2 } },
+  { stage = "robbed" },
+]
 
 [[talk.option]]
 text = "What do you want from us?"
@@ -58,7 +62,10 @@ to = "want"
 
 [[talk.option]]
 text = "Come and try it"
-do = ["hostile", { stage = "fight" }]
+do = [
+  "hostile",
+  { stage = "fight" },
+]
 
 [[talk]]
 id = "want"
@@ -68,11 +75,18 @@ text = "Whatever is not bolted down. Cubes, tools, that nice gold if you have an
 [[talk.option]]
 text = "Fine. Come aboard"
 to = "wise"
-do = ["approach", { board = { crew = 2, trips = 2 } }, { stage = "robbed" }]
+do = [
+  "approach",
+  { board = { crew = 2, trips = 2 } },
+  { stage = "robbed" },
+]
 
 [[talk.option]]
 text = "Over my dead body"
-do = ["hostile", { stage = "fight" }]
+do = [
+  "hostile",
+  { stage = "fight" },
+]
 
 [[talk]]
 id = "wise"
@@ -106,12 +120,19 @@ do = [{ call = "demand" }]
 [[rule]]
 stage = ["hail"]
 when = [{ unanswered = 45 }]
-do = [{ notice = "The raiders are tired of waiting" }, "hostile", { stage = "fight" }]
+do = [
+  { notice = "The raiders are tired of waiting" },
+  "hostile",
+  { stage = "fight" },
+]
 
 [[rule]]
 stage = ["hail", "robbed"]
 when = ["attacked"]
-do = ["hostile", { stage = "fight" }]
+do = [
+  "hostile",
+  { stage = "fight" },
+]
 
 [[rule]]
 stage = ["robbed"]
@@ -121,16 +142,26 @@ do = [{ notice = "Two raiders are aboard" }]
 [[rule]]
 stage = ["robbed"]
 when = ["lost"]
-do = ["hostile", { stage = "fight" }]
+do = [
+  "hostile",
+  { stage = "fight" },
+]
 
 [[rule]]
 stage = ["robbed"]
 when = ["returned"]
-do = [{ call = "bye" }, "leave", { flag = "paid" }]
+do = [
+  { call = "bye" },
+  "leave",
+  { flag = "paid" },
+]
 
 [[rule]]
 stage = ["robbed"]
-when = [{ flag = "paid" }, { after = 12 }]
+when = [
+  { flag = "paid" },
+  { after = 12 },
+]
 do = [{ win = "The raiders have what they came for. You are free to go" }]
 
 [[rule]]

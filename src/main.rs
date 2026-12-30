@@ -3002,7 +3002,7 @@ fn range_view(s: &mut Sim, view: &str) {
     workshop::work();
     let w: Vec<&str> = view.split(':').collect();
     let arm = Arm::find(w[1]).expect("a weapon");
-    *s = Sim::begin_range(Setup::new(arm, "raider"), None).expect("a range").0;
+    *s = Sim::begin_range(Setup::new(arm, "armed_raider"), None).expect("a range").0;
     let seconds: f32 = w.get(3).map_or(2., |n| n.parse().expect("seconds"));
     for n in 0..(seconds * 60.) as usize {
         if n % 20 == 0 && s.mode != Mode::Suit {
@@ -3323,7 +3323,9 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         }
         _ => {
             s.board();
-            s.choose(1);
+            let wreck = |t: &nominal::journey::Stop| t.kind == nominal::journey::Kind::Wreck;
+            let to = s.run().unwrap().stops.iter().position(wreck);
+            s.chart(to.expect("a wreck"));
             s.pos = s.ship.pods[0].mount.seat;
             s.head = glam::Quat::IDENTITY;
             s.mode = Mode::Console(Role::Bridge);
@@ -4930,7 +4932,7 @@ fn range_setup(a: &[String]) -> Result<nominal::range::Setup, String> {
             format!("there is no weapon \"{name}\". There are: {}", names.join(", "))
         })?,
     };
-    Ok(Setup::new(arm, after("--target").unwrap_or("raider")))
+    Ok(Setup::new(arm, after("--target").unwrap_or("armed_raider")))
 }
 fn quit(why: &str) -> ! {
     eprintln!("{why}");

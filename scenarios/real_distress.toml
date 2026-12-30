@@ -1,8 +1,8 @@
 title = "Mayday: Marigold"
-summary = "The Marigold is out of fuel and air. Take its people to the station."
+summary = "The Marigold is out of fuel and air, take them on and return them to any station."
 notes = """
 Honest people in trouble. They come over in their suits while you wait, and ride
-along. Bring them to the station for a reward.
+along. Bring them to any station for a reward.
 """
 
 [start]
@@ -15,8 +15,8 @@ name = "Marigold"
 ship = "marigold"
 state = "disabled"
 side = "friendly"
-crew = 2
 at = [30, 5, -120]
+crew = 2
 
 [[person]]
 id = "ines"
@@ -36,7 +36,7 @@ task = "Answer the mayday on the COMM page of the sensor station"
 
 [[stage]]
 id = "go"
-task = "Fly to the Marigold. The ring leads there"
+task = "Fly to the Marigold. It is marked on your MAP page"
 go = "marigold"
 
 [[stage]]
@@ -46,7 +46,7 @@ go = "marigold"
 
 [[stage]]
 id = "home"
-task = "Bring your passengers to the station and dock"
+task = "Bring your passengers to any station and dock"
 go = "station"
 
 [[talk]]
@@ -57,7 +57,9 @@ text = "This is Ines Marlow of the Marigold, to anybody who can hear this. Our t
 [[talk.option]]
 text = "We are coming to get you"
 to = "thanks"
-do = [{ stage = "go" }, "track"]
+do = [
+  { stage = "go" },
+]
 
 [[talk.option]]
 text = "What is in it for us?"
@@ -75,7 +77,9 @@ text = "The insurance pays for a rescue: 9000 credits, once we stand on the deck
 [[talk.option]]
 text = "Good enough. We are coming"
 to = "thanks"
-do = [{ stage = "go" }, "track"]
+do = [
+  { stage = "go" },
+]
 
 [[talk.option]]
 text = "Not worth our time"
@@ -108,8 +112,8 @@ text = "Make yourselves at home"
 [[talk]]
 id = "aboard"
 who = "ines"
-if = ["riding"]
 text = "It smells so much better in here. Two days, can you imagine? Is it far to the station?"
+if = ["riding"]
 
 [[talk.option]]
 text = "One jump. You are safe now"
@@ -142,13 +146,26 @@ do = [{ fail = "The mayday has gone quiet" }]
 
 [[rule]]
 stage = ["go"]
-when = [{ at = "marigold" }, { after = 4 }]
-do = [{ stage = "wait" }, { call = "hold" }, { ride = 2 }]
+when = [
+  { at = "marigold" },
+  { after = 4 },
+]
+do = [
+  { stage = "wait" },
+  { call = "hold" },
+  { ride = 2 },
+]
 
 [[rule]]
 stage = ["wait"]
-when = ["riding", "boarded"]
-do = [{ call = "in" }, { stage = "home" }, "track"]
+when = [
+  "riding",
+  "boarded",
+]
+do = [
+  { call = "in" },
+  { stage = "home" },
+]
 
 [[rule]]
 stage = ["wait"]
@@ -157,7 +174,10 @@ do = [{ fail = "Nobody from the Marigold made it" }]
 
 [[rule]]
 stage = ["home"]
-when = ["docked", "riding"]
+when = [
+  "docked",
+  "riding",
+]
 do = [
   "disembark",
   { pay = 9000 },

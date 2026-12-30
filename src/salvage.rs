@@ -29,11 +29,9 @@ const HUSK: u32 = 220_000;
 /// Pieces of ships that are not here any more are numbered from here.
 const LOTS: usize = 64;
 /// Wrecks in the order they come up, smallest first.
-pub(crate) const WRECKS: [&str; 6] = [
+pub(crate) const WRECKS: [&str; 4] = [
     "SCOUT",
-    "RING RUNNER",
     "RAIDER",
-    "COMPASS",
     "FREIGHTER",
     "GUNSHIP",
 ];
@@ -383,6 +381,7 @@ impl Sim {
     /// The wreck is given up. Pieces of it that are aboard get a number of their
     /// own, so that they are not taken for pieces of the next one.
     pub(crate) fn leave_wreck(&mut self) {
+        self.leave_racks();
         self.quit_site();
         // Passengers go where the ship goes.
         self.foes.retain(|f| f.rides && f.able());

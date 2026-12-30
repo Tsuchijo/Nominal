@@ -864,60 +864,145 @@ fn gratings(v: &mut Volume, plan: &Plan, faces: &[(IVec3, IVec3)], seed: u32) ->
     }
     done
 }
-/// Slabs of armor that lie side by side become one, over the seam between them,
-/// around the edges of the hull and into its corners.
-fn armor(v: &mut Volume, plan: &Plan, design: &Design, shift: IVec3) {
-    let fitted = design.gear.iter().copied().chain(design.built().map(|g| g.0));
-    let on: HashSet<(IVec3, IVec3)> = (fitted)
-        .filter(|g| g.module.id == "ARMOR" && !g.inside())
-        .map(|g| (g.tile + shift, g.dir))
-        .collect();
-    for &(t, out) in &on {
-        let (u, w) = sides(out);
-        // Which way it goes on, and how far: level, over an edge, or up a wall.
-        let level = |d: IVec3| on.contains(&(t + d, out));
-        let over = |d: IVec3| on.contains(&(t, d));
-        let up = |d: IVec3| on.contains(&(t + d + out, -d));
-        let reach = |d: IVec3| {
-            let ahead = d.element_sum() > 0;
-            if level(d) {
-                if ahead { 31 } else { 32 }
-            } else if over(d) {
-                HALF + THICK
-            } else if up(d) {
-                64 - HALF
-            } else {
-                0
+/// A quarter of a side of a tile: the tile, the way the side faces, and the two ways
+/// along it to the corner of that quarter, added up.
+type Quarter = (IVec3, IVec3, IVec3);
+/// Where there is armor, in quarters. A slab covers four of them, a plate usually two and
+/// a tile one.
+struct Armor {
+    on: HashMap<Quarter, Cover>,
+}
+#[derive(Clone, Copy)]
+struct Cover {
+    /// How far the foot goes from the middle of the side, along x, y and z: from and to.
+    span: (IVec3, IVec3),
+    /// From the middle of the tile to the surface under it.
+    base: i32,
+}
+/// How armor goes on past the edge of a piece.
+enum Way {
+    Level(Quarter),
+    Over(Quarter),
+    Up(Quarter),
+}
+impl Way {
+    fn to(&self) -> Quarter {
+        match self {
+            Way::Level(q) | Way::Over(q) | Way::Up(q) => *q,
+        }
+    }
+}
+impl Armor {
+    fn new(design: &Design, shift: IVec3) -> Self {
+        let fitted = design.gear.iter().filter_map(|g| Some((*g, design.hardpoint(g)?)));
+        let mut on = HashMap::new();
+        for (g, h) in fitted.chain(design.built()) {
+            if g.inside() || !matches!(g.module.id, "ARMOR" | "ARMOR_HALF" | "ARMOR_SMALL") {
+                continue;
             }
+            let (lo, hi) = g.bounds(&h);
+            let (lo, hi) = (lo - middle(g.tile), hi - middle(g.tile));
+            let (u, w) = sides(g.dir);
+            let base = h.cell.dot(g.dir) - 1;
+            for (d, e) in [(u, w), (u, -w), (-u, w), (-u, -w)] {
+                let along = |d: IVec3| {
+                    let (a, b) = (lo.dot(d), hi.dot(d));
+                    (a.min(b).max(0), a.max(b))
+                };
+                let (a, b) = (along(d), along(e));
+                if a.1 > 0 && b.1 > 0 {
+                    let span = (d.abs() * a.0 + e.abs() * b.0, d.abs() * a.1 + e.abs() * b.1);
+                    on.insert((g.tile + shift, g.dir, d + e), Cover { span, base });
+                }
+            }
+        }
+        Self { on }
+    }
+    /// What is next to a quarter: level with it, over an edge or up a wall.
+    fn next(&self, (t, out, c): Quarter, d: IVec3) -> Option<Way> {
+        let base = self.on.get(&(t, out, c))?.base;
+        let has = |q: &Quarter| self.on.get(q).is_some_and(|o| o.base == base);
+        // Towards the middle there is another quarter of the same side.
+        let outward = c.dot(d) > 0;
+        let level = (if outward { t + d } else { t }, out, c - d * c.dot(d) * 2);
+        let (over, up) = ((t, d, c - d + out), (t + d + out, -d, c - d - out));
+        // Only the walls of rooms have edges that it goes around.
+        let bends = outward && base == HALF;
+        if has(&level) {
+            Some(Way::Level(level))
+        } else if bends && has(&over) {
+            Some(Way::Over(over))
+        } else {
+            (bends && has(&up)).then_some(Way::Up(up))
+        }
+    }
+    /// From where to where a quarter reaches along `d`, at its foot and on top. `beside` is
+    /// the way across `d` that a cell is past the edge of the piece, if it is. Where four
+    /// pieces meet, all four are needed.
+    fn reach(&self, q: Quarter, d: IVec3, beside: Option<IVec3>) -> [(i32, i32); 2] {
+        let span = self.on[&q].span;
+        let (from, to) = (span.0.dot(d.abs()), span.1.dot(d.abs()));
+        let goes = |d: IVec3| {
+            let way = self.next(q, d)?;
+            beside.is_none_or(|e| self.next(way.to(), e).is_some()).then_some(way)
         };
-        let [a1, a0, b1, b0] = [u, -u, w, -w].map(reach);
+        let end = goes(d).map(|way| match way {
+            Way::Level(_) if d.element_sum() > 0 => TILE / 2 - 1,
+            Way::Level(_) => TILE / 2,
+            Way::Over(_) => HALF + THICK,
+            Way::Up(_) => TILE - HALF,
+        });
+        // The foot is wider than the top.
+        let start = goes(-d).map(|_| 0);
+        [0, EDGE].map(|n| (start.unwrap_or(from + n), end.unwrap_or(to - n)))
+    }
+}
+/// Pieces of armor that lie side by side become one, whatever their size, over the seam
+/// between them, around the edges of the hull and into its corners.
+fn armor(v: &mut Volume, plan: &Plan, design: &Design, shift: IVec3) {
+    let armor = Armor::new(design, shift);
+    // The same on every computer.
+    let mut all: Vec<Quarter> = armor.on.keys().copied().collect();
+    all.sort_by_key(|(t, out, c)| (t.to_array(), out.to_array(), c.to_array()));
+    for q in all {
+        let (t, out, c) = q;
+        let Cover { span, base } = armor.on[&q];
+        let (u, w) = sides(out);
+        let (d, e) = (u * c.dot(u), w * c.dot(w));
+        // Which way a cell is past the edge of the piece itself, if armor goes on there.
+        let past = |d: IVec3, n: i32| {
+            let (from, to) = (span.0.dot(d.abs()), span.1.dot(d.abs()));
+            let way = if n > to - EDGE {
+                d
+            } else if from > 0 && n < from + EDGE {
+                -d
+            } else {
+                return None;
+            };
+            armor.next(q, way).map(|_| way)
+        };
         // Only cut where it goes over an edge.
-        let open = |d: IVec3| d != out && (plan.taken(t + d) || !over(d));
-        let outer = |q: IVec3| Plan::outside(q, open);
-        for a in -a0.max(PLAIN)..=a1.max(PLAIN) {
-            for b in -b0.max(PLAIN)..=b1.max(PLAIN) {
-                let (d, e) = (u * a.signum(), w * b.signum());
-                let far = |n: i32, ahead: i32, back: i32| n > ahead || -n > back;
-                // The foot of a slab is wider than its top.
-                let foot = |n: i32| n.abs() <= PLAIN + 2;
-                let (past, beyond) = (far(a, a1, a0) && a.abs() > PLAIN, far(b, b1, b0) && b.abs() > PLAIN);
-                if past && !foot(a) || beyond && !foot(b) {
+        let over = |s: IVec3| (s == d || s == e) && matches!(armor.next(q, s), Some(Way::Over(_)));
+        let open = |s: IVec3| s != out && (plan.taken(t + s) || !over(s));
+        let least = |d: IVec3| (d.element_sum() < 0) as i32;
+        for a in least(d)..=HALF + THICK + 2 {
+            for b in least(e)..=HALF + THICK + 2 {
+                let (over_a, over_b) = (past(d, a), past(e, b));
+                if over_a.is_none() && over_b.is_none() {
+                    // That is the piece itself.
                     continue;
                 }
-                let (wide, high) = (a.abs() > PLAIN && !past, b.abs() > PLAIN && !beyond);
-                let corner = wide && high;
-                if !wide && !high {
+                let [foot_a, top_a] = armor.reach(q, d, over_b);
+                let [foot_b, top_b] = armor.reach(q, e, over_a);
+                let on = |n: i32, (from, to): (i32, i32)| (from..=to).contains(&n);
+                if !on(a, foot_a) || !on(b, foot_b) {
                     continue;
                 }
-                let low = past || beyond;
-                // Where four meet, all four are needed.
-                if corner && (level(d) && level(e) && !level(d + e) || level(d) && over(e) && !on.contains(&(t + d, e)) || level(e) && over(d) && !on.contains(&(t + e, d))) {
-                    continue;
-                }
+                let low = !on(a, top_a) || !on(b, top_b);
                 for h in 1..=THICK {
-                    let q = u * a + w * b + out * (HALF + h);
-                    let f = outer(q);
-                    let p = middle(t) + q;
+                    let at = d * a + e * b + out * (base + h);
+                    let f = if base == HALF { Plan::outside(at, open) } else { h };
+                    let p = middle(t) + at;
                     if f > 0 && f <= THICK - low as i32 && v.get(p) == 0 {
                         v.set(p, if f == THICK { 1 } else { 2 });
                     }
@@ -926,9 +1011,9 @@ fn armor(v: &mut Volume, plan: &Plan, design: &Design, shift: IVec3) {
         }
     }
 }
-/// How thick a slab of armor is, and how far its top goes from the middle.
+/// How thick armor is, and how much narrower its top is than its foot on each side.
 const THICK: i32 = 6;
-const PLAIN: i32 = 22;
+const EDGE: i32 = 2;
 /// The two ways along a face.
 pub(crate) fn sides(out: IVec3) -> (IVec3, IVec3) {
     match out.abs() {

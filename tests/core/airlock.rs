@@ -50,7 +50,7 @@ fn phase(s: &Sim, pod: usize) -> Phase {
 }
 #[test]
 fn out_and_back_in() {
-    let raider = include_str!("../../ships/raider.txt");
+    let raider = include_str!("../../ships/armed_raider.txt");
     let gunship = HULLS.iter().find(|p| p.0 == "GUNSHIP").unwrap().1;
     for text in [HULLS[0].1, gunship, raider] {
         let (mut s, pod) = ready(text);
