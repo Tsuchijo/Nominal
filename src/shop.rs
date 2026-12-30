@@ -6,6 +6,8 @@ use crate::{asteroid::ORES, items::Item, modules::catalog, salvage::Worth, sim::
 pub const STOCK: [(&str, f32); 20] = [
     ("FOAM", 150.),
     ("PLATES", 300.),
+    ("MEDKIT", 250.),
+    ("OXYGEN_PACK", 150.),
     ("DOOR_SEAL", 250.),
     ("METAL_CUBE", 2600.),
     ("AMMO", 400.),
@@ -17,8 +19,6 @@ pub const STOCK: [(&str, f32); 20] = [
     ("ROUNDS", 150.),
     ("PISTOL", 500.),
     ("SHOTGUN", 900.),
-    ("MEDKIT", 250.),
-    ("OXYGEN_PACK", 150.),
     ("AIR_TANK", 200.),
     ("BREATHER", 800.),
     ("WELDER", 400.),
