@@ -681,16 +681,27 @@ impl Editor {
         if self.module().interior {
             return Err("THIS GOES INSIDE A ROOM. V OPENS THE DECK");
         }
-        let gear = Gear {
+        let gear = |slot: u16| Gear {
             module: self.module(),
             tile: h.tile,
             dir: h.dir,
-            slot: h.slot.ok_or("NO HARDPOINT ON THIS SIDE")?,
-            turn: (self.turn % 4) as u8,
+            slot,
+            // Sideways a plate would stick out over the edge of the hull.
+            turn: if self.module().id == "ARMOR_HALF" { 0 } else { (self.turn % 4) as u8 },
             run: self.run,
             stock: self.stocked(self.module()),
         };
-        self.design.fits_gear(gear).map(|_| gear)
+        let first = gear(h.slot.ok_or("NO HARDPOINT ON THIS SIDE")?);
+        let Err(why) = self.design.fits_gear(first) else {
+            return Ok(first);
+        };
+        // The closest other place on this side that is still free.
+        let from = self.design.hardpoint(&first).ok_or(why)?;
+        let host = self.design.parts[h.part].hardpoints();
+        let mut near: Vec<_> = host.filter(|p| !p.inside() && (p.tile, p.dir) == (h.tile, h.dir)).collect();
+        near.sort_by_key(|p| (p.cell - from.cell).length_squared());
+        let mut near = near.into_iter().map(|p| gear(p.slot));
+        near.find(|g| self.design.fits_gear(*g).is_ok()).ok_or(why)
     }
     /// What goes into a new magazine, if this is one.
     fn stocked(&self, module: Module) -> Option<[u8; crate::modules::KINDS]> {
@@ -848,7 +859,9 @@ impl Editor {
             }
         };
         for (i, p) in self.design.parts.iter().enumerate() {
-            let points: Vec<_> = p.hardpoints().filter(|h| !h.inside()).collect();
+            let need = self.module().mount;
+            let fits = |h: &Hardpoint| !h.inside() && need.is_none_or(|n| n <= h.size);
+            let points: Vec<_> = p.hardpoints().filter(fits).collect();
             for tile in p.tiles() {
                 let lo = (tile * TILE).as_vec3() + 4.;
                 test((lo, lo + TILE as f32 - 8.), &|dir, at| Hover {

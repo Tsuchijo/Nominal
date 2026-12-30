@@ -12,7 +12,7 @@ fn alone() -> MutexGuard<'static, ()> {
 }
 fn range(arm: &str) -> Sim {
     let arm = Arm::find(arm).expect("that weapon");
-    Sim::begin_range(Setup::new(arm, "raider"), None).expect("a range").0
+    Sim::begin_range(Setup::new(arm, "armed_raider"), None).expect("a range").0
 }
 fn wait(s: &mut Sim, seconds: f32) {
     (0..(seconds * 60.) as usize).for_each(|_| s.step(Input::default()));

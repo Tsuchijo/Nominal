@@ -762,7 +762,7 @@ impl Client {
             }
             After::Range => {
                 use nominal::range::{Arm, Setup};
-                match Sim::begin_range(Setup::new(Arm::all()[0], "raider"), None) {
+                match Sim::begin_range(Setup::new(Arm::all()[0], "armed_raider"), None) {
                     Ok((mut sim, _)) => {
                         sim.notify("F2 TWICE GOES BACK TO THE MENU");
                         sim

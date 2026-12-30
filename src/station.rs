@@ -37,8 +37,6 @@ pub struct Contract {
     pub freight: usize,
     /// Tonnes of each metal in an asteroid. Nothing for a ship.
     pub metals: crate::asteroid::Metals,
-    /// Paid for bringing some tonnes of the wreck aboard, whatever they are.
-    pub fee: f32,
 }
 impl Contract {
     /// Whether it is an asteroid.
@@ -47,9 +45,7 @@ impl Contract {
     }
     /// What it is about, in a few words.
     pub fn title(&self) -> String {
-        if self.fee > 0. {
-            format!("SALVAGE ORDER, {}", self.name)
-        } else if self.bounty > 0. {
+        if self.bounty > 0. {
             format!("BOUNTY ON A {}", self.name)
         } else if self.freight > 0 {
             format!("DELIVERY OF {}", self.name)
@@ -194,7 +190,6 @@ pub(crate) fn wreck_offer(round: u32, k: u32) -> Contract {
         loot: 0.,
         freight: 0,
         metals: Default::default(),
-        fee: 0.,
     }
 }
 impl Sim {
@@ -373,7 +368,6 @@ impl Sim {
         job.dock = Dock::Held;
         job.bridge = Default::default();
         self.meet(next);
-        self.drop_freight();
         self.find_berth();
         self.visit(|s| {
             s.service();
@@ -663,7 +657,7 @@ impl Sim {
                     let place = self.job.as_ref().unwrap().place;
                     let foes = self.fights().filter(|f| !f.won).count();
                     let rock = self.mining_here();
-                    let haul = self.haul().map(|h| h.unloading);
+                    let haul = self.haul().filter(|h| h.here).map(|h| h.unloading);
                     let story = self.arrival();
                     self.each_crew(|s| {
                         s.notify(match place {
@@ -745,7 +739,6 @@ impl Sim {
         let mut stop = match goal {
             Goal::Stop(k) => Some(k),
             Goal::Site(uid, _) => task(uid),
-            Goal::Onward => map.stops[map.at].on.filter(|_| map.stops[map.at].kind == Kind::Freight),
             Goal::Warp(_) => None,
         };
         if let Some(k) = stop {
@@ -755,10 +748,6 @@ impl Sim {
             Goal::Warp(system) => {
                 self.warp_to(system);
                 return self.come_home();
-            }
-            Goal::Onward => {
-                self.find_outpost();
-                return rest;
             }
             Goal::Site(uid, site) => {
                 // It may have ended when the crew left, or somebody else got there first.
@@ -773,6 +762,10 @@ impl Sim {
         let kind = stop.map(|k| self.run().unwrap().stops[k].kind);
         if kind.is_some_and(Kind::port) {
             return self.come_home();
+        }
+        if kind == Some(Kind::Outpost) {
+            self.find_outpost();
+            return rest;
         }
         if kind == Some(Kind::Signal) {
             if let Some((uid, site)) = self.encounter() {
@@ -1002,27 +995,30 @@ impl Sim {
         if job.trip.is_some() {
             return None;
         }
-        if let Some((_, task)) = self.tracked_task() {
+        if let Some((_, task)) = self.current_task() {
             return Some(task);
         }
         if job.place == Place::Wreck {
-            let next = self.goal().is_none().then_some("WHEN YOU ARE DONE, CHART A COURSE ON THE MAP");
+            let idle = self.goal().is_none();
+            let next = idle.then_some("WHEN YOU ARE DONE, CHART A COURSE ON THE MAP");
+            let to = idle.then_some("CHART A COURSE TO AN OUTPOST ON THE MAP FOR YOUR CONTAINERS");
             let Some(h) = job.haul.as_ref().filter(|_| !self.at_site()) else {
                 return next;
             };
             let left = h.crates.len() - h.paid.len();
-            return Some(match (h.unloading, self.stowed()) {
-                (true, _) if left == 0 => next.unwrap_or("FLY INTO THE RING"),
-                (true, _) => "PUT THE CONTAINERS ON THE RACKS, WITH AN ARM OR A DRONE",
-                (_, 0) => "LOAD THE CONTAINERS WITH AN ARM OR A DRONE",
-                (_, n) if n < h.crates.len() => "LOAD THE REST, OR FLY INTO THE RING",
-                _ => "FLY INTO THE RING TO THE OUTPOST",
-            });
+            return match (h.unloading, self.stowed()) {
+                _ if !h.here => to,
+                (true, _) if left == 0 => next.or(Some("FLY INTO THE RING")),
+                (true, _) => Some("PUT THE CONTAINERS ON THE RACKS, WITH AN ARM OR A DRONE"),
+                (_, 0) => Some("LOAD THE CONTAINERS WITH AN ARM OR A DRONE"),
+                (_, n) if n < h.crates.len() => Some("LOAD THE REST, OR GO ON. THE OUTPOST IS ON YOUR MAP"),
+                _ => to.or(Some("FLY INTO THE RING")),
+            };
         }
         Some(if self.takings().0 > 0. || self.on_offer().0 > 0. {
             "SELL YOUR SCRAP TO THE BUYER"
         } else if self.goal().is_none() && self.slot == 1 {
-            "TAKE A CONTRACT AT THE BOARD, OR BOARD YOUR SHIP"
+            "LOOK AT THE CONTRACTS, OR BOARD YOUR SHIP AND CHART A COURSE"
         } else if self.goal().is_none() {
             "CHART A COURSE ON THE MAP AT THE SENSOR STATION"
         } else if self.slot == 1 && job.bridge.fits() {

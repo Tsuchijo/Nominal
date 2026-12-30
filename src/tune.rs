@@ -179,8 +179,6 @@ numbers! {
     RUN_START = "journey" "start",
     RUN_TOLL = "journey" "toll",
     RUN_STEP = "journey" "step",
-    RUN_ORDER = "journey" "order",
-    RUN_QUOTA = "journey" "quota",
     RUN_JUMP = "journey" "jump",
     RUN_FUEL = "journey" "fuel",
     RUN_EMERGENCY = "journey" "emergency",

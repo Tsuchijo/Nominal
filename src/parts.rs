@@ -1023,9 +1023,9 @@ pub fn tray(center: IVec3, size: crate::modules::Size) -> Bounds {
 }
 /// Ships that a run begins with, and what each is good for.
 pub const STARTERS: [(&str, &str, &str); 3] = [
-    ("SALVAGER", "TAKES WRECKS APART AND SELLS THE PIECES", HULLS[6].1),
-    ("MILITARY SHIP", "FOUR KINDS OF GUNS. LIVES OFF BOUNTIES", HULLS[2].1),
-    ("EXPLORER", "A LARGE HOLD, AND A DRONE TO SEND AHEAD", HULLS[8].1),
+    ("SALVAGER", "TAKES WRECKS APART AND SELLS THE PIECES", HULLS[4].1),
+    ("MILITARY SHIP", "FOUR KINDS OF GUNS. LIVES OFF BOUNTIES", HULLS[1].1),
+    ("EXPLORER", "A LARGE HOLD, AND A DRONE TO SEND AHEAD", HULLS[6].1),
 ];
 /// The plan of one of them.
 pub fn starter(n: usize) -> Design {
@@ -1033,13 +1033,11 @@ pub fn starter(n: usize) -> Design {
 }
 /// Every ship there is a plan of. The ones nobody sells any more still turn up as
 /// wrecks.
-pub const HULLS: [(&str, &str); 9] = [
+pub const HULLS: [(&str, &str); 7] = [
     ("SCOUT", include_str!("../ships/scout.txt")),
-    ("RING RUNNER", include_str!("../ships/ring_runner.txt")),
     ("GUNSHIP", include_str!("../ships/gunship.txt")),
     ("FREIGHTER", include_str!("../ships/freighter.txt")),
-    ("COMPASS", include_str!("../ships/compass.txt")),
-    ("RAIDER", include_str!("../ships/raider.txt")),
+    ("RAIDER", include_str!("../ships/armed_raider.txt")),
     ("SALVAGE TUG", include_str!("../ships/tug.txt")),
     ("DRONE SHIP", include_str!("../ships/drone_ship.txt")),
     ("EXPLORER", include_str!("../ships/explorer.txt")),

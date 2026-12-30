@@ -137,7 +137,6 @@ pub enum Goal {
     /// Through the gate to another system.
     Warp(usize),
     /// On to where the freight goes.
-    Onward,
     /// Place of a scenario: task and site.
     Site(u32, usize),
 }
@@ -154,8 +153,6 @@ pub struct Call {
 #[derive(Default)]
 pub struct Story {
     pub tasks: Vec<Task>,
-    /// The task that was chosen on the board. None is the contract.
-    pub tracked: Option<u32>,
     pub here: Option<Here>,
     pub call: Option<Call>,
     /// Where the crew was going when they were stopped on the way.
@@ -222,7 +219,6 @@ impl Sim {
         }
         let uid = a.begin(n).ok_or("it could not begin")?;
         let story = a.tale();
-        story.tracked = Some(uid);
         let t = story.task_mut(uid).expect("just begun");
         t.stage = at;
         // On their own ship, at the helm.
@@ -304,16 +300,6 @@ impl Sim {
         all.get(pick).copied()
     }
     // Where trips lead.
-    /// Where the task that was chosen on the board is to be done, if that is
-    /// somewhere else.
-    fn tracked_goal(&self) -> Option<Goal> {
-        let story = self.story()?;
-        let t = story.task(story.tracked?)?;
-        let go = t.step().go.as_ref()?;
-        // Any station will do for those that end at one.
-        let site = t.plan().site(go)?;
-        (!self.is_at(t.uid, site)).then_some(Goal::Site(t.uid, site))
-    }
     /// Where the ring leads now. None with nothing chosen.
     pub fn goal(&self) -> Option<Goal> {
         let job = self.job.as_ref()?;
@@ -329,14 +315,12 @@ impl Sim {
             let task = job.run.stops[hop].task;
             return Some(task.map_or(Goal::Stop(hop), |t| Goal::Site(t.0, t.1)));
         }
-        let onward = job.place == Place::Wreck && self.onward();
-        onward.then_some(Goal::Onward).or_else(|| self.tracked_goal())
+        None
     }
     /// What a place is called on the way there.
     pub fn goal_name(&self, g: Goal) -> String {
         let job = self.job.as_ref().expect("a job");
         match g {
-            Goal::Onward => "THE OUTPOST".into(),
             Goal::Warp(n) => format!("THE {} SYSTEM", job.run.systems[n].name),
             Goal::Stop(k) => job.run.title(k),
             Goal::Site(uid, _) => {
@@ -362,7 +346,6 @@ impl Sim {
     pub fn way_out(&self) -> &'static str {
         match self.goal() {
             _ if self.at_station() => "EXIT",
-            Some(Goal::Onward) => "WAY TO THE OUTPOST",
             Some(Goal::Site(..)) => "WAY TO YOUR TASK",
             _ => "WAY ON",
         }
@@ -450,9 +433,6 @@ impl Sim {
         if let Some(h) = story.here.take() {
             let done = |t: &Task| t.uid == h.uid && t.listed() && t.step().go.is_none();
             story.tasks.retain(|t| !done(t));
-        }
-        if story.tracked.is_some_and(|u| story.task(u).is_none()) {
-            story.tracked = None;
         }
     }
     /// Swap whatever is nearby for a place of a scenario, with every ship that is
@@ -959,7 +939,6 @@ impl Sim {
                     }
                 }
             }
-            Act::Track => self.tale().tracked = Some(uid),
             Act::Win(text) | Act::Fail(text) => {
                 self.end_task(uid);
                 self.inform(text);
@@ -977,7 +956,6 @@ impl Sim {
         self.foes.retain(|f| !(f.rides && f.uid == uid));
         let story = self.tale();
         story.tasks.retain(|t| t.uid != uid);
-        story.tracked = story.tracked.filter(|u| *u != uid);
         story.call = story.call.filter(|c| c.uid != uid);
     }
     /// Give a task up from the board.
@@ -988,25 +966,6 @@ impl Sim {
         let title = &t.plan().title;
         self.end_task(uid);
         self.inform(&format!("GIVEN UP   /   {title}"));
-    }
-    /// Choose what the ring leads to: a task, or the contract.
-    pub fn track(&mut self, uid: Option<u32>) {
-        let known = uid.is_none_or(|u| self.story().is_some_and(|s| s.task(u).is_some()));
-        if !known || self.job.is_none() {
-            return;
-        }
-        self.tale().tracked = uid;
-        self.map_tasks();
-        let of = |s: &crate::journey::Stop| s.task.is_some_and(|t| Some(t.0) == uid);
-        let place = self.run().and_then(|r| r.stops.iter().position(of));
-        if let Some(k) = place {
-            return self.chart(k);
-        }
-        let text = match self.goal() {
-            Some(g) => format!("COURSE   /   {}   /   FLY INTO THE RING", self.goal_name(g)),
-            None => "NOTHING TO FLY TO".into(),
-        };
-        self.inform(&text);
     }
     /// Take an item out of somebody's hands, or else off the crew's ship.
     fn hand_over(&mut self, kind: usize) {
@@ -1175,12 +1134,23 @@ impl Sim {
             }
         });
     }
-    /// What to do about the task that is chosen, and its title.
-    pub fn tracked_task(&self) -> Option<(&'static str, &'static str)> {
-        let story = self.story()?;
-        // Whatever goes on right here comes before what is somewhere else.
+    /// The task that the course leads to, or else the newest one that is not only about
+    /// what is right here.
+    pub fn chosen_task(&self) -> Option<u32> {
+        let (run, story) = self.run().zip(self.story())?;
+        let ahead = run.dest.and_then(|k| run.stops[k].task);
+        let newest = || story.listed().filter(|t| t.plan().start.kind != Kind::Ambush).last();
+        ahead.map(|t| t.0).or_else(|| newest().map(|t| t.uid))
+    }
+    /// What to do about a task, and its title.
+    pub fn current_task(&self) -> Option<(&'static str, &'static str)> {
+        let (run, story) = self.run().zip(self.story())?;
+        // Whatever goes on right here comes before what is somewhere else. At a station
+        // there is enough else to do.
         let own = story.here.and_then(|h| story.task(h.uid));
-        let t = own.or(story.tracked.and_then(|u| story.task(u)))?;
+        let ahead = run.dest.is_some_and(|k| run.stops[k].task.is_some());
+        let other = self.chosen_task().filter(|_| ahead || !self.at_station());
+        let t = own.or(other.and_then(|u| story.task(u)))?;
         t.listed().then(|| (t.plan().title.as_str(), t.step().task.as_str()))
     }
     /// The first thing to say after a trip.
@@ -1191,7 +1161,7 @@ impl Sim {
     pub(crate) fn story_digest(j: &Job, mut add: impl FnMut(&[f32])) {
         let s = &j.story;
         add(&[s.trips as f32, s.tasks.len() as f32, s.made as f32]);
-        add(&[s.tracked.map_or(-1., |u| u as f32), s.listen.unwrap_or(-1.)]);
+        add(&[s.listen.unwrap_or(-1.)]);
         for t in &s.tasks {
             add(&[t.quest as f32, t.stage as f32, t.time, t.flags.len() as f32]);
             add(&[t.beaten.len() as f32, t.gone.len() as f32]);
@@ -1208,6 +1178,10 @@ impl Sim {
     }
 }
 impl Task {
+    /// Whether it goes on at a station, and any of them will do.
+    pub fn to_port(&self) -> bool {
+        self.step().go.as_deref() == Some(crate::quest::STATION)
+    }
     /// The rules of a stage may happen again when it begins again.
     fn unfire(&mut self) {
         let q = self.plan();

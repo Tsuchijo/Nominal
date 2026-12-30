@@ -234,7 +234,7 @@ fn both_computers_agree_all_the_way() {
     let runs = [false, true].map(|guest| {
         std::thread::spawn(move || {
             let mut s = port(true);
-            s.choose(1);
+            lead(&mut s, Kind::Wreck);
             sit(&mut s, Role::Bridge);
             s.swap_crew();
             sit(&mut s, Role::Nav);

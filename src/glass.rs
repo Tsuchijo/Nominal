@@ -164,9 +164,10 @@ fn map(h: &mut Hud, s: &Sim) {
     if let Some(to) = s.gate_ahead() {
         let text = format!(" WARP TO {}  {:.0} CR", run.systems[to].name, run.toll());
         h.screen(ID, DEPART, if run.warp { 3 } else { 4 }, &text);
-    } else if s.story().is_some_and(|t| t.tracked.is_some()) {
+    } else if let Some(t) = s.chosen_task().and_then(|u| s.story()?.task(u)) {
         let sure = s.unsure(Key::Drop);
-        h.screen(ID, DEPART, 4, if sure { " TOUCH AGAIN TO GIVE IT UP" } else { " GIVE UP THIS TASK" });
+        let text = if sure { " TOUCH AGAIN TO GIVE IT UP".into() } else { format!(" GIVE UP {:.22}", t.plan().title.to_uppercase()) };
+        h.screen(ID, DEPART, 4, &text);
     }
     let (toll, last) = (run.toll(), run.here == run.goal_system());
     let text = match last {
@@ -179,6 +180,11 @@ fn map(h: &mut Hud, s: &Sim) {
 fn point(p: Vec2) -> Vec2 {
     (p + Vec2::new(0., CHART as f32)) * 8.
 }
+/// Around a place that a contract or a task is about.
+fn round(p: &mut Picture, c: Vec2, r: f32) {
+    let at = |k: usize| c + Vec2::from_angle(k as f32 / 24. * std::f32::consts::TAU) * r;
+    (0..24).for_each(|k| p.stroke(at(k), at(k + 1), true, 7., 3., 0.));
+}
 fn system(h: &mut Hud, s: &Sim, run: &Run) {
     let aim = match s.nav_aim() {
         Some(Key::Course(k)) => Some(k),
@@ -186,8 +192,6 @@ fn system(h: &mut Hud, s: &Sim, run: &Run) {
     };
     let at = |k: usize| point(run.stops[k].pos);
     let way = run.dest.map_or(Vec::new(), |d| s.course(d));
-    // The outpost shows once there is something for it.
-    let shown = |k: usize| run.stops[k].kind != Kind::Outpost || (0..run.stops.len()).any(|d| run.stops[d].on == Some(k) && run.stops[d].kind == Kind::Freight && d == run.at) || k == run.at;
     let mut p = Picture(h.picture());
     // As far as the fuel goes.
     let (reach, _) = s.jump_range();
@@ -205,10 +209,17 @@ fn system(h: &mut Hud, s: &Sim, run: &Run) {
         p.stroke(at(from) + d, at(k) - d, true, 7., 4., 0.);
         from = k;
     }
-    for (k, t) in run.stops.iter().enumerate().filter(|t| shown(t.0)) {
+    for (k, t) in run.stops.iter().enumerate() {
         let hot = way.contains(&k);
         let light = if t.seen && !t.kind.port() { 2. } else { 7. };
         icon(&mut p, t.kind, at(k), 5.5, hot, light);
+        if s.wanted(k) {
+            round(&mut p, at(k), 11.);
+        }
+    }
+    let marked = (0..run.stops.len()).any(|k| s.wanted(k));
+    if marked {
+        round(&mut p, Vec2::new(12., 15. * 8. + 4.), 3.5);
     }
     p.frame(at(run.at), 11., false);
     if let Some(k) = aim {
@@ -238,6 +249,9 @@ fn system(h: &mut Hud, s: &Sim, run: &Run) {
             _ => {}
         }
     }
+    if marked {
+        h.cells(ID, 15, 3, 2, "CONTRACT OR TASK");
+    }
     let Some(k) = aim.or(run.dest).or((!run.warp).then_some(run.at)) else {
         return;
     };
@@ -247,7 +261,10 @@ fn system(h: &mut Hud, s: &Sim, run: &Run) {
     let text = if k == run.at {
         " YOU ARE HERE".into()
     } else if !run.open(k) {
-        " NOTHING MORE TO DO THERE".into()
+        match t.kind {
+            Kind::Outpost => " FOR CONTAINERS FROM A DEPOT".into(),
+            _ => " NOTHING MORE TO DO THERE".into(),
+        }
     } else {
         let mut far = 0.;
         let mut from = run.at;
@@ -261,7 +278,13 @@ fn system(h: &mut Hud, s: &Sim, run: &Run) {
     h.screen(ID, 17, 1, &text);
     let story = s.story();
     let task = t.task.and_then(|(u, _)| story?.task(u));
+    let port = story.filter(|_| t.kind.port() && s.wanted(k));
+    let task = task.or_else(|| port?.listed().find(|t| t.to_port()));
     let lines: Vec<String> = match (&t.offer, t.kind) {
+        (_, Kind::Outpost) => vec![" IT TAKES CONTAINERS FROM ANY".into(), " DEPOT, ON ITS RACKS".into()],
+        (_, kind) if kind.port() && task.is_some() => {
+            wrap(&task.unwrap().step().task, 30).iter().map(|l| format!(" {l}")).collect()
+        }
         (Some(c), _) => crate::hud::terms(c).into(),
         (_, Kind::Gate) if t.on.is_some() => vec![format!(" TOLL {:.0} CR", run.toll()), " FUEL, CONTRACTS, SHIPYARD".into()],
         (_, Kind::Gate) => vec![" THE WAY YOU CAME IN".into(), " FUEL, CONTRACTS, SHIPYARD".into()],

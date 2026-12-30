@@ -47,7 +47,7 @@ Hull modules also have:
 | `reserve` | Extra tiles without a hull, such as a nozzle |
 | `ports` | Where other parts dock, such as `"aft"` or `"port@0,0,1"` for another tile. `"cargo:aft"` makes a cargo port |
 | `clear` | Tiles that must stay empty, such as the space in front of a gun |
-| `hardpoints` | Such as `["large up", "medium port"]`. Leave out to get one set on every free face |
+| `hardpoints` | Which faces take equipment, such as `["large up", "medium port"]`. Leave out to get every outer face. Each takes all sizes. The word in front only decides how its places are numbered in saved ships: `medium` on a room counts the pair first, anything else the middle |
 | `inside` | Places on the inner walls, such as `"large port@0,1,0 0 -21"`: size, wall, then how far off the middle of the tile. That is along z and up on the sides, x and up at the back, and x and z on the ceiling. In a hangar they take storage, cameras and lights, and in other rooms only power ports. Add new ones at the end, since saved ships count them |
 | `built` | Equipment that comes with a module and cannot be taken out, such as `"CRAFTER aft@2,0,2 -4 0"` or the power port of the command deck: id, wall, then how far off the middle of the tile |
 | `fixed` | `true` if it may not be turned or tipped |
@@ -68,7 +68,7 @@ Equipment that goes inside rooms, in `interior.toml`, also has:
 
 A room can be fitted out if it has shape `room` and no `fixtures`.
 
-Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. It fits a hardpoint of that size or larger. Storage, cameras and floodlights up to 22 cells either way from the middle also fit inside hangars and rooms, and so do tanks, batteries and magazines.
+Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. A face has room for one large item, two medium or four small ones. Storage, cameras and floodlights up to 22 cells either way from the middle also fit inside hangars and rooms, and so do tanks, batteries and magazines.
 
 ## Systems and stats
 

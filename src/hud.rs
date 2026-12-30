@@ -1525,7 +1525,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     false => m,
                 };
                 let label = match m {
-                    17 if deck => " TAKE A CONTRACT ",
+                    17 if deck => " CONTRACTS ",
                     26 if deck => " BUY WHAT YOU TOUCH ",
                     15 if deck => " OPEN THE SHIPYARD'S PLANS ",
                     18 if deck => " SELL WHAT IS IN THE BAY ",
@@ -2157,7 +2157,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     let (tonnes, value) = s.takings();
     let share = tonnes / j.tonnes.max(0.1) * 100.;
     let text = match j.place {
-        Place::Wreck if s.haul().is_some() && !s.at_site() => {
+        Place::Wreck if s.at_depot() => {
             let h = s.haul().unwrap();
             let all = h.crates.len();
             match h.unloading {
@@ -2238,9 +2238,7 @@ fn ending(h: &mut Hud, s: &Sim) -> bool {
 }
 /// What a contract is about and what it pays, in two lines.
 pub fn terms(c: &nominal::station::Contract) -> [String; 2] {
-    if c.fee > 0. {
-        [format!("  {:.0} T OF ANY SCRAP FROM IT", c.quota()), format!("  PAYS {:.0} CR ON TOP", c.fee)]
-    } else if c.bounty > 0. {
+    if c.bounty > 0. {
         let gold = match c.loot > 0. {
             true => format!("  HER GOLD {:8.0} CR", c.loot),
             false => format!("  HER PARTS {:7.0} CR", c.value),
@@ -2314,8 +2312,8 @@ fn station(h: &mut Hud, s: &Sim) {
         h.screen(2, row + 2, if short { 5 } else { 1 }, &format!("  YOU HAVE {:8.0} CR", j.bank));
     }
     h.screen(2, 20, 1, " TAKE AS MANY AS YOU LIKE.");
-    h.screen(2, 21, 1, " THEY GO ON THE MAP OF YOUR");
-    h.screen(2, 22, 1, " SHIP, AT THE SENSOR STATION.");
+    h.screen(2, 21, 1, " THEY ARE MARKED ON THE MAP OF");
+    h.screen(2, 22, 1, " YOUR SHIP. YOU SET THE COURSE.");
     shop(h, s, j.bank);
     h.screen(0, 0, 3, " SHIPYARD      /    BERTH 1");
     let (parts, mass) = s.other.as_ref().map_or((0, 0.), |o| {

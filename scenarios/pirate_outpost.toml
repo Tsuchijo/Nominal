@@ -9,7 +9,7 @@ through its tunnel and cleared by hand.
 [start]
 kind = "item"
 item = "PIRATE_BEACON"
-ships = ["armed_raider", "heavy_raider", "raider"]
+ships = ["armed_raider", "heavy_raider"]
 chance = 0.6
 repeat = true
 

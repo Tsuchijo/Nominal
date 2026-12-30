@@ -21,9 +21,9 @@ pub fn supplied(mut s: Sim) -> Sim {
 pub fn lead(s: &mut Sim, kind: nominal::journey::Kind) {
     if kind == nominal::journey::Kind::Freight || kind == nominal::journey::Kind::Bounty {
         let all = &s.job.as_ref().unwrap().offers;
-        let fits = |c: &nominal::station::Contract| (c.freight > 0) == (kind == nominal::journey::Kind::Freight) && c.fee == 0.;
+        let fits = |c: &nominal::station::Contract| (c.freight > 0) == (kind == nominal::journey::Kind::Freight);
         let k = all.iter().position(fits).expect("a contract");
-        return s.choose(k);
+        s.choose(k);
     }
     let run = &mut s.job.as_mut().unwrap().run;
     let k = run.stops.iter().position(|t| t.kind == kind && !t.seen).expect("a stop");

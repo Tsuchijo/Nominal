@@ -43,7 +43,7 @@ turn = -70
 [[site]]
 id = "crow"
 name = "Crow"
-ship = "raider"
+ship = "armed_raider"
 crew = 3
 bounty = 3000
 team = "flock"

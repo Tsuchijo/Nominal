@@ -44,7 +44,7 @@ repeat = true        # may come up again
 [[site]]             # a ship or place that the crew comes to
 id = "ship"
 name = "Toll Keeper"
-ship = "raider"      # ships/raider.txt
+ship = "armed_raider" # ships/armed_raider.txt
 side = "wary"
 crew = 4
 at = [40, 8, -200]   # metres right, up and back from the crew. -200 is ahead
@@ -52,7 +52,7 @@ at = [40, 8, -200]   # metres right, up and back from the crew. -200 is ahead
 [[stage]]            # the first one is where it begins
 id = "hail"
 task = "Answer the call on the COMM page"
-go = "ship"          # where the ring leads while this is the chosen task
+go = "ship"          # where it goes on. The map marks it
 
 [[talk]]
 id = "pay_up"
@@ -110,7 +110,8 @@ do = [{ fail = "No toll today" }]
 with F; the first one whose `if` holds is used. `stages` limits when somebody is there.
 
 **stage**: `task` is what the crew reads, up to 84 letters. `go` is a site or
-`"station"`. A stage without `go` ends the task when the crew leaves the site.
+`"station"`, which means any station. The map marks it, but the crew charts its own
+course. A stage without `go` ends the task when the crew leaves the site.
 
 **talk**: `text` has up to 270 letters, and up to 4 options of 56 letters. `do` happens
 as soon as it is said. An option can have `to` (the next talk), `if` and `do`. Without
@@ -160,7 +161,6 @@ as soon as it is said. An option can have `to` (the next talk), `if` and `do`. W
 | `{ give = "ITEM" }`, `{ take = "ITEM" }` | an item appears by the crew, or goes |
 | `{ flag = "x" }`, `{ unflag = "x" }` | something to remember |
 | `{ start = "scenario" }` | another scenario begins |
-| `"track"` | this becomes the chosen task |
 | `{ win = "text" }`, `{ fail = "text" }` | it is over |
 
 ## Many ships

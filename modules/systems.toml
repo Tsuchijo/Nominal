@@ -20,13 +20,6 @@ ports = [
   "fore", "port", "port@0,0,1", "starboard@1,0,1", "aft@0,0,2", "aft@1,0,2",
   "up@0,0,1", "up@1,0,1", "down@0,0,1", "down@1,0,1",
 ]
-hardpoints = [
-  "large up", "large up@1,0,0", "large up@0,0,1", "large up@1,0,1", "large up@0,0,2", "large up@1,0,2",
-  "large down", "large down@1,0,0", "large down@0,0,1", "large down@1,0,1", "large down@0,0,2", "large down@1,0,2",
-  "medium port", "medium port@0,0,1", "medium port@0,0,2",
-  "medium starboard@1,0,0", "medium starboard@1,0,1", "medium starboard@1,0,2",
-  "medium aft@0,0,2", "medium aft@1,0,2",
-]
 fixtures = ["command deck"]
 # In the middle of the front of the lockers, which no door can take away.
 built = ["POWER_PORT aft@0,0,1 32 1", "EXTINGUISHER_MOUNT aft@0,0,1 24 1"]

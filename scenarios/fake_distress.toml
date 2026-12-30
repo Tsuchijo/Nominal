@@ -1,5 +1,5 @@
 title = "Mayday: Hollow Reed"
-summary = "A small ship without power asks for help. It has nobody else to call."
+summary = "A small ship without power asks for help. "
 notes = """
 A trap. A disabled ship asks the crew to wait while its people come over.
 Nobody comes. A raider arrives instead, and attacks.
@@ -7,8 +7,8 @@ Nobody comes. A raider arrives instead, and attacks.
 
 [start]
 kind = "signal"
-chance = 0.35
 after = 1
+chance = 0.35
 
 [[site]]
 id = "decoy"
@@ -16,18 +16,18 @@ name = "Hollow Reed"
 ship = "scout"
 state = "disabled"
 side = "wary"
-crew = 1
 at = [25, 5, -150]
+crew = 1
 
 [[site]]
 id = "raider"
 name = "Raider"
 ship = "armed_raider"
 side = "hostile"
-crew = 6
 at = [-190, 50, 170]
-turn = 230
 bounty = 10000
+crew = 6
+turn = 230
 
 [[person]]
 id = "bait"
@@ -42,7 +42,7 @@ task = "Answer the mayday on the COMM page of the sensor station"
 
 [[stage]]
 id = "go"
-task = "Fly to the Hollow Reed. The ring leads there"
+task = "Fly to the Hollow Reed. It is marked on your MAP page"
 go = "decoy"
 
 [[stage]]
@@ -63,7 +63,9 @@ text = "Mayday, mayday. This is the Hollow Reed. Our reactor is gone and we are 
 [[talk.option]]
 text = "We hear you. We are on our way"
 to = "bless"
-do = [{ stage = "go" }, "track"]
+do = [
+  { stage = "go" },
+]
 
 [[talk.option]]
 text = "What happened to your reactor?"
@@ -81,7 +83,9 @@ text = "It just, uh, stopped. One moment it was there and then it wasn't. Look, 
 [[talk.option]]
 text = "We are on our way"
 to = "bless"
-do = [{ stage = "go" }, "track"]
+do = [
+  { stage = "go" },
+]
 
 [[talk.option]]
 text = "Something is off. We will pass"
@@ -144,18 +148,33 @@ do = [{ fail = "The mayday has gone quiet" }]
 
 [[rule]]
 stage = ["go"]
-when = [{ at = "decoy" }, { after = 4 }]
-do = [{ stage = "wait" }, { call = "stay" }]
+when = [
+  { at = "decoy" },
+  { after = 4 },
+]
+do = [
+  { stage = "wait" },
+  { call = "stay" },
+]
 
 [[rule]]
 stage = ["wait"]
 when = [{ any = [{ after = 40 }, "attacked"] }]
-do = [{ arrive = "raider" }, { stage = "trap" }]
+do = [
+  { arrive = "raider" },
+  { stage = "trap" },
+]
 
 [[rule]]
 stage = ["wait"]
-when = ["aboard", { after = 15 }]
-do = [{ arrive = "raider" }, { stage = "trap" }]
+when = [
+  "aboard",
+  { after = 15 },
+]
+do = [
+  { arrive = "raider" },
+  { stage = "trap" },
+]
 
 [[rule]]
 stage = ["trap"]

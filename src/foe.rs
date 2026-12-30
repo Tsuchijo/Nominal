@@ -13,7 +13,7 @@ use crate::{
     sim::{Mode, Sim, Tool, DT, RADIUS},
     story::Errand,
     torpedo::noise,
-    tune::{AUTO_SPEED, BURST_SPEED, CHAIN_SPEED, FRAG_SPEED, HEAVY_SPEED, PULSE_REACH, RAIL_SPEED},
+    tune::{AUTO_SPEED, BURST_SPEED, CHAIN_SPEED, FRAG_LIFE, FRAG_SPEED, HEAVY_SPEED, PULSE_REACH, RAIL_SPEED},
 };
 use glam::{IVec3, Quat, Vec3};
 use std::collections::{HashMap, VecDeque};
@@ -45,6 +45,9 @@ const SIGHT: f32 = 420.;
 pub struct Skill {
     /// How far off gunners aim in metres.
     miss: f32,
+    /// How far off they aim with a weapon in hand, in radians. It gets down to `STEADY`
+    /// of that after `SETTLE` seconds with somebody in view.
+    hand: f32,
     /// They begin this many times further off, and take these seconds to find the
     /// range.
     wild: f32,
@@ -57,7 +60,8 @@ pub struct Skill {
     veteran: bool,
 }
 pub const REGULAR: Skill = Skill {
-    miss: 5.,
+    miss: 9.,
+    hand: 0.055,
     wild: 3.,
     ranging: 25.,
     patience: 3.,
@@ -66,7 +70,8 @@ pub const REGULAR: Skill = Skill {
     veteran: false,
 };
 pub const VETERAN: Skill = Skill {
-    miss: 4.,
+    miss: 7.,
+    hand: 0.04,
     wild: 2.,
     ranging: 15.,
     patience: 2.4,
@@ -92,8 +97,14 @@ const MUSTER: f32 = 1.5;
 const TACK: f32 = 4.5;
 const AROUND: (i32, i32) = (24, 12);
 /// Radians per second that they can turn, and how close to the mark counts.
-const SWING: f32 = 3.6;
+const SWING: f32 = 2.6;
 const BEAD: f32 = 0.05;
+const STEADY: f32 = 0.5;
+const SETTLE: f32 = 5.;
+/// Seconds that they are behind somebody who moves, and that gunners are behind a ship
+/// that changes course.
+const LAG: f32 = 0.12;
+const NOTICE: f32 = 1.2;
 /// Seconds of shooting and of pause.
 const BURST: (f32, f32) = (1.1, 0.8);
 /// Seconds that they look for somebody who got out of sight.
@@ -109,7 +120,7 @@ const APART: f32 = 70.;
 /// Seconds between looks at which ship to go for.
 const CHOOSE: f32 = 2.;
 /// How fast a gunner swings a gun.
-const TRAIN: f32 = 0.7;
+const TRAIN: f32 = 0.55;
 /// Seconds after arriving before anyone opens fire.
 pub const TRUCE: f32 = 8.;
 /// Seconds before they look again for a way to where there was none.
@@ -166,6 +177,11 @@ pub struct Mind {
     /// Error of the present burst, and seconds spent shooting at the target.
     miss: Vec3,
     ranging: f32,
+    /// Error of the present burst with a weapon in hand, up to 1 each way, where they think
+    /// the one they shoot at is, and how fast they think that the target ship goes.
+    shake: Vec3,
+    track: Option<Vec3>,
+    course: Option<Vec3>,
     loading: f32,
     skill: Skill,
     /// Loads the guns before patching holes.
@@ -911,6 +927,7 @@ impl Sim {
             return self.shoot_at(f, at);
         }
         f.alert = (f.alert - DT).max(0.);
+        f.track = None;
         let aboard = |p: &&Frame| self.ship.tile_pod(p.eye).is_some();
         let boarder = prey.iter().find(aboard).map(|p| p.eye);
         if f.last && boarder.is_some() {
@@ -960,8 +977,15 @@ impl Sim {
     }
     fn shoot_at(&mut self, f: &mut Mind, at: Vec3) -> Input {
         self.arm_up();
-        let off = self.look(at);
+        let track = f.track.map_or(at, |t| t + (at - t) * (DT / LAG));
+        f.track = Some(track);
+        if f.burst == 0. || f.shake == Vec3::ZERO {
+            let n = self.ordnance.roll();
+            f.shake = Vec3::new(noise(n), noise(n ^ 0x1357), noise(n ^ 0xbeef0)) * 2. - 1.;
+        }
         let far = at.distance(self.pos);
+        let calm = 1. - (1. - STEADY) * (f.alert / SETTLE).min(1.);
+        let off = self.look(track + f.shake * f.skill.hand * calm * far);
         f.alert += DT;
         f.burst += DT;
         if f.burst > BURST.0 + BURST.1 {
@@ -1317,7 +1341,9 @@ impl Sim {
         if self.truce() {
             return;
         }
-        let (target, speed) = (o.flight.pos, o.flight.velocity);
+        let (target, real) = (o.flight.pos, o.flight.velocity);
+        let speed = f.course.map_or(real, |v| v + (real - v) * (DT / NOTICE));
+        f.course = Some(speed);
         if let Some(t) = self.guiding() {
             let to = t.aim.inverse() * (target - t.pos);
             let (x, y) = (atan2(to.x, -to.z), atan2(to.y, -to.z));
@@ -1326,7 +1352,8 @@ impl Sim {
         }
         f.burst += DT;
         f.ranging = (f.ranging + DT).min(f.skill.ranging);
-        if f.burst > 3.2 || f.miss == Vec3::ZERO {
+        let turn = f.burst > 3.2;
+        if turn || f.miss == Vec3::ZERO {
             f.burst = 0.;
             let wild = 1. + (f.skill.wild - 1.) * (1. - f.ranging / f.skill.ranging);
             let r = |n: u32| noise(n) - 0.5;
@@ -1358,7 +1385,8 @@ impl Sim {
             System::Autocannon => 320.,
             System::Artillery => 400.,
             System::Pulse => PULSE_REACH.get() * 0.05,
-            System::Fragcannon => 35.,
+            // As far as the fragments fly, less some for a target that moves away.
+            System::Fragcannon => FRAG_SPEED.get() * FRAG_LIFE.get() * 0.8,
             System::Beam => 27.,
             System::Torpedo => 420.,
             _ => 900.,
@@ -1383,6 +1411,11 @@ impl Sim {
             let pick = all.iter().position(free);
             let Some(pick) = pick else { return };
             self.camera = pick;
+        } else if let Some(k) = self.camera.checked_add(1).filter(|_| turn) {
+            // One who has several guns to themselves uses all of them in turn.
+            let free = |k: &usize| !others.contains(&all[*k]) && useful(self, all[*k]);
+            let next = (0..all.len() - 1).map(|n| (k + n) % all.len()).find(free);
+            self.camera = next.unwrap_or(self.camera);
         }
         // A torpedo goes out whenever one may.
         if self.gunner().is_some_and(|k| !self.guns[k].tube()) {
