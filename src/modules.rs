@@ -333,8 +333,16 @@ pub struct Store {
     pub holds: Vec<String>,
     /// The one item that goes here. There is no tray then, so draw what holds it.
     pub only: Option<String>,
+    /// It hangs on a bar: the way that faces from there, and to which side of the bar the
+    /// grip is.
+    pub hook: Option<[String; 2]>,
 }
 impl Store {
+    pub fn hook(&self) -> Option<[IVec3; 2]> {
+        let side = |n: &String| crate::parts::SIDES.iter().find(|s| s.0 == n).map(|s| s.1);
+        let [out, grip] = self.hook.as_ref()?;
+        Some([side(out)?, side(grip)?])
+    }
     pub fn places(&self) -> i32 {
         self.count.iter().product()
     }
@@ -942,6 +950,11 @@ fn build(raw: Raw) -> Result<Spec, String> {
         let end: IVec3 = IVec3::from(s.at) + (IVec3::from(s.count) - 1) * IVec3::from(s.step);
         let (a, b) = (IVec3::from(s.at).min(end), IVec3::from(s.at).max(end));
         bounds = (bounds.0.min(a - half - 1), bounds.1.max(b + half));
+    }
+    for s in raw.store.iter().filter(|s| s.hook.is_some()) {
+        if s.only.is_none() || s.hook().is_none_or(|[a, b]| a.dot(b) != 0) {
+            return Err("a hook is for one item, and needs two sides at a right angle".into());
+        }
     }
     let mut piles = Vec::new();
     for p in &raw.pile {

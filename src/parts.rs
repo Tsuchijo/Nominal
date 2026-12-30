@@ -980,8 +980,10 @@ pub const SIDES: [(&str, IVec3); 6] = [
     ("up", IVec3::Y),
     ("down", IVec3::NEG_Y),
 ];
-/// Storage places of a module, in its own cells: center, size and first item.
-pub fn slots(m: Module) -> Vec<(IVec3, crate::modules::Size, Option<usize>, Option<usize>)> {
+/// Center, size, first item, the only item that goes there, and the sides of a hook.
+pub type Place = (IVec3, crate::modules::Size, Option<usize>, Option<usize>, Option<[IVec3; 2]>);
+/// Storage places of a module, in its own cells.
+pub fn slots(m: Module) -> Vec<Place> {
     let mut out = Vec::new();
     for s in &m.store {
         let mut holds = s.holds.iter();
@@ -1000,6 +1002,7 @@ pub fn slots(m: Module) -> Vec<(IVec3, crate::modules::Size, Option<usize>, Opti
                                     || !crate::modules::catalog().items[*i].wire
                             }),
                         s.only.as_deref().and_then(crate::modules::item),
+                        s.hook(),
                     ));
                 }
             }

@@ -82,10 +82,8 @@ impl Pen<'_> {
     fn shelves(&mut self, module: Module) -> Vec<(Slot, Option<usize>)> {
         slots(module)
             .into_iter()
-            .map(|(c, size, item, only)| {
+            .map(|(c, size, item, only, hook)| {
                 let (mut lo, hi) = tray(c, size);
-                // Hooks are on the front of a bar, out to one side.
-                let hook = only.is_some() && c.x != 0;
                 if only.is_some() {
                     // Held by a bracket on the wall behind it.
                     lo.y = 0;
@@ -97,11 +95,13 @@ impl Pen<'_> {
                 let [x, _, z] = self.basis.0.map(|a| a.as_vec3());
                 let turn = match hook {
                     // The muzzle up, and the grip away from the shelf.
-                    true => {
-                        let (top, aft) = (-x * c.x.signum() as f32, if z.y > 0. { -z } else { z });
+                    Some(sides) => {
+                        let [out, grip] = sides.map(|s| self.basis.0[0] * s.x + self.basis.0[1] * s.y + self.basis.0[2] * s.z);
+                        let (top, aft) = (-grip.as_vec3(), out.cross(grip).as_vec3());
+                        let aft = if aft.y > 0. { -aft } else { aft };
                         glam::Mat3::from_cols(top.cross(aft), top, aft)
                     }
-                    false => glam::Mat3::from_cols((-z).cross(x), -z, x),
+                    None => glam::Mat3::from_cols((-z).cross(x), -z, x),
                 };
                 // Flat on what is mounted, and on edge in a rack along a wall.
                 let up = self.basis.0[1].as_vec3();
@@ -113,10 +113,13 @@ impl Pen<'_> {
                     pos: self.cell(c).as_vec3() + 0.5,
                     size,
                     root: self.cell(match hook {
-                        true => c - IVec3::new(c.x.signum(), 1, 0),
-                        false => c.with_y(lo.y),
+                        Some([out, grip]) => c - out - grip,
+                        None => c.with_y(lo.y),
                     }),
-                    up: self.basis.0[1],
+                    up: {
+                        let out = hook.map_or(IVec3::Y, |h| h[0]);
+                        self.basis.0[0] * out.x + self.basis.0[1] * out.y + self.basis.0[2] * out.z
+                    },
                     only: only.map(|k| (k, glam::Quat::from_mat3(&turn))),
                     pose: glam::Quat::from_mat3(&pose),
                 };

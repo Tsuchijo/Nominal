@@ -63,6 +63,19 @@ draw = [
   { box = [24, -8, 89, 40, 10, 90], m = "grey" },
   # What the power port sits on.
   { box = [27, -4, 88, 37, 6, 88], m = "dark" },
+  # Hooks on the ends of the lockers, for a shotgun each.
+  { box = [19, 1, 92, 19, 1, 90], m = "black" },
+  { box = [20, 5, 90, 18, 5, 90], m = "black", repeat = [2, 0, 12, 0] },
+  { box = [18, 5, 92, 18, 5, 90], m = "black", repeat = [2, 0, 12, 0] },
+  { box = [19, 1, 142, 19, 1, 144], m = "black" },
+  { box = [20, 5, 144, 18, 5, 144], m = "black", repeat = [2, 0, 12, 0] },
+  { box = [18, 5, 142, 18, 5, 144], m = "black", repeat = [2, 0, 12, 0] },
+  { box = [45, 1, 92, 45, 1, 90], m = "black" },
+  { box = [44, 5, 90, 46, 5, 90], m = "black", repeat = [2, 0, 12, 0] },
+  { box = [46, 5, 92, 46, 5, 90], m = "black", repeat = [2, 0, 12, 0] },
+  { box = [45, 1, 142, 45, 1, 144], m = "black" },
+  { box = [44, 5, 144, 46, 5, 144], m = "black", repeat = [2, 0, 12, 0] },
+  { box = [46, 5, 142, 46, 5, 144], m = "black", repeat = [2, 0, 12, 0] },
 ]
 
 [[module.store]]
@@ -85,6 +98,30 @@ size = "small"
 at = [26, -17, 98]
 count = [2, 2, 1]
 step = [12, 11, 0]
+
+[[module.store]]
+size = "small"
+at = [19, 11, 90]
+only = "SHOTGUN"
+hook = ["port", "fore"]
+
+[[module.store]]
+size = "small"
+at = [19, 11, 144]
+only = "SHOTGUN"
+hook = ["port", "aft"]
+
+[[module.store]]
+size = "small"
+at = [45, 11, 90]
+only = "SHOTGUN"
+hook = ["starboard", "fore"]
+
+[[module.store]]
+size = "small"
+at = [45, 11, 144]
+only = "SHOTGUN"
+hook = ["starboard", "aft"]
 
 # The one-tile bridge that ships had before. Still loads, but is not offered.
 [[module]]

@@ -212,9 +212,14 @@ holds = ["AMMO", "PLATES", "FOAM", "AMMO", "PLATES", "FOAM", "AIR_TANK", "BREATH
 [[module.store]]
 size = "small"
 at = [-20, 10, 0]
-count = [2, 1, 1]
-step = [40, 0, 0]
 only = "SHOTGUN"
+hook = ["up", "port"]
+
+[[module.store]]
+size = "small"
+at = [20, 10, 0]
+only = "SHOTGUN"
+hook = ["up", "starboard"]
 
 [[module]]
 id = "SHELF_SMALL"
@@ -263,9 +268,14 @@ step = [20, 0, 0]
 [[module.store]]
 size = "small"
 at = [-21, 16, 0]
-count = [2, 1, 1]
-step = [42, 0, 0]
 only = "SHOTGUN"
+hook = ["up", "port"]
+
+[[module.store]]
+size = "small"
+at = [21, 16, 0]
+only = "SHOTGUN"
+hook = ["up", "starboard"]
 
 [[module]]
 id = "MAGAZINE_RACK"

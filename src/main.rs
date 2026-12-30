@@ -2262,7 +2262,20 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             look(s, at, c.with_y(floor + 24.));
             s.click();
         }
-        // At the rack in the bay with a torch out, and the bay from the arm's desk.
+        // The lockers of the command deck from either cabin, with a gun on each hook.
+        "lockers-port" | "lockers-starboard" => {
+            for (k, slot) in s.slots.iter().enumerate() {
+                if let Some((kind, _)) = slot.only.filter(|_| !s.items.iter().any(|i| i.slot == Some(k))) {
+                    let mut i = nominal::items::Item::new(kind, slot.pos);
+                    i.secure(k, slot);
+                    s.items.push(i);
+                }
+            }
+            let guns: Vec<Vec3> = s.slots.iter().filter(|p| p.only.is_some() && p.up.x == if view == "lockers-port" { -1 } else { 1 }).map(|p| p.pos).collect();
+            let to = guns[0];
+            let out = if view == "lockers-port" { -Vec3::X } else { Vec3::X };
+            look(s, to + out * 24. - Vec3::Z * 3. + Vec3::Y * 2., to + Vec3::Z * 9. - Vec3::Y * 3.);
+        }
         // One of each tool and some foam on a shelf, whatever way that hangs.
         _ if view.starts_with("shelf-") => {
             let n: usize = view[6..].parse().expect("a number");
@@ -2296,6 +2309,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             }
             look(s, to + out * 30. + Vec3::Y * 5. + Vec3::Y.cross(out) * 6., to);
         }
+        // At the rack in the bay with a torch out, and the bay from the arm's desk.
         "tools" => {
             s.crew.suited = true;
             let rack = s
@@ -3322,7 +3336,7 @@ fn custom_view(
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
         "crafter-room" | "bots-metal" => job_view(s, &design, view),
-        _ if view.starts_with("extinguisher") || view.starts_with("shelf-") => job_view(s, &design, view),
+        _ if view.starts_with("extinguisher") || view.starts_with("shelf-") || view.starts_with("lockers-") => job_view(s, &design, view),
         _ if view.starts_with("hold-") || view.starts_with("mate-hold-") => job_view(s, &design, view),
         "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-foam" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"
