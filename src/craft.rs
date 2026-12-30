@@ -89,7 +89,8 @@ impl Sim {
         let on = |(a, b): (IVec3, IVec3)| {
             hit.cmpge(a.as_vec3() - 0.5).all() && hit.cmple(b.as_vec3() + 1.5).all()
         };
-        let on = |p: &Pod| p.system == System::Crafter && p.terminal && p.bounds.is_some_and(on);
+        let shown = |p: &Pod| p.mount.display.is_some_and(|q| q.locate(hit).is_some());
+        let on = |p: &Pod| p.system == System::Crafter && p.terminal && (p.bounds.is_some_and(on) || shown(p));
         self.ship.pods.iter().position(on)
     }
     /// The crafters that are whole and on the trunk, with the pile in front of each.

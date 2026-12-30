@@ -176,6 +176,8 @@ impl Sim {
         } else {
             if self.plant() {
                 self.back = None;
+            } else if self.at_station() {
+                self.notify("NO CHARGES AT A STATION");
             } else {
                 self.notify("GET CLOSER TO A WALL TO SET IT");
             }

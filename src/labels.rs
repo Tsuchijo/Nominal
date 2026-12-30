@@ -1,11 +1,11 @@
-//! Labels of storage slots: small e-paper tags on the front of each. Whoever holds
-//! something in front of a slot sees the tag change to it, and T keeps that. The depot
-//! never asks for less than there are labels for, and the bots fill labelled slots from
-//! the storage rooms, hangars and crates. See bots.rs.
+//! Labels of storage slots: small tags on the front of each, with the name of what is in
+//! it and a padlock. T locks a slot for a kind of thing, which puts that on the order of
+//! the depot: it never asks for less than there are slots locked for it. The bots fill
+//! those from the storage rooms, hangars and crates. See bots.rs.
 use crate::{
     depot::{page_of, Page},
     items::Slot,
-    modules::{catalog, slot_half, System},
+    modules::{catalog, slot_half, System, CASES},
     sim::{Mode, Sim, Tool},
     switches::Plate,
 };
@@ -14,7 +14,7 @@ use glam::{IVec3, Vec2, Vec3};
 const SHELF: f32 = 45.;
 /// Letters on a line of a tag.
 pub const WIDE: usize = 16;
-/// What one of the tags shows: only what the slot is for. The depot tells what is there.
+/// What one of the tags shows: what the slot is for, or else what is in it.
 #[derive(Clone, Debug)]
 pub struct Tag {
     pub slot: usize,
@@ -23,6 +23,8 @@ pub struct Tag {
     /// How far it goes back to what it hangs on.
     pub deep: f32,
     pub name: String,
+    /// Whether the slot is kept for that, and so on the order of the depot.
+    pub locked: bool,
 }
 /// As much of a name as fits on a line, in whole words.
 fn short(name: &str) -> String {
@@ -41,18 +43,21 @@ impl Sim {
     pub fn label(&self, s: usize) -> Option<usize> {
         self.depot.labels.get(s).copied().flatten()
     }
-    /// Find out which way every slot faces, and label those that supplies start out in on
-    /// the command deck.
+    /// Find out which way every slot faces, and lock those that supplies start out in for
+    /// them, and those of a magazine. Whoever is aboard decides about weapons.
     pub(crate) fn fit_labels(&mut self) {
         self.depot.fronts = self.slots.iter().map(|s| self.front_of(s)).collect();
         self.depot.labels = vec![None; self.slots.len()];
         for i in &self.items {
-            let Some(s) = i.slot.filter(|s| self.slots[*s].only.is_none() && supply(i.kind)) else { continue };
-            let room = self.ship.tile_pod(self.slots[s].pos);
-            if room.is_some_and(|p| self.ship.pods[p].system == System::Helm) {
+            let spec = i.spec();
+            let peaceful = page_of(spec) == Some(Page::Supplies) && !spec.arms && !spec.charge;
+            // The cases in a magazine stay what it was laid out for.
+            let ours = peaceful || CASES.contains(&spec.id.as_str());
+            if let Some(s) = i.slot.filter(|s| self.slots[*s].only.is_none() && ours) {
                 self.depot.labels[s] = Some(i.kind);
             }
         }
+        self.depot.keep_labelled();
     }
     fn wall(&self, at: IVec3) -> bool {
         !matches!(self.hull.get(at), 0 | 14)
@@ -138,19 +143,19 @@ impl Sim {
         let Some(kind) = new else {
             self.set_labels(&[s], None);
             let name = &catalog().items[old.expect("a label")].name;
-            return self.notify(format!("LABEL OFF   /   {name}{}", self.kept(old.expect("a label"))));
+            return self.notify(format!("SLOT UNLOCKED   /   {name}{}", self.kept(old.expect("a label"))));
         };
         let name = &catalog().items[kind].name;
         if old != Some(kind) {
             self.set_labels(&[s], Some(kind));
-            return self.notify(format!("SLOT FOR {name}{}", self.kept(kind)));
+            return self.notify(format!("SLOT LOCKED FOR {name}{}", self.kept(kind)));
         }
         let rest = self.rest_of_shelf(s, kind);
         if rest.is_empty() {
-            return self.notify(format!("THIS IS FOR {name} ALREADY"));
+            return self.notify(format!("THIS IS LOCKED FOR {name} ALREADY"));
         }
         self.set_labels(&rest, Some(kind));
-        self.notify(format!("{} MORE SLOTS FOR {name}{}", rest.len(), self.kept(kind)));
+        self.notify(format!("{} MORE SLOTS LOCKED FOR {name}{}", rest.len(), self.kept(kind)));
     }
     fn kept(&self, kind: usize) -> String {
         match page_of(&catalog().items[kind]) {
@@ -214,9 +219,10 @@ impl Sim {
                 let lip = (0..4).take_while(edge).count() as f32;
                 (tray + front * (h + 0.55 + lip) - Vec3::Y * 0.2, 0.6)
             };
-            let kind = self.label(s);
             // Whatever is in hand shows on the tag ahead.
-            let shown = offer.filter(|o| o.0 == s).map_or(kind, |o| o.1);
+            let offered = offer.filter(|o| o.0 == s).and_then(|o| o.1);
+            let locked = offered.is_none() && self.label(s).is_some();
+            let shown = offered.or(self.label(s)).or_else(|| Some(self.items[self.held_by(s)?].kind));
             let name = shown.map_or(String::new(), |k| short(&catalog().items[k].name));
             out.push(Tag {
                 slot: s,
@@ -224,6 +230,7 @@ impl Sim {
                 half: Vec2::new(h - 0.5, 1.15),
                 deep,
                 name,
+                locked,
             });
         }
         out.sort_by(|a, b| a.plate.at.distance(self.pos).total_cmp(&b.plate.at.distance(self.pos)));

@@ -195,7 +195,7 @@ Built, in `src/lounge.rs`. Two by two tiles, with six seats and a screen on each
 - Plugs go first, then foam, plates, fuel and slugs. What there is no room for is passed over. Otherwise a ship with worn plugs could be stuck behind a case that it has no power for.
 - It has a breaker row of its own. A ship that cannot spare the power trips its breaker.
 - `CRAFTER_UNIT` is the same for the wall of a room, with a tray for two pieces. All crafters of a ship share their hoppers and make one thing at a time.
-- Repair bots order foam, hull plates and door seals from a crafter in a room, up to a number set on their station. If it lacks metal or ice they fetch cubes from the hangar, one bot at a time, and cycle the bay lock on the way. With no crafter in a room they use the one in the hangar.
+- Repair bots have a crafter in a room make what the depot is short of, but only while CRAFTING ORDERS is allowed on the depot. It is off to begin with. If it lacks metal or ice they fetch cubes from the hangar, one bot at a time, and cycle the bay lock on the way. With no crafter in a room they use the one in the hangar.
 
 ## Large reactor
 

@@ -14,11 +14,14 @@ pub const FONT: &[u8; 128 * 1024] = include_bytes!("font.bin");
 /// If any of its pages are on the walls of a viewing room, all four follow.
 pub const WORDS: usize = RADAR + crate::radar::PICTURE;
 /// Words with a copy of each page, and one of those: text, then its picture.
-pub const MOST: usize = DEPOT + 768;
+pub const MOST: usize = PRESS + 768;
 /// The panel of the repair bots, a page after all others.
 pub const BOTS: usize = WORDS + 4 * PAGE;
 /// And that of the depot.
 pub const DEPOT: usize = BOTS + 768;
+/// The small screens of the crafter and the compactor use a corner of theirs.
+pub const CRAFT: usize = DEPOT + 768;
+pub const PRESS: usize = CRAFT + 768;
 const PAGE: usize = 768 + crate::radar::PICTURE;
 /// Text on the sensor station.
 const GLASS: usize = 5856 + crate::radar::ID * 768;
@@ -26,7 +29,7 @@ const GLASS: usize = 5856 + crate::radar::ID * 768;
 const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
 // The shaders have the same numbers, and FONT in letters.wgsl comes after the last page.
-const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && BOTS == 290296 && DEPOT == 291064);
+const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && BOTS == 290296 && DEPOT == 291064 && MOST == 293368);
 const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
 pub enum Kind {
     /// On a room of the plans.
@@ -54,6 +57,7 @@ pub struct Hud {
     /// Lists at the left and at the right, with small letters: style, name and value.
     pub lists: [Vec<(u32, String, String)>; 2],
     pub menu: Option<Menu>,
+    pub pause: Option<Pause>,
 }
 impl Hud {
     fn new() -> Self {
@@ -62,6 +66,7 @@ impl Hud {
             tags: Vec::new(),
             lists: Default::default(),
             menu: None,
+            pause: None,
         }
     }
     /// All text on the grids, and pictures.
@@ -119,6 +124,116 @@ impl Hud {
             self.grid[5856 + id * 768 + 32 * row + k] = c as u32 + style * 256;
         }
     }
+}
+/// What is on the screen while the game is paused.
+pub struct Pause {
+    pub title: &'static str,
+    /// Keys, what they do, and more about that. The first one goes on with the game.
+    pub acts: Vec<(&'static str, &'static str, &'static str)>,
+    /// What to do now, and how a run goes.
+    pub task: Option<&'static str>,
+    pub steps: &'static [&'static str],
+    /// About the crew, and what has just happened.
+    pub notes: Vec<(u32, String)>,
+}
+type Keys = (&'static str, &'static [(&'static str, &'static str)]);
+/// The most important keys. The README has all of them.
+pub const KEYS: [Keys; 3] = [
+    ("ON FOOT", &[
+        ("WASD", "MOVE"),
+        ("SPACE / C", "UP / DOWN"),
+        ("Q / E", "ROLL"),
+        ("SHIFT", "FASTER"),
+        ("X", "HOLD ON"),
+        ("1", "EMPTY HANDS"),
+        ("2 / 3", "TOOLS ON BELT"),
+        ("4", "USE YOUR BACK"),
+        ("5 / 6", "POCKETS"),
+        ("R", "PUT DOWN"),
+        ("T", "LOCK A SLOT"),
+        ("H", "GRAPPLE"),
+    ]),
+    ("AT THE HELM", &[
+        ("MOUSE", "STEER"),
+        ("WASD", "THRUST"),
+        ("Q / E", "ROLL"),
+        ("X", "MATCH SPEED"),
+        ("Z", "DRIFT DAMPING"),
+        ("T", "LOCK ON"),
+        ("H", "FACE THE LOCK"),
+        ("J", "FIND THE RING"),
+        ("N", "FLIGHT PATH"),
+        ("R", "FREE SPIN"),
+        ("1 TO 6", "CAMERAS"),
+        ("ALT", "LOOK AROUND"),
+    ]),
+    ("ANYWHERE", &[
+        ("CLICK", "TOUCH OR USE"),
+        ("R CLICK", "TOOL AWAY"),
+        ("F", "USE, OR LEAVE"),
+        ("G", "HATCH"),
+        ("L", "SUIT LAMP"),
+        ("V", "RELOAD, LEAKS"),
+        ("WHEEL", "ZOOM"),
+        ("TAB", "HIDE VISOR"),
+        ("P", "PICTURE"),
+    ]),
+];
+fn pause(h: &mut Hud, s: &Sim, notes: &[(u32, String)]) {
+    let crew = s.mate.is_some();
+    let mut acts = vec![("ESC", "BACK TO THE GAME", "OR CLICK ANYWHERE")];
+    if s.berthed().is_ok() {
+        acts.push(("B", "SHIPYARD", "CHANGE OR SWAP THE SHIP"));
+    }
+    acts.push(match crew {
+        true => ("F2 TWICE", "END THE SHIFT", "FOR BOTH OF YOU"),
+        false => ("F2 TWICE", "LEAVE THE RUN", "IT IS NOT SAVED"),
+    });
+    acts.push(("F10", "QUIT", "TO THE DESKTOP"));
+    let mut notes = notes.to_vec();
+    if s.remaining > 0. && !s.message.is_empty() {
+        notes.push((2, s.message.clone()));
+    }
+    let p = Pause {
+        title: if crew { "THE GAME GOES ON" } else { "PAUSED" },
+        acts,
+        task: s.task(),
+        steps: if s.job.is_none() {
+            &[]
+        } else {
+            &[
+                "CHART A COURSE, BOARD YOUR SHIP, AND FLY INTO THE EXIT RING WITH EVERYONE SEATED",
+                "CUT THE WRECK OR ROCK UP, BRING THE CHUNKS IN, AND BREAK THEM DOWN IN THE HANGAR",
+                "FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER",
+                "A BOUNTY PAYS ONCE THE CREW IS BEATEN: SHOOT THEM OUT, OR BOARD THEM",
+            ]
+        },
+        notes,
+    };
+    if !crate::styles::styled() {
+        // The classic look has it on the grid.
+        h.line(2, 5, 3, " NOMINAL ");
+        h.line(12, 5, 1, &format!(" {} ", p.title));
+        for (n, (key, what, more)) in p.acts.iter().enumerate() {
+            h.line(2, 9 + 3 * n, if n == 0 { 3 } else { 1 }, &format!(" {key:9}{what:17}"));
+            h.line(2, 10 + 3 * n, 4, &format!(" {:9}{more:17.17}", ""));
+        }
+        for (n, (head, keys)) in KEYS.iter().enumerate() {
+            let x = 31 + 23 * n;
+            h.line(x, 9, 3, &format!(" {head:21}"));
+            for (k, (key, what)) in keys.iter().enumerate() {
+                h.line(x, 11 + 2 * k, 1, &format!(" {key}{what:>0$} ", 20 - key.len()));
+            }
+        }
+        let lines = p.task.iter().map(|t| (3, *t)).chain(p.steps.iter().map(|t| (4, *t)));
+        for (k, (style, t)) in lines.enumerate() {
+            h.line(2, 38 + 2 * k, style, &format!(" {t:94.94} "));
+        }
+        for (k, (style, t)) in p.notes.iter().enumerate() {
+            h.line(2, 23 + 2 * k, *style, &format!(" {t} "));
+        }
+    }
+    h.pause = Some(p);
 }
 /// What is on the main menu besides its fixed lines.
 pub struct Menu {
@@ -979,6 +1094,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     if grid.pods.iter().any(|p| p.system == System::Depot) {
         depot(&mut h, s);
     }
+    if grid.pods.iter().any(|p| p.mount.display.is_some()) {
+        machines(&mut h, s);
+    }
     station(&mut h, s);
     if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
         for page in s.wall_pages() {
@@ -1006,9 +1124,6 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     if !overlay {
         return h;
     }
-    for (i, (style, text)) in notes.iter().enumerate() {
-        h.center(20 + 2 * i, *style, &format!(" {text} "));
-    }
     if ending(&mut h, s) || job(&mut h, s) {
         return h;
     }
@@ -1020,41 +1135,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     };
     let fed = gun.is_some_and(|g| grid.live_at(g.device(), grid.pods[g.pod].spec.id));
     if s.help || s.paused {
-        h.center(25, 3, " NOMINAL    /    FLIGHT 04 ");
-        h.center(29, 1, " CLICK TO TAKE CONTROL ");
-        h.center(
-            32,
-            4,
-            " WASD   SPACE / C   Q / E    |    1 HANDS   2 3 TOOLS ON YOUR BELT   5 6 POCKETS   R PUT DOWN   V RELOAD ",
-        );
-        h.center(
-            35,
-            1,
-            " CLICK SCREENS OR GRIPS    F RELEASE    G HATCH    L LIGHT    WHEEL ZOOM ",
-        );
-        h.center(
-            39,
-            3,
-            if s.mate.is_some() {
-                " THE GAME GOES ON WHILE THIS IS OPEN    /    F2 TWICE LEAVES "
-            } else {
-                " THE SHIPYARD IS AT THE DESK ON A STATION, OR PRESS B    F2 TWICE ENDS THE RUN "
-            },
-        );
-        if s.job.is_some() {
-            for (k, line) in [
-                " CHART A COURSE, BOARD YOUR SHIP, AND FLY HER INTO THE EXIT RING WITH EVERYONE SEATED ",
-                " CUT THE WRECK OR ROCK UP, BRING THE CHUNKS IN WITH THE ARM, AND BREAK THEM DOWN IN THE HANGAR ",
-                " FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER ",
-                " A BOUNTY PAYS ONCE THE CREW IS BEATEN: SHOOT THEM OUT, OR BOARD WITH CHARGES AND GUNS ",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                h.center(11 + 3 * k, 1 + (k == 2) as u32 * 2, line);
-            }
-        }
+        pause(&mut h, s, notes);
         return h;
+    }
+    for (i, (style, text)) in notes.iter().enumerate() {
+        h.center(20 + 2 * i, *style, &format!(" {text} "));
     }
 
     if let Some(r) = &s.range {
@@ -1142,14 +1227,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     h.center(47, 4, &format!(" H   GRAPPLE {:.0} M ", far * 0.05));
                 }
             }
-            if let Some((at, new)) = s.label_offer() {
+            if let Some((at, new)) = s.label_offer().filter(|_| s.aimed_crafter().is_none()) {
                 let name = |k: usize| nominal::modules::catalog().items[k].name.as_str();
                 let text = match new {
-                    None => " T   TAKE THE LABEL OFF ".to_owned(),
-                    Some(k) if s.label(at) != Some(k) => format!(" T   LABEL THIS SLOT {} ", name(k)),
+                    None => " T   UNLOCK THIS SLOT ".to_owned(),
+                    Some(k) if s.label(at) != Some(k) => format!(" T   LOCK THIS SLOT FOR {} ", name(k)),
                     Some(k) => match s.rest_of_shelf(at, k).len() {
                         0 => String::new(),
-                        n => format!(" T   LABEL {n} MORE HERE {} ", name(k)),
+                        n => format!(" T   LOCK {n} MORE HERE FOR {} ", name(k)),
                     },
                 };
                 if !text.is_empty() {
@@ -1355,7 +1440,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.center(51, style, &format!(" LIFE SUPPORT   /   {state} "));
                 h.center(47, 4, " CLICK TO TAKE IT DOWN ");
             } else if let Some(pod) = s.aimed_crafter() {
-                use nominal::craft::{stuff, State};
+                use nominal::craft::State;
                 let p = &grid.pods[pod];
                 let r = s.recipe();
                 let (style, text) = match s.craft_state() {
@@ -1376,9 +1461,6 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 };
                 let whose = if s.ordered() { " FOR THE SHELVES" } else { "" };
                 h.center(51, style, &format!(" {}{whose}   /   {text} ", r.name));
-                let held = |k: usize| format!("{:.1} T {}", s.press.stock[k], stuff(k));
-                let (metal, water) = (held(nominal::asteroid::METAL), held(nominal::asteroid::ICE));
-                h.center(48, 1, &format!(" CRAFTER   {metal}   {water} "));
                 if s.tool == Tool::Hands {
                     h.center(45, 4, " CLICK TO MAKE SOMETHING ELSE ");
                 }
@@ -1433,13 +1515,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     26 if s.radar_aim().is_some() => " LOCK ON ",
                     26 if s.nav_aim().is_some() => " TOUCH SCREEN ",
                     16 | 17 => " TOUCH CIRCUIT ",
+                    _ if s.point().is_some_and(|p| s.panel_at(p.0, p.1).is_some_and(|q| q.wide < 32.)) => "",
                     27 if s.point().is_some_and(|p| s.bot_panel(p.1).is_some()) => " TOUCH SETTING ",
                     27 if s.point().is_some_and(|p| s.depot_panel(p.1).is_some()) => {
-                        use nominal::depot::{BUY, LESS, LIST, MORE};
+                        use nominal::depot::{BUY, LESS, LIST, MORE, TABS};
                         let at = s.point().and_then(|p| s.depot_panel(p.1)).map_or((0., 0.), |d| d.1);
                         let row = at.1.max(0.) as usize;
                         let line = row.checked_sub(LIST.0).map(|r| r / LIST.1);
                         match line {
+                            _ if row < TABS.0 && s.bots.orders.stock => " STOP CRAFTING ORDERS ",
+                            _ if row < TABS.0 => " ALLOW CRAFTING ORDERS ",
                             _ if row >= BUY && s.shop_beside() => " BUY WHAT IS SHORT ",
                             Some(n) if row < BUY && s.depot_list().nth(n).is_some() => match at.0 {
                                 u if u >= MORE as f32 => " KEEP MORE ",
@@ -2340,7 +2425,7 @@ fn bots(h: &mut Hud, s: &Sim) {
         ("WIRES FIRST", on(o.wires).into(), o.wires),
         ("AIRLESS ROOMS", on(o.vacuum).into(), o.vacuum),
         ("KEEP ON SHELVES", format!("{} OF EACH", o.keep), o.keep > 0),
-        ("RESTOCK", if o.stock { "BY DEPOT" } else { "OFF" }.into(), o.stock),
+        ("CRAFT FOR DEPOT", if o.stock { "ALLOWED" } else { "OFF" }.into(), o.stock),
         ("STOCK SHELVES", if o.tidy { "BY LABEL" } else { "OFF" }.into(), o.tidy),
     ];
     for (row, (name, text, lit)) in ROWS.into_iter().zip(rows) {
@@ -2381,6 +2466,8 @@ fn depot(h: &mut Hud, s: &Sim) {
         put(2, 0..32, 5, " NO LINK TO THE TRUNK");
         return;
     }
+    let allowed = s.bots.orders.stock;
+    put(1, 0..32, if allowed { 4 } else { 1 }, &format!(" CRAFTING ORDERS{:>15} ", if allowed { "ALLOWED" } else { "OFF" }));
     for (k, (page, name)) in PAGES.into_iter().enumerate() {
         let style = if page == s.depot.page { 3 } else { 4 };
         // Apart, or those that do not show would be one line.
@@ -2430,6 +2517,52 @@ fn depot(h: &mut Hud, s: &Sim) {
         n if s.shop_beside() => put(BUY + 1, 0..32, 3, &format!(" BUY {n} SHORT{bill:>15.0} CR ")),
         n => put(BUY + 1, 0..32, 5, &format!(" {n} SHORT{bill:>19.0} CR ")),
     }
+}
+/// The small screens on the arms of the crafter and the compactor.
+fn machines(h: &mut Hud, s: &Sim) {
+    use nominal::{asteroid::{tonnes, ICE, METAL}, craft::State};
+    const WIDE: usize = 16;
+    h.grid.resize(MOST, 0);
+    for c in &mut h.grid[CRAFT..PRESS + 768] {
+        *c = b' ' as u32 + 256;
+    }
+    let mut put = |page: usize, row: usize, from: usize, style: u32, text: &str| {
+        for (k, c) in text.bytes().take(WIDE - from).enumerate() {
+            h.grid[page + 32 * row + from + k] = c as u32 + style * 256;
+        }
+    };
+    // How far along or how full, over 14 letters.
+    let bar = |share: f32| ((share * 14.).round() as usize).min(14);
+    let r = s.recipe();
+    let state = s.craft_state();
+    let (style, text, done) = match state {
+        State::Empty => (5, format!("NEEDS {}", if r.ore == ICE { "ICE" } else { "METAL" }), 0.),
+        State::NoPower => (5, "NO POWER".into(), 0.),
+        State::Full if r.item.is_none() => (5, "TANKS FULL".into(), 1.),
+        State::Full => (5, "CLEAR ITS TRAY".into(), 0.),
+        State::Busy(t) => (4, format!("{:.0} S LEFT", t.ceil()), 1. - t / r.time),
+    };
+    put(CRAFT, 0, 0, 3, &format!(" {:15}", if s.ordered() { "FOR THE DEPOT" } else { "CRAFTER" }));
+    put(CRAFT, 2, 0, 1, &format!(" {}", r.name));
+    put(CRAFT, 3, 0, style, &format!(" {text:15}"));
+    put(CRAFT, 4, 1, 7, &" ".repeat(14));
+    put(CRAFT, 4, 1, 3, &" ".repeat(bar(done)));
+    put(CRAFT, 6, 0, 1, &format!(" METAL {:>6.1} T", s.press.stock[METAL]));
+    put(CRAFT, 7, 0, 1, &format!(" WATER {:>6.1} T", s.press.stock[ICE]));
+    let (now, most) = s.hoppers();
+    put(PRESS, 0, 0, 3, " COMPACTOR      ");
+    if most <= 0. {
+        put(PRESS, 2, 0, 5, " NO LINK        ");
+        return;
+    }
+    let full = now / most;
+    put(PRESS, 2, 0, if full > 0.9 { 5 } else { 1 }, &format!(" {:15}", format!("{now:.1} OF {most:.0} T")));
+    put(PRESS, 3, 1, 7, &" ".repeat(14));
+    put(PRESS, 3, 1, 3, &" ".repeat(bar(full)));
+    put(PRESS, 5, 0, 1, &format!(" SCRAP {:>6.1} T", s.press.scrap));
+    put(PRESS, 6, 0, 1, &format!(" METAL {:>6.1} T", tonnes(&s.press.metals)));
+    let (n, room) = s.penned();
+    put(PRESS, 7, 0, 1, &format!(" PENS {:>8}", format!("{n}/{room}")));
 }
 /// The valve panel.
 fn valves(h: &mut Hud, s: &Sim) {

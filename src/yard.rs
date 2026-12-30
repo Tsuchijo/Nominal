@@ -2029,8 +2029,25 @@ fn display(p: &Pen, material: u8, corner: [f32; 3], across: Vec3) -> Option<Pane
         corner: p.point(corner.into()),
         across: p.basis.vector(across),
         down: p.basis.vector(Vec3::NEG_Y),
+        wide: 32.,
         tall: 24.,
     })
+}
+/// Columns and rows of the small screens on arms.
+const ARM: [i32; 2] = [16, 8];
+/// One of those, with its back to `z` and its lower left corner at `x` and `y` as seen
+/// from the front. It faces away from the wall, or toward it.
+fn arm_display(p: &mut Pen, [x, y, z]: [i32; 3], away: bool) -> Option<Panel> {
+    let (w, h) = (ARM[0], ARM[1]);
+    let out = if away { 1 } else { -1 };
+    let left = if away { x } else { x - w + 1 };
+    p.rect([left - 1, y - 1, z], [left + w, y + h, z], 4);
+    // The joint behind it.
+    p.rect([left + w / 2 - 2, y + 2, z - out], [left + w / 2 + 1, y + 5, z - out], 3);
+    p.rect([left, y, z + out], [left + w - 1, y + h - 1, z + out], 27);
+    let at = [if away { x } else { x + 1 } as f32, (y + h) as f32, if away { z + 2 } else { z - 1 } as f32];
+    let across = if away { Vec3::X } else { Vec3::NEG_X };
+    display(p, 27, at, across).map(|q| Panel { wide: w as f32, tall: h as f32, ..q })
 }
 /// Hand controllers on arms that come out of the desk toward a seat with its eyes at
 /// `eye`, just below the view of the screen and where hands get to them. `desk` is the
@@ -2119,6 +2136,11 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
             p.cell(IVec3::new(22, 8, z + 24)),
         );
         m.hopper = Some((a.min(b), a.max(b)));
+        // Its screen, on an arm from the lintel over the opening.
+        p.rect([17, 5, z - 1], [20, 8, z + 1], 3);
+        p.rect([18, 6, z - 4], [19, 7, z - 2], 5);
+        p.rect([13, 2, z - 4], [19, 5, z - 4], 5);
+        m.display = arm_display(p, [21, -1, z - 5], false);
         if module.size.y > 1 && module.size.x > 1 {
             // An oxygen station under the door on the upper deck.
             let x = TILE;
@@ -2510,6 +2532,24 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             }
             let (a, b) = (p.cell(IVec3::new(7, 21, -16)), p.cell(IVec3::new(16, 23, -7)));
             m.router = Some((a.min(b), a.max(b)));
+        }
+        "crafter arm" => {
+            // From the top of the machine, over its rollers.
+            p.rect([14, 18, -12], [17, 21, -12], 3);
+            p.rect([15, 19, -11], [16, 20, -10], 5);
+            p.rect([15, 13, -10], [16, 20, -10], 5);
+            p.rect([10, 13, -10], [16, 14, -10], 5);
+            m.display = arm_display(p, [2, 10, -8], true);
+        }
+        "bay crafter arm" => {
+            // The one in a hangar is built in the other way up, with its rollers on top.
+            let [x, y, z] = p.basis.0;
+            let p = &mut Pen { v: &mut *p.v, at: p.at, basis: Basis([-x, -y, z]) };
+            p.rect([-19, 18, -10], [-16, 21, -10], 3);
+            p.rect([-18, 19, -9], [-17, 20, -9], 5);
+            p.rect([-18, 11, -8], [-17, 20, -8], 5);
+            p.rect([-18, 11, -8], [-10, 12, -8], 5);
+            m.display = arm_display(p, [-19, 8, -7], true);
         }
         "depot" => {
             // A screen over a chest of drawers.

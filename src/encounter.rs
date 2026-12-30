@@ -77,6 +77,8 @@ vessel! {
     fleet: crate::drone::Fleet,
     /// The repair bots, if there is a station for them.
     bots: crate::bots::Bots,
+    /// Cells that were just welded on, and for how long. Only to be looked at.
+    seams: Vec<(IVec3, f32)>,
     /// How much of everything it is meant to have aboard.
     depot: crate::depot::Depot,
     /// Built into rock that no weapon gets through.

@@ -92,6 +92,8 @@ pub struct Sim {
     pub stone: bool,
     /// Breaching charges that are about to go off.
     pub charges: Vec<crate::arms::Charge>,
+    /// Cells that were just welded on, and for how long.
+    pub seams: Vec<(IVec3, f32)>,
     /// This tick's controls.
     pub(crate) input: Input,
     /// The trigger is still down from the click that took a gun.
@@ -252,10 +254,10 @@ impl Sim {
         s.items = b.items;
         s.slots = b.slots;
         s.piles = b.piles;
-        s.fit_labels();
         if kit {
             s.outfit();
         }
+        s.fit_labels();
         s.design = Some(design.clone());
         s.message = "CLICK HELM GRIP TO FLY".into();
         s.tally_cells();
@@ -336,6 +338,7 @@ impl Sim {
             guest: false,
             stone: false,
             charges: Vec::new(),
+            seams: Vec::new(),
             input: Input::default(),
             latched: false,
             guns,
@@ -709,11 +712,11 @@ impl Sim {
         }
         Some((m, panel.touched(p, d)))
     }
-    pub(crate) fn panel_at(&self, material: u8, p: Vec3) -> Option<crate::ship::Panel> {
+    pub fn panel_at(&self, material: u8, p: Vec3) -> Option<crate::ship::Panel> {
         self.ship
             .pods
             .iter()
-            .flat_map(|p| [p.mount.panel, p.mount.nav.map(|n| n.panel)])
+            .flat_map(|p| [p.mount.panel, p.mount.display, p.mount.nav.map(|n| n.panel)])
             .flatten()
             .find(|q| q.material == material && q.locate(p).is_some())
     }
@@ -799,6 +802,10 @@ impl Sim {
             return self.touch_station(m, p);
         }
         if crate::ship::screen(m) && self.clumsy() {
+            return;
+        }
+        if self.panel_at(m, p).is_some_and(|q| q.wide < 32.) {
+            // Those on arms are only for looking at.
             return;
         }
         match m {
@@ -1375,6 +1382,7 @@ impl Sim {
             );
         }
         // Leaks push the ship too, so this comes before measuring its motion.
+        self.cool_seams();
         self.breathe();
         self.step_fires();
         if fixed {

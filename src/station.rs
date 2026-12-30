@@ -967,6 +967,7 @@ impl Sim {
         if let Some(home) = next.ship.pods.iter().find(|p| p.system == crate::modules::System::Helm).map(|p| p.center) {
             self.hand_down(&next.slots, home, &mut next.depot.labels);
         }
+        next.depot.keep_labelled();
         self.trade(&mut next);
     }
     /// Another piece of a design that is on its way to the yard.

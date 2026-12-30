@@ -30,7 +30,7 @@ fn shown(id:u32,at:vec2f)->vec4f{
     if(id<20u){
         let m=u32(cam.panels[3u*(id-1u)].w);
         let own=cam.panels[3u*(id-1u)+1u].w;
-        return page(select(select(m-15u,m-22u,m>=26u),10u+u32(own>291000.),own>0.),at);
+        return page(select(select(m-15u,m-22u,m>=26u),10u+u32((own-290296.)/768.+.01),own>0.),at);
     }
     let i=5u*(id-20u);
     let state=cam.monitors[i].w;
@@ -84,7 +84,7 @@ fn sharpen(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
     var g:Pane;
     if(id<20u){
         let j=3u*(id-1u);
-        g=Pane(cam.panels[j].xyz,cam.panels[j+1u].xyz,cam.panels[j+2u].xyz,vec2f(32.,cam.panels[j+2u].w),off);
+        g=Pane(cam.panels[j].xyz,cam.panels[j+1u].xyz,cam.panels[j+2u].xyz,pane_size(cam.panels[j+2u].w),off);
     }else{
         let j=5u*(id-20u);
         g=Pane(cam.monitors[j].xyz,cam.monitors[j+1u].xyz,cam.monitors[j+2u].xyz,vec2f(cam.monitors[j+1u].w,cam.monitors[j+2u].w),off);

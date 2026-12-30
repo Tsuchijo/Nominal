@@ -55,7 +55,7 @@ impl Monitor {
 }
 impl Panel {
     pub fn size(&self) -> Vec2 {
-        Vec2::new(32., self.tall)
+        Vec2::new(self.wide, self.tall)
     }
     pub fn place(&self, part: Vec2) -> Vec3 {
         let (at, depth) = shown(part, self.size());
@@ -113,6 +113,9 @@ pub(crate) fn bezels(v: &mut Volume, pods: &mut [Pod]) {
         let slim = p.mount.breaker.is_some();
         for q in p.mount.panel.iter_mut().chain(p.mount.nav.as_mut().map(|n| &mut n.panel)) {
             frame(q.corner, q.across, q.down, q.size(), if slim { 1 } else { 2 });
+        }
+        if let Some(q) = &p.mount.display {
+            frame(q.corner, q.across, q.down, q.size(), 1);
         }
         let desk = p.mount.monitors.iter().flatten();
         let walls = p.mount.walls.iter().flatten().flatten();

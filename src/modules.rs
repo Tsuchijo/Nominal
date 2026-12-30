@@ -678,7 +678,9 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 34] = [
+pub const FIXTURES: [&str; 36] = [
+    "crafter arm",
+    "bay crafter arm",
     "reactor unit",
     "life unit",
     "repair station",

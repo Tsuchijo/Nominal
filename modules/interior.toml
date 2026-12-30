@@ -94,6 +94,7 @@ mount = "large"
 interior = true
 upright = true
 price = 5000
+fixtures = ["crafter arm"]
 stats = { mass = 4, draw = 14, heat = 4 }
 pile = [[-14, 11, 1, 2, 1, 1]]
 draw = [
@@ -106,8 +107,6 @@ draw = [
   { drum = [-15, 7, -13, 23], axis = "x", r = [2.5, 2.5], m = "grey" },
   { drum = [-15, 7, -7, 23], axis = "x", r = [2.5, 2.5], m = "grey" },
   { box = [-15, 6, -10, 7, 8, -10], m = "copper" },
-  { box = [10, 8, -16, 15, 10, -4], m = "none" },
-  { box = [10, 8, -16, 15, 8, -4], m = "mint" },
   { box = [-18, 11, -1, 18, 11, -1], m = "white" },
 ]
 
