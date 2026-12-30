@@ -180,6 +180,9 @@ pub struct Mount {
     /// Hand controllers on the desk: the left one pushes whatever is worked from there,
     /// and the right one turns or aims it.
     pub sticks: [Option<Plate>; 2],
+    /// The trackball of the sensor station, and the keys beside it.
+    pub ball: Option<Plate>,
+    pub keypad: Option<crate::switches::Board>,
     /// Where the switches for the lines of the panel are, if they have a board of
     /// their own beside it: the middle of its top edge.
     pub board: Option<crate::switches::Board>,

@@ -41,10 +41,17 @@ fn letters(text:vec4u,first:u32)->f32{
 }
 // Where the handle of a toggle on a board stands, up from the middle of its plate.
 fn bat_at(half:vec2f)->f32{return select(0.,-.38*half.y,half.y>.8);}
+// How far the cap of a key stands out.
+fn key_top(w:Handle)->f32{return mix(.95,.5,w.right.w);}
 // The words on the front of a switch at p, from the middle of its plate. `soft` is a
 // pixel, in cells of the ship.
 fn inked(p:vec2f,w:Handle,soft:f32)->f32{
     let half=w.size.xy;
+    if(w.at.w>5.5){
+        // A key.
+        let l=min(.9*half.y,(2.*half.x-.45)/w.size.z);
+        return engraved((p-vec2f(0.,.12*half.y))/vec2f(l,l*1.15),w.label,0u,w.size.z,soft/l);
+    }
     if(w.at.w>3.5){
         // The tag of a shelf.
         let a=min(.78,(2.*half.x-.7)/max(w.size.z,1.));

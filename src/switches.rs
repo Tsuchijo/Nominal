@@ -5,6 +5,7 @@
 use crate::{
     breach::Cabin,
     flight::Input,
+    sensors::{Page, Station},
     ship::{Device, Panel, Role, Ship},
     sim::{Mode, Sim},
     Volume,
@@ -73,6 +74,8 @@ pub enum Work {
     Circuit(usize),
     /// Above the captain's screens.
     Helm(Knob),
+    /// On the keypad of the sensor station.
+    Sensor(Button),
 }
 /// What the pilot's keys do, as switches.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -92,6 +95,36 @@ pub const KNOBS: [(Knob, &str); 6] = [
     (Knob::Spin, "R FREE SPIN"),
     (Knob::Stop, "X FULL STOP"),
     (Knob::Path, "N FLIGHT PATH"),
+];
+/// A key of the sensor station.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Button {
+    Page(Page),
+    /// To what the model of the other ship shows next.
+    Layer,
+    /// Along the contacts, rooms or lines.
+    Step(i32),
+    /// Close to the ship that is looked at, or back.
+    Ship,
+    /// Closer, or farther away.
+    Zoom(i32),
+    /// The view as it was to begin with.
+    Reset,
+}
+/// In the order they stand in.
+pub const KEYPAD: [(Button, &str); 12] = [
+    (Button::Page(Page::Radar), "TAC"),
+    (Button::Page(Page::Rooms), "ROOMS"),
+    (Button::Page(Page::Camera), "CAM"),
+    (Button::Page(Page::Tasks), "MAP"),
+    (Button::Page(Page::Comms), "COMM"),
+    (Button::Layer, "LAYER"),
+    (Button::Step(-1), "PREV"),
+    (Button::Step(1), "NEXT"),
+    (Button::Ship, "SHIP"),
+    (Button::Zoom(-1), "ZOOM -"),
+    (Button::Zoom(1), "ZOOM +"),
+    (Button::Reset, "RESET"),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lamp {
@@ -120,6 +153,7 @@ impl Switch {
     pub fn words(&self) -> [&'static str; 2] {
         match self.work {
             Work::Airlock => ["AIR", "VACUUM"],
+            Work::Sensor(_) => ["", ""],
             _ => ["ON", "OFF"],
         }
     }
@@ -132,7 +166,7 @@ impl Switch {
         // Levers have an arm on either side, and stand out farther.
         let (arms, deep) = match self.work {
             Work::Circuit(_) | Work::Helm(_) if self.board => (0., DEEP + 0.4),
-            Work::Circuit(_) => (0., DEEP),
+            Work::Circuit(_) | Work::Sensor(_) => (0., DEEP),
             _ => (0.8, DEEP + 0.8),
         };
         let half = (self.half + Vec2::X * arms).extend(0.);
@@ -142,7 +176,7 @@ impl Switch {
     }
 }
 /// Every switch on a ship that still has a wall behind it.
-pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool; 6]) -> Vec<Switch> {
+pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool; 6], nav: &Station) -> Vec<Switch> {
     let mut out = Vec::new();
     let rows = ship.rows();
     let pitch = ship.pitch();
@@ -196,6 +230,13 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool
             };
             add(Work::Helm(knob), plate, half, helm[k], lamp, label);
         }
+        for (k, (button, label)) in KEYPAD.into_iter().enumerate() {
+            let Some(board) = p.mount.keypad else { break };
+            let (plate, half) = board.place(k, KEYPAD.len());
+            let on = nav.pressed(button);
+            let lamp = if on && ship.picture(pod) { Lamp::Amber } else { Lamp::Dark };
+            add(Work::Sensor(button), plate, half, on, lamp, label);
+        }
         let role = p.spec.role;
         let Some(panel) = p.mount.panel.filter(|q| matches!(q.material, 16 | 17)) else {
             continue;
@@ -246,6 +287,21 @@ pub fn grip(plate: &Plate, way: [f32; 4]) -> Vec3 {
     let p = (Vec3::new(a, b, 1.).normalize() * 2.9 + Vec3::Z * (0.7 + way[3] * 0.45)) * 0.72;
     plate.at + plate.right * p.x + plate.up * p.y + plate.out() * p.z
 }
+/// A trackball, and how far it has been rolled to the right and away, in radians.
+#[derive(Clone, Copy, Debug)]
+pub struct Ball {
+    pub pod: usize,
+    pub plate: Plate,
+    pub rolled: [f32; 2],
+}
+fn balls(ship: &Ship, hull: &Volume, nav: &Station) -> Vec<Ball> {
+    let all = ship.pods.iter().enumerate();
+    let all = all.filter_map(|(pod, p)| Some((pod, p.mount.ball?)));
+    let all = all.filter(|b| b.1.held(hull));
+    all.map(|(pod, plate)| Ball { pod, plate, rolled: nav.ball }).collect()
+}
+/// How far the ball stands out, and half its size. trackball() in trace.wgsl draws it.
+pub const BALL: (f32, f32) = (0.55, 1.9);
 /// Mouse movement in one tick that puts the stick all the way over, in radians.
 const FULL: f32 = 0.03;
 /// Somebody at a console: what they work there, where, and how.
@@ -288,6 +344,22 @@ impl Sim {
         }
         sticks(&self.ship, &self.hull, &crew)
     }
+    pub fn balls(&self) -> Vec<Ball> {
+        balls(&self.ship, &self.hull, &self.nav)
+    }
+    pub fn far_balls(&self, o: &crate::encounter::Vessel) -> Vec<Ball> {
+        balls(&o.ship, &o.hull, &o.nav)
+    }
+    /// Whether somebody at the sensor station has the trackball in the middle of the view.
+    pub fn aimed_ball(&self) -> bool {
+        let d = self.basis()[0];
+        self.mode == Mode::Console(Role::Nav)
+            && self.balls().iter().any(|b| {
+                let to = b.plate.at + b.plate.out() * BALL.0 - self.pos;
+                let along = to.dot(d);
+                along > 0. && along < REACH && to.distance(d * along) < BALL.1 * 1.3
+            })
+    }
     /// Those of another ship, in its own cells.
     pub fn far_sticks(&self, o: &crate::encounter::Vessel) -> Vec<Stick> {
         sticks(&o.ship, &o.hull, &[])
@@ -295,23 +367,25 @@ impl Sim {
     pub fn switches(&self) -> Vec<Switch> {
         let f = &self.flight;
         let helm = [self.lock.is_some(), self.follow, f.damp, f.free, self.autopilot, self.path];
-        all(&self.ship, &self.hull, self.cabin.as_ref(), helm)
+        all(&self.ship, &self.hull, self.cabin.as_ref(), helm, &self.nav)
     }
     /// Those of another ship, in its own cells.
     pub fn far_switches(&self, o: &crate::encounter::Vessel) -> Vec<Switch> {
         let f = &o.flight;
         let helm = [o.lock.is_some(), o.follow, f.damp, f.free, o.autopilot, o.path];
-        all(&o.ship, &o.hull, o.cabin.as_ref(), helm)
+        all(&o.ship, &o.hull, o.cabin.as_ref(), helm, &o.nav)
     }
     /// The one under the crosshair, within reach.
     pub fn aimed_handle(&self) -> Option<Switch> {
-        if self.mode != Mode::Suit && !self.looking() {
+        let nav = self.mode == Mode::Console(Role::Nav);
+        if self.mode != Mode::Suit && !self.looking() && !nav {
             return None;
         }
         let d = self.basis()[0];
         let wall = self.hull.pick(self.pos, d);
         let far = wall.map_or(REACH, |h| self.pos.distance(h).min(REACH)) + 0.1;
         let near = self.switches().into_iter();
+        let near = near.filter(|w| !nav || matches!(w.work, Work::Sensor(_)));
         let near = near.filter_map(|w| Some((w.meet(self.pos, d).filter(|t| *t < far)?, w)));
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
     }
@@ -343,6 +417,9 @@ impl Sim {
         }
         if let Work::Helm(knob) = w.work {
             return self.turn_knob(knob);
+        }
+        if let Work::Sensor(button) = w.work {
+            return self.press_button(button);
         }
         match w.work {
             Work::Circuit(_) if !self.ship.pods[w.pod].terminal => {

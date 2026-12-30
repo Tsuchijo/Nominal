@@ -4,6 +4,7 @@
 use crate::{
     breach::Cabin,
     life::{Supply, Valve},
+    switches::Button,
     parts::TILE,
     ship::Device,
     sim::{Sim, DT},
@@ -36,6 +37,8 @@ const MODEL: (Vec2, Vec2) = (Vec2::new(128., 69.), Vec2::new(122., 57.));
 const PORTRAIT: (Vec2, Vec2) = (Vec2::new(120., 98.), Vec2::new(72., 84.));
 /// Where the model is seen from to begin with, around and above, in radians.
 const FROM: [f32; 2] = [0.6, 0.65];
+/// Seconds that a key stays down.
+const TAP: f32 = 0.18;
 /// The same for the radar, from behind and a little to one side.
 const BEHIND: [f32; 2] = [0.35, 0.46];
 /// Radians a second that it turns.
@@ -177,10 +180,23 @@ pub struct Station {
     /// What it is fitted with, and seconds until that is looked at again.
     pub(crate) survey: Option<crate::scan::Survey>,
     pub(crate) look: f32,
+    /// How far the trackball has been rolled, to the right and away, in radians.
+    pub(crate) ball: [f32; 2],
+    /// The key that is down, and for how long.
+    tap: Option<(Button, f32)>,
     /// Waiting for a second click, and for how long.
     sure: Option<(Key, f32)>,
 }
 impl Station {
+    /// Whether a key is down. That of the open page stays so.
+    pub(crate) fn pressed(&self, b: Button) -> bool {
+        let held = match b {
+            Button::Page(p) => self.page == p,
+            Button::Ship => self.page == Page::Radar && self.close,
+            _ => false,
+        };
+        held || self.tap.is_some_and(|t| t.0 == b)
+    }
     pub(crate) fn name(&mut self, slot: usize) {
         self.named[slot] = true;
     }
@@ -546,6 +562,7 @@ impl Sim {
         n.close &= any;
         let way = if n.close { DT / FLY } else { -DT / FLY };
         n.fly = (n.fly + way).clamp(0., 1.);
+        n.tap = n.tap.map(|(b, t)| (b, t - DT)).filter(|t| t.1 > 0.);
         n.sure = n.sure.map(|(k, t)| (k, t - DT)).filter(|s| s.1 > 0.);
         self.step_scan();
     }
@@ -794,6 +811,66 @@ impl Sim {
         self.nav.room = all[(at + by).rem_euclid(all.len() as i32) as usize];
         self.nav.door = None;
     }
+    /// A key of the keypad.
+    pub(crate) fn press_button(&mut self, b: Button) {
+        if !self.nav_lit() {
+            return self.notify("NO POWER");
+        }
+        self.nav.tap = Some((b, TAP));
+        match b {
+            Button::Page(p) => self.nav.page = p,
+            Button::Layer => {
+                use crate::scan::LAYERS;
+                let at = LAYERS.iter().position(|l| l.0 == self.nav.layer).unwrap_or(0);
+                // Back on the radar it only shows which one is set.
+                let next = LAYERS[(at + 1) % LAYERS.len()];
+                self.nav.page = Page::Radar;
+                self.press(Key::Layer(next.0));
+                self.notify(format!("SHOWING   /   {}", next.1));
+            }
+            Button::Step(by) => self.leaf(by),
+            Button::Ship => {
+                let on = !(self.nav.page == Page::Radar && self.nav.close);
+                self.nav.page = Page::Radar;
+                if on && self.subject().is_none() {
+                    self.notify("NO SHIP NEARBY");
+                }
+                self.press(Key::Close(on));
+            }
+            Button::Zoom(by) => self.zoom_by(by as f32 * 0.5),
+            Button::Reset => {
+                let n = &mut self.nav;
+                match n.page {
+                    Page::Radar if n.close => (n.pose, n.zoom, n.pick) = ([0.; 2], 0., None),
+                    Page::Radar => (n.swing, n.near) = ([0.; 2], 0.),
+                    Page::Rooms => (n.turn, n.wide) = ([0.; 2], 0.),
+                    _ => {}
+                }
+            }
+        }
+    }
+    fn zoom_by(&mut self, by: f32) {
+        match self.nav.page {
+            Page::Rooms => self.nav.wide = (self.nav.wide - by).clamp(0., 1.),
+            Page::Radar if self.nav.close => {
+                self.nav.zoom = (self.nav.zoom + by).min(CLOSEST);
+                if self.nav.zoom < LEAVE {
+                    self.press(Key::Close(false));
+                }
+            }
+            Page::Radar => self.zoom_radar(by),
+            _ => {}
+        }
+    }
+    /// Roll the trackball to the right and away, which turns whatever is on the glass.
+    pub(crate) fn roll_ball(&mut self, by: [f32; 2]) {
+        for (b, by) in self.nav.ball.iter_mut().zip(by) {
+            *b = crate::maths::wrap(*b + by);
+        }
+        if !matches!(self.nav.page, Page::Camera | Page::Tasks | Page::Comms) {
+            self.spin(by);
+        }
+    }
     /// Turn the model, around and up.
     fn spin(&mut self, by: [f32; 2]) {
         let (t, from) = match self.nav.page {
@@ -806,20 +883,13 @@ impl Sim {
     }
     /// The same with the keys, from the seat.
     pub(crate) fn turn_model(&mut self, axes: Vec3) {
-        let still = matches!(self.nav.page, Page::Camera | Page::Tasks | Page::Comms);
-        if !still && axes != Vec3::ZERO {
-            self.spin([axes.x * SPIN * DT, -axes.z * SPIN * DT]);
-            let by = axes.y * SPIN * DT;
-            if self.nav.page == Page::Rooms {
-                self.nav.wide = (self.nav.wide - by).clamp(0., 1.);
-            } else if by != 0. && self.nav.page == Page::Radar && self.nav.close {
-                self.nav.zoom = (self.nav.zoom + by).min(CLOSEST);
-                if self.nav.zoom < LEAVE {
-                    self.press(Key::Close(false));
-                }
-            } else if by != 0. && self.nav.page == Page::Radar {
-                self.zoom_radar(by);
-            }
+        if axes.x != 0. || axes.z != 0. {
+            self.roll_ball([axes.x * SPIN * DT, -axes.z * SPIN * DT]);
+        }
+        if axes.y != 0. {
+            let way = if axes.y > 0. { 1 } else { -1 };
+            self.nav.tap = Some((Button::Zoom(way), TAP));
+            self.zoom_by(axes.y * SPIN * DT);
         }
     }
     pub(crate) fn turned(&self) -> [f32; 14] {

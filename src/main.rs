@@ -42,6 +42,8 @@ struct Game {
     thrown: std::collections::HashMap<(usize, usize, usize), f32>,
     /// The same for the hand controllers.
     leaning: std::collections::HashMap<(usize, usize, bool), [f32; 4]>,
+    /// Trackballs: how far they had been rolled, and how they lie now.
+    balls: std::collections::HashMap<(usize, usize), ([f32; 2], glam::Quat)>,
     /// What the tags of shelves showed before and show now, and seconds left to change.
     papers: std::collections::HashMap<(usize, usize), (String, String, f32)>,
     /// How everybody moves along, by their number.
@@ -813,6 +815,19 @@ impl Game {
                     clasp[k] = stem.map_or(Clasp::Loose, Clasp::Round);
                 }
             }
+            // Or on the trackball and the keys beside it.
+            let nav = post.filter(|_| seated && !limp && radar).map(|(at, ship)| ship.pods[at].mount);
+            if let Some(m) = nav {
+                let keys = m.keypad.map(|b| (b.top.at - b.top.up * (b.tall + 1.6), b.top.out(), 1.3));
+                let ball = m.ball.map(|p| (p.at - p.up * 1.4, p.out(), 2.7));
+                for (k, on) in [ball, keys].into_iter().enumerate() {
+                    let Some((at, out, over)) = on else { continue };
+                    let from = figure::shoulder(&frame, 1. - 2. * k as f32);
+                    let to = there(at + out * over);
+                    grip[k] = Some((from + (to - from).clamp_length_max(figure::SPAN + 0.6), 1.));
+                    clasp[k] = Clasp::Flat(back * -out);
+                }
+            }
             // Or on what they carry.
             let load = m.carry.filter(|_| armed && link.is_none()).and_then(|i| s.items.get(i));
             if let Some(i) = load {
@@ -961,12 +976,47 @@ impl Game {
         sticks.retain(|(_, w)| w.plate.at.distance(s.pos) < SEEN);
         sticks.sort_by(|a, b| a.1.plate.at.distance(s.pos).total_cmp(&b.1.plate.at.distance(s.pos)));
         sticks.truncate(6);
+        let mut balls: Vec<_> = s.balls().into_iter().map(|b| (s.slot, b)).collect();
+        for o in s.others() {
+            let l = Link::new(&s.flight, &o.flight);
+            if l.back(o.flight.pivot).distance(s.pos) > SEEN + 450. {
+                continue;
+            }
+            balls.extend(s.far_balls(o).into_iter().map(|mut b| {
+                let p = &mut b.plate;
+                let back = l.turn.inverse();
+                (p.at, p.right, p.up) = (l.back(p.at), back * p.right, back * p.up);
+                (o.slot, b)
+            }));
+        }
+        balls.retain(|(_, b)| b.plate.at.distance(s.pos) < SEEN);
+        balls.truncate(2);
+        let fixed = sticks.len() + balls.len();
         let mut tags = s.tags();
-        near.truncate(HANDLES - sticks.len() - tags.len().min(TAGS));
-        tags.truncate(HANDLES - sticks.len() - near.len());
+        near.truncate(HANDLES - fixed - tags.len().min(TAGS));
+        tags.truncate(HANDLES - fixed - near.len());
         let mut rows = vec![[0; 4]; HANDLE_ROWS];
-        rows[0][0] = ((near.len() + sticks.len() + tags.len()) as f32).to_bits();
-        self.papers(dt, &tags, &mut rows[1 + 6 * (near.len() + sticks.len())..]);
+        rows[0][0] = ((near.len() + fixed + tags.len()) as f32).to_bits();
+        self.papers(dt, &tags, &mut rows[1 + 6 * (near.len() + fixed)..]);
+        let mut lie = std::collections::HashMap::new();
+        for (i, (slot, b)) in balls.iter().enumerate() {
+            let key = (*slot, b.pod);
+            let (was, turn) = self.balls.get(&key).copied().unwrap_or_default();
+            let by = [0, 1].map(|k| {
+                let by = b.rolled[k] - was[k];
+                by - (by / std::f32::consts::TAU).round() * std::f32::consts::TAU
+            });
+            // To the right is about the axis that points away, and away about the other.
+            let by = glam::Quat::from_scaled_axis(Vec3::new(-by[1], by[0], 0.));
+            let turn = (by * turn).normalize();
+            lie.insert(key, (b.rolled, turn));
+            let (a, p) = (&mut rows[1 + 6 * (near.len() + sticks.len() + i)..], &b.plate);
+            a[0] = p.at.extend(5.).to_array().map(f32::to_bits);
+            a[1] = p.right.extend(0.).to_array().map(f32::to_bits);
+            a[2] = p.up.extend(0.).to_array().map(f32::to_bits);
+            a[3] = turn.to_array().map(f32::to_bits);
+        }
+        self.balls = lie;
         let mut leaning = std::collections::HashMap::new();
         for (i, (slot, w)) in sticks.iter().enumerate() {
             let key = (*slot, w.pod, w.turns);
@@ -995,8 +1045,12 @@ impl Game {
             let goal = w.on as u8 as f32;
             let was = self.thrown.get(&key).copied().unwrap_or(goal);
             use nominal::switches::Work;
-            let lever = !matches!(w.work, Work::Circuit(_) | Work::Helm(_));
-            let time = if lever { HEAVE } else { THROW };
+            let lever = matches!(w.work, Work::Breaker | Work::Airlock);
+            let time = match w.work {
+                Work::Sensor(_) => 0.06,
+                _ if lever => HEAVE,
+                _ => THROW,
+            };
             let now = match dt {
                 Some(dt) => was + (goal - was).clamp(-dt / time, dt / time),
                 None => goal,
@@ -1006,6 +1060,7 @@ impl Game {
                 Work::Circuit(_) | Work::Helm(_) => 0.,
                 Work::Breaker => 1.,
                 Work::Airlock => 2.,
+                Work::Sensor(_) => 6.,
             };
             let text = |t: &str, most: usize, first: usize, row: &mut [u32; 4]| {
                 for (k, c) in t.bytes().take(most).enumerate() {
@@ -1728,6 +1783,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
         build: None,
         thrown: Default::default(),
         leaning: Default::default(),
+        balls: Default::default(),
         papers: Default::default(),
         gaits: Default::default(),
         lineup: Vec::new(),
@@ -3343,6 +3399,24 @@ fn custom_view(
                 turn: [0.03, -0.03],
                 ..Default::default()
             });
+        }
+        // The trackball and the keypad, from the seat and from behind it.
+        "nav-keys" | "nav-tray" => {
+            use nominal::switches::Button;
+            let nav = s.ship.pods[0].mount.nav.expect("a radar");
+            (s.pos, s.head, s.mode) = (nav.seat, nav.facing, Mode::Console(Role::Nav));
+            for _ in 0..30 {
+                s.step(nominal::flight::Input { axes: Vec3::new(0.7, 0., 0.4), ..Default::default() });
+            }
+            let find = |s: &Sim| s.switches().into_iter().find(|w| w.work == nominal::switches::Work::Sensor(Button::Step(1)));
+            let to = find(s).expect("a keypad").plate;
+            if view == "nav-tray" {
+                s.mode = Mode::Suit;
+                s.pos = nav.seat + nav.facing * Vec3::new(9., 7., 2.);
+            }
+            let ball = s.balls()[0].plate.at;
+            let at = if view == "nav-tray" { (to.at + ball) * 0.5 } else { to.at.lerp(ball, 0.45) };
+            s.head = nominal::camera::level((at - s.pos).normalize());
         }
         "nav" => {
             let nav = s.ship.pods[0].mount.nav.expect("a radar");

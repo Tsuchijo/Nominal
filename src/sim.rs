@@ -11,6 +11,8 @@ pub const DT: f32 = 1. / 60.;
 pub const MID: Vec3 = Vec3::new(96., 64., 160.);
 pub(crate) const RADIUS: f32 = 5.2;
 /// Strongest zoom, and the one a single key gives.
+/// How far the trackball rolls for a turn of the head with the mouse.
+const ROLL: f32 = 2.5;
 const ZOOM: f32 = 10.;
 const QUICK: f32 = 4.;
 use crate::airlock::FLING;
@@ -722,7 +724,12 @@ impl Sim {
                 return;
             }
             Mode::Console(Role::Nav) => {
-                self.touch_radar();
+                match self.aimed_handle() {
+                    Some(w) => self.throw(w),
+                    None => {
+                        self.touch_radar();
+                    }
+                }
                 return;
             }
             Mode::Console(Role::Drone) => {
@@ -1216,6 +1223,14 @@ impl Sim {
     pub(crate) fn look_about(&mut self, i: Input) {
         if self.mode == Mode::Console(Role::Nav) {
             self.turn_model(i.axes);
+            // With Alt, or a hand on it, the mouse rolls the ball instead.
+            if i.look || i.trigger && self.aimed_ball() {
+                let [x, y] = i.turn.map(|t| t * ROLL);
+                if x != 0. || y != 0. {
+                    self.roll_ball([x, -y]);
+                }
+                return;
+            }
         }
         let (base, free) = match self.mode {
             Mode::Console(Role::Bridge) => (Quat::IDENTITY, i.look),

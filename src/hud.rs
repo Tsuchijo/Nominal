@@ -1383,6 +1383,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let to = if w.on { off } else { on };
                 let text = match s.on_station_deck() {
                     true => " STATION STAFF ONLY ".to_owned(),
+                    false if on.is_empty() => format!(" PRESS {} ", w.label),
                     false => format!(" {}   /   TURN {to} ", w.label),
                 };
                 h.center(51, 3, &text);
@@ -1659,11 +1660,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 53,
                 3,
                 if s.nav.page == nominal::sensors::Page::Radar && s.nav.close {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT LINE    1 TO 5 PAGES    F RELEASE "
+                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT LINE    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Radar {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT CONTACT    1 TO 5 PAGES    F RELEASE "
+                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT CONTACT    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Rooms {
-                    " WASD TURN    SPACE / C ZOOM    T NEXT ROOM    1 TO 5 PAGES    F RELEASE "
+                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT ROOM    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Comms && s.call().is_some() {
                     " 1 TO 4 OR CLICK   ANSWER    F RELEASE "
                 } else {
@@ -1679,6 +1680,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 }
                 Some(Key::Pick(_)) => h.center(50, 4, " CHOOSE DOOR "),
                 _ => {}
+            }
+            if let Some(w) = s.aimed_handle() {
+                h.center(50, 4, &format!(" PRESS {} ", w.label));
+            } else if s.aimed_ball() {
+                h.center(50, 4, " HOLD CLICK AND ROLL ");
             }
             lock_line(&mut h, s);
         }
@@ -2487,6 +2493,22 @@ fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
     }
     h.glass(s, [0., 0.84], 1, speed, middle);
     h.glass(s, [edge, 0.84], 1, format!("ZOOM {:.1}X", s.power), right);
+    let grid = &s.ship;
+    let (style, drive) = match grid.live(Device::Propulsion) {
+        false => (2, "OFF"),
+        _ if grid.rows().iter().any(|r| r.starting) => (2, "STARTING"),
+        _ if grid.live(Device::Boost) => (1, "BOOST"),
+        _ => (1, "ONLINE"),
+    };
+    h.glass(s, [edge, 0.71], style, format!("DRIVE {drive}"), right);
+    let state = match (grid.tripped, grid.supply) {
+        (true, _) => "   TRIPPED",
+        (_, false) => "   OFFLINE",
+        _ if grid.load > grid.capacity => "   ON RESERVE",
+        _ => "",
+    };
+    let text = format!("POWER {:.0} / {:.0} MW{state}", grid.load, grid.capacity);
+    h.glass(s, [edge, 0.58], if state.is_empty() { 1 } else { 2 }, text, right);
     if s.design.is_some() {
         let fuel = s.ship.fuel() / s.ship.tankage().max(0.001);
         let style = |bad| if bad { 2 } else { 1 };

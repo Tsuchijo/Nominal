@@ -73,7 +73,7 @@ fn sharpen(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
         let out=cross(w.right.xyz,w.up.xyz);
         let to=cam.eye.xyz-w.at.xyz;
         let face=dot(d,out);
-        let t=(.3-dot(to,out))/face;
+        let t=(select(.3,key_top(w),w.at.w>5.5)-dot(to,out))/face;
         let r=to+d*t;
         // A pixel there, seen from the side.
         let wide=2.*cam.forward.w/screen.y*t/max(.3,abs(face));

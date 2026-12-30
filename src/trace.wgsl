@@ -336,10 +336,66 @@ fn paper(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
     held=i;
     return Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);
 }
+// A key in its frame, with a lamp along its lower edge.
+fn button(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
+    var h=nearest;
+    let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
+    let wide=length(w.size.xy)+1.2;
+    if(along<-wide||along-wide>h.t||dot(off,off)>wide*wide){return h;}
+    let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
+    let ray=transpose(basis)*d;let eye=-(transpose(basis)*to);
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    var best=slab(eye,inv,vec3f(-w.size.xy-.1,-1.6),vec3f(w.size.xy+.1,.2));
+    if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,92u,best.w,0u);held=i;}
+    let half=w.size.xy-.06;
+    best=slab(eye,inv,vec3f(-half,0.),vec3f(half,key_top(w)));
+    if(best.w<h.t){
+        let p=(eye+ray*best.w).xy;var m=90u;
+        if(best.z>.5){
+            if(!SHARP&&inked(p,w,.02)>.5){m=91u;}
+            if(p.y<.22-half.y&&p.y>.08-half.y&&abs(p.x)<half.x-.2){m=95u+u32(w.up.w);}
+        }
+        h=Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);held=i;
+    }
+    return h;
+}
+// A trackball in its housing. `size` is how it has been turned.
+fn trackball(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
+    var h=nearest;
+    let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
+    if(along<-5.||along-5.>h.t||dot(off,off)>25.){return h;}
+    let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
+    let ray=transpose(basis)*d;let eye=-(transpose(basis)*to);
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    let best=slab(eye,inv,vec3f(-3.3,-3.3,-1.6),vec3f(3.3,3.3,.3));
+    if(best.w<h.t){
+        let p=eye+ray*best.w;let r=length(p.xy);var m=90u;
+        if(best.z>.5){
+            if(r<2.5){m=94u;}
+            if(r<2.1){m=92u;}
+            // A screw in each corner.
+            if(length(abs(p.xy)-2.8)<.22){m=94u;}
+        }
+        h=Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);
+    }
+    let c=eye-vec3f(0.,0.,BALL.x);let b=dot(c,ray);
+    let e=b*b-dot(c,c)+BALL.y*BALL.y;
+    if(e<=0.){return h;}
+    let t=-b-sqrt(e);
+    if(t<=0.||t>=h.t){return h;}
+    let n=normalize(c+ray*t);
+    // Lines around it, to see it roll.
+    let q=abs(turn(vec4f(-w.size.xyz,w.size.w),n));
+    let line=min(q.x,min(q.y,q.z))<.045;
+    return Hit(o+d*t,basis*n,select(93u,92u,line),t,0u);
+}
+const BALL=vec2f(.55,1.9);
 fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
     for(var i=0u;i<u32(handles.info.x);i++){
         let w=handles.list[i];
+        if(w.at.w>5.5){h=button(h,o,d,w,i);continue;}
+        if(w.at.w>4.5){h=trackball(h,o,d,w);continue;}
         if(w.at.w>3.5){h=paper(h,o,d,w,i);continue;}
         if(w.at.w>2.5){h=controller(h,o,d,w);continue;}
         let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;

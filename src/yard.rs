@@ -2179,9 +2179,13 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             });
             p.rect([C - 30, -23, -23], [C + 30, -13, -15], 3);
             p.rect([C - 30, -12, -23], [C + 30, -12, -16], 4);
-            p.rect([C - 20, -19, -14], [C + 22, -8, -14], 4);
-            p.rect([C - 16, -18, -13], [C + 15, -9, -13], 15);
-            m.panel = display(p, 15, [C as f32 - 16., -8., -12.], Vec3::X);
+            // Drawers below it. All that the captain has to know is on the large screen.
+            p.rect([C - 20, -19, -14], [C + 20, -9, -14], 4);
+            for k in 0..3 {
+                let x = C - 19 + 13 * k;
+                p.rect([x, -18, -13], [x + 11, -10, -13], 3);
+                p.rect([x + 3, -12, -12], [x + 8, -12, -12], 4);
+            }
             m.console = Some(p.cell(IVec3::new(C, -13, -18)));
             // Far enough back to take in the chair.
             m.reach = turned(p, IVec3::new(18, 22, 30));
@@ -2209,13 +2213,20 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             p.rect([82, -10, 4], [82, 13, 35], 26);
             p.rect([75, -23, 0], [89, -15, 39], 3);
             p.rect([74, -14, 0], [84, -14, 39], 4);
-            for k in 0..6 {
-                p.rect(
-                    [76, -13, k * 6 + 3],
-                    [79, -13, k * 6 + 6],
-                    if k == 2 { 5 } else { 11 },
-                );
-            }
+            // A tray over the lap, with a keypad for the left hand and a trackball for
+            // the right one. It stays below the view of the glass.
+            p.rect([75, -13, 9], [77, -11, 32], 3);
+            p.rect([67, -10, 8], [76, -10, 33], 3);
+            p.rect([67, -11, 8], [68, -11, 33], 4);
+            let turn = |v: Vec3| p.basis.vector(v).normalize();
+            let lean = |x: f32, z: f32| {
+                let (out, up) = (Vec3::new(-0.2, 0.98, 0.), Vec3::new(0.98, 0.2, 0.));
+                Plate::new(p.point(Vec3::new(x, -8.3, z)), turn(out), turn(up))
+            };
+            let keys = lean(71.5, 14.5);
+            let top = Plate { at: keys.at + keys.up * 3.6, ..keys };
+            m.keypad = Some(Board { top, wide: 9.6, tall: 7.2, columns: 3 });
+            m.ball = Some(lean(71.5, 26.5));
             p.rect([59, -23, 17], [63, -15, 22], 4);
             p.rect([54, -14, 13], [67, -13, 27], 3);
             p.rect([55, -12, 14], [66, -12, 26], 11);

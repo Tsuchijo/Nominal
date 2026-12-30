@@ -171,11 +171,20 @@ The flight computer does the countersteering. It turns the ship to where you poi
 
 ### The command deck
 
-Every new ship is built around one, two tiles wide and three long. It is meant to sit in the middle, with ports on every side: one in front, two aft, two to port, one to starboard, and two each above and below. The captain sits in front, at a wall of seven screens. The sensor station is on the starboard wall. Take the seat, or just walk up to the glass and click.
+Every new ship is built around one, two tiles wide and three long. It is meant to sit in the middle, with ports on every side: one in front, two aft, two to port, one to starboard, and two each above and below. The captain sits in front, at a wall of seven screens. The large one also shows speed, fuel, coolant, power and whether the drive is on. The sensor station is on the starboard wall. Take the seat, or just walk up to the glass and click.
 
 ### The sensor station
 
 Five pages, picked with 1 to 5 or by clicking the tabs. T or the wheel moves to the next contact, room or part. Everyone who looks at the glass sees the same page.
+
+In front of the glass are a trackball and a keypad. The ball turns the view, and rolls along with WASD. To roll it with the mouse, hold Alt, or look at it and hold the button. The keys work from the seat and on foot:
+
+- **TAC, ROOMS, CAM, MAP, COMM** The five pages. The one that is open is lit.
+- **LAYER** What the model of another ship shows next.
+- **PREV, NEXT** Along the contacts, rooms or lines, as with the wheel.
+- **SHIP** Close to the locked or nearest ship, or back to the radar.
+- **ZOOM -, ZOOM +** Closer or farther away.
+- **RESET** The view as it was to begin with.
 
 - **TACTICAL** The radar: a sphere around the ship, which is in the middle. The arrow on the rim is the bow. At the seat, WASD turns it and Space and C change its range. TURN VIEW on the glass turns it too. Lines lead from each contact to the plane of the ship, so they show how far above or below it is. The ring that leads away from here is drawn the way it faces, and when it is out of range an arrow on the rim points to it. The contacts are listed at the left, and what is known of the locked one is at the right. The sensors sweep out to 2 km by themselves, so names, how many are alive aboard each ship and people adrift show up without asking.
 
