@@ -145,6 +145,7 @@ fn lobe(s:Surf,v:vec3f,l:vec3f)->vec3f{
     let den=nh*nh*(a*a-1.)+1.;let g=a*.5;
     return min(a*a*f/(4.*den*den*mix(nv,1.,g)*mix(nl,1.,g)),vec3f(6.));
 }
+fn cabin_lamp()->vec3f{return select(LAMP,STATION_LAMP,fit().x>1.5);}
 struct Light {sun:vec3f,lamp:vec3f,shine:vec3f}
 fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
     var out=Light(vec3f(0),vec3f(0),vec3f(0));
@@ -173,7 +174,7 @@ fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
             if(dot(front,way)<=0.||nk<=0.){continue;}
             if(!blocked(start,way,length(delta)-.1)){
                 let g=nk*330./(230.+dot(delta,delta));
-                let c=LAMP*on+vec3f(1.3,.05,.03)*red;
+                let c=cabin_lamp()*on+vec3f(1.3,.05,.03)*red;
                 out.lamp+=c*g;out.shine+=c*g*lobe(s,v,way);
             }
         }
@@ -203,7 +204,7 @@ fn glimpse(o:vec3f,d:vec3f)->vec3f{
     let s=surf(h);
     let l=sunlight();var c=FILL;
     if(dot(h.n,l)>0.&&!blocked(h.p+h.n*.03,l,900.)){c+=SUN*dot(h.n,l);}
-    c+=LAMP*.45*zone(h.p+h.n).y;
+    c+=cabin_lamp()*.45*zone(h.p+h.n).y;
     return s.a*c+s.e;
 }
 // Switches, breakers and levers, which are finer than cells. See switches() in
@@ -286,7 +287,7 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     var gap=1.;
     if(h.own==0u){gap=mix(open(h.p,h.n),1.,stair*.75);}
     var fill=FILL*cam.cfg.y;
-    if(zone(h.p+h.n).y>0.){fill+=LAMP*.13;}
+    if(zone(h.p+h.n).y>0.){fill+=cabin_lamp()*.13;}
     if(FULL&&BOUNCE>0.){
         // On the move there is no time for it, so the first look has about as much
         // as there is on average. That way nothing changes once the view is still.

@@ -1133,7 +1133,7 @@ impl Game {
             a[0] = link.point(s.flight.pivot).extend(o.slot as f32).into();
             a[1] = link.turn.into();
             a[2] = (link.turn * sun).extend(0.).into();
-            let tiled = o.design.is_some() as u8 as f32;
+            let tiled = (o.design.is_some() as u8 + o.ship.station() as u8) as f32;
             a[3] = [tiled, 1., live(Device::Propulsion), 0.];
             let lamps = live(Device::Floodlight);
             a[4] = [glow(o.coolant), 0., lamps, o.ship.brightness(s.timer)];
@@ -1154,7 +1154,7 @@ impl Game {
         let live = s.ship.live(Device::Propulsion) as u8 as f32;
         let edit = self.yard.as_ref();
         a[0] = [
-            s.design.is_some() as u8 as f32,
+            (s.design.is_some() as u8 + s.ship.station() as u8) as f32,
             if edit.is_some() { 2. } else { 1. },
             live,
             edit.and_then(Editor::clip).unwrap_or(0.),

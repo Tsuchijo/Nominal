@@ -8,6 +8,10 @@ const HANDLE_PLATE=vec3f(.1,.098,.09);
 const SUN=vec3f(1.8,1.36,.86);
 const SKYLIGHT=vec3f(.28,.25,.21);
 const LAMP=vec3f(1.16,1.13,1.07);
+// Stations are done in sage, cream and mustard, under warmer lamps.
+const STATION_LAMP=vec3f(1.2,1.14,.95);
+var<private> civil:bool=false;
+fn either(ship:vec3f,station:vec3f)->vec3f{return select(ship,station,civil);}
 const FILL=vec3f(.017,.02,.025);
 const BOUNCE=.55;
 const SOFT=.012;
@@ -31,7 +35,7 @@ fn metal(p:vec3f,n:vec3f,base:vec3f,wear:f32)->Surf{
 // What moves is looked at in its own axes, and faces the way it is turned.
 fn surf(h:Hit)->Surf{
     let at=home(h);
-    adrift=h.own>0u;
+    adrift=h.own>0u;civil=!adrift&&fit().x>1.5;
     var s=texture_of(h,at);
     if(h.own>0u){s.n=axes(h.own)*s.n;}
     return s;
@@ -46,13 +50,13 @@ fn texture_of(h:Hit,at:Hit)->Surf{
             let bend=q/4.5;let k=bend*bend*bend*bend*bend;
             let nn=normalize(n+(sideways(n)*k.x+upward(n)*k.y)*.9);
             let tuft=smoothstep(.75,.35,length(q));
-            var a=vec3f(.6,.575,.52)*(.88+.2*noise3(p*2.3));
+            var a=either(vec3f(.6,.575,.52),vec3f(.27,.38,.27))*(.88+.2*noise3(p*2.3));
             a*=mix(1.,.62,dirt(p+9.))*(1.-.75*tuft);
             let low=tile_at(p).y;
             a*=mix(.5,1.,smoothstep(-24.,-6.,low));
             return Surf(a,.6,0.,vec3f(0),nn);
         }
-        case 91u:{return metal(p,n,vec3f(.2,.2,.197),.8);}
+        case 91u:{return metal(p,n,either(vec3f(.2,.2,.197),vec3f(.66,.6,.44)),.8);}
         case 92u:{
             // Open grating over the dark, with a worn yellow edge.
             let t=tile_at(p);
@@ -60,13 +64,13 @@ fn texture_of(h:Hit,at:Hit)->Surf{
             let hole=step(g.x,.3)*step(g.y,.36);
             let edge=step(26.5,max(abs(t.x),abs(t.z)));
             let stripe=step(.5,fract((uv.x+uv.y)/7.));
-            var s=metal(p,n,mix(vec3f(.2,.2,.198),mix(vec3f(.03),vec3f(.7,.38,.03),stripe),edge),.7);
+            var s=metal(p,n,mix(either(vec3f(.2,.2,.198),vec3f(.34,.31,.25)),mix(vec3f(.03),either(vec3f(.7,.38,.03),vec3f(.72,.46,.05)),stripe),edge),.7);
             s.a*=mix(1.,.1,hole*(1.-edge));
             return s;
         }
         case 93u:{
             let g=fract(uv/12.);let line=step(min(min(g.x,1.-g.x),min(g.y,1.-g.y)),.04);
-            return metal(p,n,vec3f(.36,.355,.34)*(1.-.6*line),.6);
+            return metal(p,n,either(vec3f(.36,.355,.34),vec3f(.56,.54,.44))*(1.-.6*line),.6);
         }
         case 94u,97u:{
             // Steel plates, laid over one another in rows like shingles. The grid is
@@ -78,7 +82,7 @@ fn texture_of(h:Hit,at:Hit)->Surf{
             let face=i32(dot(n,vec3f(1,2,3)));
             let k=h3(vec3i(vec2i(c),face));
             let f=vec2f(q.x-c.x*34.,q.y-row*13.);
-            var base=vec3f(.35,.346,.328)*(.72+.5*k);
+            var base=either(vec3f(.35,.346,.328),vec3f(.36,.43,.34))*(.72+.5*k);
             // Its own edge catches the light, and that of the next one shades it.
             let line=mix(.35,.8,far_off);
             let lip=max(1.-smoothstep(line*.5,line,f.y),1.-smoothstep(line*.5,line,f.x));
@@ -102,9 +106,9 @@ fn texture_of(h:Hit,at:Hit)->Surf{
             s.a*=1.-.3*smoothstep(.52,.85,noise3(vec3f(uv.x*.35,uv.y*.05,k*2.)));
             return s;
         }
-        case 95u:{return metal(p,n,vec3f(.27,.27,.26),.8);}
-        case 96u:{return metal(p,n,vec3f(.62,.36,.05),.6);}
-        case 88u:{return metal(p,n,vec3f(.2,.2,.195),1.);}
+        case 95u:{return metal(p,n,either(vec3f(.27,.27,.26),vec3f(.5,.47,.36)),.8);}
+        case 96u:{return metal(p,n,either(vec3f(.62,.36,.05),vec3f(.75,.47,.05)),.6);}
+        case 88u:{return metal(p,n,either(vec3f(.2,.2,.195),vec3f(.45,.43,.34)),1.);}
         case 89u:{
             // White, with the coolant lines showing.
             let l=abs(fract(uv.y/3.)-.5);
@@ -116,14 +120,14 @@ fn texture_of(h:Hit,at:Hit)->Surf{
             let q=(fract(uv/vec2f(16.,8.))-.5)*2.;let k=q*q*q*q*q;
             let nn=normalize(n+(sideways(n)*k.x+upward(n)*k.y)*.7*(1.-.6*far_off)+(vec3f(noise3(p*.5),noise3(p*.5+9.),noise3(p*.5+17.))-.5)*.35);
             let seam=smoothstep(.9,1.,max(abs(q.x),abs(q.y)));
-            return Surf(vec3f(.165,.175,.145)*(.85+.25*noise3(p*1.1))*mix(1.,.65,dirt(p))*(1.-.4*seam),.7,0.,vec3f(0),nn);
+            return Surf(either(vec3f(.165,.175,.145),vec3f(.4,.3,.12))*(.85+.25*noise3(p*1.1))*mix(1.,.65,dirt(p))*(1.-.4*seam),.7,0.,vec3f(0),nn);
         }
         case 98u:{return Surf(vec3f(.05,.05,.049),.9,0.,vec3f(0),n);}
-        case 1u:{return metal(p,n,vec3f(.44,.435,.41),.6);}
-        case 2u:{return metal(p,n,vec3f(.23,.23,.222),.7);}
-        case 3u:{return metal(p,n,vec3f(.085,.08,.07),.5);}
+        case 1u:{return metal(p,n,either(vec3f(.44,.435,.41),vec3f(.58,.55,.43)),.6);}
+        case 2u:{return metal(p,n,either(vec3f(.23,.23,.222),vec3f(.24,.29,.23)),.7);}
+        case 3u:{return metal(p,n,either(vec3f(.085,.08,.07),vec3f(.07,.09,.07)),.5);}
         case 4u:{return metal(p,n,vec3f(.028,.026,.024),.3);}
-        case 5u,19u,20u,21u:{var s=metal(p,n,vec3f(.86,.3,.025),.3);s.a=mix(s.a,vec3f(.86,.3,.025),.4*(1.-s.m));return s;}
+        case 5u,19u,20u,21u:{let c=either(vec3f(.86,.3,.025),vec3f(.75,.45,.03));var s=metal(p,n,c,.3);s.a=mix(s.a,c,.4*(1.-s.m));return s;}
         case 6u:{return Surf(vec3f(.12),.6,0.,vec3f(4.9,4.75,4.45)*light,n);}
         case 7u:{return Surf(vec3f(.2,.05,.02),.5,0.,vec3f(1.5,.34,.04)*light,n);}
         case 9u,13u:{return Surf(vec3f(.74,.42,.13)*(.85+.2*noise3(p*2.)),.4,.35,emission(h),n);}

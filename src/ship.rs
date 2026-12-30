@@ -568,6 +568,10 @@ pub(crate) fn cells((lo, hi): (IVec3, IVec3)) -> impl Iterator<Item = IVec3> {
     })
 }
 impl Ship {
+    /// Stations have colors of their own.
+    pub fn station(&self) -> bool {
+        self.pods.iter().any(|p| p.spec.name == crate::shop::ROOM)
+    }
     pub fn assemble(specs: &[PodSpec]) -> (Self, Volume) {
         assert!(
             specs.len() <= 4
