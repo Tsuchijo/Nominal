@@ -7,7 +7,7 @@
 @group(0) @binding(9) var<uniform> handles:Handles;
 struct Pane{corner:vec3f,across:vec3f,down:vec3f,size:vec2f,off:f32}
 fn sight(p:vec2f)->vec3f{
-    let uv=(2.*p-screen)/screen.y;
+    let uv=helmet((2.*p-screen)/screen.y);
     return normalize(cam.forward.xyz+cam.forward.w*(uv.x*cam.right.xyz-uv.y*cam.up.xyz));
 }
 // Place on the glass, as from bulge().
@@ -30,7 +30,7 @@ fn shown(id:u32,at:vec2f)->vec4f{
     if(id<20u){
         let m=u32(cam.panels[3u*(id-1u)].w);
         let own=cam.panels[3u*(id-1u)+1u].w;
-        return page(select(select(m-15u,m-22u,m>=26u),10u,own>0.),at);
+        return page(select(select(m-15u,m-22u,m>=26u),10u+u32(own>291000.),own>0.),at);
     }
     let i=5u*(id-20u);
     let state=cam.monitors[i].w;

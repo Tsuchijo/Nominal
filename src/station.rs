@@ -384,6 +384,7 @@ impl Sim {
         self.place_ship(pos, turn);
         self.service();
         self.fit_cart();
+        self.receive_crates();
     }
     pub fn find_berth(&mut self) {
         let Some((port, own)) = self.sides() else {
@@ -693,7 +694,8 @@ impl Sim {
     }
     /// The crew is away from the station, and what lies about there waits.
     pub(crate) fn quit_station(&mut self) {
-        // Whatever was left lying about there stays.
+        self.forward_crates();
+        // Whatever else was left lying about there stays.
         let items = self.other.as_mut().map(|o| std::mem::take(&mut o.items));
         self.job.as_mut().unwrap().locker = items;
         self.park_cart();
@@ -968,6 +970,7 @@ impl Sim {
         let mut next = Vessel::from(Self::from_design(design));
         next.autopilot = true;
         next.hull.succeed(&self.hull);
+        next.depot.keep.clone_from(&self.depot.keep);
         self.trade(&mut next);
     }
     /// Another piece of a design that is on its way to the yard.

@@ -315,6 +315,7 @@ impl Sim {
         person.carry = None;
         person.grab = None;
         person.back = None;
+        person.pockets = Default::default();
         person.talk = None;
         person.guest = false;
         person.arms = Default::default();

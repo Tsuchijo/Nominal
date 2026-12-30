@@ -62,7 +62,7 @@ Equipment that goes inside rooms, in `interior.toml`, also has:
 | --- | --- |
 | `interior` | `true` to stand anywhere inside a plain room and nowhere else. Give it `mount = "large"`, and keep within 23 cells either way |
 | `upright` | `true` if it only stands against walls, with -z at the top |
-| `fixtures` | Consoles: `reactor unit`, `life unit`, `repair station`, `weapons station`, `drone station`, `arm station`, `suit lockers` |
+| `fixtures` | Consoles: `reactor unit`, `life unit`, `repair station`, `depot`, `weapons station`, `drone station`, `arm station`, `suit lockers` |
 | `bulk` | Boxes that those take up, `[x, y, z, x, y, z]`, with y away from the wall. Drawn shapes and stores count by themselves |
 | `keep` | Boxes that must stay free in front, for whoever works there |
 
@@ -148,4 +148,4 @@ A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 2
 
 `pile = [[x, y, z, nx, ny, nz]]` makes a place to stack items of any kind. It gives the lower corner of the first one and how many fit along each axis. Each gets 14 cells each way, and they stand on whatever is drawn just below y. Hull modules and equipment can both have them. See `HANGAR` and `SCRAP_CAGE`.
 
-Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack and `charge` a breaching charge. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.
+Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack and `charge` a breaching charge. `pocket` lets it go into a pocket. `keep` is the least the depot asks for until the crew changes it. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.

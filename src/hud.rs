@@ -14,17 +14,19 @@ pub const FONT: &[u8; 128 * 1024] = include_bytes!("font.bin");
 /// If any of its pages are on the walls of a viewing room, all four follow.
 pub const WORDS: usize = RADAR + crate::radar::PICTURE;
 /// Words with a copy of each page, and one of those: text, then its picture.
-pub const MOST: usize = BOTS + 768;
+pub const MOST: usize = DEPOT + 768;
 /// The panel of the repair bots, a page after all others.
 pub const BOTS: usize = WORDS + 4 * PAGE;
+/// And that of the depot.
+pub const DEPOT: usize = BOTS + 768;
 const PAGE: usize = 768 + crate::radar::PICTURE;
 /// Text on the sensor station.
 const GLASS: usize = 5856 + crate::radar::ID * 768;
 /// A line of text along the top of each screen at the helm.
 const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
-// The shader has the same number.
-const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && BOTS == 290296);
+// The shaders have the same numbers, and FONT in letters.wgsl comes after the last page.
+const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && BOTS == 290296 && DEPOT == 291064);
 const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
 pub enum Kind {
     /// On a room of the plans.
@@ -950,6 +952,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     if !s.bots.all.is_empty() {
         bots(&mut h, s);
     }
+    if grid.pods.iter().any(|p| p.system == System::Depot) {
+        depot(&mut h, s);
+    }
     station(&mut h, s);
     if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
         for page in s.wall_pages() {
@@ -996,7 +1001,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.center(
             32,
             4,
-            " WASD   SPACE / C   Q / E    |    1 HANDS   2 3 TOOLS ON YOUR BELT   R STOW   V RELOAD ",
+            " WASD   SPACE / C   Q / E    |    1 HANDS   2 3 TOOLS ON YOUR BELT   5 6 POCKETS   R PUT DOWN   V RELOAD ",
         );
         h.center(
             35,
@@ -1099,6 +1104,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 _ => s.aimed_wall().is_some(),
             });
             h.line(x, 54, if used { 3 } else { 4 }, &text);
+            x += text.len() + 1;
+            for (k, p) in s.pockets.iter().enumerate() {
+                let name = p.as_ref().map_or("EMPTY", |p| p.spec().name.as_str());
+                let text = format!(" {} {name} ", k + nominal::carry::FIRST);
+                h.line(x, 54, 4, &text);
+                x += text.len() + 1;
+            }
             if s.tool == Tool::Hands && s.carry.is_none() {
                 if let Some(p) = s.back.filter(|p| s.free_slot(p.kind).is_some() && s.aimed_socket().is_none()) {
                     h.center(50, 4, &format!(" R   PUT {} HERE ", p.spec().name));
@@ -1107,7 +1119,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if s.tool != Tool::Hands {
                 let mut all = nominal::modules::catalog().items.iter();
                 let kind = all.position(|i| i.tool == Some(s.tool));
-                if kind.is_some_and(|k| s.free_slot(k).is_some()) {
+                if let Some((i, _)) = s.trade_ahead() {
+                    h.center(48, 4, &format!(" R   TAKE {} INSTEAD ", s.items[i].spec().name));
+                } else if kind.is_some_and(|k| s.free_slot(k).is_some()) {
                     h.center(48, 4, " R   STOW TOOL HERE ");
                 }
                 if s.tool == Tool::Foam {
@@ -1138,7 +1152,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     h.line(78, 53, style, &format!(" ROUNDS {} / {} ", r.clip, r.spare));
                     if s.arms.reloading > 0. {
                         h.center(51, 3, " RELOADING ");
-                    } else if r.clip * 3 <= m.clip && r.spare > 0 {
+                    } else if r.clip * 3 <= m.clip && (r.spare > 0 || s.pockets.iter().flatten().any(|p| p.spec().arms)) {
                         h.center(51, 4, " V   RELOAD ");
                     }
                 } else if s.tool == Tool::Extinguisher {
@@ -1178,6 +1192,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     h.center(48, 4, &format!(" {text} "));
                 }
             } else if let Some(offer) = s.offer() {
+                if s.carry.is_some_and(|i| s.items[i].spec().pocket) {
+                    if let Some(n) = s.pockets.iter().position(Option::is_none) {
+                        h.center(49, 4, &format!(" {}   PUT IT IN A POCKET ", n + nominal::carry::FIRST));
+                    }
+                }
+                if s.can_unpack() {
+                    h.center(49, 4, " R   PUT ALL OF IT AWAY IN THIS ROOM ");
+                }
                 h.center(
                     51,
                     3,
@@ -1186,6 +1208,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Stack(..) => " STACK HERE ".to_owned(),
                         Offer::Load(i) => format!(" LOAD {} ", grid.pods[i].spec.name),
                         Offer::LetGo => " LET GO ".to_owned(),
+                        Offer::Pack(_) => " PUT IT IN THE CRATE ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
                         Offer::Wear => " PUT IT ON YOUR BACK ".to_owned(),
                         Offer::Fit(_) => " FIT IT TO THE PORT ".to_owned(),
@@ -1221,6 +1244,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let text = format!(" {name}   {:.0} OF {most:.0}   /   {text} ", p.rounds);
                 h.center(51, style, &text);
             } else if let Some(i) = s.aimed_item() {
+                take_out(&mut h, s);
                 if s.aimed_canister().is_some() {
                     let n = s.foam.percent();
                     h.center(48, 4, &format!(" RIGHT CLICK   REFILL SPRAYER   {n} % "));
@@ -1236,21 +1260,21 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         (3, format!(" PUT {name} ON YOUR BACK{left} "))
                     }
                     None => (3, format!(" TAKE   {} ", s.item_tag(i))),
-                    Some(t) if s.has(t) => (4, format!(" {name}   /   YOU CARRY ONE ")),
-                    Some(_) if s.belt.iter().all(Option::is_some) => (
-                        2,
-                        format!(" {name}   /   BOTH LOOPS FULL. STOW A TOOL FIRST "),
-                    ),
                     Some(t) => {
                         let full = t.full().unwrap_or(1);
                         let left = i.fill.map_or(String::new(), |n| {
                             format!("   {} % LEFT", (n * 100).div_ceil(full))
                         });
-                        (3, format!(" PUT {name} ON BELT{left} "))
+                        match s.belt[s.loop_for(t)] {
+                            Some(o) if o == t => (3, format!(" CHANGE YOURS FOR THIS {name}{left} ")),
+                            Some(o) => (3, format!(" TAKE {name} INSTEAD OF {}{left} ", tool_name(o))),
+                            None => (3, format!(" PUT {name} ON BELT{left} ")),
+                        }
                     }
                 };
                 h.center(51, style, &text);
             } else if let Some((pile, i)) = s.aimed_stored() {
+                take_out(&mut h, s);
                 if let Some(w) = &s.piles[pile].cubes[i] {
                     h.center(51, 3, &format!(" TAKE   {} ", s.item_tag(&w.item)));
                 }
@@ -1364,6 +1388,21 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     26 if s.nav_aim().is_some() => " TOUCH SCREEN ",
                     16 | 17 => " TOUCH CIRCUIT ",
                     27 if s.point().is_some_and(|p| s.bot_panel(p.1).is_some()) => " TOUCH SETTING ",
+                    27 if s.point().is_some_and(|p| s.depot_panel(p.1).is_some()) => {
+                        use nominal::depot::{BUY, LESS, LIST, MORE};
+                        let at = s.point().and_then(|p| s.depot_panel(p.1)).map_or((0., 0.), |d| d.1);
+                        let row = at.1.max(0.) as usize;
+                        let line = row.checked_sub(LIST.0).map(|r| r / LIST.1);
+                        match line {
+                            _ if row >= BUY && s.shop_beside() => " BUY WHAT IS SHORT ",
+                            Some(n) if row < BUY && s.depot_list().nth(n).is_some() => match at.0 {
+                                u if u >= MORE as f32 => " KEEP MORE ",
+                                u if u >= LESS as f32 => " KEEP FEWER ",
+                                _ => " WHERE IS IT ",
+                            },
+                            _ => " TOUCH SCREEN ",
+                        }
+                    }
                     27 => " TOUCH VALVE ",
                     18 if s.focus() == Some(Role::Arm) => " TAKE ARM ",
                     18 if s.focus() == Some(Role::Drone) => " TAKE DRONES ",
@@ -2209,6 +2248,16 @@ fn shop(h: &mut Hud, s: &Sim, bank: f32) {
     h.screen(4, TURN, 3, &format!(" MORE  >        PAGE {page} OF {of}"));
     h.screen(4, TURN + 1, 3, "");
 }
+/// What is in the crate in view, and what R would take out.
+fn take_out(h: &mut Hud, s: &Sim) {
+    let Some(c) = s.aimed_crate().and_then(|at| s.crate_at(at)) else {
+        return;
+    };
+    h.center(46, 4, &format!(" {} ", c.contents()));
+    if let Some(i) = c.pack.last() {
+        h.center(49, 4, &format!(" R   TAKE {} OUT ", i.spec().name));
+    }
+}
 /// The panel of the repair bots. The rows to touch are in bots.rs.
 fn bots(h: &mut Hud, s: &Sim) {
     use nominal::bots::{Task, ROWS};
@@ -2243,7 +2292,7 @@ fn bots(h: &mut Hud, s: &Sim) {
         ("WIRES FIRST", on(o.wires).into(), o.wires),
         ("AIRLESS ROOMS", on(o.vacuum).into(), o.vacuum),
         ("KEEP ON SHELVES", format!("{} OF EACH", o.keep), o.keep > 0),
-        ("RESTOCK", if o.stock > 0 { format!("TO {} EACH", o.stock) } else { "OFF".into() }, o.stock > 0),
+        ("RESTOCK", if o.stock { "BY DEPOT" } else { "OFF" }.into(), o.stock),
     ];
     for (row, (name, text, lit)) in ROWS.into_iter().zip(rows) {
         line(row, if lit { 4 } else { 1 }, &format!(" {name:19}{text:>10}"));
@@ -2263,6 +2312,66 @@ fn bots(h: &mut Hud, s: &Sim) {
     let stock = ["PLATES", "FOAM", "DOOR_SEAL"].map(|id| s.on_shelves(id));
     let style = if stock.contains(&0) { 5 } else { 1 };
     line(23, style, &format!(" {} PLATES  {} FOAM  {} SEALS", stock[0], stock[1], stock[2]));
+}
+/// What is aboard, and how much of it there should be. The places to touch are in depot.rs.
+fn depot(h: &mut Hud, s: &Sim) {
+    use nominal::depot::{Page, BUY, LESS, LEVEL, LIST, MORE, PAGES, TABS};
+    h.grid.resize(MOST, 0);
+    for c in &mut h.grid[DEPOT..DEPOT + 768] {
+        *c = b' ' as u32 + 256;
+    }
+    // Text from a column up to another.
+    let mut put = |row: usize, cols: std::ops::Range<usize>, style: u32, text: &str| {
+        for (k, c) in cols.zip(text.bytes().chain(std::iter::repeat(b' '))) {
+            h.grid[DEPOT + 32 * row + k] = c as u32 + style * 256;
+        }
+    };
+    put(0, 0..32, 3, " 08   DEPOT");
+    let pods = &s.ship.pods;
+    if !pods.iter().any(|p| p.system == System::Depot && p.connected && p.terminal) {
+        put(2, 0..32, 5, " NO LINK TO THE TRUNK");
+        return;
+    }
+    for (k, (page, name)) in PAGES.into_iter().enumerate() {
+        let style = if page == s.depot.page { 3 } else { 4 };
+        // Apart, or those that do not show would be one line.
+        put(TABS.0, 8 * k..8 * k + 8, 0, "");
+        put(TABS.0, 8 * k..8 * k + if k < 3 { 7 } else { 8 }, style, &format!(" {name}"));
+    }
+    if s.depot.page == Page::Metals {
+        for (n, b) in s.bulk().iter().enumerate() {
+            let row = LIST.0 + n * LIST.1;
+            let what = if b.name == "PARTS" { "CRATE" } else { "CUBE" };
+            let what = format!("{what}{}", if b.count == 1 { "" } else { "S" });
+            put(row, 0..32, 4, &format!(" {:14}{:>13.1} T ", b.name, b.tonnes));
+            put(row + 1, 0..32, 1, &format!("   {:3} {what:12}{:>9.0} CR ", b.count, b.value));
+        }
+    } else {
+        for (n, kind) in s.depot_list().enumerate() {
+            let row = LIST.0 + n * LIST.1;
+            let (have, due, keep) = (s.in_stock(kind), s.on_order(kind), s.depot.keep[kind]);
+            // Whole words, as far as there is room.
+            let mut name = nominal::modules::catalog().items[kind].name.as_str();
+            while name.len() >= LESS {
+                name = name.rsplit_once(' ').map_or(&name[..LESS - 1], |n| n.0);
+            }
+            let style = if have + due < keep { 5 } else { 4 };
+            let each = nominal::depot::cost(kind).map_or(String::new(), |c| format!("{c:.0} EACH"));
+            put(row, 0..LESS, style, &format!(" {name}"));
+            put(row + 1, 0..32, 1, &format!("   {:11}{each:11}{:>3.0} CR", if due > 0 { format!("{have} + {due} DUE") } else { format!("{have} ABOARD") }, s.worth_of(kind)));
+            put(row, LESS..LEVEL, 3, " - ");
+            put(row, LEVEL..MORE, style, &if keep > 0 { format!(" MIN{keep:2}") } else { " ANY".into() });
+            put(row, MORE..32, 3, " + ");
+        }
+    }
+    let (short, bill) = s.shortage();
+    let total = s.depot_total();
+    put(BUY, 0..32, 1, &format!(" ALL ABOARD{total:>17.0} CR "));
+    match short {
+        0 => put(BUY + 1, 0..32, 4, " NOTHING SHORT"),
+        n if s.shop_beside() => put(BUY + 1, 0..32, 3, &format!(" BUY {n} SHORT{bill:>15.0} CR ")),
+        n => put(BUY + 1, 0..32, 5, &format!(" {n} SHORT{bill:>19.0} CR ")),
+    }
 }
 /// The valve panel.
 fn valves(h: &mut Hud, s: &Sim) {

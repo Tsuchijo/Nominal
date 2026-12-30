@@ -292,6 +292,7 @@ pub fn assemble(design: &Design) -> Built {
             | System::Tank
             | System::Camera
             | System::ArmStation
+            | System::Depot
             | System::DroneStation
             | System::Viewing
             | System::WeaponsStation
@@ -2442,6 +2443,26 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             for x in [-12, 0, 12] {
                 p.rect([x - 3, -8, -20], [x + 3, -8, -19], 11);
                 p.rect([x - 1, -14, -20], [x + 1, -12, -20], 9);
+            }
+            m.panel = display(p, 27, [-16., 20., -15.], Vec3::X);
+            m.console = Some(p.cell(IVec3::new(0, 8, -18)));
+            m.reach = turned(p, IVec3::new(24, 24, 14));
+        }
+        "depot" => {
+            // A screen over a chest of drawers.
+            p.rect([-18, -23, -23], [18, 23, -21], 3);
+            p.rect([-18, -7, -20], [18, 23, -18], 3);
+            p.rect([-18, -5, -17], [18, 22, -17], 4);
+            p.rect([-16, -4, -16], [15, 19, -16], 27);
+            p.rect([-18, 23, -17], [18, 23, -17], 11);
+            p.rect([-18, -7, -17], [18, -6, -13], 1);
+            p.rect([-18, -23, -20], [18, -8, -14], 3);
+            for x in [-17, -5, 7] {
+                for y in [-22, -15] {
+                    let front = if (x + y) % 2 == 0 { 2 } else { 1 };
+                    p.rect([x, y, -13], [x + 10, y + 5, -13], front);
+                    p.rect([x + 3, y + 3, -12], [x + 7, y + 3, -12], 5);
+                }
             }
             m.panel = display(p, 27, [-16., 20., -15.], Vec3::X);
             m.console = Some(p.cell(IVec3::new(0, 8, -18)));

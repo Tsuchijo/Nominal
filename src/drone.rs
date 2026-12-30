@@ -1188,10 +1188,10 @@ impl Sim {
             }
             Some(Fit::Tool(t)) => {
                 if self.has(t) {
-                    return self.notify("YOU ALREADY CARRY ONE OF THOSE");
+                    return self.notify("YOU CARRY ONE OF THOSE   /   PUT IT DOWN FIRST");
                 }
                 let Some(place) = self.belt.iter().position(Option::is_none) else {
-                    return self.notify("YOU CAN CARRY TWO TOOLS   /   STOW ONE FIRST");
+                    return self.notify("YOU CAN CARRY TWO TOOLS   /   PUT ONE DOWN FIRST");
                 };
                 self.belt[place] = Some(t);
                 let kit = &self.fleet.all[k].kit;

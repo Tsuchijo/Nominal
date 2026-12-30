@@ -230,7 +230,7 @@ fn key(s: &str) -> bool {
     let one = s.len() == 1 && s.as_bytes()[0].is_ascii_uppercase();
     one || matches!(
         s,
-        "ALT" | "CLICK" | "RIGHT CLICK" | "WASD" | "SPACE" | "WHEEL" | "ENTER" | "ESC" | "BKSP" | "1-6" | "SPACE C" | "SPACE / C" | "Q / E"
+        "ALT" | "CLICK" | "RIGHT CLICK" | "WASD" | "SPACE" | "WHEEL" | "ENTER" | "ESC" | "BKSP" | "5" | "6" | "1-6" | "SPACE C" | "SPACE / C" | "Q / E"
     )
 }
 pub struct Painter {
@@ -332,8 +332,9 @@ impl Painter {
                 let at = 5856 + k * 768;
                 let p = if k == 4 { hud.get(10744..10744 + 55296) } else { None };
                 (hud.get(at..at + 768), p)
-            } else if k == 10 {
-                (hud.get(290296..290296 + 768), None)
+            } else if k >= 10 {
+                let at = 290296 + (k - 10) * 768;
+                (hud.get(at..at + 768), None)
             } else {
                 let at = 66040 + (k - 6) * 56064;
                 (hud.get(at..at + 768), hud.get(at + 768..at + 56064))
@@ -838,7 +839,7 @@ impl Painter {
         let wide = self.cap(c, "F", to, m, 18. * u, t.soft, u);
         c.text(&mut self.fonts, Face::Clean, "DONE", 17. * u, to + wide + 9. * u, m, Align::Left, t.soft);
     }
-    /// Hands, both loops of the belt and the back.
+    /// Hands, both loops of the belt, the back and the pockets.
     fn belt(&mut self, c: &mut Canvas, s: &Sim, u: f32) {
         let t = theme();
         let name = |k: Option<Tool>| k.map_or("", crate::hud::tool_name);
@@ -848,9 +849,17 @@ impl Painter {
             (name(s.belt[1]).to_owned(), s.belt[1] == Some(s.tool)),
             (s.back.map_or(String::new(), |p| p.spec().name.to_string()), false),
         ];
+        let pockets = s.pockets.iter().map(|p| (p.as_ref().map_or(String::new(), |p| p.spec().name.clone()), false));
         let (w, h) = (128. * u, 46. * u);
-        for (k, (name, on)) in slots.iter().enumerate() {
-            let b = Box2 { x: (30. * u + k as f32 * (w + 9. * u)).round(), y: (c.h - 76. * u).round(), w, h };
+        for (k, (name, on)) in slots.into_iter().chain(pockets).enumerate() {
+            let (name, on) = (&name, &on);
+            let mut b = Box2 { x: (30. * u + k.min(3) as f32 * (w + 9. * u)).round(), y: (c.h - 76. * u).round(), w, h };
+            if k >= 4 {
+                // The pockets are small and above the back, clear of what is in the middle.
+                b.h = 21. * u;
+                b.y -= (55 - 27 * (k - 4)) as f32 * u;
+            }
+            let h = b.h;
             let empty = name.is_empty();
             let (fill, ink) = match (on, empty) {
                 (true, _) => (t.on, t.on_text),
@@ -861,12 +870,14 @@ impl Painter {
             c.frame(b, 0., 1.6 * u, if *on { t.on } else { t.dim });
             let number = (k + 1).to_string();
             let m = b.y + h * 0.5;
-            c.text(&mut self.fonts, Face::Bold, &number, 15. * u, b.x + 11. * u, b.y + 14. * u, Align::Left, ink);
+            c.text(&mut self.fonts, Face::Bold, &number, 15. * u, b.x + 11. * u, b.y + (h * 0.5).min(14. * u), Align::Left, ink);
             // Long names are squeezed in.
             let room = w - 22. * u;
-            let wide = self.fonts.width(Face::Clean, name, 18. * u);
-            let px = 18. * u * (room / wide.max(1.)).min(1.);
-            c.text(&mut self.fonts, Face::Clean, name, px, b.x + w - 11. * u, m + 9. * u, Align::Right, ink);
+            let size = if k < 4 { 18. * u } else { 15. * u };
+            let room = if k < 4 { room } else { room - 14. * u };
+            let wide = self.fonts.width(Face::Clean, name, size);
+            let px = size * (room / wide.max(1.)).min(1.);
+            c.text(&mut self.fonts, Face::Clean, name, px, b.x + w - 11. * u, if k < 4 { m + 9. * u } else { m }, Align::Right, ink);
         }
     }
     #[allow(clippy::too_many_arguments)]

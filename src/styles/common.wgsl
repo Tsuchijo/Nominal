@@ -384,7 +384,9 @@ fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
 }
 // A page of a console, set in type by paint.rs.
 fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
-    let k=select((text-5856u)/768u,6u+(text-66040u)/56064u,text>=66040u);
+    // The depot has the last page, right after that of the repair bots.
+    let far=6u+(text-66040u)/56064u+select(0u,1u,text>=291064u);
+    let k=select((text-5856u)/768u,far,text>=66040u);
     return glowing(textureSampleLevel(sheets,even,uv/vec2f(32.,24.),i32(k),0.).rgb);
 }
 // Names on the screens at the helm.

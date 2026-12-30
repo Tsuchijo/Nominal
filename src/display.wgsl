@@ -21,7 +21,7 @@ fn noise(n:f32)->f32{return fract(sin(n*12.9898)*43758.547);}
 // it the way the air does. The middle stays clear so the hole can still be seen.
 fn leak_vision(p:vec2f,rgb:vec3f)->vec3f{
     var col=rgb;
-    let uv=(2.*p-screen)/screen.y;
+    let uv=helmet((2.*p-screen)/screen.y);
     let time=leaks.info.y;
     for(var i=0u;i<u32(leaks.info.x);i++){
         let leak=leaks.list[i];
@@ -86,7 +86,7 @@ fn glare(p:vec2f,rgb:vec3f)->vec3f{
     let depth=dot(to,cam.forward.xyz);
     if(depth<1.){return rgb;}
     let zoom=1./(depth*cam.forward.w);
-    let uv=(2.*p-screen)/screen.y;
+    let uv=helmet((2.*p-screen)/screen.y);
     let q=(uv-vec2f(dot(to,cam.right.xyz),-dot(to,cam.up.xyz))*zoom)/zoom; // cells
     let r=length(q);
     let beat=floor(leaks.info.y*24.);
@@ -155,7 +155,8 @@ fn people(p:vec2f,rgb:vec3f)->vec3f{
     if(n+lines==0u){return rgb;}
     let uv=(2.*p-screen)/screen.y;
     // Only on the glass.
-    let corners=array<vec2f,4>(leaks.clip[0].xy,leaks.clip[0].zw,leaks.clip[1].xy,leaks.clip[1].zw);
+    // A var, as naga makes bad SPIR-V when a constant array is looked up twice.
+    var corners=array<vec2f,4>(leaks.clip[0].xy,leaks.clip[0].zw,leaks.clip[1].xy,leaks.clip[1].zw);
     for(var k=0u;k<4u;k++){
         let a=corners[k];let e=corners[(k+1u)%4u]-a;let q=uv-a;
         if(e.x*q.y-e.y*q.x<0.){return rgb;}

@@ -456,6 +456,7 @@ impl Sim {
             p.head = Quat::from_rotation_y(k as f32 * 2.4);
             p.tool = Tool::Hands;
             p.belt = [None; 2];
+            p.pockets = Default::default();
             // Nobody else would last where there is no air.
             let airless = self.around(at, 0.).pressure <= crate::body::BARE;
             p.crew.suited = k % 2 == 1 || airless;
@@ -583,6 +584,7 @@ impl Sim {
             }
             self.velocity = Vec3::ZERO;
             self.belt = [None; 2];
+            self.pockets = Default::default();
             self.tool = Tool::Hands;
             return self.take_gun(0);
         }

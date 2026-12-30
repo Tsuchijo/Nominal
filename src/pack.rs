@@ -4,7 +4,7 @@
 use crate::{
     items::Item,
     modules::{catalog, ItemSpec},
-    sim::{Mode, Sim, Tool},
+    sim::{Sim, Tool},
 };
 use glam::{IVec3, Quat, Vec3};
 /// A plate as it is drawn: width, thickness and height in cells. The repair tool
@@ -141,27 +141,12 @@ impl Sim {
         };
         self.notify(format!("{} ON YOUR BACK   /   {how}", spec.name));
     }
-    /// Off the back into the slot ahead, or else let go of it.
-    pub(crate) fn unload(&mut self) {
-        let Some(p) = self.back.filter(|_| self.mode == Mode::Suit) else {
-            return;
-        };
-        if self.maimed() {
-            return;
-        }
-        let ahead = self.basis()[0];
-        let mut item = Item::new(p.kind, self.pos + ahead * 12.);
+    /// Take off what is on the back.
+    pub(crate) fn unpack(&mut self) -> Option<Item> {
+        let p = self.back.take()?;
+        let mut item = Item::new(p.kind, self.pos);
         item.fill = full(p.spec()).map(|_| p.left);
-        if let Some(s) = self.free_slot(item.kind) {
-            item.secure(s, &self.slots[s]);
-        } else if self.hull.solid_at(item.pos, item.half() * 1.8) {
-            return self.notify("NO ROOM TO PUT IT DOWN HERE");
-        } else {
-            item.velocity = self.velocity + ahead * 8.;
-        }
-        self.back = None;
-        self.notify(format!("{} OFF YOUR BACK", p.spec().name));
-        self.items.push(item);
+        Some(item)
     }
     /// Put what is on the back to use, whatever is in hand.
     pub(crate) fn use_back(&mut self) {

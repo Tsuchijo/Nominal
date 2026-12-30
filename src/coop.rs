@@ -256,10 +256,7 @@ impl Sim {
             Action::Spin if drone => self.work_bay(),
             Action::Spin if on_foot && self.aimed_drone().is_some() => self.service_drone(),
             Action::Spin if on_foot && self.at_cart() => self.work_cart(),
-            Action::Spin if on_foot && self.tool == Tool::Hands && self.back.is_some() => {
-                self.unload()
-            }
-            Action::Spin => self.stash_tool(),
+            Action::Spin => self.put_down(),
             Action::Lock if nav => self.leaf(1),
             Action::Lock if !on_foot => self.lock_on(),
             Action::Follow if !on_foot => self.toggle_follow(),
@@ -275,6 +272,7 @@ impl Sim {
             Action::Draw(n @ 2..=3) if on_foot => self.draw_tool(n as usize - 2),
             Action::Draw(1) if on_foot => self.tool = Tool::Hands,
             Action::Draw(4) if on_foot => self.use_back(),
+            Action::Draw(n @ 5..=6) if on_foot => self.pocket(n as usize - crate::carry::FIRST),
             Action::Draw(_) => {}
             Action::Cycle(n) if nav => self.leaf(n as i32),
             Action::Cycle(_) => {}
@@ -382,6 +380,7 @@ impl Sim {
             add(&[s.weld.wire as f32]);
             let (kind, left) = s.back.map_or((-1., 0), |p| (p.kind as f32, p.left));
             add(&[kind, left as f32, s.weld.out]);
+            add(&s.pockets.each_ref().map(|p| p.as_ref().map_or(-1., |p| p.kind as f32)));
             let [a, b] = s.belt.map(|t| t.map_or(0., |t| t as u8 as f32));
             add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);
@@ -399,19 +398,19 @@ impl Sim {
         let own = (
             (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),
             &self.press,
-            (&self.fleet, &self.bots),
+            (&self.fleet, &self.bots, &self.depot),
             (self.slot, self.peace, self.prey),
         );
         let others = self.others().map(|o| {
             (
                 (&o.flight, &o.hull, &o.ship, &o.items, &o.arm),
                 &o.press,
-                (&o.fleet, &o.bots),
+                (&o.fleet, &o.bots, &o.depot),
                 (o.slot, o.peace, o.prey),
             )
         });
         let ships: Vec<_> = std::iter::once(own).chain(others).collect();
-        for (_, _, (x, bots), (slot, peace, prey)) in &ships {
+        for (_, _, (x, bots, depot), (slot, peace, prey)) in &ships {
             let prey = prey.map_or(-1., |n| n as f32);
             add(&[*slot as f32, *peace as u8 as f32, prey]);
             for d in &x.all {
@@ -421,6 +420,7 @@ impl Sim {
             for b in bots.digest() {
                 add(&b);
             }
+            add(&depot.digest());
         }
         for ((f, hull, ship, items, arm), press, ..) in ships {
             add(&[press.tonnes()]);
@@ -447,6 +447,7 @@ impl Sim {
             }
             for i in items.iter() {
                 add(&i.pos.to_array());
+                add(&[i.pack.len() as f32]);
             }
             // Bit patterns are as good as numbers here.
             add(bytemuck::cast_slice(&hull.counts));

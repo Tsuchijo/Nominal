@@ -330,7 +330,7 @@ pub fn frame(s: &Sim) -> Option<(impl Fn(Vec2) -> Option<Vec2> + '_, f32)> {
                 let mid = Vec2::new(m.size.x * 0.5, half);
                 project(s.lens(), s.head, m.place(mid + p * half) - s.pos)
             }
-            _ => Some(p),
+            _ => Some(s.on_visor(p)),
         },
         scale,
     ))
