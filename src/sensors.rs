@@ -1,4 +1,4 @@
-//! The sensor station beside the helm: what its three pages show, and what each
+//! The sensor station beside the helm: what its pages show, and what each
 //! place on the glass does. The radar itself is in track.rs. Everything here
 //! belongs to the ship, so everyone who looks at the glass sees the same page.
 use crate::{
@@ -7,14 +7,19 @@ use crate::{
     parts::TILE,
     ship::Device,
     sim::{Sim, DT},
-    track::{Target, LIST, RANGE},
+    track::{Target, RANGE},
     Volume,
 };
 use glam::{IVec3, Quat, Vec2, Vec3};
-/// Seconds that a life scan takes to reach the end of the sensors' range, and that
-/// its results stay up afterward.
+/// Seconds that the first sweep takes to reach the end of the sensors' range. They go
+/// on by themselves after that.
 const SWEEP: f32 = 4.;
-const KEEP: f32 = 30.;
+/// Seconds that the view takes to get from the radar to a ship on it.
+const FLY: f32 = 0.45;
+/// How often the model of another ship can be doubled in size, and how far out of it
+/// the way back to the radar is.
+const CLOSEST: f32 = 2.5;
+const LEAVE: f32 = -0.3;
 /// Seconds to click again on something dangerous.
 const SURE: f32 = 4.;
 /// Difference in pressure that makes a door dangerous to open, in atmospheres.
@@ -28,7 +33,7 @@ pub const VIDEO: (f32, Vec2) = (1., Vec2::new(32., 19.));
 /// Part of it that shows the model of the ship, in pixels: middle, and half its size.
 const MODEL: (Vec2, Vec2) = (Vec2::new(128., 69.), Vec2::new(122., 57.));
 /// The same for the model of another ship.
-const PORTRAIT: (Vec2, Vec2) = (Vec2::new(128., 56.), Vec2::new(122., 39.));
+const PORTRAIT: (Vec2, Vec2) = (Vec2::new(120., 98.), Vec2::new(72., 84.));
 /// Where the model is seen from to begin with, around and above, in radians.
 const FROM: [f32; 2] = [0.6, 0.65];
 /// The same for the radar, from behind and a little to one side.
@@ -47,22 +52,20 @@ pub const LEAF: usize = 21;
 pub const LAST: usize = 22;
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Page {
+    /// The radar, and up close what a scan tells about one of the ships on it.
     #[default]
     Radar,
     Rooms,
     Camera,
-    /// What a scan tells about the ship nearby.
-    Scan,
     /// What there is to do, and which of it the ring leads to.
     Tasks,
     /// The radio.
     Comms,
 }
-pub const PAGES: [(Page, &str); 6] = [
-    (Page::Radar, "RADAR"),
+pub const PAGES: [(Page, &str); 5] = [
+    (Page::Radar, "TACTICAL"),
     (Page::Rooms, "ROOMS"),
     (Page::Camera, "CAM"),
-    (Page::Scan, "SCAN"),
     (Page::Tasks, "MAP"),
     (Page::Comms, "COMM"),
 ];
@@ -88,13 +91,17 @@ pub fn wrap(text: &str, wide: usize) -> Vec<String> {
     out
 }
 /// First column of each tab, and how wide it is.
-pub const TABS: [(usize, usize); 6] = [(0, 6), (6, 6), (12, 4), (16, 5), (21, 6), (27, 5)];
+pub const TABS: [(usize, usize); 5] = [(0, 10), (10, 7), (17, 5), (22, 5), (27, 5)];
 /// Something on the glass that can be clicked.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Key {
     Page(Page),
     Contact(Target),
-    Scan,
+    /// Close to the ship that is looked at, or back to the radar.
+    Close(bool),
+    Layer(crate::scan::Layer),
+    /// Something on the model of another ship.
+    Part(crate::scan::Pick),
     /// A room on the model, by pod.
     Room(usize),
     Valve,
@@ -118,7 +125,7 @@ pub enum Key {
     /// Make the doors of somebody else's ship take orders from here.
     TakeOver,
     Next(i32),
-    /// A line in the list of a ship's parts.
+    /// A line in the list beside it.
     Entry(usize),
     /// A place on the map of the system.
     Course(usize),
@@ -149,7 +156,17 @@ pub struct Station {
     pub(crate) near: f32,
     /// From 0 for a close look at the room to 1 for the whole ship.
     wide: f32,
-    /// Seconds since a life scan began.
+    /// The page shows the ship that is looked at instead of the radar, how far the view
+    /// has got there from 0 to 1, and how often the model was doubled in size.
+    pub close: bool,
+    fly: f32,
+    zoom: f32,
+    /// What the model shows, and what is picked on it.
+    pub layer: crate::scan::Layer,
+    pub pick: Option<crate::scan::Pick>,
+    /// How much of each ship has been scanned, 0 to 1, by slot.
+    pub(crate) depth: [f32; crate::encounter::SHIPS],
+    /// Seconds since the sensors began to sweep.
     pub(crate) scan: Option<f32>,
     /// How far the model of the ship nearby has been turned.
     pose: [f32; 2],
@@ -157,11 +174,9 @@ pub struct Station {
     named: [bool; crate::encounter::SHIPS],
     /// The one that was looked at last.
     pub(crate) subject: Option<usize>,
-    /// What it is fitted with, seconds until that is looked at again, and the line
-    /// that is picked.
+    /// What it is fitted with, and seconds until that is looked at again.
     pub(crate) survey: Option<crate::scan::Survey>,
     pub(crate) look: f32,
-    pub(crate) pick: usize,
     /// Waiting for a second click, and for how long.
     sure: Option<(Key, f32)>,
 }
@@ -174,7 +189,7 @@ impl Station {
     }
     /// There is another ship by that number now.
     pub(crate) fn forget(&mut self, slot: usize) {
-        self.named[slot] = false;
+        (self.named[slot], self.depth[slot]) = (false, 0.);
         self.subject = None;
     }
 }
@@ -229,6 +244,10 @@ pub struct Model {
     above: (f32, f32),
 }
 impl Model {
+    /// The same somewhere else on the glass and in another size.
+    pub fn moved(self, at: Vec2, size: f32) -> Self {
+        Self { at, size, ..self }
+    }
     /// A place in tiles, on the glass, and how near it is.
     pub fn place(&self, t: Vec3) -> (Vec2, f32) {
         let q = t - self.middle;
@@ -520,11 +539,13 @@ impl Sim {
     }
     pub(crate) fn step_station(&mut self) {
         let on = self.sensing();
-        // The better sensors do not let go of what they found.
-        let keep = self.life_sensor() || self.system_sensor() || self.defense_sensor();
+        let any = self.subject().is_some() && matches!(self.lock, Some(Target::Ship(_)));
         let n = &mut self.nav;
-        n.scan = n.scan.map(|t| t + DT);
-        n.scan = n.scan.filter(|t| on && (keep || *t < SWEEP + KEEP));
+        // Nobody has to ask for a sweep.
+        n.scan = on.then(|| n.scan.map_or(0., |t| t + DT));
+        n.close &= any;
+        let way = if n.close { DT / FLY } else { -DT / FLY };
+        n.fly = (n.fly + way).clamp(0., 1.);
         n.sure = n.sure.map(|(k, t)| (k, t - DT)).filter(|s| s.1 > 0.);
         self.step_scan();
     }
@@ -548,10 +569,16 @@ impl Sim {
         // Equipment sticks out past the rooms.
         let r = far.fold(0., f32::max) + 1.;
         let tall = r * above.0 + ((hi.y - lo.y) * 0.5 + 0.8) * above.1;
+        let size = (PORTRAIT.1.x / r).min(PORTRAIT.1.y / tall);
+        // It comes closer from where it was on the radar, and up close the picked part
+        // is in the middle.
+        let (n, fly) = (&self.nav, self.nav.fly);
+        let share = n.zoom.clamp(0., 1.);
+        let to = self.picked_at().unwrap_or(middle);
         Model {
             at: PORTRAIT.0,
-            middle,
-            size: (PORTRAIT.1.x / r).min(PORTRAIT.1.y / tall),
+            middle: middle.lerp(to, share),
+            size: size * crate::maths::powf(2., n.zoom) * (0.1 + 0.9 * fly * fly * (3. - 2. * fly)),
             around: (crate::maths::sin(a), crate::maths::cos(a)),
             above,
         }
@@ -679,8 +706,9 @@ impl Sim {
         }
         match self.nav.page {
             Page::Radar if !self.sensing() => None,
-            Page::Radar if row == 1 && u >= 21. => Some(Key::Turn),
-            Page::Radar if row >= LIST.0 + LIST.1 => Some(Key::Scan),
+            Page::Radar if row == 23 && u < 16. => Some(Key::Turn),
+            Page::Radar if row == 23 => self.subject().map(|_| Key::Close(!self.nav.close)),
+            Page::Radar if self.nav.close => self.scan_key(u, v),
             Page::Radar => self.radar_pick(u, v).map(Key::Contact),
             Page::Rooms => {
                 let left = u < 16.;
@@ -702,15 +730,6 @@ impl Sim {
             Page::Camera if row == 22 => Some(Key::Next(if u < 16. { -1 } else { 1 })),
             Page::Camera if row >= 23 => Some(Key::View),
             Page::Camera => None,
-            Page::Scan if row >= 23 => Some(Key::Scan),
-            Page::Scan if row == 1 && u >= 21. => Some(Key::Turn),
-            Page::Scan => {
-                let n = self.survey_of_other()?.entries.len();
-                let (first, rows) = crate::scan::ROWS;
-                let at = row.checked_sub(first).filter(|k| *k < rows)?;
-                let at = at + self.listed_part().1;
-                (at < n).then_some(Key::Entry(at))
-            }
             Page::Tasks if row == VIEWS => Some(Key::Galaxy(u >= 16.)),
             Page::Tasks if row == DEPART => match self.gate_ahead() {
                 Some(_) => Some(Key::Warp),
@@ -752,7 +771,10 @@ impl Sim {
     /// T or the wheel: along the contacts, or from room to room.
     pub fn leaf(&mut self, by: i32) {
         if self.nav.page == Page::Radar {
-            return self.cycle(by);
+            return match self.nav.close {
+                true => self.next_line(by),
+                false => self.cycle(by),
+            };
         }
         if matches!(self.nav.page, Page::Tasks | Page::Comms) {
             if self.nav.page == Page::Tasks {
@@ -766,12 +788,6 @@ impl Sim {
             }
             return;
         }
-        if self.nav.page == Page::Scan {
-            let n = self.nav.survey.as_ref().map_or(0, |s| s.entries.len());
-            let at = self.listed_part().0 as i32 + by;
-            self.nav.pick = at.rem_euclid(n.max(1) as i32) as usize;
-            return;
-        }
         let all = self.rooms();
         let Some(room) = self.chosen() else { return };
         let at = all.iter().position(|r| *r == room).unwrap_or(0) as i32;
@@ -781,8 +797,8 @@ impl Sim {
     /// Turn the model, around and up.
     fn spin(&mut self, by: [f32; 2]) {
         let (t, from) = match self.nav.page {
+            Page::Radar if self.nav.close => (&mut self.nav.pose, FROM),
             Page::Radar => (&mut self.nav.swing, BEHIND),
-            Page::Scan => (&mut self.nav.pose, FROM),
             _ => (&mut self.nav.turn, FROM),
         };
         t[0] = crate::maths::wrap(t[0] + by[0]);
@@ -796,16 +812,24 @@ impl Sim {
             let by = axes.y * SPIN * DT;
             if self.nav.page == Page::Rooms {
                 self.nav.wide = (self.nav.wide - by).clamp(0., 1.);
+            } else if by != 0. && self.nav.page == Page::Radar && self.nav.close {
+                self.nav.zoom = (self.nav.zoom + by).min(CLOSEST);
+                if self.nav.zoom < LEAVE {
+                    self.press(Key::Close(false));
+                }
             } else if by != 0. && self.nav.page == Page::Radar {
                 self.zoom_radar(by);
             }
         }
     }
-    pub(crate) fn turned(&self) -> [f32; 9] {
+    pub(crate) fn turned(&self) -> [f32; 14] {
         let ([a, b], [c, d]) = (self.nav.turn, self.nav.swing);
         let [e, f] = self.nav.pose;
-        let pick = self.nav.pick as f32;
-        [a, b, self.nav.wide, c, d, self.nav.near, e, f, pick]
+        let n = &self.nav;
+        let pick = n.pick.map_or(-1., |p| p.number());
+        let (close, layer) = (n.close as u8 as f32, n.layer as u8 as f32);
+        let depth: f32 = n.depth.iter().sum();
+        [a, b, n.wide, c, d, n.near, e, f, pick, close, layer, depth, n.fly, n.zoom]
     }
     /// Whether the model shows the whole ship rather than one room.
     pub fn wide(&self) -> bool {
@@ -870,11 +894,29 @@ impl Sim {
                 self.notify(format!("ALL DOORS OF THE SHIP {now}"));
             }
             Key::Page(p) => self.nav.page = p,
-            Key::Contact(t) => self.set_lock(Some(t)),
-            Key::Scan => {
-                self.nav.scan = Some(0.);
-                self.notify("SCANNING");
+            Key::Contact(t) => {
+                if self.lock != Some(t) {
+                    self.nav.pick = None;
+                    self.set_lock(Some(t));
+                }
+                // Straight to a ship, since that is what there is to see more of.
+                self.press(Key::Close(matches!(t, Target::Ship(_))));
             }
+            Key::Close(on) => {
+                if on && !self.nav.close {
+                    self.nav.zoom = 0.;
+                }
+                self.nav.close = on;
+                // Looking at a ship is what scans it, so it has to stay the same one.
+                if let Some(o) = self.subject().filter(|_| on) {
+                    let to = Target::Ship(o.slot);
+                    if self.lock != Some(to) {
+                        self.set_lock(Some(to));
+                    }
+                }
+            }
+            Key::Layer(l) => (self.nav.layer, self.nav.pick) = (l, None),
+            Key::Part(p) => self.nav.pick = Some(p),
             Key::Room(pod) => (self.nav.room, self.nav.door) = (pod, None),
             Key::Turn => self.spin([std::f32::consts::FRAC_PI_4, 0.]),
             Key::Zoom => self.nav.wide = if self.nav.wide > 0.5 { 0. } else { 1. },
@@ -888,7 +930,7 @@ impl Sim {
                 }
             }
             Key::Next(by) => self.leaf(by),
-            Key::Entry(n) => self.nav.pick = n,
+            Key::Entry(n) => self.pick_line(n),
             Key::Course(k) => self.chart(k),
             Key::System(n) => self.chart_system(n),
             Key::Galaxy(on) => self.nav.galaxy = on,

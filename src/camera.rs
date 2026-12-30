@@ -90,7 +90,7 @@ impl Sim {
             let hull = self.cameras().into_iter().map(Feed::Hull);
             let nav = self.ship.pods.iter().any(|p| p.mount.nav.is_some());
             // The rest are of no use without somebody at the glass.
-            let pages = PAGES.iter().take(4).filter(|_| nav).map(|p| Feed::Page(p.0));
+            let pages = PAGES.iter().take(3).filter(|_| nav).map(|p| Feed::Page(p.0));
             let all = hull.chain(pages).chain(self.first_feed());
             let all = all.chain(self.feeds(Desk::Guns));
             return all.chain(self.feeds(Desk::Drones)).collect();

@@ -5,13 +5,13 @@ use nominal::{
     sensors::{Model, Page},
     ship::Role,
     sim::{Mode, Sim},
-    track::{Blip, Target, LIST, SCREEN},
+    track::{Blip, Scope, Target, LEFT, LIST, SCREEN},
 };
 /// Pixels of the picture to one of the characters over it. Places are given in the
 /// latter.
 const FINE: usize = 3;
-const WIDE: usize = SCREEN.0 * FINE;
-const TALL: usize = SCREEN.1 * FINE;
+pub const WIDE: usize = SCREEN.0 * FINE;
+pub const TALL: usize = SCREEN.1 * FINE;
 /// Words in the picture. Each pixel has four bits: 7 levels of light, and whether
 /// it is orange.
 pub const PICTURE: usize = WIDE * TALL / 8;
@@ -98,6 +98,66 @@ impl Picture<'_> {
             }
         }
     }
+    /// A box of one light, whatever was there. Places are in columns and rows.
+    pub fn plate(&mut self, col: f32, row: f32, wide: f32, tall: f32, hot: bool, light: u32) {
+        let fine = |v: f32, most: usize| ((v * 24.).round().max(0.) as usize).min(most);
+        let word = light | (hot as u32) << 3;
+        for y in fine(row, TALL)..fine(row + tall, TALL) {
+            for x in fine(col, WIDE)..fine(col + wide, WIDE) {
+                let (k, shift) = (y * WIDE + x, (y * WIDE + x) % 8 * 4);
+                self.0[k / 8] = self.0[k / 8] & !(15 << shift) | word << shift;
+            }
+        }
+    }
+    /// Small print, two letters to a column. Dark letters go on a plate.
+    pub fn text(&mut self, col: f32, row: f32, hot: bool, dark: bool, text: &str) {
+        thread_local!(static FONT: fontdue::Font = {
+            let bytes: &[u8] = include_bytes!("../assets/fonts/VT323-Regular.ttf");
+            fontdue::Font::from_bytes(bytes, Default::default()).expect("a font")
+        });
+        const PX: f32 = 30.;
+        FONT.with(|font| {
+            let base = (row * 24.) as i32 + 12 + font.metrics('H', PX).height as i32 / 2;
+            for (n, c) in text.chars().enumerate().filter(|c| c.1 != ' ') {
+                let (m, bits) = font.rasterize(c, PX);
+                let left = (col * 24.) as i32 + 12 * n as i32 + m.xmin;
+                let top = base - m.ymin - m.height as i32;
+                for (k, v) in bits.iter().enumerate().filter(|b| *b.1 > 0) {
+                    let (x, y) = (left + (k % m.width) as i32, top + (k / m.width) as i32);
+                    if !(0..WIDE as i32).contains(&x) || !(0..TALL as i32).contains(&y) {
+                        continue;
+                    }
+                    let share = *v as f32 / 255.;
+                    if !dark {
+                        self.put(x, y, hot, 7. * share, false);
+                        continue;
+                    }
+                    let k = y as usize * WIDE + x as usize;
+                    let shift = k % 8 * 4;
+                    let old = self.0[k / 8] >> shift & 7;
+                    let new = (old as f32 * (1. - share)).round() as u32;
+                    self.0[k / 8] = self.0[k / 8] & !(7 << shift) | new << shift;
+                }
+            }
+        });
+    }
+    /// A line of a list, `wide` letters across, with a note at its right end.
+    #[allow(clippy::too_many_arguments)]
+    pub fn entry(&mut self, col: f32, row: f32, wide: usize, look: Print, name: &str, note: &str) {
+        let columns = wide as f32 * 0.5;
+        let (hot, dark) = (matches!(look, Print::Hot | Print::HotPicked), matches!(look, Print::Picked | Print::HotPicked));
+        let light = match look {
+            Print::Plain => 0,
+            Print::Picked | Print::HotPicked => 6,
+            _ => 2,
+        };
+        self.plate(col, row, columns, 1., false, 0);
+        self.plate(col, row + 0.04, columns, 0.92, hot, light);
+        let room = wide - 1 - if note.is_empty() { 0 } else { note.len() + 1 };
+        let name: String = name.chars().take(room).collect();
+        self.text(col + 0.25, row, hot, dark, name.trim_end());
+        self.text(col + columns - 0.25 - note.len() as f32 * 0.5, row, hot, dark, note);
+    }
     /// Wipe everything over the tabs, over the button below them from a column on,
     /// and from a row on down.
     pub fn keep(&mut self, bottom: usize, button: usize) {
@@ -138,6 +198,27 @@ impl Picture<'_> {
             let corner = p + s * r;
             self.line(corner, corner - Vec2::X * s.x * r * 0.6, hot, 1);
             self.line(corner, corner - Vec2::Y * s.y * r * 0.6, hot, 1);
+        }
+    }
+}
+/// How a line of a list looks.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Print {
+    /// Only letters.
+    Plain,
+    /// It can be clicked.
+    Row,
+    Hot,
+    Picked,
+    HotPicked,
+}
+impl Print {
+    pub fn of(hot: bool, picked: bool) -> Self {
+        match (hot, picked) {
+            (false, false) => Print::Row,
+            (true, false) => Print::Hot,
+            (false, true) => Print::Picked,
+            (true, true) => Print::HotPicked,
         }
     }
 }
@@ -192,8 +273,56 @@ pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
     }
     let all = s.contacts();
     let scope = s.scope(&all);
-    let (scale, m) = (scope.scale, &scope.model);
+    if s.nav.close {
+        crate::glass::ship(h, s);
+    }
     let mut p = Picture(h.picture());
+    if s.nav.close {
+        // The radar stays in the corner, so that nobody sneaks up.
+        let share = 32. / scope.model.size.max(32.);
+        let model = scope.model.moved(Vec2::new(LEFT * 4. + 1., 146.), scope.model.size * share);
+        p.plate(0., (LIST.0 + s.rows()) as f32, LEFT, 10., false, 0);
+        sphere(&mut p, s, &all, &Scope { model, ..scope }, true);
+    } else {
+        sphere(&mut p, s, &all, &scope, false);
+    }
+    // The contacts, at the left.
+    let aimed = s.radar_aim();
+    let wide = LEFT as usize * 2;
+    let clear = if s.nav.close { LEFT } else { 32. };
+    p.plate(0., 1., clear, 1., false, 0);
+    p.entry(0., LIST.0 as f32 - 1., wide, Print::Plain, "CONTACTS", "M");
+    let top = s.listed(&all);
+    for (k, b) in all.iter().skip(top).take(s.rows()).enumerate() {
+        let locked = s.lock == Some(b.target);
+        let look = Print::of(hostile(s, b), locked || aimed == Some(b.target));
+        let look = if locked { Print::HotPicked } else { look };
+        p.entry(0., (LIST.0 + k) as f32, wide, look, b.name, &format!("{:.0}", b.range));
+    }
+    if all.is_empty() {
+        p.entry(0., LIST.0 as f32, wide, Print::Plain, "NONE IN 2 KM", "");
+    }
+    if !s.nav.close {
+        crate::glass::contact(&mut p, s, &all, scope.scale);
+    }
+    p.plate(0., 0., 32., 1., false, 0);
+    p.plate(0., 23., 32., 1., false, 0);
+    h.cells(ID, 23, 0, 4, &format!("{:^16}", "TURN VIEW"));
+    if s.subject().is_some() {
+        let text = if s.nav.close { "BACK TO RADAR" } else { "LOOK AT SHIP" };
+        h.cells(ID, 23, 16, 3, &format!("{text:^16}"));
+    }
+}
+fn hostile(s: &Sim, b: &Blip) -> bool {
+    match b.target {
+        Target::Ship(n) => !s.friendly(n) && b.life != Some(0),
+        Target::Torpedo(_) | Target::Person(_) => true,
+        _ => false,
+    }
+}
+/// The sphere with everything on it, or a small one with only the most important.
+fn sphere(p: &mut Picture, s: &Sim, all: &[Blip], scope: &Scope, small: bool) {
+    let (scale, m) = (scope.scale, &scope.model);
     // The ship's own plane, and the sphere around it.
     let (x, y, z) = (Vec3::X, Vec3::Y, Vec3::Z);
     let rim: Vec<Vec2> = (0..60)
@@ -220,12 +349,13 @@ pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
     p.tint(&[nose, dart(-0.9, 0., 1.), tail], false, 5.);
     p.stroke(tail, dart(0., 0.8, 1.), false, 7., 2., 0.);
     p.stroke(dart(0., 0.8, 1.), nose, false, 7., 1.5, 0.);
-    let reach = s.scanned();
-    if let Some(r) = reach.filter(|r| s.scanning() && *r < scale) {
-        // The scan is a sphere that grows.
-        let r = r / scale;
+    if let Some(r) = s.scanned().filter(|_| !small) {
+        // The sweep is a sphere that grows, over and over.
+        let r = if s.scanning() { r / scale } else { (s.timer / 5.).fract() * 1.6 };
         for (a, b) in [(x, z), (x, y), (z, y)] {
-            p.ring(m, a * r, b * r, 7., false);
+            if r < 1. {
+                p.ring(m, a * r, b * r, 5. * (1. - r) + 1., false);
+            }
         }
     }
     let aimed = s.radar_aim();
@@ -234,8 +364,8 @@ pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
             continue;
         };
         let locked = s.lock == Some(b.target);
-        if b.target == Target::Gate {
-            gate(&mut p, s, m, scale, b, locked);
+        if b.target == Target::Gate && !small {
+            gate(p, s, m, scale, b, locked);
             if locked {
                 p.frame(tip, 8., true);
             } else if aimed == Some(b.target) {
@@ -243,61 +373,19 @@ pub fn draw(h: &mut Hud, s: &Sim, page: Page) {
             }
             continue;
         }
-        let hot = match b.target {
-            Target::Ship(n) => locked || !s.friendly(n),
-            Target::Torpedo(_) | Target::Person(_) => true,
-            _ => locked,
-        };
+        let hot = locked || hostile(s, b);
         // Down to the ship's plane, with a small circle there.
         p.stroke(foot, tip, hot, 5., 1.6, 0.);
         p.spot(foot, 1., hot, 4.);
         let size = if matches!(b.target, Target::Ship(_)) { 3.2 } else { 1.7 };
+        let size = if small { size * 0.7 } else { size };
         p.spot(tip, size * (1. + near * 0.25), hot, 7.);
         if locked {
-            p.frame(tip, 8., true);
+            p.frame(tip, if small { 5. } else { 8. }, true);
         } else if aimed == Some(b.target) {
             p.frame(tip, 8., false);
         }
     }
-    // Nothing of it goes over the text.
-    p.keep(8 * (LIST.0 - 1), 0);
-    let rim = format!(" RIM {scale:.0} M");
-    h.screen(4, 1, 1, &format!("{rim:12}{:>3} NEAR", all.len()));
-    h.cells(ID, 1, 21, 4, " TURN VIEW ");
-    h.screen(4, LIST.0 - 1, 5, " CONTACT     LIFE  RANGE CLOSING");
-    let top = s.listed(&all);
-    for (k, b) in all.iter().skip(top).take(LIST.1).enumerate() {
-        let locked = s.lock == Some(b.target);
-        let style = match (locked, aimed == Some(b.target)) {
-            (true, _) => 2,
-            (_, true) => 3,
-            _ => 4,
-        };
-        let life = match b.life {
-            Some(0) => "NONE".into(),
-            Some(n) => format!("{n:>3}"),
-            None => String::new(),
-        };
-        let mark = if locked { '>' } else { ' ' };
-        h.screen(
-            4,
-            LIST.0 + k,
-            style,
-            &format!(
-                "{mark}{:12.12}{life:4}{:5.0} M{:+8.1}",
-                b.name, b.range, b.closing
-            ),
-        );
-    }
-    if all.is_empty() {
-        h.screen(4, LIST.0 + 1, 1, "     NOTHING WITHIN 2 KM");
-    }
-    let text = match reach {
-        Some(m) if s.scanning() => format!("       SCANNING   {m:4.0} M"),
-        Some(_) => "   SCAN DONE   /   SCAN AGAIN".into(),
-        None => "         SCAN ALL SHIPS".into(),
-    };
-    h.screen(4, 23, 3, &text);
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {

@@ -15,6 +15,7 @@ use winit::window::Window;
 mod desktop;
 mod diagnostics;
 mod glass;
+mod holo;
 mod hud;
 mod outline;
 mod paint;
@@ -1916,7 +1917,7 @@ fn drone_view(s: &mut Sim, view: &str) {
 fn asteroid_view(s: &mut Sim, view: &str) {
     use nominal::{
         parts::{Design, HULLS},
-        sensors::{Key, Page},
+        sensors::Key,
     };
     let scan = view == "asteroid-scan";
     let name = if scan { "GUNSHIP" } else { "SALVAGE TUG" };
@@ -1977,10 +1978,9 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             (s.pos, s.head) = (nav.seat, nav.facing);
             s.mode = Mode::Console(Role::Nav);
-            s.press(Key::Page(Page::Scan));
+            s.press(Key::Close(true));
             step(s, 2);
-            s.press(Key::Scan);
-            step(s, 200);
+            step(s, 500);
         }
         _ => {
             for k in 0..s.piles.len() {
@@ -3371,7 +3371,8 @@ fn custom_view(
         // A gunner looking at a hostile ship with a life sensor aboard, and what the
         // scan itself shows with every sensor.
         "cover" | "cover-inside" | "cover-firing" | "outlines" | "outlines-helm"
-        | "outlines-room" | "nav-scan" => {
+        | "outlines-room" | "nav-scan" | "nav-scan-part" | "nav-scan-crew" | "nav-scan-doors"
+        | "nav-scan-value" | "nav-scan-zoom" | "nav-scan-hit" => {
             let text = nominal::parts::HULLS.iter().find(|p| p.0 == "GUNSHIP");
             let design = nominal::parts::Design::from_text(text.unwrap().1).expect("a ship");
             *s = Sim::hunt(&design, 7, 0, false);
@@ -3381,8 +3382,7 @@ fn custom_view(
             s.pos = nav.seat;
             s.head = nav.facing;
             s.mode = Mode::Console(Role::Nav);
-            s.press(Key::Scan);
-            s.press(Key::Page(Page::Scan));
+            s.press(Key::Close(true));
             let hold = |s: &mut Sim, n: usize| {
                 for _ in 0..n {
                     let far = match view {
@@ -3402,7 +3402,33 @@ fn custom_view(
                     s.step(Default::default());
                 }
             };
-            hold(s, 60);
+            hold(s, if view == "nav-scan-part" { 160 } else { 600 });
+            use nominal::scan::Layer;
+            if view == "nav-scan-hit" {
+                let o = s.other.as_mut().unwrap();
+                let c = o.ship.pods[0].center;
+                for k in 0..3 {
+                    let at = c + Vec3::new(20., 0., 60. * k as f32 - 30.);
+                    o.hull.cut(at, at + Vec3::Y * 90., 14.);
+                }
+            }
+            match view {
+                "nav-scan-crew" => s.press(Key::Layer(Layer::Crew)),
+                "nav-scan-doors" => s.press(Key::Layer(Layer::Doors)),
+                "nav-scan-value" => s.press(Key::Layer(Layer::Value)),
+                _ => {}
+            }
+            if view != "nav-scan" && view.starts_with("nav-scan-") && view != "nav-scan-part" {
+                s.leaf(1);
+            }
+            if view == "nav-scan-hit" {
+                s.press(Key::Layer(Layer::Crew));
+            }
+            if view == "nav-scan-zoom" {
+                for _ in 0..50 {
+                    s.step(nominal::flight::Input { axes: Vec3::Y, ..Default::default() });
+                }
+            }
             let desk = |s: &mut Sim, role| {
                 let pod = s.ship.pods.iter().position(|p| p.spec.role == role);
                 s.station = pod.expect("a desk");
@@ -3514,7 +3540,6 @@ fn custom_view(
                 .copied()
                 .find(|r| !matches!(s.ship.pods[*r].system, System::Helm));
             let room = room.unwrap_or(0);
-            s.press(Key::Scan);
             if view == "nav-radar" {
                 s.press(Key::Page(Page::Radar));
                 s.press(Key::Turn);
