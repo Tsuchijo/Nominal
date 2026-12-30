@@ -3115,9 +3115,16 @@ fn custom_view(
             game.yard = Some(e);
             game.show_yard(true);
         }
-        // The choice of a ship, with an optional number of one.
-        "start" => {
+        // The main menu, with an optional number of a ship, and with a crew to be.
+        "start" | "start-host" => {
             let mut e = Editor::start();
+            if view == "start-host" {
+                game.notes = vec![
+                    (3, "WAITING FOR A FRIEND TO JOIN".into()),
+                    (3, "ONLINE CODE  K7QM-2XPD-9RTA    C COPIES IT".into()),
+                    (4, "SAME NETWORK: PRESS J, OR TYPE 192.168.1.20".into()),
+                ];
+            }
             e.browse(part.and_then(|p| p.parse().ok()).unwrap_or(0));
             while e.glide() {}
             game.yard = Some(e);

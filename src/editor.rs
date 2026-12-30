@@ -31,19 +31,49 @@ pub enum Act {
     /// Play with a friend on the same network.
     Host,
     Join,
+    /// Try out weapons, with nothing at stake.
+    Range,
+    Quit,
     /// One of the ships that a run can begin with.
     Ship(usize),
 }
-/// Buttons on the screen where a run begins, and the ships to choose from: how many
-/// rows each takes, from which on.
-pub const START: [(usize, usize, &str, Act); 3] = [
-    (40, 50, " ENTER  BEGIN THE RUN ", Act::Launch),
-    (32, 2, " H  HOST A CREW ", Act::Host),
-    (51, 2, " J  JOIN A CREW ", Act::Join),
+/// A line of the main menu.
+pub struct Entry {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub note: &'static str,
+    pub act: Act,
+}
+const fn entry(key: &'static str, label: &'static str, note: &'static str, act: Act) -> Entry {
+    Entry { key, label, note, act }
+}
+pub const START: [Entry; 5] = [
+    entry("ENTER", "BEGIN THE RUN", "WITH THE SHIP BELOW", Act::Launch),
+    entry("H", "HOST A CREW", "A FRIEND USES A CODE", Act::Host),
+    entry("J", "JOIN A CREW", "FLY WITH A FRIEND", Act::Join),
+    entry("G", "GUN RANGE", "TEST GUNS AND TOOLS", Act::Range),
+    entry("F10", "QUIT", "BACK TO THE DESKTOP", Act::Quit),
 ];
-pub const SHIPS: (usize, usize) = (6, 7);
-/// How wide they are.
-pub const CHOICE: usize = 28;
+/// Where text controls are, in letters.
+pub struct Place {
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub h: usize,
+}
+impl Place {
+    fn holds(&self, x: usize, y: usize) -> bool {
+        (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
+    }
+}
+/// Where a line of the main menu is.
+pub const fn line_place(n: usize) -> Place {
+    Place { x: 4, y: 14 + 4 * n, w: 28, h: 3 }
+}
+/// And one of the ships to choose from.
+pub const fn ship_place(n: usize) -> Place {
+    Place { x: 4 + 31 * n, y: 44, w: 30, h: 5 }
+}
 /// Text buttons as (column, row, label), on the 100 x 56 glyph screen.
 pub const BUTTONS: [(usize, usize, &str, Act); 11] = [
     (73, 39, " ENTER   ORDER THIS SHIP ", Act::Launch),
@@ -108,6 +138,9 @@ const STEEP: f32 = -0.95;
 pub struct Editor {
     /// Which of the ships to begin with is shown, before a run. None in the yard.
     pub first: Option<usize>,
+    /// Line of the main menu that Enter picks, and what the mouse is on there.
+    pub marked: usize,
+    pub over: Option<Act>,
     pub design: Design,
     pub pick: usize,
     pub turn: usize,
@@ -163,9 +196,25 @@ impl Editor {
         let n = self.first.unwrap_or(0) as i32 + by;
         self.act(Act::Ship(n.rem_euclid(STARTERS.len() as i32) as usize));
     }
+    /// Move along the main menu.
+    pub fn mark(&mut self, by: i32) {
+        self.marked = (self.marked as i32 + by).rem_euclid(START.len() as i32) as usize;
+    }
+    /// The mouse is on this in the main menu.
+    pub fn hover(&mut self, hit: Option<Hit>) {
+        self.over = match hit {
+            Some(Hit::Act(a)) => Some(a),
+            _ => None,
+        };
+        if let Some(n) = START.iter().position(|l| Some(l.act) == self.over) {
+            self.marked = n;
+        }
+    }
     pub fn new(design: Design) -> Self {
         let mut e = Self {
             first: None,
+            marked: 0,
+            over: None,
             run: design.parts.last().map_or(0, |p| p.run),
             design,
             pick: 0,
@@ -473,7 +522,9 @@ impl Editor {
     }
     fn camera(&self) -> (Vec3, Quat) {
         let head = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(self.pitch);
-        (self.focus + head * Vec3::Z * self.distance, head)
+        // In the main menu the ship is between the lists, above the ones to choose from.
+        let off = if self.first.is_some() { Vec3::new(-0.055, -0.12, 1.38) } else { Vec3::Z };
+        (self.focus + head * off * self.distance, head)
     }
     /// Height above which the cutaway hides the ship, in design cells.
     fn ceiling(&self) -> Option<f32> {
@@ -533,12 +584,11 @@ impl Editor {
     pub fn control(&self, x: usize, y: usize) -> Option<Hit> {
         let on = |b: &&(usize, usize, &str, Act)| b.1 == y && (b.0..b.0 + b.2.len()).contains(&x);
         if self.first.is_some() {
-            let ship = y.checked_sub(SHIPS.0).filter(|r| r % SHIPS.1 < SHIPS.1 - 1);
-            let ship = ship.map(|r| r / SHIPS.1).filter(|n| *n < STARTERS.len());
-            if let Some(n) = ship.filter(|_| (PALETTE_X..PALETTE_X + CHOICE).contains(&x)) {
+            if let Some(n) = (0..STARTERS.len()).find(|n| ship_place(*n).holds(x, y)) {
                 return Some(Hit::Act(Act::Ship(n)));
             }
-            return START.iter().find(on).map(|b| Hit::Act(b.3));
+            let line = (0..START.len()).find(|n| line_place(*n).holds(x, y));
+            return line.map(|n| Hit::Act(START[n].act));
         }
         if (PALETTE_X..PALETTE_X + PALETTE_WIDTH).contains(&x) {
             if y == SEARCH_Y {
@@ -1116,7 +1166,7 @@ impl Editor {
                 self.design = starter(n);
                 self.stale = true;
             }
-            Act::Launch | Act::Leave | Act::Host | Act::Join => {}
+            Act::Launch | Act::Leave | Act::Host | Act::Join | Act::Range | Act::Quit => {}
         }
     }
 }

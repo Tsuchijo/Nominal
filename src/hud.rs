@@ -53,6 +53,7 @@ pub struct Hud {
     pub tags: Vec<Tag>,
     /// Lists at the left and at the right, with small letters: style, name and value.
     pub lists: [Vec<(u32, String, String)>; 2],
+    pub menu: Option<Menu>,
 }
 impl Hud {
     fn new() -> Self {
@@ -60,6 +61,7 @@ impl Hud {
             grid: vec![0; WORDS],
             tags: Vec::new(),
             lists: Default::default(),
+            menu: None,
         }
     }
     /// All text on the grids, and pictures.
@@ -118,29 +120,25 @@ impl Hud {
         }
     }
 }
-/// The ships to begin with, around a view of the one that is chosen.
-fn start(h: &mut Hud, s: &Sim, e: &Editor, chosen: usize) {
+/// What is on the main menu besides its fixed lines.
+pub struct Menu {
+    /// The line that Enter picks, the ship, and the one that the mouse is on.
+    pub marked: usize,
+    pub ship: usize,
+    pub over: Option<usize>,
+    /// What sets the ship apart, and its numbers.
+    pub gear: Vec<(String, String)>,
+    pub facts: Vec<(String, String)>,
+    /// About the crew, and what has just happened.
+    pub notes: Vec<(u32, String)>,
+    pub message: String,
+}
+/// The main menu, around a view of the ship to begin with. The look of paint.rs sets it
+/// in type, and the classic one shows it on the grid.
+fn start(h: &mut Hud, s: &Sim, e: &Editor, chosen: usize, notes: &[(u32, String)]) {
     use nominal::{
-        editor::{Act, CHOICE, PALETTE_X, SHIPS, START},
+        editor::{line_place, ship_place, Act, START},
         parts::STARTERS,
-        sensors::wrap,
-    };
-    h.line(2, 2, 3, " NOMINAL   /   PICK A SHIP ");
-    for (n, (name, note, _)) in STARTERS.iter().enumerate() {
-        let row = SHIPS.0 + n * SHIPS.1;
-        let on = n == chosen;
-        let put = |h: &mut Hud, k: usize, style, text: &str| {
-            h.line(PALETTE_X, row + k, style, &format!(" {text:0$.0$} ", CHOICE - 2));
-        };
-        put(h, 0, if on { 3 } else { 4 }, &format!("{} {name}", n + 1));
-        for (k, l) in wrap(note, CHOICE - 2).iter().take(3).enumerate() {
-            put(h, k + 1, if on { 1 } else { 4 }, l);
-        }
-    }
-    let mut row = SHIPS.0;
-    let mut side = |h: &mut Hud, style, text: String| {
-        h.line(73, row, style, &format!("{text:25.25}"));
-        row += 1;
     };
     // What sets her apart, and how much of it.
     let known = ["ROBOT_ARM", "HANGAR", "CARGO_BAY", "DRONE_BAY", "POINT_DEFENSE"];
@@ -154,24 +152,50 @@ fn start(h: &mut Hud, s: &Sim, e: &Editor, chosen: usize) {
             None => all.push((m.name, 1)),
         }
     }
-    side(h, 1, " SHE CARRIES".into());
-    for (name, n) in all {
-        side(h, 4, format!(" {name:19}{n:4}"));
-    }
-    side(h, 1, " THE SHIP".into());
     let thirst = s.mass * nominal::tune::RUN_JUMP.get();
     let fuel = s.ship.tankage();
-    side(h, 4, format!(" MASS       {:9.0} T", s.mass));
-    side(h, 4, format!(" FUEL       {fuel:9.0} T"));
-    side(h, 4, format!(" JUMP RANGE {:8.0} AU", fuel / thirst.max(0.01)));
-    side(h, 4, format!(" PLACES FOR ITEMS {:5}", s.slots.len()));
-    for (x, y, label, act) in START {
-        h.line(x, y, if act == Act::Launch { 3 } else { 4 }, label);
+    let facts = [
+        ("MASS", format!("{:.0} T", s.mass)),
+        ("FUEL", format!("{fuel:.0} T")),
+        ("JUMP RANGE", format!("{:.0} AU", fuel / thirst.max(0.01))),
+        ("PLACES FOR ITEMS", s.slots.len().to_string()),
+    ];
+    let menu = Menu {
+        // With a crew, Enter only ever begins.
+        marked: if notes.is_empty() { e.marked } else { 0 },
+        ship: chosen,
+        over: match e.over {
+            Some(Act::Ship(n)) => Some(n),
+            _ => None,
+        },
+        gear: all.into_iter().map(|(name, n)| (name.to_owned(), n.to_string())).collect(),
+        facts: facts.map(|(name, v)| (name.to_owned(), v)).into(),
+        notes: notes.to_vec(),
+        message: e.message.clone(),
+    };
+    h.line(4, 2, 3, " NOMINAL ");
+    for (n, l) in START.iter().enumerate() {
+        let (p, on) = (line_place(n), n == menu.marked);
+        let w = p.w - 2;
+        h.line(p.x, p.y, if on { 3 } else { 4 }, &format!(" {:6}{:2$.2$} ", l.key, l.label, w - 6));
+        h.line(p.x, p.y + 1, if on { 1 } else { 4 }, &format!(" {:6}{:2$.2$} ", "", l.note, w - 6));
     }
-    if !e.message.is_empty() {
-        h.center(48, 4, &format!(" {} ", e.message));
+    for (n, (name, note, _)) in STARTERS.iter().enumerate() {
+        let (p, on) = (ship_place(n), n == chosen);
+        let w = p.w - 2;
+        h.line(p.x, p.y, if on { 3 } else { 4 }, &format!(" {} {name:1$.1$} ", n + 1, w - 2));
+        for (k, l) in wrap(note, w).iter().take(2).enumerate() {
+            h.line(p.x, p.y + 1 + k, if on { 1 } else { 4 }, &format!(" {l:w$.w$} "));
+        }
     }
-    h.center(53, 4, " 1 2 3  OR  LEFT / RIGHT  PICK A SHIP    DRAG  LOOK AROUND    WHEEL  ZOOM ");
+    for (row, (name, v)) in menu.gear.iter().chain(&menu.facts).enumerate() {
+        h.line(71, 14 + row, 4, &format!(" {name:17.17}{v:>6} "));
+    }
+    if !menu.message.is_empty() {
+        h.center(50, 4, &format!(" {} ", menu.message));
+    }
+    h.center(53, 4, " UP / DOWN  MENU    LEFT / RIGHT  SHIP    DRAG  LOOK AROUND    WHEEL  ZOOM ");
+    h.menu = Some(menu);
 }
 /// Parts list, statistics and buttons around the ship view.
 fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
@@ -971,7 +995,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     }
     if let Some(e) = editor {
         match e.first {
-            Some(n) => start(&mut h, s, e, n),
+            Some(n) => start(&mut h, s, e, n, notes),
             None => yard(&mut h, s, e),
         }
         for (i, (style, text)) in notes.iter().enumerate() {
