@@ -68,7 +68,36 @@ fn remark(id:f32,p:vec3f,corner:vec3f,across:vec3f,down:vec3f){
     mark=id+(clamp(off,-1.9,1.9)+2.)*.22;
 }
 
-struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32 }
+// `own` tells which moving thing it is on: 1 and up for `parts`, from 1001 `items` and
+// from 2001 guns. It is 0 for what is part of a ship, and for people.
+struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32, own:u32 }
+// The axes of a moving thing.
+fn axes(own:u32)->mat3x3f{
+    if(own>2000u){
+        let q=fleet.guns[3u*(own-2001u)+1u];
+        return mat3x3f(turn(q,vec3f(1,0,0)),turn(q,vec3f(0,1,0)),turn(q,vec3f(0,0,1)));
+    }
+    if(own>1000u){
+        let q=cam.items[3u*(own-1001u)+1u];
+        return mat3x3f(turn(q,vec3f(1,0,0)),turn(q,vec3f(0,1,0)),turn(q,vec3f(0,0,1)));
+    }
+    let b=cam.parts[own-1u];
+    return mat3x3f(b.x.xyz,b.y.xyz,b.z.xyz);
+}
+// Where a hit is in the axes of what it is on, so that the texture comes along when that
+// moves. Pieces of a ship count from where they were in it, and look as they did there.
+fn home(h:Hit)->Hit{
+    if(h.own==0u){return h;}
+    var at=h;let back=transpose(axes(h.own));
+    at.n=round(back*h.n);
+    if(h.own>2000u){at.p=back*(h.p-fleet.guns[3u*(h.own-2001u)].xyz)+128.;}
+    else if(h.own>1000u){at.p=back*(h.p-cam.items[3u*(h.own-1001u)].xyz)+64.;}
+    else{
+        let b=cam.parts[h.own-1u];let low=u32(b.y.w);
+        at.p=back*(h.p-b.center.xyz)+.5*b.size.xyz/max(1.,b.x.w)+vec3f(f32(low%512u),f32(low/512u),b.z.w);
+    }
+    return at;
+}
 fn brick(c:vec3u)->u32 {return c.x/8u + 56u*(c.y/8u + 56u*(c.z/8u));}
 // `b` is the place of the brick in the store, from 1.
 fn material(c:vec3u,b:u32)->u32{
@@ -96,7 +125,7 @@ fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
     let c0=-start/e;let c1=(vec3f(DIM)-start)/e;
     let c2=min(c0,c1);
     let skip=max(0.,max(c2.x,max(c2.y,c2.z))-2.);
-    if(skip>=most){return Hit(start,vec3f(0),0u,most);}
+    if(skip>=most){return Hit(start,vec3f(0),0u,most,0u);}
     let o=start+e*skip;let limit=most-skip;
     let store=slot()*BRICKS;
     let d=select(dir,vec3f(0.0000001),abs(dir)<vec3f(1e-7));
@@ -118,7 +147,7 @@ fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
         let empty=id==0u;
         if(!empty){
             let m=material(c,id);
-            if(m!=0u && m!=10u){return Hit(o+d*t,n,m,t+skip);}
+            if(m!=0u && m!=10u){return Hit(o+d*t,n,m,t+skip,0u);}
         }
         let size=select(1.,8.,empty);
         let face=(floor(p/size)+positive)*size;
@@ -126,7 +155,7 @@ fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
         t=min(next.x,min(next.y,next.z));
         n=-sign(d)*axis(next,t);
     }
-    return Hit(o,vec3f(0),0u,most);
+    return Hit(o,vec3f(0),0u,most,0u);
 }
 // Two physical rails on a common yaw/elevation pivot, in ship coordinates.
 // They share the sight's basis; camera and shadow rays see the same carriage.
@@ -184,7 +213,7 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
             if(make.w==6.){m=select(1u,9u,extra);if(front&&wide<1.8){m=8u;}}
             if(make.w==7.){m=select(3u,9u,fract((p.z+slide)*.2)<.4);}
             if(make.w==8.){m=select(3u,5u,extra);if(front&&abs(p.x)<5.&&abs(p.y)<3.6){m=22u;}}
-            h=Hit(o+d*t,n,m,t);
+            h=Hit(o+d*t,n,m,t,2001u+g);
         }
     }
     }
@@ -217,7 +246,7 @@ fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 if(any(v>=sz)||any(p<vec3f(0))){break;}
                 let at=v.x+sz.x*(v.y+sz.y*v.z);
                 let m=(pieces[u32(make.y)+at/4u]>>((at%4u)*8u))&255u;
-                if(m!=0u){h=Hit(o+t*d,turn(q,n),m,t);break;}
+                if(m!=0u){h=Hit(o+t*d,turn(q,n),m,t,1001u+i);break;}
                 let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
                 t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
             }
@@ -228,7 +257,7 @@ fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
         let lo=min(a,b);let hi=max(a,b);
         let t=max(lo.x,max(lo.y,lo.z));
         if(t>0.&&t<h.t&&t<min(hi.x,min(hi.y,hi.z))){
-            h=Hit(o+d*t,turn(q,-sign(ray)*axis(lo,t)),32u+i,t);
+            h=Hit(o+d*t,turn(q,-sign(ray)*axis(lo,t)),32u+i,t,1001u+i);
         }
     }
     return h;
@@ -257,9 +286,9 @@ fn controller(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
     let ray=transpose(basis)*d;let eye=transpose(basis)*(o-w.at.xyz)/small;
     let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
     var best=slab(eye,inv,vec3f(-1.6,-1.6,-.2),vec3f(1.6,1.6,.45));
-    if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*best.xyz,94u,best.w*small);}
+    if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*best.xyz,94u,best.w*small,0u);}
     best=slab(eye,inv,vec3f(-1.05,-1.05,.4),vec3f(1.05,1.05,.95));
-    if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*best.xyz,92u,best.w*small);}
+    if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*best.xyz,92u,best.w*small,0u);}
     // Lean about the boot, and twist about its own axis.
     let turns=w.right.w>.5;
     let a=w.size.x*.38;let b=w.size.y*.38;let c=-w.size.z*.55;
@@ -281,7 +310,7 @@ fn controller(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
             if(k==3){lo=vec3f(1.4,-.5,2.3);hi=vec3f(1.8,.5,3.35);m=93u;}
         }
         best=slab(e2,i2,lo,hi);
-        if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*(own*best.xyz),m,best.w*small);}
+        if(best.w*small<h.t){h=Hit(o+d*best.w*small,basis*(own*best.xyz),m,best.w*small,0u);}
     }
     return h;
 }
@@ -319,13 +348,13 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 if(edge<.1){m=94u;}
                 if(w.at.w>1.5&&edge<.2){m=95u+u32(w.up.w);}
             }
-            h=Hit(o+d*best.w,basis*best.xyz,m,best.w);held=i;
+            h=Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);held=i;
         }
         if(w.at.w<.5){
             // A toggle that slides.
             let x=mix(-.2,1.3,thrown);let y=min(.27,.7*half.y);
             best=slab(eye,inv,vec3f(x-.42,-y,.2),vec3f(x+.42,y,.95));
-            if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,93u,best.w);}
+            if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,93u,best.w,0u);}
         }else{
             // A heavy lever: an arm on either side of the box, and a bar across.
             let a=mix(-.8,.8,thrown);let c=cos(a);let s=sin(a);
@@ -340,7 +369,7 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 if(k<2){
                     // The hinges stay where they are.
                     best=slab(eye,inv,vec3f(x-.36,-.45-2.*thick,-1.2),vec3f(x+.36,-.45+2.*thick,.6));
-                    if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,94u,best.w);}
+                    if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,94u,best.w,0u);}
                     continue;
                 }
                 let bar=k==4;
@@ -348,7 +377,7 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                     select(vec3f(x+.2,thick,long),vec3f(side+.45,1.35*thick,long+1.2*thick),bar));
                 if(best.w<h.t){
                     let n=vec3f(best.x,c*best.y+s*best.z,c*best.z-s*best.y);
-                    h=Hit(o+d*best.w,basis*n,select(94u,93u,bar),best.w);
+                    h=Hit(o+d*best.w,basis*n,select(94u,93u,bar),best.w,0u);
                 }
             }
         }
@@ -535,7 +564,7 @@ fn plates(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
             else if(!SHARP&&printed(p,tag,who,handles.people[i].name,eyes.w,.02)>.5){m=select(21u,23u,tag);}
         }
         let out=turn(q,along_plate(n));
-        h=Hit(o+t*d+out*.02,out,clad(i)+m,t);held=2u*i+k;
+        h=Hit(o+t*d+out*.02,out,clad(i)+m,t,0u);held=2u*i+k;
     }
     return h;
 }
@@ -563,7 +592,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
         if(handles.people[i].gaze.w<.5){eye=eyeballs(i,in_head(i,o),turn(vec4f(-turned.xyz,turned.w),d),h.t);}
         if(eye.w<h.t){
             let n=turn(turned,eye.xyz);
-            h=Hit(o+eye.w*d+n*.02,n,select(clad(i),gaze(i),eye_seen==3u||eye_seen==12u)+eye_seen+select(0u,32u,info.z>.5),eye.w);
+            h=Hit(o+eye.w*d+n*.02,n,select(clad(i),gaze(i),eye_seen==3u||eye_seen==12u)+eye_seen+select(0u,32u,info.z>.5),eye.w,0u);
         }
         h=plates(i,o,d,h);
         for(var j=0u;j<u32(info.x);j++){
@@ -614,7 +643,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                         if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
                         let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
                         let n=turn(q,up);
-                        h=Hit(o+(start+s)*d+n*.08,n,clad(i)+m+lamp,start+s);
+                        h=Hit(o+(start+s)*d+n*.08,n,clad(i)+m+lamp,start+s,0u);
                         break;
                     }
                     last=s;
@@ -632,7 +661,7 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                     if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
                     // The helmet has a lamp for the face in it.
                     let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
-                    h=Hit(o+(start+t)*d,turn(q,n),clad(i)+m+lamp,start+t);break;
+                    h=Hit(o+(start+t)*d,turn(q,n),clad(i)+m+lamp,start+t,0u);break;
                 }
                 t=min(next.x,min(next.y,next.z));
                 if(start+t>=far){break;}
@@ -780,7 +809,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
             let m=(pieces[u32(item.center.w)+q/4u]>>((q%4u)*8u))&255u;
             if(m!=0u && m!=10u){
                 lined=item.size.w>0.&&dot(n.yz,p.yz-item.size.yz*.5)<0.;
-                h=Hit(o+(t+skip)*d,rot*n,select(m,4u,m>=15u&&m<30u),t+skip);break;
+                h=Hit(o+(t+skip)*d,rot*n,select(m,4u,m>=15u&&m<30u),t+skip,1u+j);break;
             }
             let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
             t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
@@ -843,7 +872,7 @@ fn hemisphere(n:vec3f)->vec3f{
     return normalize(n+vec3f(sqrt(1.-z*z)*vec2f(cos(a),sin(a)),z));
 }
 fn albedo(h:Hit)->vec3f{
-    let c=vec3u(h.p-h.n*0.01);
+    let at=home(h);let c=vec3u(at.p-at.n*0.01);
     if(h.m>=2000u){return coat(h.m-2000u);}
     // The rock, the metal and the ice of asteroids.
     if(h.m==250u){return vec3f(.5,.54,.6)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}

@@ -28,9 +28,17 @@ fn metal(p:vec3f,n:vec3f,base:vec3f,wear:f32)->Surf{
     a=mix(a,vec3f(.5,.49,.47),e*.6);
     return Surf(a,mix(.62,.4,e),mix(.0,.8,e),vec3f(0),n);
 }
+// What moves is looked at in its own axes, and faces the way it is turned.
 fn surf(h:Hit)->Surf{
-    let p=h.p;let n=h.n;let uv=flatten2(p,n);
-    let light=zone(p+n).y;
+    let at=home(h);
+    adrift=h.own>0u;
+    var s=texture_of(h,at);
+    if(h.own>0u){s.n=axes(h.own)*s.n;}
+    return s;
+}
+fn texture_of(h:Hit,at:Hit)->Surf{
+    let p=at.p;let n=at.n;let uv=flatten2(p,n);
+    let light=zone(h.p+h.n).y;
     switch h.m{
         case 90u:{
             // Quilted: each pad bulges, and is stitched along its edge.

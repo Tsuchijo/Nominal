@@ -1597,6 +1597,12 @@ impl Game {
             for (k, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
                 a[j + 2 + k] = (rot * axis).extend(0.).into()
             }
+            // Pieces keep the texture that they had as part of a ship.
+            if let Some(b) = s.debris.bodies.get(i) {
+                let o = b.origin.max(glam::IVec3::ZERO);
+                a[j + 3][3] = (o.x + 512 * o.y) as f32;
+                a[j + 4][3] = o.z as f32;
+            }
             // Tools have finer voxels.
             if tools.contains(&offset) {
                 a[j + 2][3] = nominal::arms::FINE as f32;

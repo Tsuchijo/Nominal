@@ -51,8 +51,11 @@ fn open(p:vec3f,n:vec3f)->f32{
     }}
     return clamp(1.-near*.28,.25,1.)*(1.-.5*wide/24.);
 }
+// Whether it is on something that moves, whose cells are not those of the ship.
+var<private> adrift:bool=false;
 // 1 on an outer edge of a cell, falling off within `w` of it.
 fn rim_at(p:vec3f,n:vec3f,w:f32)->f32{
+    if(adrift){return 0.;}
     let c=vec3i(floor(p-n*.01));
     if(!solid(c)){return 0.;}
     let su=sideways(n);let sv=upward(n);
@@ -216,7 +219,7 @@ fn bat(h0:Hit,o:vec3f,d:vec3f,basis:mat3x3f,eye:vec3f,ray:vec3f,half:vec2f,throw
     let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
     let k=min(1.,half.y/.8);let y=bat_at(half);
     var best=slab(eye,inv,vec3f(.35-.48*k,y-.44*k,.2),vec3f(.35+.48*k,y+.44*k,.5));
-    if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,94u,best.w);}
+    if(best.w<h.t){h=Hit(o+d*best.w,basis*best.xyz,94u,best.w,0u);}
     let a=mix(-.55,.55,thrown);let c=cos(a);let s=sin(a);
     let e=eye-vec3f(.35,y,.3);
     let e2=vec3f(c*e.x-s*e.z,e.y,s*e.x+c*e.z);
@@ -228,7 +231,7 @@ fn bat(h0:Hit,o:vec3f,d:vec3f,basis:mat3x3f,eye:vec3f,ray:vec3f,half:vec2f,throw
         best=slab(e2,i2,vec3f(-t,-t,select(0.,.75,tip)),vec3f(t,t,select(.8,1.55,tip)));
         if(best.w<h.t){
             let n=vec3f(c*best.x+s*best.z,best.y,c*best.z-s*best.x);
-            h=Hit(o+d*best.w,basis*n,select(94u,93u,tip),best.w);
+            h=Hit(o+d*best.w,basis*n,select(94u,93u,tip),best.w,0u);
         }
     }
     return h;
@@ -252,7 +255,7 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     let small=h.m>=1090u&&h.m<1100u;
     front=h.n;lift=h.p+h.n*.03;stair=0.;
     var flat_=h;
-    if(!small&&h.m<2000u&&(h.m<32u||h.m>=88u)){
+    if(!small&&h.own==0u&&h.m<2000u&&(h.m<32u||h.m>=88u)){
         var r=stepped(h.p,h.n);
         // Domes and the ends of tanks bend both ways, so ask all cells around.
         if(h.m<32u&&zone(h.p+h.n).y==0.){
@@ -280,7 +283,8 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
         let aim=max(0.,dot(way,cam.forward.xyz));
         light.lamp+=pow(aim,22.)*max(0.,dot(v,s.n))*1100./(350.+h.t*h.t);
     }
-    let gap=mix(open(h.p,h.n),1.,stair*.75);
+    var gap=1.;
+    if(h.own==0u){gap=mix(open(h.p,h.n),1.,stair*.75);}
     var fill=FILL*cam.cfg.y;
     if(zone(h.p+h.n).y>0.){fill+=LAMP*.13;}
     if(FULL&&BOUNCE>0.){
