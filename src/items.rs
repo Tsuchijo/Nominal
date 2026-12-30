@@ -55,7 +55,32 @@ impl Item {
         self.pos = slot.pos - slot.up.as_vec3() * if held.is_some() { 0. } else { gap };
         self.velocity = Vec3::ZERO;
         self.spin = Vec3::ZERO;
-        self.rotation = held.unwrap_or(Quat::IDENTITY);
+        self.rotation = held.unwrap_or_else(|| self.lie(slot));
+    }
+    /// How something with a model of its own lies in a slot. Boxes are straight.
+    fn lie(&self, slot: &Slot) -> Quat {
+        let spec = self.spec();
+        if crate::arms::model(spec).is_none() {
+            return Quat::IDENTITY;
+        }
+        let stands = spec.foam || spec.tool == Some(Tool::Extinguisher);
+        if stands && slot.up.y != 0 {
+            return Quat::IDENTITY;
+        }
+        // Too long to lie straight.
+        let tilt = if spec.tool == Some(Tool::Shotgun) { 0.75 } else { 0. };
+        slot.pose * Quat::from_rotation_x(tilt)
+    }
+    /// The middle of what is drawn. Models are flatter than their box, and lie on the
+    /// tray all the same.
+    pub fn seen(&self, slots: &[Slot]) -> Vec3 {
+        let slot = self.slot.and_then(|i| slots.get(i)).filter(|s| s.only.is_none());
+        let (Some(slot), Some((size, _, fine))) = (slot, crate::arms::model(self.spec())) else {
+            return self.pos;
+        };
+        let up = slot.up.as_vec3();
+        let half = (self.rotation.inverse() * up).abs().dot(size.as_vec3()) * 0.5 / fine;
+        self.pos - up * (self.half() - half)
     }
     pub fn spec(&self) -> &'static ItemSpec {
         &catalog().items[self.kind]
@@ -66,6 +91,10 @@ impl Item {
     }
     pub fn half(&self) -> f32 {
         self.spec().width as f32 * 0.5
+    }
+    /// From its middle to where hands hold it.
+    pub fn girth(&self) -> f32 {
+        crate::arms::model(self.spec()).map_or(self.half(), |(size, _, fine)| size.x as f32 * 0.5 / fine)
     }
 }
 /// A place to secure one item.
@@ -78,6 +107,8 @@ pub struct Slot {
     pub up: IVec3,
     /// A bracket for one kind of item, and how that hangs there.
     pub only: Option<(usize, Quat)>,
+    /// How a tool lies there, with its side to whoever stands in front.
+    pub pose: Quat,
 }
 impl Slot {
     /// Whether an item of a kind goes here.

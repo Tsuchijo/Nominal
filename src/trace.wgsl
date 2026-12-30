@@ -7,7 +7,7 @@ struct View {
     ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
     fleet:vec4f, // number of other ships, slot of this one
-    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,110>, // dimensions, history length, lamps
+    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,104>, // dimensions, history length, lamps
     cfg:vec4f, // tile ship, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
@@ -192,7 +192,8 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
 }
 
 fn turn(q:vec4f,v:vec3f)->vec3f{return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
-// Loose objects are plain cubes. Their material is 32 plus their number.
+// Loose objects are plain cubes, or models with a negative last number. The material of
+// a cube is 32 plus its number.
 fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
     for(var i=0u;i<u32(cam.sys.y);i++){
@@ -201,6 +202,27 @@ fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
         if(dot(off,off)>3.*c.w*c.w||along<-2.*c.w){continue;}
         let q=cam.items[3u*i+1u];let back=vec4f(-q.xyz,q.w);
         let ray=turn(back,d);let eye=turn(back,-to);
+        let make=cam.items[3u*i+2u];
+        if(make.w<0.){
+            // Size in voxels, where they begin, and how many there are to a cell.
+            let packed=u32(make.x);let sz=vec3u(packed%128u,packed/128u%128u,packed/16384u);
+            let s=vec3f(sz);let dir=select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7))*make.z;
+            let local=eye*make.z+s*.5;let inv=1./dir;
+            let a=-local*inv;let b=(s-local)*inv;let lo=min(a,b);let hi=max(a,b);
+            let near=max(lo.x,max(lo.y,lo.z));var t=max(0.,near);
+            let far=min(h.t,min(hi.x,min(hi.y,hi.z)));var n=-sign(dir)*axis(lo,near);
+            for(var k=0;k<200;k++){
+                if(t>=far){break;}
+                let p=local+dir*t+sign(dir)*.00015;let v=vec3u(p);
+                if(any(v>=sz)||any(p<vec3f(0))){break;}
+                let at=v.x+sz.x*(v.y+sz.y*v.z);
+                let m=(pieces[u32(make.y)+at/4u]>>((at%4u)*8u))&255u;
+                if(m!=0u){h=Hit(o+t*d,turn(q,n),m,t);break;}
+                let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
+                t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
+            }
+            continue;
+        }
         let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
         let a=(-c.w-eye)*inv;let b=(c.w-eye)*inv;
         let lo=min(a,b);let hi=max(a,b);

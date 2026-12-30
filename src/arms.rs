@@ -396,14 +396,16 @@ pub const FINE: i32 = 3;
 /// Tools have models of their own, in boxes of cells around the middle of their handle.
 /// The muzzle is toward -Z. A closed hand takes up what is within 1.4 of that, so the
 /// rest of a tool is above or below.
-const PROPS: [(Tool, [f32; 3], [f32; 3]); 7] = [
-    (Tool::Pistol, [-0.5, -2., -4.], [0.5, 3., 1.]),
-    (Tool::Shotgun, [-0.5, -2., -13.], [0.5, 3., 6.]),
-    (Tool::Extinguisher, [-1.5, -8., -3.], [1.5, 3., 2.]),
-    (Tool::Laser, [-1.5, -2., -6.], [1.5, 4., 2.]),
-    (Tool::Foam, [-1.5, -2., -7.], [1.5, 4., 2.]),
-    (Tool::Saw, [-1.5, -2., -9.], [1.5, 5., 2.]),
-    (Tool::Weld, [-1.5, -2., -7.], [1.5, 5., 2.]),
+/// Without a tool it is a canister of foam, around its middle.
+const PROPS: [(Option<Tool>, [f32; 3], [f32; 3]); 8] = [
+    (Some(Tool::Pistol), [-0.5, -2., -4.], [0.5, 3., 1.]),
+    (Some(Tool::Shotgun), [-0.5, -2., -13.], [0.5, 3., 6.]),
+    (Some(Tool::Extinguisher), [-1.5, -8., -3.], [1.5, 3., 2.]),
+    (Some(Tool::Laser), [-1.5, -2., -6.], [1.5, 4., 2.]),
+    (Some(Tool::Foam), [-1.5, -2., -7.], [1.5, 4., 2.]),
+    (Some(Tool::Saw), [-1.5, -2., -9.], [1.5, 5., 2.]),
+    (Some(Tool::Weld), [-1.5, -2., -7.], [1.5, 5., 2.]),
+    (None, [-2.5, -4., -2.5], [2.5, 4., 2.5]),
 ];
 /// Where the other hand goes, from the handle, on tools that take both.
 pub fn under(tool: Tool) -> Option<Vec3> {
@@ -415,6 +417,19 @@ fn voxels(lo: [f32; 3], hi: [f32; 3]) -> IVec3 {
 /// Size of the model of a tool in voxels, where that begins among `props`, and its
 /// middle from the handle.
 pub fn prop(tool: Tool) -> Option<(IVec3, usize, Vec3)> {
+    find(Some(tool))
+}
+/// The model of an item that is not a plain box: its size in voxels, where that begins
+/// among `props`, and voxels to a cell. A shotgun is drawn smaller, to fit its slot.
+pub fn model(i: &crate::modules::ItemSpec) -> Option<(IVec3, usize, f32)> {
+    if i.tool.is_none() && !i.foam {
+        return None;
+    }
+    let (size, at, _) = find(i.tool)?;
+    let fine = if i.tool == Some(Tool::Shotgun) { 4.2 } else { FINE as f32 };
+    Some((size, at, fine))
+}
+fn find(tool: Option<Tool>) -> Option<(IVec3, usize, Vec3)> {
     let mut at = 0;
     for (t, lo, hi) in PROPS {
         let size = voxels(lo, hi);
@@ -431,7 +446,8 @@ pub fn bytes() -> usize {
     each.map(|n| n.next_multiple_of(4)).sum()
 }
 /// What a tool is made of at a place, in cells from its handle.
-fn made(tool: Tool, p: Vec3) -> u8 {
+fn made(tool: Option<Tool>, p: Vec3) -> u8 {
+    let Some(tool) = tool else { return canister(p) };
     let on = |x: f32, y: [f32; 2], z: [f32; 2]| p.x.abs() < x && (y[0]..y[1]).contains(&p.y) && (z[0]..z[1]).contains(&p.z);
     // Bars along the tool, upright, and disks that stand on edge.
     let along = |y: f32, r: f32, z: [f32; 2]| p.x.hypot(p.y - y) < r && (z[0]..z[1]).contains(&p.z);
@@ -514,6 +530,28 @@ fn made(tool: Tool, p: Vec3) -> u8 {
             _ => 0,
         },
         Tool::Hands => 0,
+    }
+}
+/// A can with a rounded top, a cap and a white band with a stripe.
+fn canister(p: Vec3) -> u8 {
+    let r = p.x.hypot(p.z);
+    let paint = crate::press::PAINT + crate::modules::item("FOAM").unwrap_or(0) as u8;
+    match p.y {
+        y if y < -3.6 => if r < 2.1 { 3 } else { 0 },
+        y if y < 1.4 && r < 2.4 => match y {
+            _ if (-2.2..0.4).contains(&y) => if (-1.3..-0.6).contains(&y) { 5 } else { 1 },
+            _ => paint,
+        },
+        y if (1.4..2.4).contains(&y) => if r < 2.4 - (y - 1.4) * 1.1 { paint } else { 0 },
+        y if (2.4..2.7).contains(&y) => if r < 1.1 { 4 } else { 0 },
+        // The nozzle looks out to one side.
+        y if (2.7..3.7).contains(&y) => match () {
+            _ if r < 1.4 => 1,
+            _ if p.z.abs() < 0.4 && (0. ..2.).contains(&p.x) && y < 3.4 => 4,
+            _ => 0,
+        },
+        y if y >= 3.7 && r < 1. => 1,
+        _ => 0,
     }
 }
 pub fn props() -> Vec<u8> {

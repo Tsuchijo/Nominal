@@ -94,12 +94,19 @@ impl Pen<'_> {
                 // Upright on a wall, and sideways to it.
                 let [x, _, z] = self.basis.0.map(|a| a.as_vec3());
                 let turn = glam::Mat3::from_cols((-z).cross(x), -z, x);
+                // Flat on what is mounted, and on edge in a rack along a wall.
+                let up = self.basis.0[1].as_vec3();
+                let side = if module.mount.is_some() { up } else { x * -(c.x.signum() as f32) };
+                let side = if side == glam::Vec3::ZERO { x } else { side };
+                let top = if side.y.abs() > 0.5 { x } else { glam::Vec3::Y };
+                let pose = glam::Mat3::from_cols(side, top, side.cross(top));
                 let slot = Slot {
                     pos: self.cell(c).as_vec3() + 0.5,
                     size,
                     root: self.cell(c.with_y(lo.y)),
                     up: self.basis.0[1],
                     only: only.map(|k| (k, glam::Quat::from_mat3(&turn))),
+                    pose: glam::Quat::from_mat3(&pose),
                 };
                 (slot, item)
             })

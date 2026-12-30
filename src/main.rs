@@ -64,8 +64,7 @@ const BODIES: usize = PARTS_AT
         + nominal::bridge::MOST
         + 4
         + 3 * (PLATES + 1)
-        + BOTS
-        + BOTTLES);
+        + BOTS);
 /// Most people to draw besides the one looking, and from how far, in cells.
 const PEOPLE: usize = 9;
 /// Switches drawn at once, the rows of their buffer, and how far off they show.
@@ -101,8 +100,6 @@ fn heave(now: f32, up: bool) -> f32 {
 const PLATES: usize = 4;
 /// Repair bots and what is left of the plates that they carry, all together.
 const BOTS: usize = 12;
-/// Fire extinguishers on walls and shelves that are drawn at once.
-const BOTTLES: usize = 6;
 const NEAR: f32 = 1200.;
 const PANELS: usize = 16;
 /// Guns drawn at once, on all ships together.
@@ -238,9 +235,6 @@ fn wield(eye: Vec3, head: glam::Quat, trunk: glam::Quat, tool: nominal::sim::Too
     let up = head * Vec3::Y;
     let left = under.map(|u| (spot + head * u, Clasp::Flat(up)));
     Some((mid, size, at, [Some((spot, Clasp::Round(up))), left]))
-}
-fn bottle(i: &nominal::items::Item) -> bool {
-    i.spec().tool == Some(nominal::sim::Tool::Extinguisher)
 }
 impl Game {
     /// Fireballs, tracers, motor flames and fragments. A count, then two rows each.
@@ -787,7 +781,7 @@ impl Game {
             // Or on what they carry.
             let load = m.carry.filter(|_| armed && link.is_none()).and_then(|i| s.items.get(i));
             if let Some(i) = load {
-                let hands = figure::cargo(&frame, i.half(), arms).1;
+                let hands = figure::cargo(&frame, i.girth(), arms).1;
                 (grip, clasp) = (hands.map(|h| Some((h.0, 1.))), hands.map(|h| h.1));
             }
             // Or on a wall, one after the other.
@@ -1209,15 +1203,13 @@ impl Game {
         let mut near: Vec<_> = s
             .items
             .iter()
-            .filter(|i| !bottle(i))
-            .map(|i| (i.pos, i.rotation, i.spec(), i.half()))
+            .map(|i| (i.seen(&s.slots), i.rotation, i.spec(), i.half()))
             .collect();
         for o in s.others() {
             let link = Link::new(&o.flight, &s.flight);
-            let theirs = o.items.iter().filter(|i| !bottle(i));
-            near.extend(theirs.map(|i| {
+            near.extend(o.items.iter().map(|i| {
                 (
-                    link.point(i.pos),
+                    link.point(i.seen(&o.slots)),
                     link.turn * i.rotation,
                     i.spec(),
                     i.half(),
@@ -1228,7 +1220,7 @@ impl Game {
         for m in s.mate.iter().filter(|m| m.slot == s.slot) {
             let Some(i) = m.carry.and_then(|i| s.items.get(i)) else { continue };
             let frame = nominal::body::Frame::new(m.pos, m.head, m.crew.posture);
-            let (at, _) = figure::cargo(&frame, i.half(), false);
+            let (at, _) = figure::cargo(&frame, i.girth(), false);
             if let Some(n) = near.iter_mut().find(|n| n.0 == i.pos) {
                 (n.0, n.1) = (at, frame.trunk);
             }
@@ -1239,7 +1231,7 @@ impl Game {
             let own = nominal::body::Frame::new(s.pos, s.head, s.crew.posture);
             let own = nominal::body::Frame { eye, trunk: s.head, ..own };
             if let Some(n) = near.iter_mut().find(|n| n.0 == i.pos) {
-                (n.0, n.1) = (figure::cargo(&own, i.half(), true).0, s.head);
+                (n.0, n.1) = (figure::cargo(&own, i.girth(), true).0, s.head);
             }
         }
         let links = s.links();
@@ -1330,10 +1322,19 @@ impl Game {
             lit,
             bright,
         ];
+        let props = nominal::torpedo::model().len() + nominal::arm::boom().len() + nominal::arm::hand().len();
         for (i, item) in near.iter().take(room).enumerate() {
             let (pos, rotation, spec, half) = item;
             a[1 + 3 * i] = pos.extend(*half).into();
             a[2 + 3 * i] = (*rotation).into();
+            // Tools and canisters have models, which come after those of the arm.
+            if let Some((size, at, fine)) = nominal::arms::model(spec) {
+                let far = size.as_vec3().length() * 0.5 / fine / 3f32.sqrt();
+                a[1 + 3 * i][3] = far;
+                let packed = size.x + 128 * (size.y + 128 * size.z);
+                a[3 + 3 * i] = [packed as f32, ((props + at) / 4) as f32, fine, -1.];
+                continue;
+            }
             a[3 + 3 * i] = Vec3::from(spec.color).extend(0.).into();
         }
         for (i, g) in s.foam.globs.iter().rev().take(globs).enumerate() {
@@ -1584,19 +1585,8 @@ impl Game {
         }
         bots.sort_by(|a, b| a.0.total_cmp(&b.0));
         let bots = bots.into_iter().take(BOTS).map(|b| b.1);
-        // Extinguishers have a model of their own wherever they are.
-        let own = s.items.iter().filter(|i| bottle(i)).map(|i| (i.pos, i.rotation));
-        let theirs = s.others().flat_map(|o| {
-            let link = Link::new(&o.flight, &s.flight);
-            o.items.iter().filter(|i| bottle(i)).map(move |i| (link.point(i.pos), link.turn * i.rotation))
-        });
-        let mut bottles: Vec<_> = own.chain(theirs).filter(|b| b.0.distance(s.pos) < NEAR).collect();
-        bottles.sort_by(|a, b| a.0.distance_squared(s.pos).total_cmp(&b.0.distance_squared(s.pos)));
-        let bottles = nominal::arms::prop(nominal::sim::Tool::Extinguisher).into_iter().flat_map(|(size, at, _)| {
-            bottles.iter().take(BOTTLES).map(move |(mid, turn)| (*mid, *turn, size, first + at))
-        });
         let tools = first..first + nominal::arms::bytes();
-        let all = all.chain(grips).chain(bottles).chain(plates).chain(bots).chain(bridge);
+        let all = all.chain(grips).chain(plates).chain(bots).chain(bridge);
         for (i, (center, rot, size, offset)) in all.take((BODIES - PARTS_AT) / 5).enumerate() {
             a[GUN][3] = (i + 1) as f32;
             let j = PARTS_AT + 5 * i;
@@ -1945,7 +1935,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         design,
         7,
         1,
-        view.starts_with("mate-hold-") || matches!(view, "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
+        view.starts_with("mate-hold-") || matches!(view, "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-foam" | "mate-climb" | "mate-hurt" | "backs" | "backs-charge")
             || view.starts_with("mate-jump-"),
     );
     let look = |s: &mut Sim, at: Vec3, to: Vec3| {
@@ -2119,15 +2109,15 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.head = glam::Quat::from_mat3(&glam::Mat3::from_cols(x, z.cross(x), z));
         }
         // A friend with a crate, one who holds on to a wall, and one who got hurt.
-        "mate-carry" | "mate-climb" | "mate-hurt" => {
+        "mate-carry" | "mate-foam" | "mate-climb" | "mate-hurt" => {
             let deck = s.ship.pods[0].center;
             let wall = s.hull.pick(deck + Vec3::Y * 6., Vec3::X).expect("a wall");
-            let crate_ = s.items.iter().position(|i| i.half() > 3.).expect("a crate");
+            let crate_ = s.items.iter().position(|i| i.half() > 3. && (view != "mate-foam" || i.spec().foam)).expect("a crate");
             let m = s.mate.as_mut().unwrap();
             m.pos = deck + Vec3::new(4., 6., -4.);
             m.head = glam::Quat::from_rotation_y(2.4);
             match view {
-                "mate-carry" => m.carry = Some(crate_),
+                "mate-carry" | "mate-foam" => m.carry = Some(crate_),
                 "mate-climb" => {
                     m.pos = wall - Vec3::X * 9.;
                     m.head = glam::Quat::from_rotation_y(-1.2);
@@ -2140,7 +2130,7 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
                 }
             }
             let to = m.pos - Vec3::Y * 7.;
-            if view == "mate-carry" {
+            if matches!(view, "mate-carry" | "mate-foam") {
                 let i = &mut s.items[crate_];
                 (i.slot, i.pos) = (None, to);
             }
@@ -2272,6 +2262,32 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.click();
         }
         // At the rack in the bay with a torch out, and the bay from the arm's desk.
+        // One of each tool and some foam on a shelf, whatever way that hangs.
+        _ if view.starts_with("shelf-") => {
+            let n: usize = view[6..].parse().expect("a number");
+            // Slots close to each other are one shelf.
+            let mut firsts: Vec<nominal::items::Slot> = Vec::new();
+            for p in s.slots.iter().filter(|p| p.only.is_none()) {
+                if firsts.iter().all(|f| f.up != p.up || f.pos.distance(p.pos) > 40.) {
+                    firsts.push(*p);
+                }
+            }
+            let first = *firsts.get(n).expect("no shelf");
+            let near = move |q: Vec3| q.distance(first.pos) < 40.;
+            let mine: Vec<Vec3> = s.slots.iter().filter(|p| p.up == first.up && near(p.pos)).map(|p| p.pos).collect();
+            let to = mine.iter().sum::<Vec3>() / mine.len() as f32;
+            let side = (first.pose * Vec3::X).with_y(0.);
+            let out = if side == Vec3::ZERO { Vec3::new(0.5, 0.8, 0.2) } else { side };
+            s.items.retain(|i| !near(i.pos));
+            let kinds = ["CUTTER", "SHOTGUN", "FOAM", "SAW", "SPRAYER", "PISTOL", "WELDER", "EXTINGUISHER", "FOAM"];
+            let slots = s.slots.iter().enumerate().filter(|(_, p)| near(p.pos) && p.only.is_none());
+            for ((k, slot), id) in slots.zip(kinds) {
+                let mut i = nominal::items::Item::new(nominal::modules::item(id).unwrap(), slot.pos);
+                i.secure(k, slot);
+                s.items.push(i);
+            }
+            look(s, to + out * 30. + Vec3::Y * 5. + Vec3::Y.cross(out) * 6., to);
+        }
         "tools" => {
             s.crew.suited = true;
             let rack = s
@@ -3298,9 +3314,9 @@ fn custom_view(
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
         "crafter-room" | "bots-metal" => job_view(s, &design, view),
-        _ if view.starts_with("extinguisher") => job_view(s, &design, view),
+        _ if view.starts_with("extinguisher") || view.starts_with("shelf-") => job_view(s, &design, view),
         _ if view.starts_with("hold-") || view.starts_with("mate-hold-") => job_view(s, &design, view),
-        "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
+        "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-foam" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"
         | "button" | "cage" | "cage-full" => job_view(s, &design, view),
         // Small asteroids on the way to a hostile ship.
