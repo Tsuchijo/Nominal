@@ -3,7 +3,7 @@
 //! with plates, key caps, gauges and a belt of their own. Consoles on the walls are
 //! done the same way, a row to a row, so a touch still lands where it should.
 use crate::{
-    hud::{Hud, Kind, Menu, Tag},
+    hud::{Hud, Kind, Menu, Pause, Tag, KEYS},
     quads::{chart, Box2, Canvas, Page, Rgba, Sheet, CHART},
     styles::{LETTER, PAGES, PAGE_H, PAGE_W},
 };
@@ -499,6 +499,10 @@ impl Painter {
             self.menu(&mut c, m, u, cell, pitch);
             return c;
         }
+        if let Some(p) = &hud.pause {
+            self.pause(&mut c, p, u);
+            return c;
+        }
         if yard {
             self.tags(&mut c, &hud.tags, cell, pitch, u);
             self.yard(&mut c, &all, u, cell, pitch);
@@ -903,6 +907,78 @@ impl Painter {
             c.rect(Box2 { x, y: b.y + 7. * u, w: 6.2 * u, h: 15. * u }, 0., ink);
         }
         c.text(&mut self.fonts, Face::Clean, &format!("{value} {unit}"), 19. * u, b.x + b.w - 10. * u, m, Align::Right, t.text);
+    }
+    /// The game holds still behind this, or goes on if there is a friend.
+    fn pause(&mut self, c: &mut Canvas, p: &Pause, u: f32) {
+        let t = theme();
+        let fade = |c: Rgba, a: f32| [c[0], c[1], c[2], c[3] * a];
+        c.rect(Box2 { x: 0., y: 0., w: c.w, h: c.h }, 0., [0.012, 0.008, 0.004, 0.8]);
+        // As wide as the window allows, up to what it is laid out for.
+        let u = u.min(c.w / 1600.);
+        let left = (c.w - 1472. * u) * 0.5;
+        let first = Box2 { x: left.round(), y: 0., w: 390. * u, h: 0. };
+        c.text(&mut self.fonts, Face::Head, p.title, if p.title.len() > 8 { 30. } else { 52. } * u, first.x, 106. * u, Align::Left, t.on);
+        let rule = |c: &mut Canvas, x: f32, y: f32, w: f32| {
+            c.rect(Box2 { x, y, w, h: (2. * u).max(1.) }, 0., t.dim);
+            c.rect(Box2 { x, y: y - 2. * u, w: 72. * u, h: 6. * u }, 0., t.on);
+        };
+        rule(c, first.x, (158. * u).round(), first.w);
+        let mut y = 190. * u;
+        for (n, (key, what, more)) in p.acts.iter().enumerate() {
+            let (b, on) = (Box2 { y: y.round(), h: 54. * u, ..first }, n == 0);
+            let (ink, small) = if on { (t.on_text, t.on_text) } else { (t.text, t.soft) };
+            c.rect(b, 0., if on { t.on } else { fade(t.plate, 1.1) });
+            if !on {
+                c.rect(Box2 { w: 4. * u, ..b }, 0., t.dim);
+            }
+            let x = b.x + 20. * u;
+            c.text(&mut self.fonts, Face::Bold, what, 21. * u, x, b.y + 18. * u, Align::Left, ink);
+            c.text(&mut self.fonts, Face::Clean, more, 14.5 * u, x, b.y + 38. * u, Align::Left, small);
+            let px = 19. * u;
+            let wide = (self.fonts.width(Face::Bold, key, px * 0.78) + 11. * u).max(20. * u);
+            self.cap(c, key, b.x + b.w - wide - 14. * u, b.y + b.h * 0.5, px, ink, u);
+            y += 64. * u;
+        }
+        y += 10. * u;
+        for (style, text) in &p.notes {
+            for l in nominal::sensors::wrap(text, 38) {
+                let b = Box2 { y: y.round(), h: 30. * u, ..first };
+                let ink = self.back(c, b, *style, u);
+                c.text(&mut self.fonts, Face::Clean, &l, 17. * u, b.x + 14. * u, b.y + b.h * 0.5, Align::Left, ink);
+                y += 30. * u;
+            }
+            y += 6. * u;
+        }
+        // What the keys do, in three columns.
+        let (w, gap) = (320. * u, 36. * u);
+        for (n, (head, keys)) in KEYS.iter().enumerate() {
+            let x = (left + 1472. * u - w - (2 - n) as f32 * (w + gap)).round();
+            c.text(&mut self.fonts, Face::Bold, head, 19. * u, x, 134. * u, Align::Left, t.on);
+            rule(c, x, (158. * u).round(), w);
+            let mut y = 197. * u;
+            for (key, what) in *keys {
+                self.cap(c, key, x, y, 18. * u, t.dim, u);
+                c.text(&mut self.fonts, Face::Clean, what, 18. * u, x + w, y, Align::Right, t.text);
+                c.rect(Box2 { x, y: (y + 16. * u).round(), w, h: u.max(1.) }, 0., fade(t.dim, 0.35));
+                y += 34. * u;
+            }
+        }
+        let mut y = 656. * u;
+        if let Some(task) = p.task {
+            let b = Box2 { x: first.x, y: y.round(), w: 1472. * u, h: 40. * u };
+            c.rect(b, 0., fade(t.plate, 1.2));
+            c.frame(b, 0., 1.6 * u, t.on);
+            let mid = b.y + b.h * 0.5;
+            c.text(&mut self.fonts, Face::Bold, "NEXT", 18. * u, b.x + 18. * u, mid, Align::Left, t.on);
+            c.text(&mut self.fonts, Face::Clean, task, 18. * u, b.x + 84. * u, mid, Align::Left, t.text);
+        }
+        y += 72. * u;
+        for (n, step) in p.steps.iter().enumerate() {
+            let number = if n < 3 { ["1", "2", "3"][n] } else { "OR" };
+            c.text(&mut self.fonts, Face::Bold, number, 16. * u, first.x + 18. * u, y, Align::Left, t.on);
+            c.text(&mut self.fonts, Face::Clean, step, 16. * u, first.x + 84. * u, y, Align::Left, t.soft);
+            y += 30. * u;
+        }
     }
     /// The main menu, on a view of the ship that a run would begin with.
     fn menu(&mut self, c: &mut Canvas, m: &Menu, u: f32, cell: f32, pitch: f32) {

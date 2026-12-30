@@ -19,6 +19,8 @@ fn grade(p:vec2u,x:vec3f)->vec3f{
     c+=vec3f(.012,.012,.016)*(1.-c);
     return clamp(c*(1.-.2*dot(q,q))+grain*.035,vec3f(0),vec3f(1));
 }
+// Columns and rows of a panel, from one number.
+fn pane_size(w:f32)->vec2f{return vec2f(32.-floor(w/100.),w%100.);}
 fn depth_of(size:vec2f)->f32{return min(size.x*.035,1.6);}
 // Where a line of sight meets the glass, -1 to 1 each way, that crosses the flat front
 // at `at`. Then the part of the picture there.

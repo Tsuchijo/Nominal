@@ -381,6 +381,7 @@ note = "MAKES PLATES, AMMO, FUEL AND FOAM OUT OF METAL AND WATER"
 retired = true
 system = "crafter"
 mount = "large"
+fixtures = ["bay crafter arm"]
 stats = { mass = 5, draw = 14, heat = 4 }
 pile = [[-21, 13, -18, 3, 1, 1]]
 draw = [
@@ -393,9 +394,6 @@ draw = [
   { drum = [-17, 8, 4, 23], axis = "x", r = [3, 3], m = "grey" },
   { drum = [-17, 8, 13, 23], axis = "x", r = [3, 3], m = "grey" },
   { box = [-17, 7, 8, 5, 9, 9], m = "copper" },
-  { box = [9, 9, 0, 17, 12, 18], m = "none" },
-  { box = [9, 8, 0, 17, 8, 18], m = "dark" },
-  { box = [11, 8, 2, 15, 8, 16], m = "mint" },
   { box = [-18, 13, 19, 18, 13, 19], m = "white" },
 ]
 

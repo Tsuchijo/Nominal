@@ -5,7 +5,7 @@
 use crate::{
     depot::{page_of, Page},
     items::Slot,
-    modules::{catalog, slot_half, System},
+    modules::{catalog, slot_half, System, CASES},
     sim::{Mode, Sim, Tool},
     switches::Plate,
 };
@@ -44,14 +44,16 @@ impl Sim {
         self.depot.labels.get(s).copied().flatten()
     }
     /// Find out which way every slot faces, and lock those that supplies start out in for
-    /// them. Whoever is aboard decides about weapons and what goes into them.
+    /// them, and those of a magazine. Whoever is aboard decides about weapons.
     pub(crate) fn fit_labels(&mut self) {
         self.depot.fronts = self.slots.iter().map(|s| self.front_of(s)).collect();
         self.depot.labels = vec![None; self.slots.len()];
         for i in &self.items {
             let spec = i.spec();
             let peaceful = page_of(spec) == Some(Page::Supplies) && !spec.arms && !spec.charge;
-            if let Some(s) = i.slot.filter(|s| self.slots[*s].only.is_none() && peaceful) {
+            // The cases in a magazine stay what it was laid out for.
+            let ours = peaceful || CASES.contains(&spec.id.as_str());
+            if let Some(s) = i.slot.filter(|s| self.slots[*s].only.is_none() && ours) {
                 self.depot.labels[s] = Some(i.kind);
             }
         }

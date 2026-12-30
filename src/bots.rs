@@ -80,7 +80,7 @@ pub struct Orders {
 }
 impl Default for Orders {
     fn default() -> Self {
-        Self { auto: true, foam: true, weld: true, wires: true, vacuum: true, keep: 0, stock: true, tidy: true }
+        Self { auto: true, foam: true, weld: true, wires: true, vacuum: true, keep: 0, stock: false, tidy: true }
     }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -305,7 +305,7 @@ impl Sim {
                 o.keep = (o.keep + 1) % 4;
                 format!("{} OF EACH STAY ON THE SHELVES", o.keep)
             }
-            6 => format!("RESTOCK FROM THE CRAFTER {}", flip(&mut o.stock)),
+            6 => format!("CRAFTING ORDERS OF THE DEPOT {}", flip(&mut o.stock)),
             7 => format!("STOCK SHELVES {}", flip(&mut o.tidy)),
             _ if o.auto || self.bots.sent => {
                 (o.auto, self.bots.sent) = (false, false);
@@ -894,9 +894,13 @@ impl Sim {
     /// carry off what is ready.
     fn restock(&mut self, k: usize, b: &Bot, others: &[Task]) -> Option<Task> {
         self.bots.lack = None;
-        if !self.bots.orders.stock {
+        let allowed = self.bots.orders.stock;
+        if !allowed {
             self.press.want = None;
-            return None;
+            // What somebody made themselves still goes on the shelves.
+            if !self.bots.orders.tidy {
+                return None;
+            }
         }
         // What is on its way to a shelf counts.
         let moving: Vec<usize> = self.bots.all.iter().filter_map(|o| Some(o.load?.kind)).collect();
@@ -918,7 +922,7 @@ impl Sim {
         open.sort_by_key(|c| self.in_bay(self.ship.pods[c.0].center));
         let Some(&(pod, pile)) = open.first() else {
             let any = self.ship.pods.iter().any(|p| p.system == System::Crafter);
-            self.bots.lack = any.then_some("NO CRAFTER IN REACH");
+            self.bots.lack = (any && allowed).then_some("NO CRAFTER IN REACH");
             return None;
         };
         let at = self.ship.pods[pod].center;
@@ -940,7 +944,7 @@ impl Sim {
         let short = |kind: usize| (0..GOODS.len()).any(|g| kinds[g] == kind && have[g] < goal[g] && room[g]);
         let mut pick = ready.iter().filter(free).find(|r| short(r.1)).copied();
         let stuck = self.free_tray(crate::press::Tray::Made, Some(pile)).is_none();
-        if pick.is_none() && stuck && !others.iter().any(|t| matches!(t, Task::Take(..))) {
+        if allowed && pick.is_none() && stuck && !others.iter().any(|t| matches!(t, Task::Take(..))) {
             // Something else is in the way of what they need.
             pick = ready.iter().find(free).copied();
         }
@@ -954,7 +958,7 @@ impl Sim {
             }
             return self.reachable(b, at, true).then_some(Task::Take(pile, i));
         }
-        if self.press.order.is_some() || self.press.want.is_some() {
+        if !allowed || self.press.order.is_some() || self.press.want.is_some() {
             return None;
         }
         let made = |k: usize| ready.iter().filter(|r| r.1 == k).count();

@@ -349,8 +349,9 @@ fn tube(h0:Hit,d:vec3f)->Hit{
             if(u32(c.w)!=h.m){continue;}
             let a=cam.panels[3u*i+1u];let b=cam.panels[3u*i+2u];
             let r=h.p-c.xyz;let x=dot(r,a.xyz);let y=dot(r,b.xyz);
-            if(abs(dot(r,cross(a.xyz,b.xyz)))<1.6&&x>-1.&&y>-1.&&x<33.&&y<b.w+1.){
-                corner=c.xyz;u=a.xyz;w=b.xyz;size=vec2f(32.,b.w);break;
+            let full=pane_size(b.w);
+            if(abs(dot(r,cross(a.xyz,b.xyz)))<1.6&&x>-1.&&y>-1.&&x<full.x+1.&&y<full.y+1.){
+                corner=c.xyz;u=a.xyz;w=b.xyz;size=full;break;
             }
         }
     }
@@ -391,8 +392,8 @@ fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
 }
 // A page of a console, set in type by paint.rs.
 fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
-    // The depot has the last page, right after that of the repair bots.
-    let far=6u+(text-66040u)/56064u+select(0u,1u,text>=291064u);
+    // The repair bots, the depot and machines have the last pages, without pictures.
+    let far=select(6u+(text-66040u)/56064u,10u+(text-290296u)/768u,text>=290296u);
     let k=select((text-5856u)/768u,far,text>=66040u);
     return glowing(textureSampleLevel(sheets,even,uv/vec2f(32.,24.),i32(k),0.).rgb);
 }

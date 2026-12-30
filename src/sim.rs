@@ -712,11 +712,11 @@ impl Sim {
         }
         Some((m, panel.touched(p, d)))
     }
-    pub(crate) fn panel_at(&self, material: u8, p: Vec3) -> Option<crate::ship::Panel> {
+    pub fn panel_at(&self, material: u8, p: Vec3) -> Option<crate::ship::Panel> {
         self.ship
             .pods
             .iter()
-            .flat_map(|p| [p.mount.panel, p.mount.nav.map(|n| n.panel)])
+            .flat_map(|p| [p.mount.panel, p.mount.display, p.mount.nav.map(|n| n.panel)])
             .flatten()
             .find(|q| q.material == material && q.locate(p).is_some())
     }
@@ -802,6 +802,10 @@ impl Sim {
             return self.touch_station(m, p);
         }
         if crate::ship::screen(m) && self.clumsy() {
+            return;
+        }
+        if self.panel_at(m, p).is_some_and(|q| q.wide < 32.) {
+            // Those on arms are only for looking at.
             return;
         }
         match m {

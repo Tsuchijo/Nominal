@@ -146,7 +146,8 @@ pub struct Panel {
     pub corner: Vec3,
     pub across: Vec3,
     pub down: Vec3,
-    /// Rows that there is glass for.
+    /// Columns, and the rows that there is glass for.
+    pub wide: f32,
     pub tall: f32,
 }
 impl Panel {
@@ -154,7 +155,7 @@ impl Panel {
     pub fn locate(&self, p: Vec3) -> Option<(f32, f32)> {
         let q = p - self.corner;
         let (u, v) = (q.dot(self.across), q.dot(self.down));
-        (q.dot(self.normal()).abs() < 1.6 && (-1. ..33.).contains(&u) && (-1. ..25.).contains(&v))
+        (q.dot(self.normal()).abs() < 1.6 && (-1. ..self.wide + 1.).contains(&u) && (-1. ..25.).contains(&v))
             .then_some((u, v))
     }
     pub fn normal(&self) -> Vec3 {
@@ -175,6 +176,8 @@ pub struct Mount {
     /// Half extents around the console that count as looking at it.
     pub reach: Vec3,
     pub panel: Option<Panel>,
+    /// A small screen on an arm, that only tells how a machine is doing.
+    pub display: Option<Panel>,
     /// Switches above the screens at the helm.
     pub knobs: Option<crate::switches::Board>,
     /// Hand controllers on the desk: the left one pushes whatever is worked from there,
@@ -372,6 +375,7 @@ impl PodSpec {
                 corner,
                 across,
                 down: Vec3::NEG_Y,
+                wide: 32.,
                 tall: 24.,
             })
         };

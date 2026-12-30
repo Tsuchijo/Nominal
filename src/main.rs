@@ -1203,7 +1203,7 @@ impl Game {
         if self.yard.is_none() {
             a[ARC..OUTLINES].copy_from_slice(&self.shower.rows(s));
         }
-        if self.overlay && self.yard.is_none() && !s.help {
+        if self.overlay && self.yard.is_none() && !s.help && !s.paused {
             if let Some(rows) = outline::rows(s) {
                 a[OUTLINES..].copy_from_slice(&rows);
             }
@@ -1218,7 +1218,7 @@ impl Game {
             }
         }
         let aiming = s.mode == Mode::Console(Role::Weapons);
-        if !self.leak_vision || !self.overlay || self.yard.is_some() || s.help || aiming {
+        if !self.leak_vision || !self.overlay || self.yard.is_some() || s.help || s.paused || aiming {
             return a;
         }
         let marks = s.leaks();
@@ -1377,10 +1377,17 @@ impl Game {
             System::Depot => hud::DEPOT,
             _ => 0,
         };
-        let panels: Vec<_> = panels
+        let mut panels: Vec<_> = panels
             .map(|p| (p, 0))
             .chain(s.ship.pods.iter().filter_map(|p| Some((p.mount.panel?, own(p)))))
+            .chain(s.ship.pods.iter().filter_map(|p| {
+                Some((p.mount.display?, if p.mount.hopper.is_some() { hud::PRESS } else { hud::CRAFT }))
+            }))
             .collect();
+        if panels.len() > PANELS {
+            // The nearest ones.
+            panels.sort_by(|a, b| a.0.corner.distance(s.pos).total_cmp(&b.0.corner.distance(s.pos)));
+        }
         a[2] = [
             panels.len().min(PANELS) as f32,
             self.rails().len() as f32,
@@ -1395,7 +1402,7 @@ impl Game {
         for (i, (p, page)) in panels.iter().take(PANELS).enumerate() {
             a[FIXED + 3 * i] = p.corner.extend(p.material as f32).into();
             a[FIXED + 1 + 3 * i] = p.across.extend(*page as f32).into();
-            a[FIXED + 2 + 3 * i] = p.down.extend(p.tall).into();
+            a[FIXED + 2 + 3 * i] = p.down.extend(p.tall + 100. * (32. - p.wide)).into();
         }
         let a = &mut a[SYSTEMS - BODIES..];
         let mut near: Vec<_> = s
@@ -2588,6 +2595,18 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
                 look(s, from, to);
             }
         }
+        "paused" => s.paused = true,
+        // The small screens on arms, by number.
+        _ if view.starts_with("display-") => {
+            use nominal::asteroid::{ICE, METAL};
+            let n: usize = view[8..].parse().expect("a number");
+            let q = s.ship.pods.iter().filter_map(|p| p.mount.display).nth(n).expect("no such screen");
+            (s.press.stock[METAL], s.press.stock[ICE], s.press.scrap, s.press.metals[METAL]) = (2.4, 0.7, 14.3, 3.2);
+            s.crew.suited = true;
+            step(s, 200);
+            let at = q.corner + q.across * q.wide * 0.5 + q.down * q.tall * 0.5;
+            look(s, at + q.normal() * 27. + q.across * 8. - q.down * 4., at + q.down * 4.);
+        }
         // The router on top of the bots' station.
         "labels-router" => {
             let p = s.ship.pods.iter().find(|p| p.mount.router.is_some()).expect("a router");
@@ -3758,7 +3777,7 @@ fn custom_view(
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
         "crafter-room" | "bots-metal" => job_view(s, &design, view),
-        _ if view.starts_with("extinguisher") || view.starts_with("shelf-") || view.starts_with("lockers-") || view.starts_with("labels") || view.starts_with("haul-") || view.starts_with("grapple") => job_view(s, &design, view),
+        _ if view.starts_with("extinguisher") || view.starts_with("shelf-") || view.starts_with("lockers-") || view.starts_with("labels") || view.starts_with("display-") || view == "paused" || view.starts_with("haul-") || view.starts_with("grapple") => job_view(s, &design, view),
         _ if view.starts_with("hold-") || view.starts_with("mate-hold-") => job_view(s, &design, view),
         "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-foam" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"

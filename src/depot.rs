@@ -1,6 +1,6 @@
 //! The depot: a screen on the wall of a room with everything that is aboard, what it is
 //! worth, and how much of it there should be. Whatever is short of that, the repair bots
-//! have a crafter make if it can, and at a station the rest can be ordered from here.
+//! have a crafter make if they are allowed to, and at a station the rest can be ordered from here.
 //! It waits in crates in the cargo bay there. See parcel.rs.
 //! There may always be more than that. Nobody takes away what is over.
 use crate::{
@@ -183,6 +183,12 @@ impl Sim {
     /// Touch the screen.
     pub(crate) fn touch_depot(&mut self, (u, v): (f32, f32)) {
         let (col, row) = (u.max(0.) as usize, v.max(0.) as usize);
+        if row < TABS.0 {
+            let on = &mut self.bots.orders.stock;
+            *on = !*on;
+            let text = if *on { "ALLOWED   /   REPAIR BOTS HAVE A CRAFTER MAKE WHAT IS SHORT" } else { "OFF" };
+            return self.notify(format!("CRAFTING ORDERS   /   {text}"));
+        }
         if (TABS.0..TABS.0 + TABS.1).contains(&row) {
             self.depot.page = PAGES[(col / 8).min(PAGES.len() - 1)].0;
             return;
