@@ -202,6 +202,8 @@ pub struct Mount {
     pub cradle: Option<(Vec3, Quat)>,
     /// Corner cells of the compactor.
     pub hopper: Option<(IVec3, IVec3)>,
+    /// Corner cells of the wireless router of a bot station.
+    pub router: Option<(IVec3, IVec3)>,
     /// Corner cells of the hatch inside the wall that a weapon is loaded at.
     pub port: Option<(IVec3, IVec3)>,
     /// Corner cells of the armor in front of a crewed station. The guns' barrels
@@ -282,6 +284,9 @@ pub struct Pod {
     pub bounds: Option<Bounds>,
     /// Cells it had when built, for equipment that one good hit puts out.
     pub whole: u32,
+    /// Cells of its router when new, and whether too many of them are gone.
+    pub router: u32,
+    pub deaf: bool,
     /// Cells of any module when built, and those that shots have torn out or
     /// cracked since.
     pub built: u32,
@@ -426,6 +431,10 @@ impl Pod {
         let box_of = self.bounds.map(cells).into_iter().flatten();
         box_of.filter(|p| v.get(*p) != 0).count() as u32
     }
+    pub fn router_left(&self, v: &Volume) -> u32 {
+        let box_of = self.mount.router.map(cells).into_iter().flatten();
+        box_of.filter(|p| v.get(*p) != 0).count() as u32
+    }
     fn lost(&self, v: &Volume) -> f32 {
         1. - self.cells_left(v) as f32 / self.whole as f32
     }
@@ -490,6 +499,8 @@ impl Pod {
             center: Vec3::ZERO,
             bounds: None,
             whole: 0,
+            router: 0,
+            deaf: false,
             built: 0,
             scars: 0.,
             doomed: false,
@@ -846,6 +857,8 @@ impl Ship {
             } else {
                 KNOCKED_OUT
             };
+            // It does not take much.
+            pod.deaf = pod.router_left(v) + 8 < pod.router;
             if pod.whole > 0 && pod.lost(v) > most {
                 pod.terminal = false;
             }

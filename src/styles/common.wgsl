@@ -239,6 +239,7 @@ fn bat(h0:Hit,o:vec3f,d:vec3f,basis:mat3x3f,eye:vec3f,ray:vec3f,half:vec2f,throw
 }
 fn handle_surf(h:Hit)->Surf{
     let k=h.m-1090u;
+    if(k==9u){return Surf(vec3f(.5,.5,.465),.95,0.,vec3f(0),h.n);}
     if(k==1u){return Surf(HANDLE_INK,.7,0.,HANDLE_INK*.3,h.n);}
     if(k==2u){return Surf(vec3f(.012),.9,0.,vec3f(0),h.n);}
     if(k==6u){return Surf(vec3f(.02,.4,.15),.3,0.,vec3f(.2,2.2,.6),h.n);}
@@ -297,6 +298,11 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     if(h.m==1090u||h.m==1092u){
         mark=100.5+f32(mine);
         extra=HANDLE_INK*(light.sun+light.lamp+fill*gap+.3);
+    }
+    if(h.m==1099u){
+        // E-paper has no light of its own.
+        mark=100.5+f32(mine);
+        extra=select(vec3f(.018,.018,.02),vec3f(.5,.025,.015),handles.list[mine].up.w>.5)*(light.sun+light.lamp+fill*gap);
     }
     // Badges and tags are printed on by sharp.wgsl.
     if(h.m>=2000u){

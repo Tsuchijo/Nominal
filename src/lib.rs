@@ -320,6 +320,7 @@ mod maths;
 pub mod modules;
 pub mod net;
 pub mod pack;
+pub mod labels;
 pub mod parcel;
 pub mod parts;
 pub mod press;

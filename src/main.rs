@@ -41,6 +41,8 @@ struct Game {
     thrown: std::collections::HashMap<(usize, usize, usize), f32>,
     /// The same for the hand controllers.
     leaning: std::collections::HashMap<(usize, usize, bool), [f32; 4]>,
+    /// What the tags of shelves showed before and show now, and seconds left to change.
+    papers: std::collections::HashMap<(usize, usize), (Paper, Paper, f32)>,
     /// How everybody moves along, by their number.
     gaits: std::collections::HashMap<usize, Gait>,
     /// Stand-ins for the people who are there, in test pictures.
@@ -69,6 +71,11 @@ const BODIES: usize = PARTS_AT
 const PEOPLE: usize = 9;
 /// Switches drawn at once, the rows of their buffer, and how far off they show.
 const HANDLES: usize = 48;
+/// Tags of shelves that there is always room for, and seconds that one takes to change.
+/// A name, how it is stocked, and whether that is in red.
+type Paper = (String, &'static str, bool);
+const TAGS: usize = 20;
+const FLASH: f32 = 0.55;
 const FOLK_AT: usize = 1 + 6 * HANDLES;
 /// People and empty suits together. More would not fit into the 16 KiB of a uniform.
 const FOLK: usize = 14;
@@ -904,9 +911,12 @@ impl Game {
         sticks.retain(|(_, w)| w.plate.at.distance(s.pos) < SEEN);
         sticks.sort_by(|a, b| a.1.plate.at.distance(s.pos).total_cmp(&b.1.plate.at.distance(s.pos)));
         sticks.truncate(6);
-        near.truncate(HANDLES - sticks.len());
+        let mut tags = s.tags();
+        near.truncate(HANDLES - sticks.len() - tags.len().min(TAGS));
+        tags.truncate(HANDLES - sticks.len() - near.len());
         let mut rows = vec![[0; 4]; HANDLE_ROWS];
-        rows[0][0] = ((near.len() + sticks.len()) as f32).to_bits();
+        rows[0][0] = ((near.len() + sticks.len() + tags.len()) as f32).to_bits();
+        self.papers(dt, &tags, &mut rows[1 + 6 * (near.len() + sticks.len())..]);
         let mut leaning = std::collections::HashMap::new();
         for (i, (slot, w)) in sticks.iter().enumerate() {
             let key = (*slot, w.pod, w.turns);
@@ -977,6 +987,42 @@ impl Game {
         self.thrown = thrown;
         self.folk(dt, &mut rows);
         rows
+    }
+    /// The tags of shelves. Like real e-paper they flash when they change: the old text
+    /// in white on black, nothing, the new one like that, and then as it stays.
+    fn papers(&mut self, dt: Option<f32>, tags: &[nominal::labels::Tag], rows: &mut [[u32; 4]]) {
+        let mut shown = std::collections::HashMap::new();
+        for (t, a) in tags.iter().zip(rows.chunks_mut(6)) {
+            let now = (t.name.clone(), t.state, t.red);
+            let (mut old, mut new, mut left) = match self.papers.get(&(self.sim.slot, t.slot)) {
+                Some(p) => p.clone(),
+                None => (now.clone(), now.clone(), 0.),
+            };
+            if new != now {
+                (old, new, left) = (new, now, FLASH);
+            }
+            left = dt.map_or(0., |dt| (left - dt).max(0.));
+            let share = left / FLASH;
+            let (text, dark) = match share {
+                s if s > 0.66 => (Some(&old), true),
+                s if s > 0.45 => (None, false),
+                s if s > 0.15 => (Some(&new), true),
+                _ => (Some(&new), false),
+            };
+            let (name, state, red) = text.map_or(("", "", false), |t| (&t.0, t.1, t.2));
+            let p = &t.plate;
+            a[0] = p.at.extend(4. + state.len() as f32 * 0.01).to_array().map(f32::to_bits);
+            a[1] = p.right.extend(dark as u8 as f32).to_array().map(f32::to_bits);
+            a[2] = p.up.extend(red as u8 as f32).to_array().map(f32::to_bits);
+            a[3] = [t.half.x, t.half.y, name.len() as f32, t.deep].map(f32::to_bits);
+            for (line, row) in [(name, 4), (state, 5)] {
+                for (k, c) in line.bytes().take(nominal::labels::WIDE).enumerate() {
+                    a[row][k / 4] |= (c as u32) << (8 * (k % 4));
+                }
+            }
+            shown.insert((self.sim.slot, t.slot), (old, new, left));
+        }
+        self.papers = shown;
     }
     /// How far the ride throws people about, in cells.
     fn shake(&self) -> Vec3 {
@@ -1172,6 +1218,8 @@ impl Game {
                     let (lo, hi) = s.piles[pile].place(i);
                     Some((lo.as_vec3(), (hi + 1).as_vec3(), true))
                 }
+                // And what a click or R would take.
+                None => s.item_box().map(|(lo, hi)| (lo, hi, true)),
                 _ => None,
             },
         };
@@ -1629,6 +1677,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
         build: None,
         thrown: Default::default(),
         leaning: Default::default(),
+        papers: Default::default(),
         gaits: Default::default(),
         lineup: Vec::new(),
         notes: Vec::new(),
@@ -2285,6 +2334,35 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             let to = guns[0];
             let out = if view == "lockers-port" { -Vec3::X } else { Vec3::X };
             look(s, to + out * 24. - Vec3::Z * 3. + Vec3::Y * 2., to + Vec3::Z * 9. - Vec3::Y * 3.);
+        }
+        // The router on top of the bots' station.
+        "labels-router" => {
+            let p = s.ship.pods.iter().find(|p| p.mount.router.is_some()).expect("a router");
+            let (a, b) = p.mount.router.unwrap();
+            let q = p.mount.panel.expect("a panel");
+            let at = (a + b).as_vec3() * 0.5 + 0.5;
+            look(s, at + q.normal() * 24. - Vec3::Y * 7. + q.across * 6., at - Vec3::Y * 4.);
+        }
+        // The tags of the lockers: as they are, with something in hand, and close by.
+        "labels" | "labels-offer" | "labels-close" | "labels-pick" => {
+            let foam = nominal::modules::item("FOAM");
+            let all: Vec<usize> = (0..s.slots.len()).filter(|k| s.label(*k).is_some()).collect();
+            let one = *all.iter().find(|k| s.label(**k) == foam).expect("a label");
+            let front = s.depot.fronts[one].as_vec3();
+            if view != "labels-pick" {
+                s.items.retain(|i| i.slot != Some(one));
+            }
+            let far = if view == "labels-pick" { 22. } else { 34. };
+            let mut to = s.slots[one].pos;
+            if view == "labels-offer" {
+                let kind = nominal::modules::item("MEDKIT").unwrap();
+                s.items.push(nominal::items::Item::new(kind, to + front * 13. - Vec3::Y * 9.));
+                s.carry = Some(s.items.len() - 1);
+            }
+            if view == "labels" {
+                to += Vec3::Z * 8.;
+            }
+            look(s, to + front * far + Vec3::Y * 2. + Vec3::Z * 3., to - Vec3::Y);
         }
         // One of each tool and some foam on a shelf, whatever way that hangs.
         _ if view.starts_with("shelf-") => {
@@ -3378,7 +3456,7 @@ fn custom_view(
         | "drone-out" | "drone-fly" => drone_view(s, view),
         // On the job. See the function for what each shows.
         "crafter-room" | "bots-metal" => job_view(s, &design, view),
-        _ if view.starts_with("extinguisher") || view.starts_with("shelf-") || view.starts_with("lockers-") => job_view(s, &design, view),
+        _ if view.starts_with("extinguisher") || view.starts_with("shelf-") || view.starts_with("lockers-") || view.starts_with("labels") => job_view(s, &design, view),
         _ if view.starts_with("hold-") || view.starts_with("mate-hold-") => job_view(s, &design, view),
         "job" | "mate" | "mate-seat" | "mate-desk" | "seat-up" | "seat-down" | "seat-aside" | "seat-push" | "seat-pull" | "seat-nav" | "mate-eva" | "mate-sun" | "mate-carry" | "mate-foam" | "mate-climb" | "mate-hurt" | "mate-jump-0" | "mate-jump-4" | "mate-jump-12" | "mate-jump-30" | "mate-jump-120" | "backs" | "backs-charge" | "arm" | "arm-desk" | "bay" | "mouth"
         | "mouth-in" | "bay-work" | "grab" | "wreck-tug" | "tools" | "bay-camera" | "cubes"

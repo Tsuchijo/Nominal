@@ -5,7 +5,9 @@
 //! a time, and puts back what is left. They get everywhere that there is a way to
 //! through the ship, and never go outside. While there is nothing to mend they fill
 //! the shelves from the crafter. They never open a door between air and space, and keep
-//! out of airlocks that are in use. One at a time goes into a hangar for metal and ice,
+//! out of airlocks that are in use. With nothing else to do they bring supplies from the
+//! storage rooms, hangars and crates to the slots that are labelled for them. They hear
+//! from their station by radio, and stay where they are without its router. One at a time goes into a hangar for metal and ice,
 //! through the lock in front of it, which it empties and fills as people do.
 use crate::{
     airlock::Phase,
@@ -49,7 +51,9 @@ const PATIENCE: f32 = 40.;
 /// How close two spots are that count as one, in cells.
 const SAME: f32 = 15.;
 /// Rows of the panel with something to touch, from the top one down.
-pub const ROWS: [usize; 8] = [4, 6, 8, 10, 12, 14, 16, 18];
+pub const ROWS: [usize; 9] = [3, 5, 7, 9, 11, 13, 15, 17, 19];
+/// Seconds that something floats about before they put it away.
+const LEFT: f32 = 60.;
 /// What they have the crafter make for the shelves, in this order. The depot says how
 /// many of each.
 const GOODS: [&str; 8] = ["FOAM", "PLATES", "DOOR_SEAL", "OXYGEN_PACK", "SHELLS", "SLUGS", "TORPEDO", "HEAVY_SHELL"];
@@ -69,10 +73,12 @@ pub struct Orders {
     /// They see to it that there is as much of everything as the depot says, if there
     /// is a crafter.
     pub stock: bool,
+    /// They fill labelled slots, and put away what floats about.
+    pub tidy: bool,
 }
 impl Default for Orders {
     fn default() -> Self {
-        Self { auto: true, foam: true, weld: true, wires: true, vacuum: true, keep: 0, stock: true }
+        Self { auto: true, foam: true, weld: true, wires: true, vacuum: true, keep: 0, stock: true, tidy: true }
     }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -84,6 +90,8 @@ pub enum Task {
     Fetch(u32),
     /// Off the pile of a crafter: which pile, and the place in it.
     Take(usize, usize),
+    /// One of a kind out of a crate.
+    Unpack(crate::parcel::Spot, usize),
     /// Metal or ice into the crafter with this pod.
     Feed(usize),
     /// Back onto a shelf.
@@ -155,6 +163,8 @@ pub struct Bots {
     think: f32,
     turn: usize,
     out: bool,
+    /// A router is down.
+    pub deaf: bool,
 }
 impl Bots {
     /// Where those are that are out.
@@ -166,7 +176,7 @@ impl Bots {
         let o = self.orders;
         let set = [o.auto, o.foam, o.weld, o.wires, o.vacuum, self.sent];
         let bits = set.iter().fold(0, |n, b| n * 2 + *b as u32);
-        let head = [bits as f32, (o.keep + 8 * o.stock as usize) as f32, self.spots.len() as f32, self.cut_off.len() as f32, 0., 0.];
+        let head = [bits as f32, (o.keep + 8 * o.stock as usize + 16 * o.tidy as usize) as f32, self.spots.len() as f32, self.cut_off.len() as f32, 0., 0.];
         let one = |b: &Bot| {
             let left = b.load.map_or(-1., |l| l.left as f32);
             let [x, y, z] = b.pos.to_array();
@@ -199,7 +209,7 @@ impl Bot {
         match self.task {
             Task::Docked => "IN ITS BAY",
             Task::Home => "COMING BACK",
-            Task::Fetch(_) | Task::Take(..) => "FETCHING",
+            Task::Fetch(_) | Task::Take(..) | Task::Unpack(..) => "FETCHING",
             Task::Feed(_) => "HAULING",
             Task::Stow(_) => "STOWING",
             Task::Seal(_) => "SEALING",
@@ -254,9 +264,9 @@ impl Sim {
         Some((at, q.normal()))
     }
     /// Whether a station works.
-    fn bots_live(&self, home: usize) -> bool {
+    pub fn bots_live(&self, home: usize) -> bool {
         let p = &self.ship.pods[home];
-        p.terminal && !p.wrecked && self.ship.live_at(Device::Bots, p.spec.id)
+        !p.deaf && p.terminal && !p.wrecked && self.ship.live_at(Device::Bots, p.spec.id)
     }
     /// What is on the shelves for them: canisters or plates.
     pub fn bot_stock(&self, foam: bool) -> usize {
@@ -285,6 +295,7 @@ impl Sim {
                 format!("{} OF EACH STAY ON THE SHELVES", o.keep)
             }
             6 => format!("RESTOCK FROM THE CRAFTER {}", flip(&mut o.stock)),
+            7 => format!("STOCK SHELVES {}", flip(&mut o.tidy)),
             _ if o.auto || self.bots.sent => {
                 (o.auto, self.bots.sent) = (false, false);
                 "CALLED BACK   /   AUTO DEPLOY OFF".into()
@@ -381,6 +392,17 @@ impl Sim {
             return;
         }
         self.check_ship();
+        let held = [self.carry, self.mate.as_ref().and_then(|m| m.carry)];
+        for (n, i) in self.items.iter_mut().enumerate() {
+            i.lying = if i.slot.is_some() || held.contains(&Some(n)) { 0. } else { i.lying + DT };
+        }
+        let deaf = self.bots.all.iter().any(|b| self.ship.pods[b.home].deaf);
+        if deaf != std::mem::replace(&mut self.bots.deaf, deaf) {
+            self.announce(match deaf {
+                true => "REPAIR BOTS OFFLINE   /   THEIR ROUTER IS DAMAGED",
+                false => "REPAIR BOTS BACK ONLINE",
+            });
+        }
         for c in &mut self.bots.cut_off {
             c.1 -= DT;
         }
@@ -486,7 +508,7 @@ impl Sim {
                 }
             }
             Task::Fetch(id) => {
-                let Some(i) = self.items.iter().position(|i| i.id == id && i.slot.is_some()) else {
+                let Some(i) = self.items.iter().position(|i| i.id == id && at_rest(i)) else {
                     return self.done(b);
                 };
                 match self.fly_bot(k, b, self.items[i].pos, 24.) {
@@ -516,6 +538,23 @@ impl Sim {
                             b.load = Some(Pack { kind: item.kind, left });
                             b.cube = item.worth;
                             self.survey();
+                        }
+                        self.done(b);
+                    }
+                }
+            }
+            Task::Unpack(spot, kind) => {
+                let Some(at) = self.crate_place(spot).filter(|_| self.crate_at(spot).is_some_and(|c| c.pack.iter().any(|i| i.kind == kind))) else {
+                    return self.done(b);
+                };
+                match self.fly_bot(k, b, at, 24.) {
+                    Trip::Going => {}
+                    Trip::NoWay => self.give_up(b, at),
+                    Trip::There => {
+                        if let Some(item) = self.unpack_one(spot, kind) {
+                            let left = item.fill.unwrap_or(full(item.spec()));
+                            b.load = Some(Pack { kind: item.kind, left });
+                            b.cube = item.worth;
                         }
                         self.done(b);
                     }
@@ -772,6 +811,9 @@ impl Sim {
             if let Some(t) = self.restock(k, b, &others) {
                 return t;
             }
+            if let Some(t) = self.stock_shelves(k, b, &others) {
+                return t;
+            }
         }
         if wait && b.task != Task::Docked {
             return Task::Wait;
@@ -889,6 +931,104 @@ impl Sim {
         }
         None
     }
+    /// Where a crate is that nobody holds.
+    fn crate_place(&self, spot: crate::parcel::Spot) -> Option<Vec3> {
+        match spot {
+            crate::parcel::Spot::Loose(id) => self.items.iter().find(|i| i.id == id && at_rest(i)).map(|i| i.pos),
+            crate::parcel::Spot::Piled(pile, i) => {
+                let p = self.piles.get(pile)?;
+                p.cubes[i].as_ref()?;
+                let (lo, hi) = p.place(i);
+                Some((lo + hi + 1).as_vec3() * 0.5)
+            }
+        }
+    }
+    /// All that is in crates which stand about: what kind, and how to get at it.
+    fn in_reach_of_crates(&self) -> Vec<(usize, Vec3, Task)> {
+        use crate::parcel::Spot;
+        let loose = self.items.iter().filter(|i| i.crated() && at_rest(i)).map(|i| (Spot::Loose(i.id), i));
+        let piled = self.piled().filter(|p| p.3.crated()).map(|p| (Spot::Piled(p.0, p.1), p.3));
+        let mut out = Vec::new();
+        for (spot, c) in loose.chain(piled) {
+            let Some(at) = self.crate_place(spot) else { continue };
+            for i in &c.pack {
+                let one = (i.kind, at, Task::Unpack(spot, i.kind));
+                if !out.contains(&one) {
+                    out.push(one);
+                }
+            }
+        }
+        out
+    }
+    /// Whether things in a slot are only kept there until they are needed: in storage
+    /// rooms and hangars, unless the slot is meant for them.
+    fn in_store(&self, s: usize) -> bool {
+        let at = self.slots[s].pos;
+        let room = self.ship.tile_pod(at);
+        let part = room.and_then(|p| self.design.as_ref()?.parts.get(p));
+        part.is_some_and(|p| p.module.group == "STORAGE" && p.module.system == System::None) || self.in_bay(at)
+    }
+    /// Bring something to a slot that is labelled for it, or put away what floats about.
+    fn stock_shelves(&mut self, k: usize, b: &Bot, others: &[Task]) -> Option<Task> {
+        if !self.bots.orders.tidy || b.cube.is_some() {
+            return None;
+        }
+        if b.load.is_some() {
+            let s = self.shelf(b, others)?;
+            return self.reachable(b, self.slots[s].pos, false).then_some(Task::Stow(s));
+        }
+        let kind_of = |t: &Task| match t {
+            Task::Fetch(id) => self.items.iter().find(|i| i.id == *id).map(|i| i.kind),
+            Task::Take(p, i) => self.piles[*p].cubes[*i].as_ref().map(|c| c.item.kind),
+            Task::Unpack(_, kind) => Some(*kind),
+            _ => None,
+        };
+        // What others have or are after is on its way already.
+        let mut coming: Vec<usize> = others.iter().filter_map(kind_of).collect();
+        let loads = self.bots.all.iter().enumerate().filter(|(n, _)| *n != k);
+        coming.extend(loads.filter_map(|(_, o)| Some(o.load?.kind)));
+        let mut gaps: Vec<(f32, usize)> = (0..self.slots.len())
+            .filter_map(|s| Some((s, self.label(s).filter(|k| crate::labels::supply(*k))?)))
+            .filter(|(s, _)| self.empty_slot(*s) && !self.in_bay(self.slots[*s].pos) && self.open_to(self.slots[*s].pos))
+            .map(|(s, kind)| (self.slots[s].pos.distance(b.pos), kind))
+            .collect();
+        gaps.sort_by(|a, c| a.0.total_cmp(&c.0));
+        let mut kinds: Vec<usize> = Vec::new();
+        for (_, kind) in gaps {
+            match coming.iter().position(|c| *c == kind) {
+                Some(n) => _ = coming.swap_remove(n),
+                None if !kinds.contains(&kind) => kinds.push(kind),
+                None => {}
+            }
+        }
+        let leave = self.may_leave(k, b);
+        let crates = self.in_reach_of_crates();
+        for kind in kinds {
+            let stored = |i: &&Item| match i.slot {
+                Some(s) => self.label(s) != Some(kind) && self.in_store(s),
+                None => at_rest(i),
+            };
+            let shelved = self.items.iter().filter(|i| i.kind == kind).filter(stored).map(|i| (i.pos, Task::Fetch(i.id)));
+            let piled = self.piled().filter(|p| p.3.kind == kind).map(|p| (p.2, Task::Take(p.0, p.1)));
+            let packed = crates.iter().filter(|c| c.0 == kind).map(|c| (c.1, c.2));
+            let all: Vec<(Vec3, Task)> = shelved.chain(piled).chain(packed).collect();
+            if let Some(t) = self.nearest(b, others, leave, all) {
+                return Some(t);
+            }
+        }
+        // What nobody has touched for a while, if there is a place for it.
+        let place = |kind: usize| self.shelf(&Bot { load: Some(Pack { kind, left: 1 }), ..b.clone() }, others).is_some();
+        let adrift = self.items.iter().filter(|i| i.slot.is_none() && at_rest(i) && crate::labels::supply(i.kind));
+        let all = adrift.filter(|i| !self.in_bay(i.pos) && place(i.kind)).map(|i| (i.pos, Task::Fetch(i.id))).collect();
+        self.nearest(b, others, false, all)
+    }
+    /// The nearest of some errands that there is a way to and nobody else is on.
+    fn nearest(&mut self, b: &Bot, others: &[Task], leave: bool, mut all: Vec<(Vec3, Task)>) -> Option<Task> {
+        all.retain(|a| (leave || !self.in_bay(a.0)) && !others.contains(&a.1) && self.open_to(a.0));
+        let far = |at: Vec3| at.distance(b.pos) + if self.in_bay(at) { 1e4 } else { 0. };
+        let (at, task) = all.into_iter().min_by(|a, c| far(a.0).total_cmp(&far(c.0)))?;
+        self.reachable(b, at, true).then_some(task)
+    }
     /// Which of the two hoppers of the crafter has room for a cube.
     fn press_takes(&self, w: &Worth) -> Option<usize> {
         let most = crate::craft::MOST + 1e-3;
@@ -958,7 +1098,13 @@ impl Sim {
         let shelved = self.items.iter().filter(|i| i.slot.is_some() && fits(i, foam));
         let shelved = shelved.map(|i| (i.pos, Task::Fetch(i.id)));
         let piled = self.piled().filter(|p| fits(p.3, foam)).map(|p| (p.2, Task::Take(p.0, p.1)));
-        let mut left: Vec<(f32, Task)> = (shelved.chain(piled))
+        let packed = self.in_reach_of_crates().into_iter();
+        let useful = |kind: usize| {
+            let spec = &crate::modules::catalog().items[kind];
+            if foam { spec.foam } else { spec.plate }
+        };
+        let packed = packed.filter(|c| useful(c.0)).map(|c| (c.1, c.2));
+        let mut left: Vec<(f32, Task)> = (shelved.chain(piled).chain(packed))
             .filter(|a| !self.in_bay(a.0) && !others.contains(&a.1))
             .map(|(at, t)| (at.distance(b.pos) + if self.bots.closed(at) { 1e6 } else { 0. }, t))
             .collect();
@@ -977,14 +1123,17 @@ impl Sim {
         }
         Some(trip)
     }
-    /// The nearest empty place for what a bot has.
+    /// The nearest empty place for what a bot has. Slots that are labelled for it come
+    /// first, and those for something else stay free.
     fn shelf(&self, b: &Bot, others: &[Task]) -> Option<usize> {
-        let size: Size = b.load?.spec().size;
+        let load = b.load?;
+        let size: Size = load.spec().size;
         (0..self.slots.len())
             .filter(|s| self.slots[*s].only.is_none() && self.slots[*s].size >= size && self.empty_slot(*s))
             .filter(|s| !self.in_bay(self.slots[*s].pos) && !others.contains(&Task::Stow(*s)) && !self.bots.closed(self.slots[*s].pos))
+            .filter(|s| self.label(*s).is_none_or(|k| k == load.kind))
             .min_by(|a, c| {
-                let far = |s: usize| self.slots[s].pos.distance(b.pos);
+                let far = |s: usize| self.slots[s].pos.distance(b.pos) + if self.label(s).is_some() { 0. } else { 1e5 };
                 far(*a).total_cmp(&far(*c))
             })
     }
@@ -1312,6 +1461,10 @@ impl Sim {
         });
         b.doors = doors;
     }
+}
+/// Whether something is put away, or nobody has touched it for a while.
+fn at_rest(i: &Item) -> bool {
+    i.slot.is_some() || i.lying > LEFT
 }
 fn fits(i: &Item, foam: bool) -> bool {
     let s = i.spec();

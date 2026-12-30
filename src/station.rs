@@ -971,6 +971,9 @@ impl Sim {
         next.autopilot = true;
         next.hull.succeed(&self.hull);
         next.depot.keep.clone_from(&self.depot.keep);
+        if let Some(home) = next.ship.pods.iter().find(|p| p.system == crate::modules::System::Helm).map(|p| p.center) {
+            self.hand_down(&next.slots, home, &mut next.depot.labels);
+        }
         self.trade(&mut next);
     }
     /// Another piece of a design that is on its way to the yard.

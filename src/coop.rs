@@ -258,9 +258,10 @@ impl Sim {
             Action::Spin if on_foot && self.at_cart() => self.work_cart(),
             Action::Spin => self.put_down(),
             Action::Lock if nav => self.leaf(1),
-            Action::Lock if !on_foot => self.lock_on(),
+            Action::Lock if on_foot => self.relabel(),
+            Action::Lock => self.lock_on(),
             Action::Follow if !on_foot => self.toggle_follow(),
-            Action::Lock | Action::Follow => {}
+            Action::Follow => {}
             Action::Lamp => self.flash = !self.flash,
             Action::Snap => self.snap_zoom(),
             Action::Draw(n) if seated && screen => self.set_channel(n.max(1) as usize - 1),

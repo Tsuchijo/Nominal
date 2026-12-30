@@ -314,10 +314,33 @@ fn controller(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
     }
     return h;
 }
+// The e-paper tag of a shelf. While it changes it is dark for a moment.
+fn paper(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
+    var h=nearest;
+    let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
+    let wide=length(w.size.xy)+w.size.w;
+    if(along<-wide||along-wide>h.t||dot(off,off)>wide*wide){return h;}
+    let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
+    let ray=transpose(basis)*d;let eye=-(transpose(basis)*to);
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    let best=slab(eye,inv,vec3f(-w.size.xy,-w.size.w),vec3f(w.size.xy,.3));
+    if(best.w>=h.t){return h;}
+    var m=94u;
+    if(best.z>.5){
+        let p=(eye+ray*best.w).xy;
+        if(min(w.size.x-abs(p.x),w.size.y-abs(p.y))>.13){
+            m=select(99u,92u,w.right.w>.5);
+            if(!SHARP&&inked(p,w,.02)>.5){m=select(select(92u,93u,w.up.w>.5),91u,w.right.w>.5);}
+        }
+    }
+    held=i;
+    return Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);
+}
 fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
     for(var i=0u;i<u32(handles.info.x);i++){
         let w=handles.list[i];
+        if(w.at.w>3.5){h=paper(h,o,d,w,i);continue;}
         if(w.at.w>2.5){h=controller(h,o,d,w);continue;}
         let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
         let wide=length(w.size.xy)+2.6;
@@ -884,6 +907,7 @@ fn albedo(h:Hit)->vec3f{
     }
     if(h.m==255u){return vec3f(.78,.33,.018)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=90u&&h.m<100u){
+        if(h.m==99u){return vec3f(.56,.56,.52);}
         // Switches: plate, ink, slot, handle, metal, then lamps.
         let tint=array<vec3f,9>(vec3f(.05,.056,.064),vec3f(.85),vec3f(.012),vec3f(.9,.2,.02),
             vec3f(.42,.44,.46),vec3f(.05),vec3f(.02,.5,.2),vec3f(.6,.3,.02),vec3f(.6,.03,.02));

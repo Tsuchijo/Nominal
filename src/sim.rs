@@ -249,6 +249,7 @@ impl Sim {
         s.items = b.items;
         s.slots = b.slots;
         s.piles = b.piles;
+        s.fit_labels();
         if kit {
             s.outfit();
         }
