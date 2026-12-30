@@ -35,8 +35,9 @@ const DIM=vec3u(448,448,512);
 // its cells are in.
 struct Ship {at:vec4f,turn:vec4f,sun:vec4f,cfg:vec4f,sys:vec4f,lo:vec4f,hi:vec4f,lit:array<vec4f,7>}
 // Guns of all ships: pivot and intact, orientation, then pulse, start, end and shape of
-// the barrels.
-struct Fleet {ships:array<Ship,7>,guns:array<vec4f,GUN_ROWS>}
+// the barrels. Then boxes of haze: a corner and how thick, the other and the ship.
+// Last, air that blows out: see Game::jets.
+struct Fleet {ships:array<Ship,7>,guns:array<vec4f,GUN_ROWS>,haze:array<vec4f,HAZE_ROWS>,jets:array<vec4f,JET_ROWS>}
 @group(0) @binding(6) var<storage,read> fleet:Fleet;
 // Ship whose cells and lights are being looked at. 0 is the one that the eye is on, and
 // the others count from 1.
@@ -314,6 +315,8 @@ fn controller(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
     }
     return h;
 }
+// Blue came last, and has the number in front of the others.
+fn lamp_of(w:Handle)->u32{return select(95u+u32(w.up.w),89u,w.up.w>3.5);}
 // The e-paper tag of a shelf. While it changes it is dark for a moment.
 fn paper(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
     var h=nearest;
@@ -353,7 +356,7 @@ fn button(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
         let p=(eye+ray*best.w).xy;var m=90u;
         if(best.z>.5){
             if(!SHARP&&inked(p,w,.02)>.5){m=91u;}
-            if(p.y<.22-half.y&&p.y>.08-half.y&&abs(p.x)<half.x-.2){m=95u+u32(w.up.w);}
+            if(p.y<.22-half.y&&p.y>.08-half.y&&abs(p.x)<half.x-.2){m=lamp_of(w);}
         }
         h=Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);held=i;
     }
@@ -422,10 +425,10 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                     // The lamp is in the middle, between the arms.
                     lamp=vec2f(0.,-.45);r=.16*half.x;
                 }
-                if(length(p-lamp)<r){m=95u+u32(w.up.w);}else if(length(p-lamp)<r+.1){m=92u;}
+                if(length(p-lamp)<r){m=lamp_of(w);}else if(length(p-lamp)<r+.1){m=92u;}
                 // The rim of an airlock's can be seen from afar.
                 if(edge<.1){m=94u;}
-                if(w.at.w>1.5&&edge<.2){m=95u+u32(w.up.w);}
+                if(w.at.w>1.5&&edge<.2){m=lamp_of(w);}
             }
             h=Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);held=i;
         }
@@ -962,14 +965,16 @@ fn albedo(h:Hit)->vec3f{
         return vec3f(.075,.062,.052)*(.6+.7*fleck);
     }
     if(h.m==255u){return vec3f(.78,.33,.018)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
-    if(h.m>=90u&&h.m<100u){
+    if(h.m>=89u&&h.m<100u){
         if(h.m==99u){return vec3f(.56,.56,.52);}
+        if(h.m==89u){return vec3f(.02,.2,.6);}
         // Switches: plate, ink, slot, handle, metal, then lamps.
         let tint=array<vec3f,9>(vec3f(.05,.056,.064),vec3f(.85),vec3f(.012),vec3f(.9,.2,.02),
-            vec3f(.42,.44,.46),vec3f(.05),vec3f(.02,.5,.2),vec3f(.6,.3,.02),vec3f(.6,.03,.02));
+            vec3f(.42,.44,.46),vec3f(.05),vec3f(.02,.5,.2),vec3f(.6,.15,.005),vec3f(.6,.03,.02));
         return tint[min(h.m-90u,8u)];
     }
-    if(h.m==247u||h.m==248u){return vec3f(.3);}
+    if(h.m==247u){return vec3f(.01,.06,.3);}
+    if(h.m==248u){return vec3f(.3,.05,.002);}
     if(h.m==246u){return vec3f(.07,.22,.035)*(.55+.9*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=100u){return paint(h.m-100u)*(0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=32u){
@@ -1035,18 +1040,19 @@ fn emission(h:Hit)->vec3f{
     let m=h.m;
     if(m>=2000u&&((m-2000u)&32u)!=0u){return coat(m-2000u)*vec3f(.27,.255,.23);}
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
-    if(m>=90u&&m<100u){
+    if(m>=89u&&m<100u){
         // The words can be read in the dark.
         if(m==91u){return vec3f(.34,.36,.36);}
         if(m==93u){return vec3f(.1,.02,.002);}
         if(m==96u){return vec3f(.1,2.2,.7);}
-        if(m==97u){return vec3f(3.,1.2,.06);}
+        if(m==97u){return vec3f(1.5,.17,.005);}
         if(m==98u){return vec3f(3.4,.12,.06);}
+        if(m==89u){return vec3f(.01,.12,1.4);}
         return vec3f(0.);
     }
-    // Lamps of airlocks: air inside, and none.
-    if(m==247u){return vec3f(6.,.75,.06);}
-    if(m==248u){return vec3f(.25,3.2,1.5);}
+    // Lamps of airlocks: air inside, and none. Any brighter and they turn white.
+    if(m==247u){return vec3f(.01,.1,1.3);}
+    if(m==248u){return vec3f(1.3,.09,.003);}
     if(m>=30u||m==25u){return vec3f(0);}
     if(m==24u){return vec3f(1.5,.26,.03)*plant().x;}
     if(m==23u){return vec3f(6.,5.8,5.2)*plant().z;}
@@ -1306,7 +1312,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     let base=albedo(h);
     guide=f32(select(min(h.m,27u),h.m-222u,h.m>=249u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     // Letters are too small to be smoothed over.
-    if(h.m>=90u&&h.m<100u){guide=1000.+f32(h.m);}
+    if(h.m>=89u&&h.m<100u){guide=1000.+f32(h.m);}
     if(h.m>=2000u){guide=f32(h.m)*8.+dot(h.n,vec3f(1,2,3));}
     var direct=vec3f(0);
     if(!lamps){direct=solar(h,-d,true);}
@@ -1336,6 +1342,83 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     return color;
     // INDIRECT END
 }
+// Water in the air fogs while a room is pumped out or filled.
+fn hazy(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
+    var c=seen;
+    for(var i=0u;i<u32(HAZE_ROWS)/2u;i++){
+        let lo=fleet.haze[2u*i];let hi=fleet.haze[2u*i+1u];
+        if(lo.w<=0.){break;}
+        deck=u32(hi.w);
+        var eye=o;var ray=d;
+        if(deck>0u){eye=over(o);ray=along(d);}
+        let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+        let a=(lo.xyz-eye)*inv;let b=(hi.xyz-eye)*inv;
+        let s=min(a,b);let e=max(a,b);
+        let near=max(0.,max(s.x,max(s.y,s.z)));
+        let far=min(depth,min(e.x,min(e.y,e.z)));
+        if(far<=near){continue;}
+        // It is as bright as the lights in the room.
+        let light=.12+.88*zone((lo.xyz+hi.xyz)*.5).y;
+        // From outside, the boxes stick out of the hull a little here and there.
+        let thick=1.-exp(-max(0.,far-near-6.)*.034*lo.w);
+        c=mix(c,vec3f(.24,.305,.39)*light,min(thick,.85));
+        if(thick>.03){mark=0.;}
+    }
+    deck=0u;
+    return c;
+}
+// Smooth noise in space, from 0 to 1.
+fn wisps(p:vec3f)->f32{
+    let i=vec3i(floor(p));let f=fract(p);let w=f*f*(3.-2.*f);
+    var sum=0.;
+    for(var k=0;k<8;k++){
+        let o=vec3i(k&1,(k>>1u)&1,k>>2u);let c=i+o;
+        let m=mix(1.-w,w,vec3f(o));
+        sum+=m.x*m.y*m.z*f32(hash(u32(c.x*151+c.y*17581+c.z*777731))&255u)/255.;
+    }
+    return sum;
+}
+// Air that blows out into space: a cone of frozen mist, with streaks that rush along it.
+fn jets(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
+    var c=seen;
+    for(var i=0u;i<u32(JET_ROWS)/3u;i++){
+        let a=fleet.jets[3u*i];let b=fleet.jets[3u*i+1u];let e=fleet.jets[3u*i+2u];
+        if(a.w<=0.){break;}
+        let r0=b.w;let long=e.x;
+        // Look only where the ray is in a ball around all of it.
+        let w=o-(a.xyz+b.xyz*long*.5);let ball=long*.5+r0*2.;
+        let h=dot(w,d);let q=h*h-dot(w,w)+ball*ball;
+        if(q<=0.){continue;}
+        // And no farther from its axis than it is wide.
+        let near=max(0.,-h-sqrt(q));let far=min(depth,-h+sqrt(q));
+        if(far<=near){continue;}
+        let side=normalize(select(cross(b.xyz,vec3f(0,1,0)),vec3f(1,0,0),abs(b.y)>.9));
+        let up=cross(side,b.xyz);
+        // Where it comes closest to the axis, and how far to either side to look.
+        let v=o-a.xyz;let dn=dot(d,b.xyz);let flat=max(1.-dn*dn,.02);
+        let mid=clamp((dn*dot(v,b.xyz)-dot(v,d))/flat,near,far);
+        let wide=(r0+long*.45)*1.6/sqrt(flat);
+        let first=max(near,mid-wide);
+        let pace=(min(far,mid+wide)-first)/14.;
+        var sum=0.;
+        for(var k=0;k<14;k++){
+            let p=v+d*(first+pace*(f32(k)+rand()));
+            let x=dot(p,b.xyz);
+            if(x<0.||x>long){continue;}
+            let r=r0+x*.28;let across=vec2f(dot(p,side),dot(p,up))/r;
+            let off=dot(across,across);
+            if(off>4.){continue;}
+            // Streaks widen with the cone, and are long.
+            let n=wisps(vec3f(across*3.2+7.,x*.09-e.y*9.))*wisps(vec3f(across*6.+31.,x*.16-e.y*14.));
+            let left=1.-x/long;
+            sum+=exp(-off*2.2)*left*left*(.25+2.6*n)/(1.+x*.05/r0);
+        }
+        let thick=1.-exp(-sum*pace*a.w*1.1/(r0+3.));
+        c=mix(c,vec3f(.42,.48,.56),min(thick,.8));
+        if(thick>.03){mark=0.;}
+    }
+    return c;
+}
 // Glowing edges around the tiles a new part would fill.
 fn placement(o:vec3f,d:vec3f)->bool{
     if(cam.num.z==0.){return false;}
@@ -1364,6 +1447,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     var sample_color=render(cam.eye.xyz,d);
     deck=0u;
     sample_color=visors(sample_color,ray_o,ray_d);
+    sample_color=jets(hazy(sample_color,ray_o,ray_d),ray_o,ray_d);
     // Fire and tracers are drawn as soft lines in front of whatever is behind.
     for(var k=0u;k<u32(cam.glow.x);k++){
         let a=cam.sparks[2u*k];let b=cam.sparks[2u*k+1u];

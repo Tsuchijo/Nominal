@@ -14,7 +14,9 @@ If startup fails, in Finder press Command-Shift-G, enter `~/Library/Logs`, and l
 
 A run takes you from system to system until you reach the last one. Each system lies between warp gates that are too far apart for one jump. You refuel at small stations on the way, look into what lies around, and earn the toll for the next gate.
 
-It begins with a choice of three ships. Press 1, 2 or 3, or click one, and then Enter.
+The game opens with the main menu. Up and down and Enter pick a line, or click it. Its keys work as well: H hosts a crew, J joins one, G opens the [gun range](#gun-range) and F10 quits. See [Working with a friend](#working-with-a-friend) for the crew.
+
+A run begins with a choice of three ships, at the bottom of the menu. Press 1, 2 or 3, use left and right, or click one, and then Enter.
 
 | Ship | What it carries |
 | --- | --- |
@@ -30,7 +32,7 @@ It begins with a choice of three ships. Press 1, 2 or 3, or click one, and then 
 - **Warp gates** want a toll, which rises from system to system. Dock there, pick WARP on the board or on the map, and fly into the ring. There is no way back.
 - **Dying.** With a friend, whoever dies stays dead until the ship docks at the next station, and sees through the other one's eyes until then. The run ends when nobody is left alive, or when the ship loses every bridge, engine or trunk hub for good.
 
-Press F2 twice to give up and pick a ship again. The prices are under `[journey]` in `balance.toml`.
+Press F2 twice to give up and go back to the main menu. The prices are under `[journey]` in `balance.toml`.
 
 ## Try this first
 
@@ -120,7 +122,7 @@ Modules are plain data files. See [modules/README.md](modules/README.md) to add 
 
 Two people can crew one ship, over the internet or on the same Wi-Fi or Ethernet network. Both need the same build of the game and the same kind of Mac, so the easiest way is to build the app once and give your friend a copy.
 
-1. On the screen where you pick a ship, one presses **H** to host and gets a code like K7QM-2XPD-9RTA after a few seconds. Press C to copy it, and send it to your friend or read it out.
+1. In the main menu, one presses **H** to host and gets a code like K7QM-2XPD-9RTA after a few seconds. Press C to copy it, and send it to your friend or read it out.
 2. The other presses **J** to join, types the code or pastes it with Command V, and presses Enter. On the same network J is enough, and the guest finds the host by itself. Escape gives up. A code works for as long as the host waits, and the next time there is a new one.
 3. You both fly the ship that the host picks. The host presses Enter to begin.
 4. You start side by side on the station. Either of you can chart the course, and change the ship at the desk while the other goes on with something else. Anyone can do anything, one person to a seat. A good split is one at the helm and then the beam, and the other on the arm, with both in suits once there is something in the hangar.
@@ -284,7 +286,7 @@ The cabin lights show how the power is doing. They dim while a railgun, laser or
 
 Every room has a red emergency light. All of them flash during a fire, when the main breaker trips or when life support goes down, and a single one when its room leaks or runs low on air. They need no power, but can be shot away.
 
-Airlocks and loading bays have a pressure switch in the corner by the inner hatch, and another outside each of the hatches, so you can get a lock ready before you reach it. The lever, with an arm on either side of the box, points at AIR or VACUUM. Click it to pump the air out, and again to let it back in. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. The rim of each switch and a lamp on each hatch show from afar what is behind it: orange for air, green for none. Nothing stops you from opening the outer hatch at full pressure. It flies open, the lock is empty in less than half a second, and whoever is inside goes out with the air at about 9 m/s. Somebody in front of it is blown away too. Hold X within reach of a wall, or on your feet, and no rush of air can move you.
+Airlocks and loading bays have a pressure switch in the corner by the inner hatch, and another outside each of the hatches, so you can get a lock ready before you reach it. The lever, with an arm on either side of the box, points at AIR or VACUUM. Click it to pump the air out, and again to let it back in. Each takes a second and a half. Click partway through to turn it around. Both hatches need to be shut first, though the outer one can stay open while the air is out. The rim of each switch and a lamp on each hatch show from afar what is behind it: blue for air, orange for none. While the air rushes in or out it fogs up for a moment, and is clear again once the pressure has settled. A room that leaks fogs up as well, and the haze thins out as the pressure falls. Outside, a jet of mist shows where the air gets out. Nothing stops you from opening the outer hatch at full pressure. It flies open, the lock is empty in less than half a second, and whoever is inside goes out with the air at about 9 m/s. Somebody in front of it is blown away too. Hold X within reach of a wall, or on your feet, and no rush of air can move you.
 
 Foam only keeps the air in. To rebuild what was there, take a REPAIR TOOL in hand, stay within 2.5 m and hold the mouse button on the damage. It works inward from sound metal, replaces foam as it goes and brings back consoles, machinery, air pipes and cut copper. Copper is free. Structure comes off a HULL PLATE, which you wear on your back. While you work it hangs beside you, and its cells fly over and become the ship one by one. A hole 90 cm across takes about 20 seconds and half a plate. Take another from a shelf when it is used up.
 
@@ -326,7 +328,7 @@ What comes of it is a task. Its place shows up on the MAP page with an exclamati
 
 ### Gun range
 
-`cargo run --release --locked -- --range` opens a place to try out weapons and tools and to change how strong they are. In front of you is a ship that stays where it is, with a dummy in every room, every other one in a suit. Name a weapon and a ship to begin with those: `--range shotgun --target gunship`.
+GUN RANGE in the main menu, or `cargo run --release --locked -- --range`, opens a place to try out weapons and tools and to change how strong they are. In front of you is a ship that stays where it is, with a dummy in every room, every other one in a suit. Name a weapon and a ship to begin with those: `--range shotgun --target gunship`.
 
 | Key | |
 | --- | --- |
@@ -341,6 +343,8 @@ What comes of it is a task. Its place shows up on the MAP page with an exclamati
 | F12 | Save |
 
 With Shift, F4, F6 and F7 go back. The list on the left shows what the target has lost, which modules are hit, how every dummy is, and for the dead what killed them, after how many shots and how long. You cannot be hurt and do not run out of ammunition. Set charges with 4.
+
+From the main menu, F2 twice goes back there and your changes are gone. To save them, start the range from the command line, in the project.
 
 Changes work at once. Saving writes them to [balance.toml](balance.toml), and the stats of a ship weapon to its file in modules/, so everyone gets them with the next build. Two people need the same build to play together. You can also edit balance.toml by hand.
 
@@ -503,7 +507,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | P | Save a picture of the game to the Nominal folder in your Pictures, without pausing. With Shift, leave out the visor |
 | Esc, F1 or Enter | Pause or resume |
 | B | On the station: open the shipyard |
-| F2 twice | Give up the run and pick a ship, or end the shift with a friend |
+| F2 twice | Go back to the main menu, or end the shift with a friend |
 | J | At the helm: lock onto the ring that leads away from here |
 | F5 | Start over at the station |
 | F9 | Debug: refill the foam sprayer and get a new hull plate, except on a job |

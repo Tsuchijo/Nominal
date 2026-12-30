@@ -3,7 +3,7 @@
 //! with plates, key caps, gauges and a belt of their own. Consoles on the walls are
 //! done the same way, a row to a row, so a touch still lands where it should.
 use crate::{
-    hud::{Hud, Kind, Tag},
+    hud::{Hud, Kind, Menu, Tag},
     quads::{chart, Box2, Canvas, Page, Rgba, Sheet, CHART},
     styles::{LETTER, PAGES, PAGE_H, PAGE_W},
 };
@@ -495,6 +495,10 @@ impl Painter {
             }
             r.style != 7 && !r.text.trim().is_empty()
         });
+        if let Some(m) = &hud.menu {
+            self.menu(&mut c, m, u, cell, pitch);
+            return c;
+        }
         if yard {
             self.tags(&mut c, &hud.tags, cell, pitch, u);
             self.yard(&mut c, &all, u, cell, pitch);
@@ -899,6 +903,140 @@ impl Painter {
             c.rect(Box2 { x, y: b.y + 7. * u, w: 6.2 * u, h: 15. * u }, 0., ink);
         }
         c.text(&mut self.fonts, Face::Clean, &format!("{value} {unit}"), 19. * u, b.x + b.w - 10. * u, m, Align::Right, t.text);
+    }
+    /// The main menu, on a view of the ship that a run would begin with.
+    fn menu(&mut self, c: &mut Canvas, m: &Menu, u: f32, cell: f32, pitch: f32) {
+        use nominal::{
+            editor::{line_place, ship_place, Place, START},
+            parts::STARTERS,
+            sensors::wrap,
+        };
+        let t = theme();
+        let fade = |c: Rgba, a: f32| [c[0], c[1], c[2], c[3] * a];
+        let area = |p: Place| Box2 {
+            x: (p.x as f32 * cell).round(),
+            y: (p.y as f32 * pitch).round(),
+            w: (p.w as f32 * cell).round(),
+            h: (p.h as f32 * pitch).round(),
+        };
+        // It gets dark toward the edges, behind the text.
+        const BANDS: usize = 48;
+        for k in 0..BANDS {
+            let a = (k as f32 + 0.5) / BANDS as f32;
+            let shade = |most: f32| [0.012, 0.008, 0.004, most * a * a * (3. - 2. * a)];
+            let step = |from: f32, to: f32| {
+                let at = |k: usize| (from + (to - from) * k as f32 / BANDS as f32).round();
+                (at(k).min(at(k + 1)), (at(k + 1) - at(k)).abs())
+            };
+            let (x, w) = step(c.w * 0.44, 0.);
+            c.rect(Box2 { x, y: 0., w, h: c.h }, 0., shade(0.9));
+            let (x, w) = step(c.w * 0.64, c.w);
+            c.rect(Box2 { x, y: 0., w, h: c.h }, 0., shade(0.8));
+            let (y, h) = step(c.h * 0.62, c.h);
+            c.rect(Box2 { x: 0., y, w: c.w, h }, 0., shade(0.85));
+        }
+        // The name of the game is as wide as the lines below it.
+        let first = area(line_place(0));
+        let px = 60. * u;
+        let px = px * first.w / self.fonts.width(Face::Head, "NOMINAL", px);
+        c.text(&mut self.fonts, Face::Head, "NOMINAL", px, first.x, 106. * u, Align::Left, t.on);
+        let y = (158. * u).round();
+        c.rect(Box2 { x: first.x, y, w: first.w, h: (2. * u).max(1.) }, 0., t.dim);
+        c.rect(Box2 { x: first.x, y: y - 2. * u, w: 72. * u, h: 6. * u }, 0., t.on);
+        let version = concat!("SALVAGE  /  ", env!("CARGO_PKG_VERSION"));
+        c.text(&mut self.fonts, Face::Clean, version, 16. * u, first.x, 182. * u, Align::Left, t.soft);
+        for (n, l) in START.iter().enumerate() {
+            let (b, on) = (area(line_place(n)), n == m.marked);
+            let (ink, small) = if on { (t.on_text, t.on_text) } else { (t.text, t.soft) };
+            c.rect(b, 0., if on { t.on } else { fade(t.plate, 1.1) });
+            if !on {
+                c.rect(Box2 { w: 4. * u, ..b }, 0., t.dim);
+            }
+            let x = b.x + 20. * u;
+            c.text(&mut self.fonts, Face::Bold, l.label, 21. * u, x, b.y + 16. * u, Align::Left, ink);
+            c.text(&mut self.fonts, Face::Clean, l.note, 14.5 * u, x, b.y + 35. * u, Align::Left, small);
+            let px = 19. * u;
+            let wide = (self.fonts.width(Face::Bold, l.key, px * 0.78) + 11. * u).max(20. * u);
+            self.cap(c, l.key, b.x + b.w - wide - 14. * u, b.y + b.h * 0.5, px, ink, u);
+        }
+        // What the crew is up to, below the line that began it.
+        if !m.notes.is_empty() {
+            let mut lines = m.notes.clone();
+            lines.push((0, "ESC".into()));
+            let wide = lines.iter().map(|l| self.fonts.width(Face::Clean, &l.1, 16. * u)).fold(0., f32::max);
+            let y = area(line_place(START.len())).y;
+            let tall = 22. * u;
+            let b = Box2 { x: first.x, y, w: (wide + 36. * u).max(first.w), h: lines.len() as f32 * tall + 12. * u };
+            c.rect(b, 0., fade(t.plate, 1.2));
+            c.frame(b, 0., 1.6 * u, t.on);
+            for (k, (style, text)) in lines.iter().enumerate() {
+                let (x, mid) = (b.x + 18. * u, b.y + 6. * u + (k as f32 + 0.5) * tall);
+                if *style == 0 {
+                    let w = self.cap(c, text, x, mid, 16. * u, t.dim, u);
+                    c.text(&mut self.fonts, Face::Clean, "LEAVE THE CREW", 14.5 * u, x + w + 9. * u, mid, Align::Left, t.soft);
+                    continue;
+                }
+                let ink = match style {
+                    2 => t.bad,
+                    3 => t.on,
+                    _ => t.soft,
+                };
+                c.text(&mut self.fonts, Face::Clean, text, 16. * u, x, mid, Align::Left, ink);
+            }
+        }
+        // Everything about the ship, down the right.
+        let (name, _, _) = STARTERS[m.ship % STARTERS.len()];
+        let (x, w) = ((71. * cell).round(), (25. * cell).round());
+        c.text(&mut self.fonts, Face::Head, name, 25. * u, x + w, 98. * u, Align::Right, t.text);
+        c.rect(Box2 { x, y, w, h: (2. * u).max(1.) }, 0., t.dim);
+        c.rect(Box2 { x: x + w - 72. * u, y: y - 2. * u, w: 72. * u, h: 6. * u }, 0., t.on);
+        let mut y = first.y + 8. * u;
+        for (head, rows) in [("SHE CARRIES", &m.gear), ("THE SHIP", &m.facts)] {
+            c.text(&mut self.fonts, Face::Bold, head, 15. * u, x, y, Align::Left, t.on);
+            y += 27. * u;
+            for (name, value) in rows {
+                c.text(&mut self.fonts, Face::Clean, name, 17. * u, x, y, Align::Left, t.soft);
+                c.text(&mut self.fonts, Face::Bold, value, 17. * u, x + w, y, Align::Right, t.text);
+                let line = Box2 { x, y: (y + 13. * u).round(), w, h: u.max(1.) };
+                c.rect(line, 0., fade(t.dim, 0.35));
+                y += 27. * u;
+            }
+            y += 20. * u;
+        }
+        for (n, (name, note, _)) in STARTERS.iter().enumerate() {
+            let (b, on) = (area(ship_place(n)), n == m.ship);
+            c.rect(b, 0., if on { fade(t.row, 0.95) } else { fade(t.plate, 0.9) });
+            let rim = if on || m.over == Some(n) { t.on } else { fade(t.dim, 0.7) };
+            c.frame(b, 0., if on { 2.4 } else { 1.4 } * u, rim);
+            if on {
+                c.rect(Box2 { h: 5. * u, ..b }, 0., t.on);
+            }
+            let (x, mid) = (b.x + 18. * u, b.y + 26. * u);
+            let w = self.cap(c, &(n + 1).to_string(), x, mid, 19. * u, rim, u);
+            let ink = if on { t.on } else { t.text };
+            c.text(&mut self.fonts, Face::Bold, name, 20. * u, x + w + 12. * u, mid, Align::Left, ink);
+            for (k, l) in wrap(note, 44).iter().take(2).enumerate() {
+                let mid = b.y + (54. + 20. * k as f32) * u;
+                c.text(&mut self.fonts, Face::Clean, l, 15.5 * u, x, mid, Align::Left, t.soft);
+            }
+        }
+        if !m.message.is_empty() {
+            let r = Run { row: 50, col: 0, style: 4, text: m.message.clone() };
+            self.plate(c, &r, c.w * 0.5, 812. * u, Align::Middle, u);
+        }
+        // The keys, in the middle of the last line.
+        let keys = [("UP / DOWN", "MENU"), ("LEFT / RIGHT", "SHIP"), ("DRAG", "LOOK AROUND"), ("WHEEL", "ZOOM")];
+        let (px, gap) = (15. * u, 9. * u);
+        let widths = keys.map(|(k, what)| {
+            let cap = (self.fonts.width(Face::Bold, k, px * 0.78) + 11. * u).max(20. * u);
+            cap + gap + self.fonts.width(Face::Clean, what, px)
+        });
+        let mut x = (c.w - widths.iter().sum::<f32>() - 90. * u) * 0.5;
+        for ((k, what), w) in keys.iter().zip(widths) {
+            let cap = self.cap(c, k, x.round(), 860. * u, px, t.dim, u);
+            c.text(&mut self.fonts, Face::Clean, what, px, x + cap + gap, 860. * u, Align::Left, t.soft);
+            x += w + 30. * u;
+        }
     }
     /// The shipyard: lists that belong together go on one sheet.
     fn yard(&mut self, c: &mut Canvas, all: &[Run], u: f32, cell: f32, pitch: f32) {

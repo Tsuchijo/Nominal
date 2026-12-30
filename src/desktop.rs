@@ -3,7 +3,7 @@ use super::*;
 use crate::record::{Record, Work};
 use nominal::{
     coop::{Action, Frame, BUSY},
-    editor::{Act, Hit, Line, PALETTE_WIDTH, PALETTE_X},
+    editor::{Act, Hit, Line, PALETTE_WIDTH, PALETTE_X, START},
     flight::Input,
     net::{Event, Net, PORT},
     parts::starter,
@@ -178,6 +178,8 @@ enum After {
     Stock,
     Host,
     Join,
+    Range,
+    Quit,
 }
 /// `work` is on a file, which may be a ship that nobody can fly.
 fn act(e: &mut Editor, a: Act, work: bool) -> After {
@@ -190,6 +192,8 @@ fn act(e: &mut Editor, a: Act, work: bool) -> After {
         Act::Leave => return After::Stock,
         Act::Host => return After::Host,
         Act::Join => return After::Join,
+        Act::Range => return After::Range,
+        Act::Quit => return After::Quit,
         _ => e.act(a),
     }
     After::Stay
@@ -250,8 +254,10 @@ impl Client {
         }
         self.show(e, true);
     }
-    /// The choice of a ship for the next run. The last one is gone.
+    /// The main menu, with a ship to pick for the next run. The last one is gone.
     fn open_start(&mut self) {
+        // Whatever was tried out at the gun range does not count in a run.
+        nominal::tune::reset();
         self.show(Editor::start(), false);
     }
     fn show(&mut self, e: Editor, go_on: bool) {
@@ -550,7 +556,10 @@ impl Client {
                         let k = 5. / window.inner_size().height.max(1) as f32;
                         e.orbit(d[0] * k, d[1] * k);
                     }
-                } else if e.first.is_none() {
+                } else if e.first.is_some() {
+                    let spot = place(window, now).map(glyph);
+                    e.hover(spot.and_then(|(x, y)| e.control(x, y)));
+                } else {
                     let spot = place(window, now);
                     let over = spot.is_some_and(|p| {
                         let (x, y) = glyph(p);
@@ -654,14 +663,21 @@ impl Client {
                     // Before a run there is only a ship to pick.
                     _ if e.first.is_some() => match k {
                         _ if event.repeat => {}
-                        K::ArrowLeft | K::ArrowUp => e.browse(-1),
-                        K::ArrowRight | K::ArrowDown => e.browse(1),
+                        K::ArrowUp => e.mark(-1),
+                        K::ArrowDown => e.mark(1),
+                        K::ArrowLeft => e.browse(-1),
+                        K::ArrowRight => e.browse(1),
                         K::Digit1 => e.act(Act::Ship(0)),
                         K::Digit2 => e.act(Act::Ship(1)),
                         K::Digit3 => e.act(Act::Ship(2)),
                         K::KeyH => after = After::Host,
                         K::KeyJ => after = After::Join,
-                        K::Enter | K::NumpadEnter => after = act(e, Act::Launch, work),
+                        K::KeyG => after = After::Range,
+                        K::Enter | K::NumpadEnter => {
+                            // With a crew it only ever begins.
+                            let line = if self.net.is_some() { 0 } else { e.marked };
+                            after = act(e, START[line].act, work);
+                        }
                         K::Escape if self.net.take().is_some() => {
                             e.message = "LEFT THE CREW".into();
                         }
@@ -708,7 +724,7 @@ impl Client {
             match after {
                 After::Stay => {}
                 After::Stock => self.done = true,
-                After::Host | After::Join => {}
+                After::Host | After::Join | After::Range | After::Quit => {}
                 After::Fly => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
                     e.message = match crate::workshop::put(path, &e.design.to_text()) {
@@ -724,6 +740,27 @@ impl Client {
         }
         let next = match after {
             After::Stay => return,
+            After::Quit => {
+                self.done = true;
+                return;
+            }
+            After::Range if self.net.is_some() => {
+                e.message = "LEAVE THE CREW FIRST   /   ESC".into();
+                return;
+            }
+            After::Range => {
+                use nominal::range::{Arm, Setup};
+                match Sim::begin_range(Setup::new(Arm::all()[0], "raider"), None) {
+                    Ok((mut sim, _)) => {
+                        sim.notify("F2 TWICE GOES BACK TO THE MENU");
+                        sim
+                    }
+                    Err(why) => {
+                        e.message = why.to_uppercase();
+                        return;
+                    }
+                }
+            }
             After::Host | After::Join => {
                 let host = matches!(after, After::Host);
                 drop(game);
@@ -967,7 +1004,10 @@ impl ApplicationHandler for Client {
                 let shift = self.keys.contains(&K::ShiftLeft) || self.keys.contains(&K::ShiftRight);
                 if let PhysicalKey::Code(k) = key.physical_key {
                     // Arrows repeat while they are held.
-                    if let Some((k, _)) = range_key(k, shift).filter(|k| pressed || k.1) {
+                    // From the main menu, F2 goes back there. F5 begins again as well.
+                    let back = k == K::F2 && matches!(self.open, Open::Game);
+                    let known = range_key(k, shift).filter(|k| !back && (pressed || k.1));
+                    if let Some((k, _)) = known {
                         if let Some(next) = game.sim.range_key(k) {
                             game.replace(next);
                         }
@@ -998,7 +1038,7 @@ impl ApplicationHandler for Client {
                             game.sim.notify(if together {
                                 "PRESS F2 AGAIN TO END THE SHIFT FOR BOTH"
                             } else {
-                                "PRESS F2 AGAIN TO START OVER"
+                                "PRESS F2 AGAIN FOR THE MAIN MENU"
                             });
                             return;
                         }

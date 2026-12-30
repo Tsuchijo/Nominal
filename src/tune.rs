@@ -307,7 +307,7 @@ pub fn part(name: &str) -> impl Iterator<Item = Num> + '_ {
     (0..COUNT).map(Num).filter(move |n| n.part() == name)
 }
 /// Back to what the game was built with.
-pub(crate) fn reset() {
+pub fn reset() {
     (0..COUNT).map(Num).for_each(|n| n.set(n.built()));
 }
 /// A line of the file that has a number on it.

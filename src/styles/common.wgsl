@@ -238,12 +238,13 @@ fn bat(h0:Hit,o:vec3f,d:vec3f,basis:mat3x3f,eye:vec3f,ray:vec3f,half:vec2f,throw
     return h;
 }
 fn handle_surf(h:Hit)->Surf{
+    if(h.m==1089u){return Surf(vec3f(.02,.2,.6),.3,0.,vec3f(.01,.12,1.4),h.n);}
     let k=h.m-1090u;
     if(k==9u){return Surf(vec3f(.5,.5,.465),.95,0.,vec3f(0),h.n);}
     if(k==1u){return Surf(HANDLE_INK,.7,0.,HANDLE_INK*.3,h.n);}
     if(k==2u){return Surf(vec3f(.012),.9,0.,vec3f(0),h.n);}
     if(k==6u){return Surf(vec3f(.02,.4,.15),.3,0.,vec3f(.2,2.2,.6),h.n);}
-    if(k==7u){return Surf(vec3f(.6,.3,.02),.3,0.,vec3f(3.,1.3,.08),h.n);}
+    if(k==7u){return Surf(vec3f(.6,.15,.005),.3,0.,vec3f(1.5,.17,.005),h.n);}
     if(k==8u){return Surf(vec3f(.6,.03,.02),.3,0.,vec3f(3.4,.14,.06),h.n);}
     if(k==5u){return Surf(vec3f(.05),.3,0.,vec3f(0),h.n);}
     // Paint, worn and dirty at a scale to suit them.
@@ -254,7 +255,7 @@ fn handle_surf(h:Hit)->Surf{
 }
 fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     far_off=smoothstep(.35,1.1,2.*h.t*cam.forward.w/cam.frame.y*1.6);
-    let small=h.m>=1090u&&h.m<1100u;
+    let small=h.m>=1089u&&h.m<1100u;
     front=h.n;lift=h.p+h.n*.03;stair=0.;
     var flat_=h;
     if(!small&&h.own==0u&&h.m<2000u&&(h.m<32u||h.m>=88u)){

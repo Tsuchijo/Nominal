@@ -68,6 +68,21 @@ impl Cells {
         *word |= bit;
         new
     }
+    /// The lowest and the highest cell in a tile. The other way around in an empty one.
+    fn extent(&self, tile: IVec3) -> (IVec3, IVec3) {
+        let (mut lo, mut hi) = (IVec3::MAX, IVec3::MIN);
+        let rows = slot(tile).and_then(|t| self.0[t].as_ref());
+        // Each number is a row along x.
+        for (i, row) in rows.iter().flat_map(|b| b.iter()).enumerate().filter(|r| *r.1 != 0) {
+            let (y, z) = (i as i32 % TILE, i as i32 / TILE);
+            lo = lo.min(IVec3::new(row.trailing_zeros() as i32, y, z));
+            hi = hi.max(IVec3::new(63 - row.leading_zeros() as i32, y, z));
+        }
+        match lo.cmple(hi).all() {
+            true => (lo + tile * TILE, hi + tile * TILE),
+            false => (lo, hi),
+        }
+    }
     /// Take these out again, but keep the memory for the next search.
     fn forget(&mut self, cells: &[IVec3]) {
         for p in cells {
@@ -90,6 +105,16 @@ pub struct Hole {
     pub radius: f32,
     /// Direction the air leaves in.
     pub out: Vec3,
+}
+/// Air on its way out into space, as it is seen.
+#[derive(Clone, Copy, Debug)]
+pub struct Jet {
+    pub at: Vec3,
+    pub out: Vec3,
+    /// Of a circle as large as the opening.
+    pub radius: f32,
+    /// Share of full pressure behind it.
+    pub force: f32,
 }
 /// A hole as the visor marks it.
 #[derive(Clone, Copy, Debug)]
@@ -125,6 +150,18 @@ impl Door {
         ((self.area as f32 / whole - 0.35) / 0.65).clamp(0., 1.)
     }
 }
+/// Seconds that haze takes to clear, and how much of it all the air in a room makes on
+/// its way in or out.
+const CLEARS: f32 = 0.3;
+const FOGS: f32 = 4.;
+/// Share of full pressure that a room has to lose in a second to count as leaking, and
+/// how thick the haze is when it starts to.
+const LEAKS: f32 = 0.001;
+const LEAKING: f32 = 0.45;
+/// Seconds that this haze takes to go once the pressure holds.
+const SEALED: f32 = 2.;
+/// Seconds that a jet of air takes to fade.
+const FADES: f32 = 0.35;
 pub struct Cabin {
     pub air: Air,
     pub holes: Vec<Hole>,
@@ -144,6 +181,16 @@ pub struct Cabin {
     pub(crate) piped: Vec<Vec<bool>>,
     /// Pods whose oxygen station is still piped to a plant.
     pub(crate) hosed: Vec<bool>,
+    /// How thick the haze in each pod is, from 0 to 1, and the pressure before. Only
+    /// for show: water in the air fogs while the pressure changes.
+    haze: Vec<f32>,
+    before: Vec<f32>,
+    /// Whether it goes down, from 0 to 1.
+    leaking: Vec<f32>,
+    /// The same for air that blows out.
+    pub jets: Vec<Jet>,
+    /// The air space of each pod in a few boxes, for the haze.
+    boxes: Vec<Vec<(IVec3, IVec3)>>,
     /// Pressure switch of each pod that has one.
     pub(crate) locks: Vec<Option<crate::airlock::Lock>>,
     /// Life support valve of each pod, true when open.
@@ -271,6 +318,11 @@ impl Cabin {
             }
         }
         Self {
+            haze: vec![0.; pods],
+            before: Vec::new(),
+            leaking: vec![0.; pods],
+            jets: Vec::new(),
+            boxes: (0..pods).map(|i| boxes(i, &owner, &inside)).collect(),
             air,
             locks,
             holes: Vec::new(),
@@ -296,6 +348,53 @@ impl Cabin {
             scans: 0,
             page: 0,
         }
+    }
+    /// Fog up where the pressure changes quickly or air blows out, and clear up again. While a room leaks
+    /// it stays, and thins out along with the air.
+    fn fog(&mut self) {
+        let now: Vec<f32> = (0..self.haze.len()).map(|i| self.air.pressure(i)).collect();
+        for j in &mut self.jets {
+            j.force *= 1. - DT / FADES;
+        }
+        self.jets.retain(|j| j.force > 0.02);
+        for pod in 0..self.before.len() {
+            // What was in there a moment ago, since a lock is empty at once.
+            let force = self.before[pod] / self.air.settings.full;
+            if force < 0.03 {
+                continue;
+            }
+            for (at, out, area) in self.exits(pod) {
+                let radius = (area as f32 / std::f32::consts::PI).sqrt();
+                // A hole that grows moves a little.
+                let old = self.jets.iter_mut().find(|j| j.at.distance_squared(at) < 36. && j.out.dot(out) > 0.);
+                match old {
+                    Some(j) => *j = Jet { at, out, radius, force: j.force.max(force) },
+                    None => self.jets.push(Jet { at, out, radius, force }),
+                }
+            }
+        }
+        // On the first tick nothing has changed yet.
+        if self.before.len() == now.len() {
+            let full = self.air.settings.full;
+            let pods = self.haze.iter_mut().zip(&mut self.leaking);
+            for (((haze, leaking), now), before) in pods.zip(&now).zip(&self.before) {
+                let change = (now - before) / full;
+                // A door that opens next to it makes the pressure go up for a moment.
+                let leaks = if change < -LEAKS * DT { DT / CLEARS } else { -DT / SEALED };
+                *leaking = (*leaking + leaks).clamp(0., 1.);
+                let rest = LEAKING * *leaking * now / full;
+                let left = rest + (*haze - rest) * (1. - DT / CLEARS);
+                *haze = (left + change.abs() * FOGS).min(1.);
+            }
+        }
+        self.before = now;
+    }
+    pub fn haze(&self, pod: usize) -> f32 {
+        self.haze[pod]
+    }
+    /// Lowest and highest cells of the boxes that the haze of a pod is in.
+    pub fn boxes(&self, pod: usize) -> &[(IVec3, IVec3)] {
+        &self.boxes[pod]
     }
     fn pod(&self, p: IVec3) -> Option<usize> {
         self.owner[slot(p >> 6)?]
@@ -671,27 +770,28 @@ impl Cabin {
     }
     /// Kicks on the ship from the air that left in the last step: where, in cells,
     /// and how hard, in tonne metres per second.
+    /// Where the air of a pod gets out into space: place, direction and area.
+    fn exits(&self, pod: usize) -> Vec<(Vec3, Vec3, u32)> {
+        let holes = self.holes.iter().filter(|h| h.pod == pod);
+        let mut exits: Vec<_> = holes.map(|h| (h.at, h.out, h.area)).collect();
+        for d in self.doors.iter().filter(|d| d.area > 0) {
+            match d.outer {
+                None if d.inner == pod && self.exit(d) => exits.push((d.at, d.out, d.area)),
+                // Out through what used to be the next room.
+                Some(q) if d.inner == pod && self.open(q) => exits.push((d.at, d.out, d.area)),
+                Some(q) if q == pod && self.open(d.inner) => exits.push((d.at, -d.out, d.area)),
+                _ => {}
+            }
+        }
+        exits
+    }
     fn recoil(&self) -> Vec<(Vec3, Vec3)> {
         let mut kicks = Vec::new();
         for (pod, &air) in self.air.vented.iter().enumerate() {
             if air <= 0. {
                 continue;
             }
-            let mut exits: Vec<(Vec3, Vec3, u32)> = self
-                .holes
-                .iter()
-                .filter(|h| h.pod == pod)
-                .map(|h| (h.at, h.out, h.area))
-                .collect();
-            for d in self.doors.iter().filter(|d| d.area > 0) {
-                match d.outer {
-                    None if d.inner == pod && self.exit(d) => exits.push((d.at, d.out, d.area)),
-                    // Out through what used to be the next room.
-                    Some(q) if d.inner == pod && self.open(q) => exits.push((d.at, d.out, d.area)),
-                    Some(q) if q == pod && self.open(d.inner) => exits.push((d.at, -d.out, d.area)),
-                    _ => {}
-                }
-            }
+            let exits = self.exits(pod);
             let total: u32 = exits.iter().map(|e| e.2).sum();
             let push = self.air.settings.recoil(air);
             for (at, out, area) in exits {
@@ -785,6 +885,42 @@ impl Space {
         }
         out
     }
+}
+/// The air space of a pod in a few boxes that do not overlap.
+fn boxes(pod: usize, owner: &[Option<usize>], inside: &Cells) -> Vec<(IVec3, IVec3)> {
+    let own = (0..owner.len()).filter(|t| owner[*t] == Some(pod) && inside.0[*t].is_some());
+    let mut left: Vec<IVec3> = own.map(tile).collect();
+    let mut out = Vec::new();
+    while let Some(&lo) = left.first() {
+        let mut hi = lo;
+        // As far as whole rows of the room go along, one axis after another.
+        for step in [IVec3::X, IVec3::Y, IVec3::Z] {
+            loop {
+                let next = |t: &&IVec3| {
+                    let back = **t - step;
+                    t.dot(step) == hi.dot(step) + 1 && back.cmpge(lo).all() && back.cmple(hi).all()
+                };
+                let size = hi - lo + 1;
+                if left.iter().filter(next).count() as i32 != size.element_product() / size.dot(step) {
+                    break;
+                }
+                hi += step;
+            }
+        }
+        let (mut a, mut b) = (IVec3::MAX, IVec3::MIN);
+        left.retain(|t| {
+            let here = t.cmpge(lo).all() && t.cmple(hi).all();
+            if here {
+                let (c, d) = inside.extent(*t);
+                (a, b) = (a.min(c), b.max(d));
+            }
+            !here
+        });
+        if a.cmple(b).all() {
+            out.push((a, b));
+        }
+    }
+    out
 }
 /// Fill a pod with air from the middle of each tile. False if it gets out other
 /// than through a docked doorway.
@@ -958,6 +1094,7 @@ impl Sim {
             self.announce(format!("{name}   /   PIPE CUT, VENTING STOPPED"));
         }
         self.replenish(&mut cabin);
+        cabin.fog();
         if damaged {
             if let Some(text) = cabin.news(&self.ship) {
                 self.announce(text);
