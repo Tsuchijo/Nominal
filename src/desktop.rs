@@ -453,21 +453,31 @@ impl Client {
         let now = Instant::now();
         let pace = self.net.as_ref().map_or(1., Net::pace);
         self.accum += (now - self.last).as_secs_f32().min(0.15) * pace;
+        let dt = (now - self.last).as_secs_f32().min(0.15);
         self.last = now;
         let key = |k| self.keys.contains(&k) as i32 as f32;
         let trigger = self.grab && (self.held || key(K::KeyF) > 0.);
         let button = self.grab && self.held;
         self.loose &= s.mode == Mode::Console(Role::Bridge);
         let loose = self.loose;
-        let controls = |s: &Sim, a: [f32; 2]| Input {
-            axes: Vec3::new(
-                key(K::KeyD) - key(K::KeyA),
-                key(K::Space) - key(K::KeyC),
-                key(K::KeyS) - key(K::KeyW),
-            ),
-            roll: key(K::KeyQ) - key(K::KeyE),
+        let axes = Vec3::new(
+            key(K::KeyD) - key(K::KeyA),
+            key(K::Space) - key(K::KeyC),
+            key(K::KeyS) - key(K::KeyW),
+        );
+        let roll = key(K::KeyQ) - key(K::KeyE);
+        let fast = key(K::ShiftLeft) > 0.;
+        // The body stays as it is while the camera flies about.
+        let free = s.flying_free();
+        if free {
+            let turn = std::mem::take(&mut self.turn);
+            s.fly_free(dt, axes, roll, fast, turn);
+        }
+        let input = |s: &Sim, a: [f32; 2]| Input {
+            axes,
+            roll,
             brake: key(K::KeyX) > 0.,
-            fast: key(K::ShiftLeft) > 0.,
+            fast,
             look: loose || key(K::AltLeft) + key(K::AltRight) > 0.,
             // F also takes a gun, so it only works tools on foot.
             trigger: if s.mode == Mode::Suit {
@@ -480,6 +490,7 @@ impl Client {
                 a[1] + (key(K::ArrowDown) - key(K::ArrowUp)) * DT * 1.3,
             ],
         };
+        let controls = |s: &Sim, a| if free { Input::default() } else { input(s, a) };
         let together = self.net.as_ref().is_some_and(Net::playing);
         let queue = together.then_some(&mut self.actions);
         wear(s, &mut self.look, &mut self.sent, queue);
@@ -510,6 +521,7 @@ impl Client {
         if haunting {
             s.swap_crew();
         }
+        s.follow(Some(dt));
         drop(game);
         let begun = Instant::now();
         app.update();
@@ -1126,6 +1138,7 @@ impl ApplicationHandler for Client {
                         self.keys.insert(k);
                         match k {
                             // With a gun in hand it changes magazines instead.
+                            K::KeyV if s.flying_free() => {}
                             K::KeyV if s.mode != Mode::Suit || s.weapon().is_none() => {
                                 game.leak_vision = !game.leak_vision;
                                 let on = if game.leak_vision { "ON" } else { "OFF" };
@@ -1144,6 +1157,14 @@ impl ApplicationHandler for Client {
                                 return;
                             }
                             K::Tab => game.overlay = !game.overlay,
+                            K::KeyO => s.toggle_onlook(),
+                            K::KeyU => {
+                                s.toggle_free();
+                                self.held = false;
+                                self.turn = [0.; 2];
+                            }
+                            // Everything else is for the body, which is left alone.
+                            _ if s.flying_free() => {}
                             _ => {
                                 let action = match k {
                                     K::KeyF => Action::Interact,
@@ -1176,7 +1197,9 @@ impl ApplicationHandler for Client {
                     MouseScrollDelta::LineDelta(_, y) => y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.,
                 };
-                if self.grab && s.mode == Mode::Console(Role::Nav) {
+                if self.grab && s.flying_free() {
+                    s.pace_free(n);
+                } else if self.grab && s.mode == Mode::Console(Role::Nav) {
                     // Trackpads send many small steps.
                     self.wheel += n;
                     if self.wheel.abs() >= 1. {
@@ -1200,6 +1223,8 @@ impl ApplicationHandler for Client {
                     s.paused = false;
                     cursor(window, true);
                     self.turn = [0.; 2]
+                } else if s.flying_free() {
+                    // Clicks are for the hands as well.
                 } else if button == MouseButton::Middle {
                     act_on(s, Action::Snap, together.then_some(&mut self.actions));
                 } else if matches!(button, MouseButton::Left | MouseButton::Right) {

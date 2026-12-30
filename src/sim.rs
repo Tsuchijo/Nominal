@@ -87,6 +87,8 @@ pub struct Sim {
     /// What this crew member looks like, and whether they are looking at it.
     pub look: Option<crate::wardrobe::Look>,
     pub mirror: Option<crate::wardrobe::Mirror>,
+    /// The view from behind. Only for show, and not the same on both computers.
+    pub onlook: Option<crate::onlook::Onlook>,
     pub(crate) guest: bool,
     /// Built into rock that no weapon gets through.
     pub stone: bool,
@@ -335,6 +337,7 @@ impl Sim {
             talk: None,
             look: None,
             mirror: None,
+            onlook: None,
             guest: false,
             stone: false,
             charges: Vec::new(),
@@ -1176,6 +1179,9 @@ impl Sim {
     }
     /// Half the height of the view at unit distance.
     pub fn lens(&self) -> f32 {
+        if let Some(l) = self.free_lens() {
+            return l;
+        }
         // At the helm it is the camera that zooms.
         if self.on_screens() {
             return crate::editor::LENS;

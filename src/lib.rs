@@ -319,6 +319,7 @@ pub mod locker;
 pub mod lounge;
 mod maths;
 pub mod modules;
+pub mod onlook;
 pub mod net;
 pub mod pack;
 pub mod labels;

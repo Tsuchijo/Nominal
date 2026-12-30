@@ -44,9 +44,9 @@ pub fn rows(s: &Sim) -> Option<[[f32; 4]; ROWS]> {
         let middle = panel.corner + panel.across * half.x + panel.down * (top + half.y);
         let place = |p: Vec2| {
             let at = panel.place(Vec2::new(half.x, top + half.y) + p * half.y);
-            project(s.lens(), s.head, at - s.pos)
+            project(s.lens(), s.eye().1, at - s.eye().0)
         };
-        let scale = half.y / (middle.distance(s.pos) * s.lens());
+        let scale = half.y / (middle.distance(s.eye().0) * s.lens());
         let view = (eye, turn, LENS);
         draw(s, true, view, size.x / size.y, scale, place)
     } else {

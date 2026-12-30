@@ -471,9 +471,13 @@ impl Painter {
             if yard || overlay {
                 self.tags(&mut c, &hud.tags, cell, pitch, u);
             }
-            if overlay && !yard && words[256] == 1 {
+            if overlay && !yard && words[256] != 0 {
                 // Below the last line of text there.
                 self.figure(&mut c, s, [30. * u, 252. * u], u);
+            }
+            // Only the one in the middle comes from there.
+            if let Some([x, y]) = hud.aim.filter(|_| overlay && !yard) {
+                self.crosshair(&mut c, [x * w, y * h], u);
             }
             if overlay && !yard {
                 self.lists(&mut c, hud, u);
@@ -484,7 +488,7 @@ impl Painter {
         let mut grid = words[256..256 + 5600].to_vec();
         grid[0] = 0;
         let mut all = runs(&grid, 100);
-        let aim = words[256] == 1;
+        let aim = words[256] != 0;
         let mut covered = false;
         // The card over a trip.
         all.retain(|r| {
@@ -578,7 +582,8 @@ impl Painter {
             self.figure(&mut c, s, [30. * u, 28. * u], u);
         }
         if aim {
-            self.crosshair(&mut c, u);
+            let at = hud.aim.unwrap_or([0.5; 2]);
+            self.crosshair(&mut c, [at[0] * w, at[1] * h], u);
         }
         c
     }
@@ -686,8 +691,7 @@ impl Painter {
             }
         }
     }
-    fn crosshair(&mut self, c: &mut Canvas, u: f32) {
-        let (x, y) = (c.w * 0.5, c.h * 0.5);
+    fn crosshair(&mut self, c: &mut Canvas, [x, y]: [f32; 2], u: f32) {
         let t = theme();
         for sx in [-1., 1.] {
             let e = x + sx * 13. * u;

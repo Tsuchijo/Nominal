@@ -1320,8 +1320,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     var color=direct+cabin(h,-d)+emission(h);
     if(lamps){color+=base*vec3f(.5,.53,.5)*(.8+.2*h.n.y);}else{color+=flood(h);}
     if(cam.frame.w>0.&&feed==0.){
-        let aim=max(0.,dot(way,cam.forward.xyz));
-        color+=base*pow(aim,22.)*max(0.,dot(-d,h.n))*1100./(350.+h.t*h.t);
+        color+=base*headlamp(h.p,h.n);
     }
     // INDIRECT START
     if(cam.frame.z<.5){return color+base*vec3f(.024,.038,.06)*cam.cfg.y;}
@@ -1420,6 +1419,16 @@ fn jets(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
     return c;
 }
 // Glowing edges around the tiles a new part would fill.
+// The lamp on the head of the one who plays, which is not where the picture is taken
+// from if they are seen from behind.
+fn headlamp(p:vec3f,n:vec3f)->f32{
+    let at=vec3f(cam.basis_x.w,cam.basis_y.w,cam.basis_z.w);
+    let to=p-at;let t=max(length(to),.01);let way=to/t;
+    let much=pow(max(0.,dot(way,vec3f(cam.eye.w,cam.right.w,cam.ship.w))),22.)*max(0.,-dot(way,n))*1100./(350.+t*t);
+    if(much<.002||distance(at,cam.eye.xyz)<1.){return much;}
+    // Only walls are in its way, not their own head or what they carry.
+    return select(much,0.,mainHull(p+n*.02,-way,t-.1).m!=0u);
+}
 fn placement(o:vec3f,d:vec3f)->bool{
     if(cam.num.z==0.){return false;}
     let inv=1./select(d,vec3f(1e-7),abs(d)<vec3f(1e-7));

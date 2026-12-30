@@ -260,7 +260,10 @@ impl Game {
         let mut lines = Vec::new();
         let near = s.mate.iter().filter(|m| m.slot == s.slot).map(|m| (m.hook, nominal::body::Frame::new(m.pos, m.head, m.crew.posture)));
         let own = nominal::body::Frame::new(s.pos, s.head, s.crew.posture);
-        let own = nominal::body::Frame { eye: s.pos + s.head * Vec3::new(0., 0., -2.), trunk: s.head, ..own };
+        let own = match s.onlooking() {
+            true => own,
+            false => nominal::body::Frame { eye: s.pos + s.head * Vec3::new(0., 0., -2.), trunk: s.head, ..own },
+        };
         let own = std::iter::once((s.hook, own));
         for (h, frame) in own.chain(near) {
             let Some(to) = h.and_then(|h| s.hook_at(h)) else { continue };
@@ -286,7 +289,7 @@ impl Game {
         });
         let fires = s.fires.iter().map(|f| (f.pos, f.size));
         for (k, (at, size)) in fires.chain(theirs).enumerate() {
-            if at.distance(s.pos) > 500. {
+            if at.distance(s.eye().0) > 500. {
                 continue;
             }
             let t = s.timer * 9. + k as f32 * 2.4;
@@ -429,7 +432,7 @@ impl Game {
             true => self.gather(dt),
             false => self.lineup.clone(),
         };
-        let eye = self.sim.pos;
+        let eye = self.sim.eye().0;
         let far = |p: &Posed| p.frame.eye.distance_squared(eye);
         // The nearest, if there are too many of them.
         all.sort_by(|a, b| far(a).total_cmp(&far(b)));
@@ -511,7 +514,8 @@ impl Game {
                 }
             }
         }
-        out.retain(|p| p.frame.eye.distance(s.pos) < 400.);
+        let eye = s.eye().0;
+        out.retain(|p| p.frame.eye.distance(eye) < 400.);
         out
     }
     /// Where everybody is and what they are doing.
@@ -529,6 +533,10 @@ impl Game {
             m.crew.suited |= s.mirror.is_some_and(|m| m.suit);
             m
         });
+        // Or sees themselves from behind.
+        let own = own.or_else(|| (s.onlooking() && self.yard.is_none()).then(|| nominal::encounter::Crew::from(s)));
+        let shy = own.is_some() && s.onlook_close();
+        let (eye, turn) = s.eye();
         // One sees the own hands at a desk, and with something in them.
         let seat = matches!(s.mode, Mode::Console(_));
         let full = s.tool != nominal::sim::Tool::Hands || s.carry.is_some() || s.grab.is_some() || s.hook.is_some();
@@ -571,6 +579,9 @@ impl Game {
             };
             let mut own = nominal::body::Frame::new(m.pos, ahead, posture);
             let arms = bare && m.slot == s.slot && m.id == s.id;
+            if shy && m.slot == s.slot && m.id == s.id {
+                continue;
+            }
             let loose = arms && !seat;
             if loose {
                 // The own arms go where one looks, and come from a little farther ahead.
@@ -594,7 +605,7 @@ impl Game {
             let back = link.map_or(glam::Quat::IDENTITY, |l| l.turn.inverse());
             let mut head = (back * gazes).normalize();
             let near = |p: Vec3| frame.eye.distance(p) < NEAR;
-            if !near(s.pos) && !watched.is_some_and(|w| near(w)) {
+            if !near(eye) && !watched.is_some_and(|w| near(w)) {
                 continue;
             }
             let mood = match livery {
@@ -658,8 +669,8 @@ impl Game {
                 g.speed = Vec3::ZERO;
             }
             // Somebody out of sight holds still, so that the picture can settle.
-            let to = frame.eye - s.pos;
-            let seen = to.dot(s.basis()[0]) > -30. || !near(s.pos);
+            let to = frame.eye - eye;
+            let seen = to.dot(turn * Vec3::NEG_Z) > -30. || !near(eye);
             if seen && !limp {
                 g.time += step;
                 g.kick = (g.kick + figure::kicking(g.speed.length()) * step) % std::f32::consts::TAU;
@@ -948,11 +959,12 @@ impl Game {
     }
     fn handles(&mut self, dt: Option<f32>) -> Vec<[u32; 4]> {
         let s = &self.sim;
+        let eye = s.eye().0;
         let mut near: Vec<_> = s.switches().into_iter().map(|w| (s.slot, w)).collect();
         for o in s.others() {
             let l = Link::new(&s.flight, &o.flight);
             // Not of ships that are far off.
-            if l.back(o.flight.pivot).distance(s.pos) > SEEN + 450. {
+            if l.back(o.flight.pivot).distance(eye) > SEEN + 450. {
                 continue;
             }
             near.extend(s.far_switches(o).into_iter().map(|mut w| {
@@ -962,13 +974,13 @@ impl Game {
                 (o.slot, w)
             }));
         }
-        let far = |w: &nominal::switches::Switch| w.plate.at.distance(s.pos);
+        let far = |w: &nominal::switches::Switch| w.plate.at.distance(eye);
         near.retain(|(_, w)| far(w) < SEEN);
         near.sort_by(|a, b| far(&a.1).total_cmp(&far(&b.1)));
         let mut sticks: Vec<_> = s.sticks().into_iter().map(|w| (s.slot, w)).collect();
         for o in s.others() {
             let l = Link::new(&s.flight, &o.flight);
-            if l.back(o.flight.pivot).distance(s.pos) > SEEN + 450. {
+            if l.back(o.flight.pivot).distance(eye) > SEEN + 450. {
                 continue;
             }
             sticks.extend(s.far_sticks(o).into_iter().map(|mut w| {
@@ -978,13 +990,13 @@ impl Game {
                 (o.slot, w)
             }));
         }
-        sticks.retain(|(_, w)| w.plate.at.distance(s.pos) < SEEN);
-        sticks.sort_by(|a, b| a.1.plate.at.distance(s.pos).total_cmp(&b.1.plate.at.distance(s.pos)));
+        sticks.retain(|(_, w)| w.plate.at.distance(eye) < SEEN);
+        sticks.sort_by(|a, b| a.1.plate.at.distance(eye).total_cmp(&b.1.plate.at.distance(eye)));
         sticks.truncate(6);
         let mut balls: Vec<_> = s.balls().into_iter().map(|b| (s.slot, b)).collect();
         for o in s.others() {
             let l = Link::new(&s.flight, &o.flight);
-            if l.back(o.flight.pivot).distance(s.pos) > SEEN + 450. {
+            if l.back(o.flight.pivot).distance(eye) > SEEN + 450. {
                 continue;
             }
             balls.extend(s.far_balls(o).into_iter().map(|mut b| {
@@ -994,7 +1006,7 @@ impl Game {
                 (o.slot, b)
             }));
         }
-        balls.retain(|(_, b)| b.plate.at.distance(s.pos) < SEEN);
+        balls.retain(|(_, b)| b.plate.at.distance(eye) < SEEN);
         balls.truncate(2);
         let fixed = sticks.len() + balls.len();
         let mut tags = s.tags();
@@ -1203,7 +1215,7 @@ impl Game {
         if self.yard.is_none() {
             a[ARC..OUTLINES].copy_from_slice(&self.shower.rows(s));
         }
-        if self.overlay && self.yard.is_none() && !s.help && !s.paused {
+        if self.overlay && self.yard.is_none() && !s.help && !s.paused && !s.flying_free() {
             if let Some(rows) = outline::rows(s) {
                 a[OUTLINES..].copy_from_slice(&rows);
             }
@@ -1218,7 +1230,7 @@ impl Game {
             }
         }
         let aiming = s.mode == Mode::Console(Role::Weapons);
-        if !self.leak_vision || !self.overlay || self.yard.is_some() || s.help || s.paused || aiming {
+        if !self.leak_vision || !self.overlay || self.yard.is_some() || s.help || s.paused || aiming || s.flying_free() {
             return a;
         }
         let marks = s.leaks();
@@ -1250,7 +1262,8 @@ impl Game {
             guns.extend(theirs.map(|(p, q, i, r)| (link.point(p), link.turn * q, i, r)));
         }
         if guns.len() > GUNS {
-            let far = |g: &(Vec3, _, _, _)| g.0.distance_squared(s.pos);
+            let eye = s.eye().0;
+            let far = |g: &(Vec3, _, _, _)| g.0.distance_squared(eye);
             guns.sort_by(|a, b| far(a).total_cmp(&far(b)));
             guns.truncate(GUNS);
         }
@@ -1303,7 +1316,8 @@ impl Game {
             let theirs = o.cabin.iter().flat_map(|c| &c.jets);
             all.extend(theirs.map(|j| nominal::breach::Jet { at: link.point(j.at), out: link.turn * j.out, ..*j }));
         }
-        all.sort_by(|a, b| a.at.distance_squared(s.pos).total_cmp(&b.at.distance_squared(s.pos)));
+        let eye = s.eye().0;
+        all.sort_by(|a, b| a.at.distance_squared(eye).total_cmp(&b.at.distance_squared(eye)));
         all.iter()
             .take(JETS)
             .map(|j| {
@@ -1317,10 +1331,10 @@ impl Game {
     /// thick it is, the other corner and which ship. The nearest, if there are too many.
     fn haze(&self) -> Vec<([f32; 4], [f32; 4])> {
         let s = &self.sim;
-        let own = std::iter::once((s.ship.pods.len(), s.cabin.as_ref(), s.pos));
+        let own = std::iter::once((s.ship.pods.len(), s.cabin.as_ref(), s.eye().0));
         let others = s.others().map(|o| {
             let link = Link::new(&s.flight, &o.flight);
-            (o.ship.pods.len(), o.cabin.as_ref(), link.point(s.pos))
+            (o.ship.pods.len(), o.cabin.as_ref(), link.point(s.eye().0))
         });
         let mut all = Vec::new();
         for (deck, (pods, cabin, eye)) in own.chain(others).enumerate() {
@@ -1343,6 +1357,7 @@ impl Game {
     }
     fn yard_params(&self, a: &mut [[f32; 4]]) {
         let s = &self.sim;
+        let view = s.eye().0;
         let live = s.ship.live(Device::Propulsion) as u8 as f32;
         let edit = self.yard.as_ref();
         a[0] = [
@@ -1386,13 +1401,14 @@ impl Game {
             .collect();
         if panels.len() > PANELS {
             // The nearest ones.
-            panels.sort_by(|a, b| a.0.corner.distance(s.pos).total_cmp(&b.0.corner.distance(s.pos)));
+            let eye = s.eye().0;
+            panels.sort_by(|a, b| a.0.corner.distance(eye).total_cmp(&b.0.corner.distance(eye)));
         }
         a[2] = [
             panels.len().min(PANELS) as f32,
             self.rails().len() as f32,
             frame.map_or(0., |f| if f.2 { 1. } else { 2. }),
-            (s.guiding().is_some() && !s.on_screens()) as u8 as f32,
+            (s.guiding().is_some() && !s.on_screens() && !s.flying_free()) as u8 as f32,
         ];
         lights(&s.ship, &mut a[3..10]);
         if let Some((lo, hi, _)) = frame {
@@ -1438,9 +1454,16 @@ impl Game {
             let eye = s.pos + s.head * Vec3::new(0., 0., -2.);
             let haul = self.gaits.get(&s.id).map_or(0., |g| g.haul);
             let own = nominal::body::Frame::new(s.pos, s.head, s.crew.posture);
-            let own = nominal::body::Frame { eye, trunk: s.head, ..own };
+            // Or as for a friend, seen from behind.
+            let (own, turn, first) = match s.onlooking() {
+                true => {
+                    let trunk = own.trunk * glam::Quat::from_rotation_x(-0.28 * haul);
+                    (nominal::body::Frame { trunk, ..own }, trunk, false)
+                }
+                false => (nominal::body::Frame { eye, trunk: s.head, ..own }, s.head, true),
+            };
             if let Some(n) = near.iter_mut().find(|n| n.0 == i.pos) {
-                (n.0, n.1) = (figure::cargo(&own, i.girth(), true, haul).0, s.head);
+                (n.0, n.1) = (figure::cargo(&own, i.girth(), first, haul).0, turn);
             }
         }
         let links = s.links();
@@ -1510,7 +1533,7 @@ impl Game {
         }
         chips.truncate(CHIPS);
         near.sort_by(|a, b| {
-            let d = |p: Vec3| p.distance_squared(s.pos);
+            let d = |p: Vec3| p.distance_squared(view);
             d(a.0).total_cmp(&d(b.0))
         });
         // Foam in flight borrows places from the farthest items.
@@ -1519,7 +1542,7 @@ impl Game {
         let lit = s.ship.live(Device::Floodlight) as u8 as f32;
         // A room cut off from the trunk runs its lights off its own battery. One
         // value serves the whole ship, so go by the room this person is in.
-        let own = s.ship.tile_pod(s.pos);
+        let own = s.ship.tile_pod(view);
         let cut = own.is_some_and(|p| !s.ship.pods[p].connected);
         let bright = match self.yard.is_some() || cut {
             true => 1.,
@@ -1582,7 +1605,7 @@ impl Game {
             lamps.extend(far.map(|(at, way)| (l.back(at), l.turn.inverse() * way)));
         }
         lamps.sort_by(|a, b| {
-            let d = |p: Vec3| p.distance_squared(s.pos);
+            let d = |p: Vec3| p.distance_squared(view);
             d(a.0).total_cmp(&d(b.0))
         });
         for (i, (at, way)) in lamps.into_iter().take(LAMPS).enumerate() {
@@ -1680,13 +1703,25 @@ impl Game {
                 a[BEACONS + i / 64][i / 16 % 4] += (1 << (i % 16)) as f32;
             }
         }
+        let (behind, view) = (s.onlooking(), s.eye().0);
+        if s.flash {
+            // The lamp is on the head, wherever the picture is taken from.
+            let (at, way) = match behind {
+                true => (s.pos + s.head * Vec3::new(0., 1., -7.), s.head * Vec3::NEG_Z),
+                false => (eye, d),
+            };
+            for k in 0..3 {
+                a[5 + k][3] = at[k];
+                a[[0, 2, 8][k]][3] = way[k];
+            }
+        }
         a[FRAME] = [width as f32, height as f32, 0., s.flash as u8 as f32];
         let gun = s.gunner().map(|k| &s.guns[k]);
         a[GUN] = [0., 0., gun.map_or(0., |g| g.pulse), 0.];
         a[SIGHT] = [
             s.beam,
             0.,
-            (s.mode == Mode::Console(Role::Weapons) && !s.on_screens()) as u8 as f32,
+            (s.mode == Mode::Console(Role::Weapons) && !s.on_screens() && !behind) as u8 as f32,
             gun.is_some_and(|g| s.ship.pods[g.pod].terminal) as u8 as f32,
         ];
         let bodies = s.debris.bodies.iter().map(|b| {
@@ -1725,14 +1760,14 @@ impl Game {
             let trunk = nominal::body::Frame::new(eye, head, posture).trunk;
             wield(eye, head, trunk, tool, own).map(|(mid, size, at, _)| (mid, head, size, first + at))
         };
-        let own = (s.mode == Mode::Suit).then(|| grip(s.pos, s.head, s.crew.posture, s.tool, true));
+        let own = (s.mode == Mode::Suit).then(|| grip(s.pos, s.head, s.crew.posture, s.tool, !behind));
         let folk = s.mate.iter().map(|m| &**m);
         let folk = folk.chain(s.foes.iter().map(|f| &f.person));
         let grips = folk.filter(|m| m.mode == Mode::Suit).filter_map(|m| {
             let l = if m.slot == s.slot { None } else { Some(link(m.slot)?) };
             let (mid, turn, size, at) = grip(m.pos, m.head, m.crew.posture, m.tool, false)?;
             let (mid, turn) = l.map_or((mid, turn), |l| (l.back(mid), l.turn.inverse() * turn));
-            (mid.distance(s.pos) < NEAR).then_some((mid, turn, size, at))
+            (mid.distance(view) < NEAR).then_some((mid, turn, size, at))
         });
         let grips = own.flatten().into_iter().chain(grips.take(PEOPLE));
         // Hull plates on backs, or out beside the work. Nobody sees their own back.
@@ -1748,7 +1783,7 @@ impl Game {
                 .map(move |(size, at, off)| (mid + turn * off, turn, size, slab + at))
         };
         let frame = nominal::body::Frame::new(s.pos, s.head, s.crew.posture);
-        let own = s.back.filter(|_| s.weld.out > 0.);
+        let own = s.back.filter(|_| s.weld.out > 0. || behind);
         let own = show(s.pos, s.head, frame.trunk, &s.weld, own);
         let folk = s.mate.iter().map(|m| &**m);
         let folk = folk.chain(s.foes.iter().map(|f| &f.person));
@@ -1760,7 +1795,7 @@ impl Game {
                 let l = link(m.slot)?;
                 (frame.moved(l, true), l.turn.inverse() * m.head)
             };
-            let near = frame.eye.distance(s.pos) < NEAR;
+            let near = frame.eye.distance(view) < NEAR;
             near.then(|| show(frame.eye, head, frame.trunk, &m.weld, m.back))
         });
         let plates = own.chain(plates.take(PLATES).flatten());
@@ -1781,7 +1816,7 @@ impl Game {
                 None => (p, q),
             };
             let (at, turn) = see((b.pos, b.turn));
-            let far = at.distance(s.pos);
+            let far = at.distance(view);
             if far > NEAR {
                 continue;
             }
@@ -1804,7 +1839,7 @@ impl Game {
                         Some(Some(l)) => (l.back(r.outline()), (l.turn.inverse() * r.turn).normalize()),
                         Some(None) => continue,
                     };
-                    let far = at.distance(s.pos);
+                    let far = at.distance(view);
                     if far < 300. {
                         bots.push((far, (at, turn, nominal::locker::OUTLINE, ghost)));
                     }
@@ -4845,6 +4880,17 @@ fn main() {
                 custom_view(&mut game, d, view, part, &near);
             }
             let s = &mut game.sim;
+            // The same from behind, or from a free camera at a place seen from there.
+            if a.iter().any(|s| s == "--behind") {
+                s.toggle_onlook();
+                s.follow(None);
+            }
+            if let Some(i) = a.iter().position(|s| s == "--free") {
+                let off = a.get(i + 1).expect("--free needs right,up,back in cells");
+                let off: Vec<f32> = off.split(',').map(|n| n.parse().expect("a number")).collect();
+                let eye = s.pos + s.head * Vec3::from_slice(&off);
+                s.place_free(eye, nominal::camera::level((s.pos - eye).normalize()));
+            }
             match view.filter(|_| s.design.is_none()) {
                 Some("helm") => {
                     s.pos = Vec3::new(96., 66., 54.);

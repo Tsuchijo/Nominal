@@ -283,8 +283,7 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     let v=-d;
     var light=lights_at(h,s,v,lamps);
     if(cam.frame.w>0.&&feed==0.){
-        let aim=max(0.,dot(way,cam.forward.xyz));
-        light.lamp+=pow(aim,22.)*max(0.,dot(v,s.n))*1100./(350.+h.t*h.t);
+        light.lamp+=headlamp(h.p,s.n);
     }
     var gap=1.;
     if(h.own==0u){gap=mix(open(h.p,h.n),1.,stair*.75);}

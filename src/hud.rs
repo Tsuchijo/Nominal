@@ -58,6 +58,8 @@ pub struct Hud {
     pub lists: [Vec<(u32, String, String)>; 2],
     pub menu: Option<Menu>,
     pub pause: Option<Pause>,
+    /// Where the crosshair goes, as shares of the picture, if that is not the middle.
+    pub aim: Option<[f32; 2]>,
 }
 impl Hud {
     fn new() -> Self {
@@ -67,6 +69,7 @@ impl Hud {
             lists: Default::default(),
             menu: None,
             pause: None,
+            aim: None,
         }
     }
     /// All text on the grids, and pictures.
@@ -176,6 +179,8 @@ pub const KEYS: [Keys; 3] = [
         ("V", "RELOAD, LEAKS"),
         ("WHEEL", "ZOOM"),
         ("TAB", "HIDE VISOR"),
+        ("O", "THIRD PERSON"),
+        ("U", "FREE CAMERA"),
         ("P", "PICTURE"),
     ]),
 ];
@@ -1124,6 +1129,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     if !overlay {
         return h;
     }
+    if s.flying_free() && !s.help && !s.paused {
+        // Nothing in the way of the picture but how to get back.
+        h.center(53, 4, " FREE CAMERA   /   WASD SPACE C  FLY   /   WHEEL  SPEED   /   U  BACK ");
+        if s.remaining > 0. {
+            h.center(50, 2, &format!(" {} ", s.message));
+        }
+        return h;
+    }
     if ending(&mut h, s) || job(&mut h, s) {
         return h;
     }
@@ -1146,6 +1159,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         range(&mut h, r);
     }
     h.grid[256] = 1;
+    if s.onlooking() {
+        let (eye, turn) = s.eye();
+        h.grid[256] = 2;
+        let at = crate::radar::project(s.lens(), turn, s.onlook_aim() - eye).map(place);
+        h.aim = Some(at.map_or([-1.; 2], |p| [p.x / 100., p.y / 56.]));
+    }
     if s.design.is_some() && !s.on_station_deck() {
         let glass = on_glass(s);
         if !glass {
@@ -2012,9 +2031,10 @@ fn people(h: &mut Hud, s: &Sim) {
             continue;
         };
         let at = f.person.pos + glam::Vec3::Y * 9.;
-        let far = at.distance(s.pos);
-        let to = (at - s.pos).normalize_or_zero();
-        let clear = far < 260. && s.hull.pick_within(s.pos, to, far - 8.).is_none();
+        let eye = s.eye().0;
+        let far = at.distance(eye);
+        let to = (at - eye).normalize_or_zero();
+        let clear = far < 260. && s.hull.pick_within(eye, to, far - 8.).is_none();
         if let Some((p, _)) = crate::radar::spot(s, at).filter(|_| clear) {
             let p = place(p);
             let shown = (1. ..99.).contains(&p.x) && (5. ..44.).contains(&p.y);

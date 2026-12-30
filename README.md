@@ -505,6 +505,8 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | V | Reload the gun in hand. With none in hand, toggle leak vision, on by default |
 | H | On foot: shoot the grapple, or let go of its line. In space: follow the lock |
 | Tab | Toggle visor |
+| O | See yourself from behind, or go back to your own eyes. It works on foot, in space and in a seat, and the crosshair stays on what you aim at |
+| U | In third person: let the camera fly by itself through ship and walls, or bring it back. WASD, Space / C, Q / E and the mouse move it, Shift is faster and the wheel sets the speed. Your body stays where it is meanwhile, and the game goes on. It gets up to 120 m away |
 | P | Save a picture of the game to the Nominal folder in your Pictures, without pausing. With Shift, leave out the visor |
 | Esc, F1 or Enter | Pause or resume |
 | B | On the station: open the shipyard |
@@ -523,6 +525,8 @@ Suits carry two tools, one thing on the back and one object in hand. Wrecks have
 ## Development
 
 Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, hall-up, hall-gallery, station, station-aft, board, desk, buyer, buyer-desk, map, map-galaxy, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, bots, bots-haul, bots-foam, bots-weld, bots-metal, stores, stores-ammo, stores-tools, stores-metals, labels, labels-offer, labels-pick, labels-router, display- and the number of a small screen, paused, haul-push, haul-pull, haul-hold, haul-box, haul-mate, haul-mate-pull, grapple, grapple-mate, carry-pockets, carry-swap, carry-drop, visor, visor-off, extinguisher, shelf- and the number of a shelf, lockers-port, lockers-starboard, mate-foam, crafter-room, hold- or mate-hold- and then laser, foam, saw, weld, pistol, shotgun or extinguisher, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
+
+Add `--behind` for the view from behind, or `--free` and a place such as `60,30,120` for the free camera. That is right, up and back from the eyes, in cells.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 

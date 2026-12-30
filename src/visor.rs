@@ -16,7 +16,7 @@ impl Sim {
     /// How strongly the helmet of whoever is in front bends their view. A desk has their
     /// eyes on its screens, or on what a camera shows.
     pub fn visor(&self) -> f32 {
-        if self.crew.suited && self.mode == Mode::Suit { BEND } else { 0. }
+        if self.crew.suited && self.mode == Mode::Suit && !self.onlooking() { BEND } else { 0. }
     }
     /// Where on the glass something is seen that would be at `p` without a helmet.
     pub fn on_visor(&self, p: Vec2) -> Vec2 {

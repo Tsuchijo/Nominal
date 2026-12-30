@@ -409,14 +409,15 @@ pub fn project(lens: f32, head: Quat, way: Vec3) -> Option<Vec2> {
 /// helm the picture is on the large screen, and marks stay on the glass.
 pub fn frame(s: &Sim) -> Option<(impl Fn(Vec2) -> Option<Vec2> + '_, f32)> {
     let screen = s.monitors().filter(|_| s.on_screens()).map(|m| m[0]);
+    let (eye, turn) = s.eye();
     let half = screen.map_or(1., |m| m.size.y * 0.5);
     let middle = screen.map(|m| m.corner + m.across * (m.size.x * 0.5) + m.down * half);
-    let scale = middle.map_or(1., |c| half / (c.distance(s.pos) * s.lens()));
+    let scale = middle.map_or(1., |c| half / (c.distance(eye) * s.lens()));
     Some((
         move |p: Vec2| match (screen, middle) {
             (Some(m), Some(_)) => {
                 let mid = Vec2::new(m.size.x * 0.5, half);
-                project(s.lens(), s.head, m.place(mid + p * half) - s.pos)
+                project(s.lens(), turn, m.place(mid + p * half) - eye)
             }
             _ => Some(s.on_visor(p)),
         },
@@ -447,10 +448,15 @@ pub fn marks(s: &Sim) -> Vec<Mark> {
     let outside = s.mode == Mode::Suit && s.bay().is_none();
     let helm = s.mode == Mode::Console(Role::Bridge);
     let gun = s.mode == Mode::Console(Role::Weapons);
-    if !(helm || gun || outside) || s.guiding().is_some() {
+    if !(helm || gun || outside) || s.guiding().is_some() || s.flying_free() {
         return out;
     }
-    let (Some((eye, turn, lens)), Some((place, scale))) = (s.sight(), frame(s)) else {
+    // From behind there is another view, but the screens show what they always do.
+    let sight = match s.on_screens() {
+        true => s.sight(),
+        false => Some((s.eye().0, s.eye().1, s.lens())),
+    };
+    let (Some((eye, turn, lens)), Some((place, scale))) = (sight, frame(s)) else {
         return out;
     };
     // Inside the edges of the picture.

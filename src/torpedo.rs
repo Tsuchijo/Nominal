@@ -167,9 +167,12 @@ impl Sim {
         if let Some(view) = self.outside() {
             return view;
         }
+        if let Some(view) = self.onlook_view().filter(|_| self.flying_free()) {
+            return view;
+        }
         // With screens the television picture is on one of those.
         let nose = self.nose().filter(|_| !self.on_screens());
-        nose.unwrap_or((self.pos, self.head))
+        nose.or_else(|| self.onlook_view()).unwrap_or((self.pos, self.head))
     }
     /// The view from the torpedo being steered.
     pub fn nose(&self) -> Option<(Vec3, Quat)> {
