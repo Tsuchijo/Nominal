@@ -427,7 +427,8 @@ fn tracer_source(compact: bool) -> String {
     let start = start.replace("trace(h.p", "mainHull(h.p");
     format!("{start}return color+base*vec3f(.024,.038,.06)*cam.cfg.y;\n{end}")
 }
-const LETTERS: &str = include_str!("letters.wgsl");
+/// Letters, and the glass of a helmet.
+const LETTERS: &str = concat!(include_str!("letters.wgsl"), "\n", include_str!("visor.wgsl"));
 fn resolve_source() -> String {
     let text = include_str!("resolve.wgsl").to_owned();
     match styles::styled() {

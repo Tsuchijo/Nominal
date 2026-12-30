@@ -968,6 +968,7 @@ impl Sim {
         let mut next = Vessel::from(Self::from_design(design));
         next.autopilot = true;
         next.hull.succeed(&self.hull);
+        next.depot.keep.clone_from(&self.depot.keep);
         self.trade(&mut next);
     }
     /// Another piece of a design that is on its way to the yard.

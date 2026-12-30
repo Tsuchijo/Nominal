@@ -1178,7 +1178,11 @@ impl Game {
         let radar = s.ship.pods.iter().filter_map(|p| p.mount.nav);
         let panels = radar.map(|n| n.panel);
         // Those with a page of their own say where that starts.
-        let own = |p: &nominal::ship::Pod| if p.system == System::RepairStation { hud::BOTS } else { 0 };
+        let own = |p: &nominal::ship::Pod| match p.system {
+            System::RepairStation => hud::BOTS,
+            System::Depot => hud::DEPOT,
+            _ => 0,
+        };
         let panels: Vec<_> = panels
             .map(|p| (p, 0))
             .chain(s.ship.pods.iter().filter_map(|p| Some((p.mount.panel?, own(p)))))
@@ -1393,7 +1397,7 @@ impl Game {
         a[0] = eye.extend(0.).into();
         a[1] = d.extend(s.lens()).into();
         a[2] = r.extend(0.).into();
-        a[3] = u.extend(0.).into();
+        a[3] = u.extend(if self.yard.is_some() { 0. } else { s.visor() }).into();
         a[4] = (q.inverse() * sun()).extend(EXPOSURE).into();
         // These are only used for the stars.
         let sky = self.sky();
@@ -3935,6 +3939,68 @@ fn custom_view(
             if view == "seal-out" {
                 s.pos = at + way * 75. + aside * 25. + Vec3::Y * 15.;
                 s.head = look(s.pos);
+            }
+        }
+        // The depot and its pages, with something of everything about.
+        "stores" | "stores-ammo" | "stores-tools" | "stores-metals" => {
+            use nominal::depot::Page;
+            s.step(Default::default());
+            s.depot.page = match view {
+                "stores-ammo" => Page::Ammo,
+                "stores-tools" => Page::Tools,
+                "stores-metals" => Page::Metals,
+                _ => Page::Supplies,
+            };
+            for (n, metal) in [0, 0, 2, 1].into_iter().enumerate() {
+                let worth = nominal::salvage::Worth::pure(metal);
+                let Some(cube) = nominal::press::cube(worth, Vec3::ZERO) else { continue };
+                let pen = s.piles.iter().position(|p| !p.outlet());
+                if let Some((k, i)) = pen.and_then(|k| Some((k, s.piles[k].next(n)?))) {
+                    s.place_item(k, i, cube);
+                }
+            }
+            let mut pods = s.ship.pods.iter();
+            let q = pods.find(|p| p.system == System::Depot).expect("no depot").mount.panel.expect("a panel");
+            let at = q.corner + q.across * 16.5 + q.down * 15.;
+            s.pos = at + q.normal() * 27. + q.across * 3. - q.down;
+            s.head = nominal::camera::level((at - s.pos).normalize());
+            s.velocity = Vec3::ZERO;
+        }
+        // The same spot with a helmet and without.
+        "visor" | "visor-off" => {
+            s.crew.suited = view == "visor";
+            s.pos = s.ship.pods[0].center + Vec3::new(0.5, 2.5, 14.5);
+        }
+        // Things on the belt, in the pockets and in hand, and what lies about.
+        "carry-pockets" | "carry-swap" | "carry-drop" => {
+            use nominal::{coop::Action, sim::Tool};
+            let kind = |id: &str| nominal::modules::item(id).expect("an item");
+            let c = s.ship.pods[0].center + 0.5;
+            s.pos = c + Vec3::new(0., 2., 14.);
+            s.belt = [Some(Tool::Weld), Some(Tool::Pistol)];
+            s.arms.take_full(Tool::Pistol);
+            s.back = Some(nominal::pack::Pack::plate());
+            s.pockets[0] = Some(nominal::items::Item::new(kind("MEDKIT"), c));
+            let ahead = s.basis()[0];
+            let put = |s: &mut Sim, id: &str| {
+                s.items.push(nominal::items::Item::new(kind(id), s.pos + ahead * 30.));
+                s.items.len() - 1
+            };
+            match view {
+                "carry-pockets" => s.carry = Some(put(s, "ROUNDS")),
+                "carry-swap" => {
+                    put(s, "CUTTER");
+                }
+                _ => {
+                    s.tool = Tool::Pistol;
+                    s.act(Action::Spin);
+                    s.act(Action::Draw(2));
+                    s.act(Action::Spin);
+                    s.act(Action::Spin);
+                }
+            }
+            for _ in 0..40 {
+                s.step(nominal::flight::Input { brake: true, ..Default::default() });
             }
         }
         // The station of the repair bots, and those at work on a holed room.

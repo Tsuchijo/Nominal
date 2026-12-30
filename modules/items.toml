@@ -1,5 +1,6 @@
 # Loose objects. Width is in 5 cm cells and mass in tonnes. Up to 14 cells wide
-# they can be stacked in pens. Everything here has a use or a price.
+# they can be stacked in pens. Everything here has a use or a price. `keep` is how many
+# a ship should have aboard, which the crew can change at the depot.
 [[item]]
 id = "AMMO"
 name = "AMMO BOX"
@@ -56,6 +57,7 @@ width = 8
 mass = 0.06
 color = [0.16, 0.6, 0.47]
 foam = true
+keep = 4
 
 [[item]]
 id = "PLATES"
@@ -65,6 +67,7 @@ width = 10
 mass = 0.2
 color = [0.3, 0.33, 0.36]
 plate = true
+keep = 4
 
 # What the compactor makes. How heavy they are depends on what is in them.
 [[item]]
@@ -118,6 +121,7 @@ width = 7
 mass = 0.01
 color = [0.55, 0.05, 0.03]
 tool = "laser"
+keep = 1
 
 [[item]]
 id = "SPRAYER"
@@ -127,6 +131,7 @@ width = 7
 mass = 0.01
 color = [0.05, 0.4, 0.3]
 tool = "foam"
+keep = 1
 
 [[item]]
 id = "SAW"
@@ -136,6 +141,7 @@ width = 7
 mass = 0.01
 color = [0.6, 0.3, 0.02]
 tool = "saw"
+keep = 1
 
 [[item]]
 id = "WELDER"
@@ -145,6 +151,7 @@ width = 7
 mass = 0.01
 color = [0.25, 0.28, 0.32]
 tool = "weld"
+keep = 1
 
 # Wire for the repair tool. Left out of storage while copper is free, which is up
 # to WIRE_USE in src/weld.rs.
@@ -165,6 +172,7 @@ width = 6
 mass = 0.01
 color = [0.09, 0.1, 0.12]
 tool = "pistol"
+keep = 1
 
 [[item]]
 id = "SHOTGUN"
@@ -174,6 +182,7 @@ width = 8
 mass = 0.01
 color = [0.22, 0.13, 0.05]
 tool = "shotgun"
+keep = 1
 
 [[item]]
 id = "EXTINGUISHER"
@@ -183,6 +192,7 @@ width = 10
 mass = 0.01
 color = [0.75, 0.03, 0.02]
 tool = "extinguisher"
+keep = 1
 
 # For people. `issue` is how many every ship is given before it leaves port.
 [[item]]
@@ -194,6 +204,8 @@ mass = 0.03
 color = [0.45, 0.36, 0.05]
 arms = true
 issue = 1
+keep = 1
+pocket = true
 
 [[item]]
 id = "MEDKIT"
@@ -204,6 +216,8 @@ mass = 0.01
 color = [0.75, 0.78, 0.8]
 heals = true
 issue = 1
+keep = 1
+pocket = true
 
 [[item]]
 id = "OXYGEN_PACK"
@@ -214,6 +228,8 @@ mass = 0.01
 color = [0.75, 0.6, 0.04]
 oxygen = true
 issue = 1
+keep = 1
+pocket = true
 
 [[item]]
 id = "CHARGE"
@@ -224,6 +240,7 @@ mass = 0.03
 color = [0.62, 0.2, 0.02]
 charge = true
 issue = 2
+keep = 2
 
 # Boards up a doorway when the room behind it is gone. Worn on the back.
 [[item]]
@@ -235,6 +252,7 @@ mass = 0.1
 color = [0.74, 0.16, 0.02]
 seal = true
 issue = 2
+keep = 2
 
 # Worn on the back, and fitted to a power port. A tank lasts one room ten minutes.
 [[item]]

@@ -149,6 +149,8 @@ pub enum System {
     Crafter,
     /// Where the repair bots live. See bots.rs.
     RepairStation,
+    /// Shows what is aboard, and what should be. See depot.rs.
+    Depot,
     /// A power port on an inner wall, for tools and devices.
     Socket,
     /// Holds a fire extinguisher on an inner wall.
@@ -194,7 +196,7 @@ impl System {
         match self {
             System::Helm | System::Arm | System::ArmStation => 1,
             System::WeaponsStation => 4,
-            System::DroneStation | System::RepairStation | System::Crafter => 2,
+            System::DroneStation | System::RepairStation | System::Crafter | System::Depot => 2,
             // As many as the desk has screens for.
             System::DroneBay => crate::camera::MOST,
             System::Reactor => 3,
@@ -571,6 +573,13 @@ pub struct ItemSpec {
     /// Every ship leaves port with this many, if there is room.
     #[serde(default)]
     pub issue: usize,
+    /// Small enough for a pocket.
+    #[serde(default)]
+    pub pocket: bool,
+    /// How many of it a ship should have aboard, until the crew says otherwise at the
+    /// depot. See depot.rs.
+    #[serde(default)]
+    pub keep: usize,
     /// A suit tool, which goes on the belt when taken.
     pub tool: Option<crate::sim::Tool>,
 }
@@ -653,10 +662,11 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 30] = [
+pub const FIXTURES: [&str; 31] = [
     "reactor unit",
     "life unit",
     "repair station",
+    "depot",
     "suit lockers",
     "weapons station",
     "helm",

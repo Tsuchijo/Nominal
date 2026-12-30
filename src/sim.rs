@@ -162,6 +162,7 @@ pub struct Sim {
     /// The drones, if the ship has a bay for them.
     pub fleet: crate::drone::Fleet,
     pub bots: crate::bots::Bots,
+    pub depot: crate::depot::Depot,
     pub slots: Vec<crate::items::Slot>,
     /// Item in the player's hands.
     pub carry: Option<usize>,
@@ -174,6 +175,10 @@ pub struct Sim {
     pub weld: crate::weld::Weld,
     /// A hull plate or a breaching charge.
     pub back: Option<crate::pack::Pack>,
+    /// Small things, one in each.
+    pub pockets: [Option<crate::items::Item>; crate::carry::POCKETS],
+    /// The loop of the belt that was used last.
+    pub grip: usize,
     pub crew: crate::locker::Crew,
     pub beam: f32,
     /// Seconds until the torch bites again.
@@ -354,12 +359,15 @@ impl Sim {
             keys: Default::default(),
             fleet: Default::default(),
             bots: Default::default(),
+            depot: Default::default(),
             slots: Vec::new(),
             carry: None,
             cabin: None,
             damaged: false,
             tool: Tool::Hands,
             belt: [None; 2],
+            pockets: Default::default(),
+            grip: 0,
             back: None,
             lock: None,
             follow: false,
@@ -794,7 +802,11 @@ impl Sim {
             27 => {
                 let row = self.panel_at(m, p).and_then(|q| q.locate(p));
                 let whole = self.facing().is_some_and(|i| self.ship.pods[i].terminal);
-                if let Some(pod) = self.bot_panel(p) {
+                if let Some((pod, at)) = self.depot_panel(p) {
+                    if self.ship.pods[pod].terminal {
+                        self.touch_depot(at);
+                    }
+                } else if let Some(pod) = self.bot_panel(p) {
                     let v = self.ship.pods[pod].mount.panel.and_then(|q| q.locate(p));
                     if let Some((_, v)) = v.filter(|_| self.ship.pods[pod].terminal) {
                         self.touch_bots(v.max(0.) as usize);

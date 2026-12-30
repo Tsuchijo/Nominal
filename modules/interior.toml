@@ -65,6 +65,23 @@ keep = [[-10, 11, -16, 10, 21, 6]]
 price = 6000
 stats = { mass = 2.5, draw = 0.2, heat = 0.1, battery = 24, discharge = 1 }
 
+# Shows all that is aboard and what it is worth, and how much of it there should be.
+# See src/depot.rs.
+[[module]]
+id = "DEPOT_STATION"
+name = "DEPOT"
+group = "INSIDE"
+note = "SHOWS SUPPLIES, TOOLS AND METALS ABOARD AND WHAT THEY ARE WORTH, AND SETS HOW MANY OF EACH TO KEEP"
+system = "depot"
+mount = "large"
+interior = true
+upright = true
+fixtures = ["depot"]
+bulk = [[-18, 0, -23, 18, 10, 23]]
+keep = [[-10, 11, -16, 10, 21, 6]]
+price = 1500
+stats = { mass = 1 }
+
 # Stands on the wall of any room. The tray holds two pieces. It shares what is in the
 # hoppers with the crafter of a hangar. See src/craft.rs.
 [[module]]

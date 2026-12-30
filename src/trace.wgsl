@@ -664,7 +664,8 @@ fn badge_ink(c:u32)->vec3f{
 fn coat(m:u32)->vec3f{
     let k=m%32u;let c=(m/64u)%16u;let who=sort_of(c);
     // Red, orange, brown, grey, black and white fur: most of it, paler parts, and brows.
-    let furs=array<vec3f,18>(
+    // These two are var, as naga makes bad SPIR-V when a constant array is looked up twice.
+    var furs=array<vec3f,18>(
         vec3f(.4,.1,.035),vec3f(.78,.58,.43),vec3f(.12,.027,.013),
         vec3f(.7,.27,.055),vec3f(.86,.7,.52),vec3f(.2,.065,.018),
         vec3f(.36,.21,.11),vec3f(.7,.54,.38),vec3f(.1,.05,.028),
@@ -673,7 +674,7 @@ fn coat(m:u32)->vec3f{
         vec3f(.8,.78,.74),vec3f(.9,.89,.86),vec3f(.3,.27,.25));
     let f=min(m/3072u,5u);let tone=.72+.35*f32((m/1024u)%3u);
     // Yellow, amber, green, blue, brown, pink, violet and grey eyes, and their rims.
-    let eyes=array<vec3f,16>(
+    var eyes=array<vec3f,16>(
         vec3f(.98,.6,.03),vec3f(.8,.34,.015),vec3f(.85,.26,.02),vec3f(.5,.11,.01),
         vec3f(.24,.62,.1),vec3f(.07,.33,.05),vec3f(.09,.44,.88),vec3f(.03,.19,.52),
         vec3f(.32,.14,.045),vec3f(.16,.06,.02),vec3f(.95,.26,.43),vec3f(.62,.1,.22),
@@ -1247,7 +1248,8 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     let i=id.x+id.y*u32(cam.frame.x);
     seed=hash(i+u32(cam.frame.z)*198491317u);
     let uv=(2.*(vec2f(id.xy)+select(vec2f(.5),vec2f(rand(),rand()),cam.frame.z>0.))-cam.frame.xy)/cam.frame.y;
-    let d=normalize(cam.forward.xyz+cam.forward.w*(uv.x*cam.right.xyz-uv.y*cam.up.xyz));
+    let seen=helmet(uv);
+    let d=normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
     ray_o=cam.eye.xyz;ray_d=d;
     var sample_color=render(cam.eye.xyz,d);
     deck=0u;

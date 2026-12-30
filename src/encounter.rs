@@ -77,6 +77,8 @@ vessel! {
     fleet: crate::drone::Fleet,
     /// The repair bots, if there is a station for them.
     bots: crate::bots::Bots,
+    /// How much of everything it is meant to have aboard.
+    depot: crate::depot::Depot,
     /// Built into rock that no weapon gets through.
     stone: bool,
     /// Its people do the players no harm.
@@ -121,6 +123,9 @@ crew! {
     belt: [Option<crate::sim::Tool>; 2],
     weld: crate::weld::Weld,
     back: Option<crate::pack::Pack>,
+    pockets: [Option<crate::items::Item>; crate::carry::POCKETS],
+    /// The loop of the belt that was used last.
+    grip: usize,
     crew: crate::locker::Crew,
     carry: Option<usize>,
     /// The piece they have hold of.

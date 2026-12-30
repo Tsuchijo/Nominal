@@ -662,6 +662,7 @@ impl Design {
             System::Reactor => 0,
             System::LifeSupport => 1,
             System::WeaponsStation | System::ArmStation | System::DroneStation | System::RepairStation => 2,
+            System::Depot => 6,
             System::Magazine => 3,
             System::Battery => 4,
             System::Tank => 5,

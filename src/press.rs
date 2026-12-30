@@ -370,9 +370,13 @@ impl Sim {
             return false;
         };
         self.survey();
-        self.notify(self.item_tag(&item));
+        let tag = self.item_tag(&item);
+        let plain = item.spec().tool.is_none() && !self.fits_back(item.spec());
         self.items.push(item);
-        self.carry = Some(self.items.len() - 1);
+        self.pick_up(self.items.len() - 1);
+        if plain {
+            self.notify(tag);
+        }
         true
     }
     /// Take an item out of a pile and the hull. Survey the ship afterwards.

@@ -11,6 +11,7 @@ use glam::{IVec3, Quat, Vec3};
 const REACH: f32 = 50.;
 /// Seconds for a case to get from a magazine to a gun.
 pub const HOIST: f32 = 4.;
+#[derive(Clone)]
 pub struct Item {
     /// Tells the sensors which one this is.
     pub id: u32,
@@ -201,62 +202,6 @@ impl Sim {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i)
     }
-    /// Whether a tool is on the belt. Hands always are.
-    pub fn has(&self, t: Tool) -> bool {
-        t == Tool::Hands || self.belt.contains(&Some(t))
-    }
-    /// Take the tool in one of the two loops of the belt in hand.
-    pub fn draw_tool(&mut self, place: usize) {
-        match self.belt[place] {
-            Some(t) => self.tool = t,
-            None => self.notify("NO TOOL IN THAT LOOP   /   TAKE ONE FROM STORAGE"),
-        }
-    }
-    /// Hang item `i`, a tool, on the belt. Hands stay free until it is drawn.
-    fn take_tool(&mut self, i: usize, t: Tool) {
-        let name = self.items[i].spec().name.as_str();
-        if self.has(t) {
-            return self.notify("YOU ALREADY CARRY ONE OF THOSE");
-        }
-        let Some(place) = self.belt.iter().position(Option::is_none) else {
-            return self.notify("YOU CAN CARRY TWO TOOLS   /   STOW ONE FIRST");
-        };
-        let item = self.remove_item(i);
-        self.belt[place] = Some(t);
-        match t {
-            Tool::Foam => self.foam.left = item.fill.unwrap_or(crate::foam::FULL),
-            Tool::Weld => self.weld.wire = item.wire.unwrap_or(crate::weld::SPOOL),
-            _ => self.arms.take(t, item.fill),
-        }
-        self.notify(format!("{name} ON YOUR BELT   /   {} TO USE IT", place + 2));
-    }
-    /// Put the tool in hand into the storage slot ahead.
-    pub fn stash_tool(&mut self) {
-        if self.mode != Mode::Suit {
-            return;
-        }
-        let place = self.belt.iter().position(|t| *t == Some(self.tool));
-        let mut all = catalog().items.iter();
-        let kind = all.position(|i| i.tool == Some(self.tool));
-        let (Some(place), Some(kind)) = (place, kind) else {
-            return self.notify("TAKE THE TOOL TO STOW IN HAND FIRST");
-        };
-        let mut item = Item::new(kind, self.pos);
-        let Some(s) = self.free_slot(kind) else {
-            return self.notify("FACE AN EMPTY STORAGE SLOT TO STOW IT");
-        };
-        item.secure(s, &self.slots[s]);
-        item.fill = match self.tool {
-            Tool::Foam => Some(self.foam.left),
-            Tool::Weld => None,
-            t => self.arms.left(t),
-        };
-        item.wire = (self.tool == Tool::Weld).then_some(self.weld.wire);
-        self.notify(format!("{} STOWED", item.spec().name));
-        self.items.push(item);
-        self.belt[place] = None;
-        self.tool = Tool::Hands;
-    }
     /// Every ship leaves port with one of each tool. If its rooms do not come with
     /// them, they go in free lockers, or else drift where the crew wakes up.
     pub(crate) fn outfit(&mut self) {
@@ -298,7 +243,7 @@ impl Sim {
             .map(|(i, _)| i)
     }
     /// Whether the view passes through a storage slot before it meets a wall.
-    fn through(&self, slot: usize) -> bool {
+    pub(crate) fn through(&self, slot: usize) -> bool {
         let s = &self.slots[slot];
         let d = self.basis()[0];
         let half = slot_half(s.size) as f32 + 0.5;
@@ -422,21 +367,7 @@ impl Sim {
                 }
                 return self.unstack() || self.next_product();
             };
-            if let Some(t) = self.items[i].spec().tool {
-                self.take_tool(i, t);
-                return true;
-            }
-            if let Some(m) = self.mate_aboard().filter(|m| m.carry == Some(i)) {
-                // Snatched.
-                m.carry = None;
-            }
-            if self.fits_back(self.items[i].spec()) {
-                self.wear(i);
-                return true;
-            }
-            self.items[i].slot = None;
-            self.carry = Some(i);
-            self.notify(self.items[i].spec().name.as_str());
+            self.pick_up(i);
             return true;
         };
         let i = self.carry.take().unwrap();
@@ -508,6 +439,22 @@ impl Sim {
             }
         }
         true
+    }
+    /// Take item `i`: onto the belt or the back if it goes there, and else in hand.
+    pub(crate) fn pick_up(&mut self, i: usize) {
+        if let Some(m) = self.mate_aboard().filter(|m| m.carry == Some(i)) {
+            // Snatched.
+            m.carry = None;
+        }
+        if let Some(t) = self.items[i].spec().tool {
+            return self.take_tool(i, t);
+        }
+        if self.fits_back(self.items[i].spec()) {
+            return self.wear(i);
+        }
+        self.items[i].slot = None;
+        self.carry = Some(i);
+        self.notify(self.items[i].spec().name.as_str());
     }
     fn load(&mut self, gun: usize, case: &ItemSpec) {
         let p = &mut self.ship.pods[gun];

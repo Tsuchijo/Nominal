@@ -169,7 +169,7 @@ impl Sim {
         if self.arms.reloading > 0. || r.clip >= m.clip {
             return;
         }
-        if r.spare == 0 {
+        if r.spare == 0 && !self.pocket_rounds() {
             if self.remaining <= 0. {
                 self.notify("NO ROUNDS LEFT   /   FIND A ROUNDS BOX");
             }
