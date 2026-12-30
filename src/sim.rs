@@ -254,10 +254,10 @@ impl Sim {
         s.items = b.items;
         s.slots = b.slots;
         s.piles = b.piles;
-        s.fit_labels();
         if kit {
             s.outfit();
         }
+        s.fit_labels();
         s.design = Some(design.clone());
         s.message = "CLICK HELM GRIP TO FLY".into();
         s.tally_cells();

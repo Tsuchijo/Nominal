@@ -47,8 +47,6 @@ struct Game {
     balls: std::collections::HashMap<(usize, usize), ([f32; 2], glam::Quat)>,
     /// Sparks from welding.
     shower: shower::Shower,
-    /// What the tags of shelves showed before and show now, and seconds left to change.
-    papers: std::collections::HashMap<(usize, usize), (String, String, f32)>,
     /// How everybody moves along, by their number.
     gaits: std::collections::HashMap<usize, Gait>,
     /// Stand-ins for the people who are there, in test pictures.
@@ -77,9 +75,8 @@ const BODIES: usize = PARTS_AT
 const PEOPLE: usize = 9;
 /// Switches drawn at once, the rows of their buffer, and how far off they show.
 const HANDLES: usize = 48;
-/// Tags of shelves that there is always room for, and seconds that one takes to change.
+/// Tags of shelves that there is always room for.
 const TAGS: usize = 20;
-const FLASH: f32 = 0.55;
 const FOLK_AT: usize = 1 + 6 * HANDLES;
 /// People and empty suits together. More would not fit into the 16 KiB of a uniform.
 const FOLK: usize = 14;
@@ -1005,7 +1002,7 @@ impl Game {
         tags.truncate(HANDLES - fixed - near.len());
         let mut rows = vec![[0; 4]; HANDLE_ROWS];
         rows[0][0] = ((near.len() + fixed + tags.len()) as f32).to_bits();
-        self.papers(dt, &tags, &mut rows[1 + 6 * (near.len() + fixed)..]);
+        Self::papers(&tags, &mut rows[1 + 6 * (near.len() + fixed)..]);
         let mut lie = std::collections::HashMap::new();
         for (i, (slot, b)) in balls.iter().enumerate() {
             let key = (*slot, b.pod);
@@ -1101,39 +1098,23 @@ impl Game {
         self.folk(dt, &mut rows);
         rows
     }
-    /// The tags of shelves. Like real e-paper they flash when they change: the old text
-    /// in white on black, nothing, the new one like that, and then as it stays.
-    fn papers(&mut self, dt: Option<f32>, tags: &[nominal::labels::Tag], rows: &mut [[u32; 4]]) {
-        let mut shown = std::collections::HashMap::new();
+    /// The tags of shelves: a name, and a padlock that is shut or open.
+    fn papers(tags: &[nominal::labels::Tag], rows: &mut [[u32; 4]]) {
         for (t, a) in tags.iter().zip(rows.chunks_mut(6)) {
-            let now = t.name.clone();
-            let (mut old, mut new, mut left) = match self.papers.get(&(self.sim.slot, t.slot)) {
-                Some(p) => p.clone(),
-                None => (now.clone(), now.clone(), 0.),
-            };
-            if new != now {
-                (old, new, left) = (new, now, FLASH);
-            }
-            left = dt.map_or(0., |dt| (left - dt).max(0.));
-            let share = left / FLASH;
-            let (text, dark) = match share {
-                s if s > 0.66 => (Some(&old), true),
-                s if s > 0.45 => (None, false),
-                s if s > 0.15 => (Some(&new), true),
-                _ => (Some(&new), false),
-            };
-            let name = text.map_or("", |t| t);
             let p = &t.plate;
+            let lock = match t.locked {
+                _ if t.name.is_empty() => 0.,
+                true => 1.,
+                false => 2.,
+            };
             a[0] = p.at.extend(4.).to_array().map(f32::to_bits);
-            a[1] = p.right.extend(dark as u8 as f32).to_array().map(f32::to_bits);
-            a[2] = p.up.extend(0.).to_array().map(f32::to_bits);
-            a[3] = [t.half.x, t.half.y, name.len() as f32, t.deep].map(f32::to_bits);
-            for (k, c) in name.bytes().take(nominal::labels::WIDE).enumerate() {
+            a[1] = p.right.extend(0.).to_array().map(f32::to_bits);
+            a[2] = p.up.extend(lock).to_array().map(f32::to_bits);
+            a[3] = [t.half.x, t.half.y, t.name.len() as f32, t.deep].map(f32::to_bits);
+            for (k, c) in t.name.bytes().take(nominal::labels::WIDE).enumerate() {
                 a[4][k / 4] |= (c as u32) << (8 * (k % 4));
             }
-            shown.insert((self.sim.slot, t.slot), (old, new, left));
         }
-        self.papers = shown;
     }
     /// How far the ride throws people about, in cells.
     fn shake(&self) -> Vec3 {
@@ -1866,7 +1847,6 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
         leaning: Default::default(),
         balls: Default::default(),
         shower: Default::default(),
-        papers: Default::default(),
         gaits: Default::default(),
         lineup: Vec::new(),
         notes: Vec::new(),

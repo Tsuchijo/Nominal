@@ -301,7 +301,7 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
         extra=HANDLE_INK*(light.sun+light.lamp+fill*gap+.3);
     }
     if(h.m==1099u){
-        // E-paper has no light of its own.
+        // Tags of shelves have no light of their own.
         mark=100.5+f32(mine);
         extra=vec3f(.018,.018,.02)*(light.sun+light.lamp+fill*gap);
     }

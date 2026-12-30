@@ -59,6 +59,12 @@ impl Default for Depot {
     }
 }
 impl Depot {
+    /// Never ask for less than there are slots locked for.
+    pub(crate) fn keep_labelled(&mut self) {
+        for (k, keep) in self.keep.iter_mut().enumerate() {
+            *keep = (*keep).max(self.labels.iter().filter(|l| **l == Some(k)).count());
+        }
+    }
     pub(crate) fn digest(&self) -> Vec<f32> {
         let keep = self.keep.iter().map(|n| *n as f32);
         let labels = self.labels.iter().map(|l| l.map_or(-1., |k| k as f32));

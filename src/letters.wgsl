@@ -41,6 +41,20 @@ fn letters(text:vec4u,first:u32)->f32{
 }
 // Where the handle of a toggle on a board stands, up from the middle of its plate.
 fn bat_at(half:vec2f)->f32{return select(0.,-.38*half.y,half.y>.8);}
+// A padlock around p: shut and solid, or an outline with its shackle up and open.
+fn padlock(p:vec2f,shut:bool,soft:f32)->f32{
+    let b=abs(p-vec2f(0.,-.3))-vec2f(.52,.4);
+    var d=max(b.x,b.y);
+    if(!shut){d=max(d,-d-.15);}
+    let q=p-vec2f(0.,select(.42,.26,shut));
+    var bow=abs(length(q)-.32)-.08;
+    if(q.y<0.){
+        bow=max(abs(abs(q.x)-.32)-.08,-.4-q.y);
+        // One leg ends in the air.
+        if(!shut&&q.x>0.){bow=1.;}
+    }
+    return clamp(.5-min(d,bow)/max(soft,.004),0.,1.);
+}
 // How far the cap of a key stands out.
 fn key_top(w:Handle)->f32{return mix(.95,.5,w.right.w);}
 // The words on the front of a switch at p, from the middle of its plate. `soft` is a
@@ -53,9 +67,11 @@ fn inked(p:vec2f,w:Handle,soft:f32)->f32{
         return engraved((p-vec2f(0.,.12*half.y))/vec2f(l,l*1.15),w.label,0u,w.size.z,soft/l);
     }
     if(w.at.w>3.5){
-        // The tag of a shelf.
-        let a=min(.78,(2.*half.x-.7)/max(w.size.z,1.));
-        return engraved(p/vec2f(a,1.3),w.label,0u,w.size.z,soft/a);
+        // The tag of a shelf: a padlock, and what is behind it.
+        if(w.up.w<.5){return 0.;}
+        let a=min(.78,(2.*half.x-2.2)/max(w.size.z,1.));
+        return max(engraved((p-vec2f(.75,0.))/vec2f(a,1.3),w.label,0u,w.size.z,soft/a),
+            padlock(p-vec2f(1.05-half.x,0.),w.up.w<1.5,soft));
     }
     let on=letters(w.words,0u);let away=letters(w.words,8u);
     if(w.size.w>.5){

@@ -317,7 +317,7 @@ fn controller(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
 }
 // Blue came last, and has the number in front of the others.
 fn lamp_of(w:Handle)->u32{return select(95u+u32(w.up.w),89u,w.up.w>3.5);}
-// The e-paper tag of a shelf. While it changes it is dark for a moment.
+// The tag of a shelf.
 fn paper(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
     var h=nearest;
     let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
@@ -332,8 +332,8 @@ fn paper(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
     if(best.z>.5){
         let p=(eye+ray*best.w).xy;
         if(min(w.size.x-abs(p.x),w.size.y-abs(p.y))>.13){
-            m=select(99u,92u,w.right.w>.5);
-            if(!SHARP&&inked(p,w,.02)>.5){m=select(92u,91u,w.right.w>.5);}
+            m=99u;
+            if(!SHARP&&inked(p,w,.02)>.5){m=92u;}
         }
     }
     held=i;

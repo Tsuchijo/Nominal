@@ -1018,13 +1018,15 @@ impl Sim {
         }
         out
     }
-    /// Whether things in a slot are only kept there until they are needed: in storage
-    /// rooms and hangars, unless the slot is meant for them.
+    /// Whether things in a slot are only kept there until they are needed elsewhere: in
+    /// storage rooms and hangars.
     fn in_store(&self, s: usize) -> bool {
         let at = self.slots[s].pos;
         let room = self.ship.tile_pod(at);
         let part = room.and_then(|p| self.design.as_ref()?.parts.get(p));
-        part.is_some_and(|p| p.module.group == "STORAGE" && p.module.system == System::None) || self.in_bay(at)
+        // A plain room with shelves in it goes by that name. See Design::title().
+        let shelved = room.is_some_and(|p| self.ship.pods[p].spec.name == "STORAGE");
+        shelved || part.is_some_and(|p| p.module.group == "STORAGE" && p.module.system == System::None) || self.in_bay(at)
     }
     /// Bring something to a slot that is labelled for it, or put away what floats about.
     fn stock_shelves(&mut self, k: usize, b: &Bot, others: &[Task]) -> Option<Task> {
@@ -1045,25 +1047,27 @@ impl Sim {
         let mut coming: Vec<usize> = others.iter().filter_map(kind_of).collect();
         let loads = self.bots.all.iter().enumerate().filter(|(n, _)| *n != k);
         coming.extend(loads.filter_map(|(_, o)| Some(o.load?.kind)));
-        let mut gaps: Vec<(f32, usize)> = (0..self.slots.len())
+        // Rooms that people use come before the storage rooms.
+        let mut gaps: Vec<(bool, f32, usize)> = (0..self.slots.len())
             .filter_map(|s| Some((s, self.label(s).filter(|k| crate::labels::supply(*k))?)))
             .filter(|(s, _)| self.empty_slot(*s) && !self.in_bay(self.slots[*s].pos) && self.open_to(self.slots[*s].pos))
-            .map(|(s, kind)| (self.slots[s].pos.distance(b.pos), kind))
+            .map(|(s, kind)| (self.in_store(s), self.slots[s].pos.distance(b.pos), kind))
             .collect();
-        gaps.sort_by(|a, c| a.0.total_cmp(&c.0));
-        let mut kinds: Vec<usize> = Vec::new();
-        for (_, kind) in gaps {
+        gaps.sort_by(|a, c| a.0.cmp(&c.0).then(a.1.total_cmp(&c.1)));
+        let mut kinds: Vec<(bool, usize)> = Vec::new();
+        for (store, kind) in gaps.into_iter().map(|g| (g.0, g.2)) {
             match coming.iter().position(|c| *c == kind) {
                 Some(n) => _ = coming.swap_remove(n),
-                None if !kinds.contains(&kind) => kinds.push(kind),
+                None if !kinds.contains(&(store, kind)) => kinds.push((store, kind)),
                 None => {}
             }
         }
         let leave = self.may_leave(k, b);
         let crates = self.in_reach_of_crates();
-        for kind in kinds {
+        for (store, kind) in kinds {
             let stored = |i: &&Item| match i.slot {
-                Some(s) => self.label(s) != Some(kind) && self.in_store(s),
+                // Not from one storage room to another.
+                Some(s) => self.in_store(s) && !(store && self.label(s) == Some(kind)),
                 None => at_rest(i),
             };
             let shelved = self.items.iter().filter(|i| i.kind == kind).filter(stored).map(|i| (i.pos, Task::Fetch(i.id)));
@@ -1182,7 +1186,8 @@ impl Sim {
         Some(trip)
     }
     /// The nearest empty place for what a bot has. Slots that are labelled for it come
-    /// first, and those for something else stay free.
+    /// first, those in storage rooms after the others, and those for something else stay
+    /// free.
     fn shelf(&self, b: &Bot, others: &[Task]) -> Option<usize> {
         let load = b.load?;
         let size: Size = load.spec().size;
@@ -1191,7 +1196,12 @@ impl Sim {
             .filter(|s| !self.in_bay(self.slots[*s].pos) && !others.contains(&Task::Stow(*s)) && !self.bots.closed(self.slots[*s].pos))
             .filter(|s| self.label(*s).is_none_or(|k| k == load.kind))
             .min_by(|a, c| {
-                let far = |s: usize| self.slots[s].pos.distance(b.pos) + if self.label(s).is_some() { 0. } else { 1e5 };
+                let last = |s: usize| match self.label(s) {
+                    Some(_) if !self.in_store(s) => 0.,
+                    Some(_) => 1e5,
+                    None => 2e5,
+                };
+                let far = |s: usize| self.slots[s].pos.distance(b.pos) + last(s);
                 far(*a).total_cmp(&far(*c))
             })
     }

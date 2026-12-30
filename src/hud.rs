@@ -1145,11 +1145,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if let Some((at, new)) = s.label_offer() {
                 let name = |k: usize| nominal::modules::catalog().items[k].name.as_str();
                 let text = match new {
-                    None => " T   TAKE THE LABEL OFF ".to_owned(),
-                    Some(k) if s.label(at) != Some(k) => format!(" T   LABEL THIS SLOT {} ", name(k)),
+                    None => " T   UNLOCK THIS SLOT ".to_owned(),
+                    Some(k) if s.label(at) != Some(k) => format!(" T   LOCK THIS SLOT FOR {} ", name(k)),
                     Some(k) => match s.rest_of_shelf(at, k).len() {
                         0 => String::new(),
-                        n => format!(" T   LABEL {n} MORE HERE {} ", name(k)),
+                        n => format!(" T   LOCK {n} MORE HERE FOR {} ", name(k)),
                     },
                 };
                 if !text.is_empty() {
