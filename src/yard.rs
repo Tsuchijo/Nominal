@@ -819,6 +819,7 @@ pub fn assemble(design: &Design) -> Built {
     ship.vents = vents;
     ship.eyes = eyes;
     for p in &mut ship.pods {
+        p.router = p.router_left(&v);
         if matches!(
             p.system,
             System::PointDefense
@@ -2447,6 +2448,19 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.panel = display(p, 27, [-16., 20., -15.], Vec3::X);
             m.console = Some(p.cell(IVec3::new(0, 8, -18)));
             m.reach = turned(p, IVec3::new(24, 24, 14));
+            // The router that the bots listen to, with two antennas and its lamps.
+            p.rect([7, 21, -16], [16, 23, -14], 1);
+            p.rect([8, 22, -13], [15, 22, -13], 4);
+            for x in [9, 11] {
+                p.rect([x, 22, -13], [x, 22, -13], 9);
+            }
+            p.rect([13, 22, -13], [14, 22, -13], 11);
+            for x in [8, 15] {
+                p.rect([x, 23, -13], [x, 23, -8], 4);
+                p.dot(x, 23, -7, 5);
+            }
+            let (a, b) = (p.cell(IVec3::new(7, 21, -16)), p.cell(IVec3::new(16, 23, -7)));
+            m.router = Some((a.min(b), a.max(b)));
         }
         "depot" => {
             // A screen over a chest of drawers.
@@ -2469,16 +2483,15 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.reach = turned(p, IVec3::new(24, 24, 14));
         }
         "suit lockers" => {
-            for (k, x) in [-6, 5].into_iter().enumerate() {
-                let (l, r) = if k == 0 { (-10, -1) } else { (1, 10) };
+            // Side by side, with room for both helmets.
+            for (k, x) in [-9, 8].into_iter().enumerate() {
+                let (l, r) = if k == 0 { (-17, -1) } else { (1, 17) };
                 p.rect([l, -13, -23], [r, 10, -22], 3);
                 p.rect([l, 11, -23], [r, 11, -16], 1);
                 p.rect([l, 11, -16], [r, 11, -16], 4);
-                // One a little in front of the other, since helmets are wide.
-                let z = -14.5 + 4. * k as f32;
-                m.racks[k] = Some(hang(p, [x, 0, -23], [x as f32 + 0.5, z], Vec3::Z));
+                m.racks[k] = Some(hang(p, [x, 0, -23], [x as f32 + 0.5, -13.5], Vec3::Z));
             }
-            for x in [-10, 0, 10] {
+            for x in [-17, 0, 17] {
                 p.rect([x, -13, -23], [x, 10, -21], 1);
             }
         }

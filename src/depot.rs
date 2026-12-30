@@ -43,12 +43,17 @@ pub const PAGES: [(Page, &str); 4] = [
 pub struct Depot {
     /// How many of each kind of item to keep aboard.
     pub keep: Vec<usize>,
+    /// What every storage slot is meant for, and which way it faces. See labels.rs.
+    pub labels: Vec<Option<usize>>,
+    pub fronts: Vec<glam::IVec3>,
     pub page: Page,
 }
 impl Default for Depot {
     fn default() -> Self {
         Self {
             keep: catalog().items.iter().map(|i| i.keep).collect(),
+            labels: Vec::new(),
+            fronts: Vec::new(),
             page: Page::default(),
         }
     }
@@ -56,7 +61,8 @@ impl Default for Depot {
 impl Depot {
     pub(crate) fn digest(&self) -> Vec<f32> {
         let keep = self.keep.iter().map(|n| *n as f32);
-        keep.chain([self.page as u8 as f32]).collect()
+        let labels = self.labels.iter().map(|l| l.map_or(-1., |k| k as f32));
+        keep.chain(labels).chain([self.page as u8 as f32]).collect()
     }
 }
 /// Something that sells by weight: its name, how many cubes or crates, tonnes, and what
@@ -68,7 +74,7 @@ pub struct Bulk {
     pub value: f32,
 }
 /// The page that a kind of item is on, if any. Metals and scrap are counted by weight.
-fn page_of(i: &ItemSpec) -> Option<Page> {
+pub(crate) fn page_of(i: &ItemSpec) -> Option<Page> {
     if i.tool.is_some() {
         Some(Page::Tools)
     } else if !i.feeds.is_empty() {
@@ -184,7 +190,7 @@ impl Sim {
             return self.tell_where(kind);
         }
         let n = &mut self.depot.keep[kind];
-        *n = if col < MORE { n.saturating_sub(1) } else { (*n + 1).min(CAP) };
+        *n = if col < MORE { n.saturating_sub(1) } else { (*n + 1).min(CAP.max(*n)) };
         let (n, name) = (*n, &catalog().items[kind].name);
         self.notify(match n {
             0 => format!("{name}   /   NONE NEEDED"),

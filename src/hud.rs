@@ -1135,6 +1135,27 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.line(x, 54, 4, &text);
                 x += text.len() + 1;
             }
+            if s.hook.is_some() {
+                h.center(47, 4, " H   LET GO OF THE LINE ");
+            } else if s.wants_line() && s.grab.is_none() {
+                if let Some(far) = s.hook_range().filter(|f| *f > 60.) {
+                    h.center(47, 4, &format!(" H   GRAPPLE {:.0} M ", far * 0.05));
+                }
+            }
+            if let Some((at, new)) = s.label_offer() {
+                let name = |k: usize| nominal::modules::catalog().items[k].name.as_str();
+                let text = match new {
+                    None => " T   TAKE THE LABEL OFF ".to_owned(),
+                    Some(k) if s.label(at) != Some(k) => format!(" T   LABEL THIS SLOT {} ", name(k)),
+                    Some(k) => match s.rest_of_shelf(at, k).len() {
+                        0 => String::new(),
+                        n => format!(" T   LABEL {n} MORE HERE {} ", name(k)),
+                    },
+                };
+                if !text.is_empty() {
+                    h.center(46, 4, &text);
+                }
+            }
             if s.tool == Tool::Hands && s.carry.is_none() {
                 if let Some(p) = s.back.filter(|p| s.free_slot(p.kind).is_some() && s.aimed_socket().is_none()) {
                     h.center(50, 4, &format!(" R   PUT {} HERE ", p.spec().name));
@@ -2292,14 +2313,11 @@ fn bots(h: &mut Hud, s: &Sim) {
         }
     };
     let (b, o) = (&s.bots, s.bots.orders);
-    let live = |home: usize| {
-        let p = &s.ship.pods[home];
-        p.terminal && s.ship.live_at(nominal::ship::Device::Bots, p.spec.id)
-    };
     line(0, 3, " 07   REPAIR BOTS");
     let (all, far) = b.damage();
     let (style, text) = match () {
-        _ if !live(b.all[0].home) => (5, " NO POWER".into()),
+        _ if b.deaf => (5, " OFFLINE  /  ROUTER DAMAGED".into()),
+        _ if !s.bots_live(b.all[0].home) => (5, " NO POWER".into()),
         _ if all == 0 => match b.lack {
             Some(why) => (1, format!(" {why}")),
             None => (1, " NO DAMAGE".into()),
@@ -2307,7 +2325,7 @@ fn bots(h: &mut Hud, s: &Sim) {
         _ if far == all => (5, format!(" {far} SPOTS OUT OF REACH")),
         _ => (5, format!(" DAMAGE IN {all} SPOTS")),
     };
-    line(2, style, &text);
+    line(1, style, &text);
     let on = |b: bool| if b { "ON" } else { "OFF" };
     let rows = [
         ("AUTO DEPLOY", on(o.auto).to_string(), o.auto),
@@ -2317,12 +2335,13 @@ fn bots(h: &mut Hud, s: &Sim) {
         ("AIRLESS ROOMS", on(o.vacuum).into(), o.vacuum),
         ("KEEP ON SHELVES", format!("{} OF EACH", o.keep), o.keep > 0),
         ("RESTOCK", if o.stock { "BY DEPOT" } else { "OFF" }.into(), o.stock),
+        ("STOCK SHELVES", if o.tidy { "BY LABEL" } else { "OFF" }.into(), o.tidy),
     ];
     for (row, (name, text, lit)) in ROWS.into_iter().zip(rows) {
         line(row, if lit { 4 } else { 1 }, &format!(" {name:19}{text:>10}"));
     }
     let call = if o.auto || b.sent { " CALL THEM BACK" } else { " SEND THEM OUT" };
-    line(ROWS[7], 3, call);
+    line(ROWS[8], 3, call);
     for (k, bot) in b.all.iter().take(3).enumerate() {
         let load = match (bot.load, bot.percent()) {
             (Some(l), Some(n)) if l.spec().foam => format!("FOAM {n:3} %"),
@@ -2331,7 +2350,7 @@ fn bots(h: &mut Hud, s: &Sim) {
             _ => String::new(),
         };
         let style = if matches!(bot.task, Task::Docked) { 1 } else { 4 };
-        line(20 + k, style, &format!(" {}  {:13}{load:>13}", k + 1, bot.doing()));
+        line(20 + k, style, &format!(" {}  {:13}{load:>13}", k + 1, if s.ship.pods[bot.home].deaf { "NO SIGNAL" } else { bot.doing() }));
     }
     let stock = ["PLATES", "FOAM", "DOOR_SEAL"].map(|id| s.on_shelves(id));
     let style = if stock.contains(&0) { 5 } else { 1 };
@@ -2380,9 +2399,18 @@ fn depot(h: &mut Hud, s: &Sim) {
                 name = name.rsplit_once(' ').map_or(&name[..LESS - 1], |n| n.0);
             }
             let style = if have + due < keep { 5 } else { 4 };
-            let each = nominal::depot::cost(kind).map_or(String::new(), |c| format!("{c:.0} EACH"));
             put(row, 0..LESS, style, &format!(" {name}"));
-            put(row + 1, 0..32, 1, &format!("   {:11}{each:11}{:>3.0} CR", if due > 0 { format!("{have} + {due} DUE") } else { format!("{have} ABOARD") }, s.worth_of(kind)));
+            put(row + 1, 0..32, 1, &format!("   {:20}{:>5.0} CR", if due > 0 { format!("{have} + {due} DUE") } else { format!("{have} ABOARD") }, s.worth_of(kind)));
+            // Enough of it, and in the slots that are labelled for it.
+            let (slots, full) = s.labelled(kind);
+            let (style, state) = match () {
+                _ if have + due < keep => (5, format!("SHORT {}", keep - have - due)),
+                _ if have < keep => (1, "ON ORDER".into()),
+                _ if full < slots => (5, format!("SHELF {full}/{slots}")),
+                _ if have == 0 => (1, "NONE".into()),
+                _ => (4, "STOCKED".into()),
+            };
+            put(row + 1, 13..22, style, &state);
             put(row, LESS..LEVEL, 3, " - ");
             put(row, LEVEL..MORE, style, &if keep > 0 { format!(" MIN{keep:2}") } else { " ANY".into() });
             put(row, MORE..32, 3, " + ");
@@ -2392,7 +2420,7 @@ fn depot(h: &mut Hud, s: &Sim) {
     let total = s.depot_total();
     put(BUY, 0..32, 1, &format!(" ALL ABOARD{total:>17.0} CR "));
     match short {
-        0 => put(BUY + 1, 0..32, 4, " NOTHING SHORT"),
+        0 => put(BUY + 1, 0..32, 4, " FULLY STOCKED"),
         n if s.shop_beside() => put(BUY + 1, 0..32, 3, &format!(" BUY {n} SHORT{bill:>15.0} CR ")),
         n => put(BUY + 1, 0..32, 5, &format!(" {n} SHORT{bill:>19.0} CR ")),
     }

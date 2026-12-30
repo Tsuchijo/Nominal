@@ -45,6 +45,11 @@ fn bat_at(half:vec2f)->f32{return select(0.,-.38*half.y,half.y>.8);}
 // pixel, in cells of the ship.
 fn inked(p:vec2f,w:Handle,soft:f32)->f32{
     let half=w.size.xy;
+    if(w.at.w>3.5){
+        // The tag of a shelf.
+        let a=min(.78,(2.*half.x-.7)/max(w.size.z,1.));
+        return engraved(p/vec2f(a,1.3),w.label,0u,w.size.z,soft/a);
+    }
     let on=letters(w.words,0u);let away=letters(w.words,8u);
     if(w.size.w>.5){
         // On a board of its own.

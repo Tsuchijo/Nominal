@@ -65,6 +65,12 @@ pub struct Footing {
     plant: Option<Vec3>,
 }
 impl Footing {
+    /// Neither feet nor a push off a wall decide where they go.
+    pub(crate) fn float(&mut self) {
+        self.coast = None;
+        self.plant = None;
+        self.grounded = false;
+    }
     /// Forget which way was down, on moving to another ship.
     pub(crate) fn reset(&mut self) {
         *self = Self {
@@ -238,6 +244,7 @@ impl Sim {
             Some(down) => self.walk(i, down, speed, lift),
             None => self.float(i, speed, lift),
         }
+        self.haul_in();
         self.travel(ship);
     }
     /// Whether they hold on, so that no rush of air can move them.

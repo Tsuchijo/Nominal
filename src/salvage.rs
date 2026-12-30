@@ -628,6 +628,7 @@ impl Sim {
         }
         self.mode = Mode::Suit;
         self.grab = None;
+        self.hook = None;
         self.carry = None;
         self.velocity = Vec3::ZERO;
         self.head = Quat::IDENTITY;

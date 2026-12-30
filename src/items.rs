@@ -32,6 +32,8 @@ pub struct Item {
     pub pack: Vec<Item>,
     /// Seconds that the magnets of a hold have had it.
     pub(crate) caught: f32,
+    /// Seconds that it has been adrift with nobody at it.
+    pub(crate) lying: f32,
 }
 impl Item {
     /// At rest and unsecured.
@@ -49,6 +51,7 @@ impl Item {
             worth: None,
             pack: Vec::new(),
             caught: 0.,
+            lying: 0.,
         }
     }
     /// Rest on the tray of slot `i` rather than hang in the middle of it.
@@ -189,6 +192,31 @@ impl Sim {
     /// Loose item under the crosshair, within reach and not behind the hull.
     pub fn aimed_item(&self) -> Option<usize> {
         self.aimed_past(None)
+    }
+    /// The space around the item that hands would take, or that the tool in hand would be
+    /// changed for.
+    pub fn item_box(&self) -> Option<(Vec3, Vec3)> {
+        if self.mode != Mode::Suit || self.carry.is_some() || self.grab.is_some() {
+            return None;
+        }
+        let i = match self.tool {
+            Tool::Hands => self.aimed_item(),
+            _ => self.trade_ahead().map(|t| t.0),
+        };
+        let Some(item) = i.map(|i| &self.items[i]) else {
+            let (pile, i) = self.aimed_stored().filter(|_| self.tool == Tool::Hands)?;
+            let (lo, hi) = self.piles[pile].place(i);
+            return Some((lo.as_vec3(), (hi + 1).as_vec3()));
+        };
+        let half = match crate::arms::model(item.spec(), item.boxed(&self.slots)) {
+            Some((size, _, fine)) => size.as_vec3() * 0.5 / fine,
+            None => Vec3::splat(item.half()),
+        };
+        // As far as it reaches, whichever way it is turned.
+        let turn = glam::Mat3::from_quat(item.rotation);
+        let far = turn.x_axis.abs() * half.x + turn.y_axis.abs() * half.y + turn.z_axis.abs() * half.z + 0.3;
+        let at = item.seen(&self.slots);
+        Some((at - far, at + far))
     }
     /// The same, except for one of them.
     pub(crate) fn aimed_past(&self, not: Option<usize>) -> Option<usize> {

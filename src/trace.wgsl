@@ -315,10 +315,35 @@ fn controller(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
     }
     return h;
 }
+// Blue came last, and has the number in front of the others.
+fn lamp_of(w:Handle)->u32{return select(95u+u32(w.up.w),89u,w.up.w>3.5);}
+// The e-paper tag of a shelf. While it changes it is dark for a moment.
+fn paper(nearest:Hit,o:vec3f,d:vec3f,w:Handle,i:u32)->Hit{
+    var h=nearest;
+    let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
+    let wide=length(w.size.xy)+w.size.w;
+    if(along<-wide||along-wide>h.t||dot(off,off)>wide*wide){return h;}
+    let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
+    let ray=transpose(basis)*d;let eye=-(transpose(basis)*to);
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    let best=slab(eye,inv,vec3f(-w.size.xy,-w.size.w),vec3f(w.size.xy,.3));
+    if(best.w>=h.t){return h;}
+    var m=94u;
+    if(best.z>.5){
+        let p=(eye+ray*best.w).xy;
+        if(min(w.size.x-abs(p.x),w.size.y-abs(p.y))>.13){
+            m=select(99u,92u,w.right.w>.5);
+            if(!SHARP&&inked(p,w,.02)>.5){m=select(92u,91u,w.right.w>.5);}
+        }
+    }
+    held=i;
+    return Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);
+}
 fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
     for(var i=0u;i<u32(handles.info.x);i++){
         let w=handles.list[i];
+        if(w.at.w>3.5){h=paper(h,o,d,w,i);continue;}
         if(w.at.w>2.5){h=controller(h,o,d,w);continue;}
         let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
         let wide=length(w.size.xy)+2.6;
@@ -344,10 +369,10 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                     // The lamp is in the middle, between the arms.
                     lamp=vec2f(0.,-.45);r=.16*half.x;
                 }
-                if(length(p-lamp)<r){m=95u+u32(w.up.w);}else if(length(p-lamp)<r+.1){m=92u;}
+                if(length(p-lamp)<r){m=lamp_of(w);}else if(length(p-lamp)<r+.1){m=92u;}
                 // The rim of an airlock's can be seen from afar.
                 if(edge<.1){m=94u;}
-                if(w.at.w>1.5&&edge<.2){m=95u+u32(w.up.w);}
+                if(w.at.w>1.5&&edge<.2){m=lamp_of(w);}
             }
             h=Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);held=i;
         }
@@ -884,11 +909,13 @@ fn albedo(h:Hit)->vec3f{
         return vec3f(.075,.062,.052)*(.6+.7*fleck);
     }
     if(h.m==255u){return vec3f(.78,.33,.018)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
-    if(h.m>=90u&&h.m<100u){
+    if(h.m>=89u&&h.m<100u){
+        if(h.m==99u){return vec3f(.56,.56,.52);}
+        if(h.m==89u){return vec3f(.02,.2,.6);}
         // Switches: plate, ink, slot, handle, metal, then lamps.
-        let tint=array<vec3f,10>(vec3f(.05,.056,.064),vec3f(.85),vec3f(.012),vec3f(.9,.2,.02),
-            vec3f(.42,.44,.46),vec3f(.05),vec3f(.02,.5,.2),vec3f(.6,.15,.005),vec3f(.6,.03,.02),vec3f(.02,.2,.6));
-        return tint[min(h.m-90u,9u)];
+        let tint=array<vec3f,9>(vec3f(.05,.056,.064),vec3f(.85),vec3f(.012),vec3f(.9,.2,.02),
+            vec3f(.42,.44,.46),vec3f(.05),vec3f(.02,.5,.2),vec3f(.6,.15,.005),vec3f(.6,.03,.02));
+        return tint[min(h.m-90u,8u)];
     }
     if(h.m==247u){return vec3f(.01,.06,.3);}
     if(h.m==248u){return vec3f(.3,.05,.002);}
@@ -957,14 +984,14 @@ fn emission(h:Hit)->vec3f{
     let m=h.m;
     if(m>=2000u&&((m-2000u)&32u)!=0u){return coat(m-2000u)*vec3f(.27,.255,.23);}
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
-    if(m>=90u&&m<100u){
+    if(m>=89u&&m<100u){
         // The words can be read in the dark.
         if(m==91u){return vec3f(.34,.36,.36);}
         if(m==93u){return vec3f(.1,.02,.002);}
         if(m==96u){return vec3f(.1,2.2,.7);}
         if(m==97u){return vec3f(1.5,.17,.005);}
         if(m==98u){return vec3f(3.4,.12,.06);}
-        if(m==99u){return vec3f(.01,.12,1.4);}
+        if(m==89u){return vec3f(.01,.12,1.4);}
         return vec3f(0.);
     }
     // Lamps of airlocks: air inside, and none. Any brighter and they turn white.
@@ -1229,7 +1256,7 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     let base=albedo(h);
     guide=f32(select(min(h.m,27u),h.m-222u,h.m>=249u))*16.+dot(h.n,vec3f(1,2,3))+4.;
     // Letters are too small to be smoothed over.
-    if(h.m>=90u&&h.m<100u){guide=1000.+f32(h.m);}
+    if(h.m>=89u&&h.m<100u){guide=1000.+f32(h.m);}
     if(h.m>=2000u){guide=f32(h.m)*8.+dot(h.n,vec3f(1,2,3));}
     var direct=vec3f(0);
     if(!lamps){direct=solar(h,-d,true);}
@@ -1380,6 +1407,13 @@ fn main(@builtin(global_invocation_id) id:vec3u){
         // Never thinner than a pixel or so.
         let wide=max(a.w,t*.0022);
         let g=exp(-dot(off,off)/(wide*wide))*abs(b.w)*min(1.,a.w*a.w/(wide*wide)+.25);
+        if(b.w<-50.){
+            // Not a light but a line with a hook on it.
+            let there=smoothstep(1.15,.75,length(off)/wide)*step(t,depth+a.w);
+            let n=dot(normalize(off+vec3f(1e-5)),cam.up.xyz)*.5+.5;
+            sample_color=mix(sample_color,select(vec3f(.5,.17,.03),vec3f(.2,.2,.21),b.w<-65.)*(.45+.55*n),there);
+            continue;
+        }
         if(g<.004){continue;}
         guide=700.;
         sample_color+=g*select(vec3f(.35,.75,1.2),mix(vec3f(1.4,.42,.06),vec3f(1.5,1.2,.8),clamp(g*.25,0.,1.)),b.w>0.);

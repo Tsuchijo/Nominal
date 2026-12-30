@@ -114,6 +114,19 @@ impl Sim {
             self.items.push(item);
             self.pick_up(self.items.len() - 1);
         }
+        self.fold(at);
+        true
+    }
+    /// Take one of a kind out of a crate.
+    pub(crate) fn unpack_one(&mut self, at: Spot, kind: usize) -> Option<Item> {
+        let c = self.crate_mut(at)?;
+        let n = c.pack.iter().position(|i| i.kind == kind)?;
+        let item = c.pack.remove(n);
+        self.fold(at);
+        Some(item)
+    }
+    /// An empty crate is gone.
+    fn fold(&mut self, at: Spot) {
         if self.crate_at(at).is_some_and(|c| c.pack.is_empty()) {
             match at {
                 Spot::Loose(id) => {
@@ -126,7 +139,6 @@ impl Sim {
                 }
             }
         }
-        true
     }
     /// The best free place in a room for something: a bracket or hook for it, or else the
     /// smallest slot that takes it.
@@ -137,7 +149,9 @@ impl Sim {
             s.takes(kind) && self.empty_slot(*i) && self.ship.tile_pod(s.pos) == Some(room)
         };
         let free = (0..self.slots.len()).filter(here);
-        free.min_by_key(|i| (self.slots[*i].only.is_none(), size(self.slots[*i].size)))
+        // Those that are labelled for it before others, and those for something else last.
+        let meant = |i: usize| self.label(i).map_or(1, |k| if k == kind { 0 } else { 2 });
+        free.min_by_key(|i| (self.slots[*i].only.is_none(), meant(*i), size(self.slots[*i].size)))
     }
     /// The hold of a room, if it is one.
     fn hold_of(&self, room: usize) -> Option<(IVec3, IVec3)> {

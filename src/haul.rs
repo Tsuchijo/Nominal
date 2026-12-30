@@ -14,6 +14,8 @@ const REACH: f32 = 52.;
 /// What one person can push, in kN, and twist, in kNm.
 const FORCE: f32 = 2.;
 const TWIST: f32 = 2.;
+/// Cells from the eyes to the front of a piece in hand.
+const HOLD: f32 = 7.8;
 /// Farthest a piece may trail behind the hands, in cells.
 const SLIP: f32 = 60.;
 /// Fastest anything is pulled along, in m/s, and turned, in radians per second.
@@ -32,6 +34,10 @@ pub struct Grab {
     pub id: u32,
     off: Vec3,
     turn: Quat,
+    /// Cells that it still has to come nearer until the hands are on it.
+    near: f32,
+    /// Whether they push it ahead of them, 1, or pull it along, -1.
+    pub lean: f32,
 }
 /// Something being pulled, in space.
 #[derive(Clone, Copy, Debug)]
@@ -299,7 +305,11 @@ impl Sim {
             id,
             off: back * (center - self.pos),
             turn: (back * turn).normalize(),
+            near: 0.,
+            lean: 0.,
         });
+        let near = self.to_hands(i);
+        self.grab.as_mut().expect("a piece in hand").near = near;
         let name = self.describe(&self.debris.bodies[i]);
         self.notify(name);
         true
@@ -353,6 +363,42 @@ impl Sim {
         self.notify(format!("COMPACTING   /   {}", self.price_tag(&worth)));
         self.crush(worth);
     }
+    /// How much nearer a piece has to come until its front is at arm's length.
+    fn to_hands(&self, i: usize) -> f32 {
+        let b = &self.debris.bodies[i];
+        // Carts have a bar for that, and drones a longer arm.
+        if self.remote || b.owner == crate::cart::CART {
+            return 0.;
+        }
+        let (center, turn) = b.relative(&self.flight);
+        let back = self.head.inverse();
+        let ahead = |s: &Vec3| back * (center + turn * *s - self.pos);
+        let all = b.skin.iter().map(ahead).filter(|p| p.x.abs() < 8. && (-20.0..6.).contains(&p.y));
+        let front = all.map(|p| -p.z).min_by(f32::total_cmp);
+        // Its cells reach out half a cell from their middle.
+        front.map_or(0., |f| f - 0.5 - HOLD)
+    }
+    /// Where the hands of somebody are on their piece, in the cells of the ship in front:
+    /// the right one, then the left one. `eye` and `head` are theirs.
+    pub fn palms(&self, g: &Grab, eye: Vec3, head: Quat) -> [Option<Vec3>; 2] {
+        let Some(b) = self.debris.find(g.id).map(|i| &self.debris.bodies[i]) else {
+            return [None; 2];
+        };
+        let (center, turn) = b.relative(&self.flight);
+        let back = head.inverse();
+        // Low and flat to push, and farther out at its edges to pull.
+        let wide = 4. + 1.2 * (-g.lean).max(0.);
+        [1., -1.].map(|side| {
+            let want = Vec3::new(wide * side, -5.5, -HOLD);
+            let near = |p: &Vec3| {
+                let d = back * (*p - eye) - want;
+                d.x * d.x + d.y * d.y + 0.4 * d.z * d.z
+            };
+            let all = b.skin.iter().map(|s| center + turn * *s);
+            let best = all.min_by(|a, c| near(a).total_cmp(&near(c)))?;
+            (near(&best) < 60.).then_some(best)
+        })
+    }
     /// Pull the piece in a crew member's hands along.
     pub(crate) fn step_grab(&mut self) {
         let Some(g) = self.grab else { return };
@@ -364,7 +410,20 @@ impl Sim {
             self.grab = None;
             return;
         }
-        let goal = self.pos + self.head * g.off;
+        let g = {
+            // The heavier, the slower it comes.
+            let most = 60. * self.burden() * DT;
+            let push = -self.input.axes.z.clamp(-1., 1.);
+            let g = self.grab.as_mut().expect("a piece in hand");
+            let by = g.near.clamp(-most, most);
+            g.near -= by;
+            g.off.z += by;
+            g.lean += (push - g.lean) * (DT * 6.);
+            *g
+        };
+        // Arms bend to push, and stretch to pull.
+        let stretch = if self.remote { 0. } else { if g.lean > 0. { 0.9 * g.lean } else { 1.4 * g.lean } };
+        let goal = self.pos + self.head * (g.off + Vec3::Z * stretch);
         let (center, _) = self.debris.bodies[i].relative(&self.flight);
         if center.distance(goal) > SLIP {
             self.grab = None;
@@ -386,6 +445,19 @@ impl Sim {
         };
         let (kick, twist) = pull(&Load::from(&*b), goal, lead, most);
         b.push(kick, twist);
+        if self.remote || b.owner == crate::cart::CART || g.near.abs() > 1. {
+            return;
+        }
+        // Nobody walks into what they push, or away from what they pull.
+        let ahead = self.head * Vec3::NEG_Z;
+        let late = (self.pos + self.head * (g.off + Vec3::Z * stretch) - center).dot(ahead);
+        let own = self.velocity.dot(ahead);
+        let theirs = (f.attitude.inverse() * (b.velocity - lead.0) * 20.).dot(ahead) + own;
+        if late > 1. {
+            self.velocity -= ahead * (own - theirs + (late - 1.).min(3.) * 4.).max(0.);
+        } else if late < -1. {
+            self.velocity += ahead * (theirs - own + (-late - 1.).min(3.) * 4.).max(0.);
+        }
     }
     /// How much a piece in hand slows somebody down.
     pub(crate) fn burden(&self) -> f32 {

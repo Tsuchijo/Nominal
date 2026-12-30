@@ -23,8 +23,6 @@ const INTACT: f32 = 0.9;
 const LOOK: f32 = 1.;
 /// Text rows of the list on the glass: the first, and how many.
 pub const ROWS: (usize, usize) = (14, 8);
-/// Every sensor on the hull of the gunship, for tests and pictures.
-pub const EXAMPLE: &str = "\n@LIFE_SENSOR 2 0 3 down 0 0 0\n@SYSTEM_SENSOR -1 0 3 up 0 0 0\n@DEFENSE_SENSOR 1 0 3 up 0 0 0\n";
 /// Parts of one kind.
 #[derive(Clone, Debug)]
 pub struct Entry {
