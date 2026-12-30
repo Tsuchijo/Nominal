@@ -97,6 +97,8 @@ pub struct Weld {
     worked: bool,
     cleared: bool,
 }
+/// Seconds until metal that was just laid no longer glows.
+pub const COOLING: f32 = 3.5;
 impl Default for Weld {
     fn default() -> Self {
         Self {
@@ -171,6 +173,13 @@ impl Sim {
         }
     }
     /// Those that found their place taken, and whether any did get there.
+    /// Fresh metal cools down.
+    pub(crate) fn cool_seams(&mut self) {
+        for s in &mut self.seams {
+            s.1 += DT;
+        }
+        self.seams.retain(|s| s.1 < COOLING);
+    }
     pub(crate) fn land_chips(&mut self, chips: &mut Vec<Chip>) -> (Vec<Chip>, bool) {
         let (mut back, mut worked) = (Vec::new(), false);
         for k in (0..chips.len()).rev() {
@@ -185,6 +194,13 @@ impl Sim {
             }
             self.hull.set(c.to, c.material);
             self.ship.mend(c.to);
+            if self.seams.len() >= 96 {
+                self.seams.remove(0);
+            }
+            // Glass cannot be seen, so it would glow in mid-air.
+            if c.material != crate::hatch::GLASS {
+                self.seams.push((c.to, 0.));
+            }
             self.patched();
             worked = true;
         }

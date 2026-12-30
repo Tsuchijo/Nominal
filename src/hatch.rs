@@ -19,7 +19,7 @@ pub const VACUUM: u8 = 248;
 /// The strip on a door that is free to open, and on a locked one.
 const FREE: u8 = 11;
 const LOCKED: u8 = 5;
-const GLASS: u8 = 10;
+pub const GLASS: u8 = 10;
 /// Part of a leaf, without its window, that can go before its lock does.
 const HOLDS: f32 = 0.12;
 struct LeafCell {

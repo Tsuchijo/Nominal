@@ -566,6 +566,9 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         Some(_) => gpu.start.elapsed().as_secs_f32(),
         None => 0.4,
     };
+    let still = gpu.screen.is_none();
+    let Game { shower, sim, .. } = &mut *game;
+    shower.step(sim, still);
     let leaks = game.leak_params(time);
     gpu.queue
         .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));

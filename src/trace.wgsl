@@ -7,7 +7,7 @@ struct View {
     ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
     fleet:vec4f, // number of other ships, slot of this one
-    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,104>, // dimensions, history length, lamps
+    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,110>, // dimensions, history length, lamps
     cfg:vec4f, // tile ship or 2 for a station, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo

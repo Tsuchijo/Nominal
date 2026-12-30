@@ -24,6 +24,7 @@ mod radar;
 mod record;
 mod renderer;
 mod replay;
+mod shower;
 mod snapshot;
 mod styles;
 mod workshop;
@@ -44,6 +45,8 @@ struct Game {
     leaning: std::collections::HashMap<(usize, usize, bool), [f32; 4]>,
     /// Trackballs: how far they had been rolled, and how they lie now.
     balls: std::collections::HashMap<(usize, usize), ([f32; 2], glam::Quat)>,
+    /// Sparks from welding.
+    shower: shower::Shower,
     /// What the tags of shelves showed before and show now, and seconds left to change.
     papers: std::collections::HashMap<(usize, usize), (String, String, f32)>,
     /// How everybody moves along, by their number.
@@ -106,8 +109,9 @@ fn heave(now: f32, up: bool) -> f32 {
 /// Hull plates on other people's backs that are drawn at once. The whole uniform has
 /// to stay within 16 KiB.
 const PLATES: usize = 4;
-/// Repair bots and what is left of the plates that they carry, all together.
-const BOTS: usize = 12;
+/// Repair bots and what is left of the plates that they carry, and the outlines on empty
+/// suit racks, all together.
+const BOTS: usize = 18;
 const NEAR: f32 = 1200.;
 const PANELS: usize = 16;
 /// Guns drawn at once, on all ships together.
@@ -145,9 +149,9 @@ const LAMPS: usize = 4;
 /// Leaks the visor can mark at once, and rows of the buffer that lists them.
 const LEAKS: usize = 8;
 const LEAK_ROWS: usize = OUTLINES + outline::ROWS;
-/// The welding arc, then the people that the life sensor shows.
+/// What welding looks like, then the people that the life sensor shows.
 const ARC: usize = MARKS_AT + 1 + MARKS;
-const OUTLINES: usize = ARC + 1;
+const OUTLINES: usize = ARC + shower::ROWS;
 /// Flight marks on the window share that buffer, since they move every frame too.
 const MARKS_AT: usize = 1 + 2 * LEAKS;
 const MARKS: usize = 8;
@@ -1215,11 +1219,8 @@ impl Game {
         a[0][3] = gasp.max(h.strain.min(1.)).max(h.daze * 0.8).max(out);
         let hurt = h.pain.max(if h.burning || h.bare { 0.6 } else { 0. });
         a[MARKS_AT][1] = hurt.max((0.5 - h.part(nominal::body::Part::Torso)) * 1.2);
-        // There is room for one. Those of bots only show while nobody is welding.
-        let bots = s.bots.all.iter().filter_map(|b| b.arc);
-        let bots = bots.min_by(|a, b| a.distance(s.pos).total_cmp(&b.distance(s.pos)));
-        if let Some(p) = s.weld.arc.or(bots).filter(|_| self.yard.is_none()) {
-            a[ARC] = p.extend(1.).into();
+        if self.yard.is_none() {
+            a[ARC..OUTLINES].copy_from_slice(&self.shower.rows(s));
         }
         if self.overlay && self.yard.is_none() && !s.help {
             if let Some(rows) = outline::rows(s) {
@@ -1803,6 +1804,25 @@ impl Game {
             let (mid, turn) = see(b.slung());
             bots.extend(nominal::pack::boxes(left).map(|(size, at, off)| (far, (mid + turn * off, turn, size, slab + at))));
         }
+        // Where a suit is missing.
+        let ghost = model + nominal::bots::model().len();
+        let own = std::iter::once((None, &s.ship, &s.hull));
+        for (slot, ship, hull) in own.chain(s.others().map(|o| (Some(o.slot), &o.ship, &o.hull))) {
+            for p in &ship.pods {
+                for (rack, suit) in p.mount.racks.iter().zip(&p.suits) {
+                    let Some(r) = rack.filter(|r| suit.is_none() && !matches!(hull.get(r.root), 0 | 14)) else { continue };
+                    let (at, turn) = match slot.map(|n| link(n)) {
+                        None => (r.outline(), r.turn),
+                        Some(Some(l)) => (l.back(r.outline()), (l.turn.inverse() * r.turn).normalize()),
+                        Some(None) => continue,
+                    };
+                    let far = at.distance(s.pos);
+                    if far < 300. {
+                        bots.push((far, (at, turn, nominal::locker::OUTLINE, ghost)));
+                    }
+                }
+            }
+        }
         bots.sort_by(|a, b| a.0.total_cmp(&b.0));
         let bots = bots.into_iter().take(BOTS).map(|b| b.1);
         let tools = first..first + nominal::arms::bytes();
@@ -1823,7 +1843,7 @@ impl Game {
                 a[j + 4][3] = o.z as f32;
             }
             // Tools have finer voxels.
-            if tools.contains(&offset) {
+            if tools.contains(&offset) || offset == ghost {
                 a[j + 2][3] = nominal::arms::FINE as f32;
             }
         }
@@ -1845,6 +1865,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
         thrown: Default::default(),
         leaning: Default::default(),
         balls: Default::default(),
+        shower: Default::default(),
         papers: Default::default(),
         gaits: Default::default(),
         lineup: Vec::new(),
@@ -4173,6 +4194,10 @@ fn custom_view(
             let (pod, k, rack) = s.racks().nth(n).expect("a rack");
             s.pos = rack.eye + rack.turn * Vec3::new(5., 0., -25.);
             s.head = nominal::camera::level((rack.middle() - s.pos).normalize());
+            if view.ends_with("bare") {
+                s.ship.pods[pod].suits[k] = None;
+                s.crew.suited = true;
+            }
             if view.ends_with("pair") {
                 // It and the next one, from the front.
                 let next = s.racks().nth(n + 1).expect("another rack").2;
@@ -4493,25 +4518,34 @@ fn custom_view(
                     "bots-foam" => matches!(b.task, Task::Seal(_)) && b.percent().is_some_and(|p| p < 100),
                     _ => b.chips.len() > 6 && b.arc.is_some(),
                 };
+                // Wherever there is a clear view of one, and of its work from the side.
+                let find = |s: &Sim| {
+                    let b = s.bots.all.iter().find(|b| ready(b))?;
+                    let at = b.pos;
+                    let work = b.arc.map_or(at, |a| a + (at - a).normalize() * 2.5);
+                    let around = [24., 20., 28., 36., 48.].into_iter().flat_map(|r| {
+                        (0..24).flat_map(move |k| [4., 12., -6.].map(|y| (r, k as f32 * 0.262, y)))
+                    });
+                    let mut spots = around.map(|(r, a, y)| at + Vec3::new(a.sin() * r, y, a.cos() * r));
+                    let spot = spots.find(|p| {
+                        let open = |to: Vec3| s.hull.pick_within(*p, (to - *p).normalize(), to.distance(*p)).is_none();
+                        let side = at == work || (work - *p).angle_between(at - *p) > 0.2;
+                        !s.hull.solid_at(*p, 5.) && open(at) && open(work) && side
+                    })?;
+                    Some((spot, (at + work) * 0.5))
+                };
+                let mut found = None;
                 for _ in 0..60 * 90 {
                     s.velocity = Vec3::ZERO;
                     s.step(nominal::flight::Input { brake: true, ..Default::default() });
-                    if s.bots.all.iter().any(ready) {
+                    found = find(s);
+                    if found.is_some() {
                         break;
                     }
                 }
-                let at = s.bots.all.iter().find(|b| ready(b)).expect("a bot at work").pos;
-                // Wherever there is a clear view of it.
-                let around = [56., 48., 40., 34., 28.].into_iter().flat_map(|r| {
-                    (0..24).flat_map(move |k| [4., 12., -6.].map(|y| (r, k as f32 * 0.262, y)))
-                });
-                let spots = around.map(|(r, a, y)| at + Vec3::new(a.sin() * r, y, a.cos() * r));
-                let clear = |p: &Vec3| {
-                    let way = at - *p;
-                    !s.hull.solid_at(*p, 6.) && s.hull.pick_within(*p, way.normalize(), way.length()).is_none()
-                };
-                s.pos = spots.into_iter().find(clear).unwrap_or(at + Vec3::Z * 20.);
-                s.head = look(s.pos, at);
+                let (from, at) = found.expect("a bot at work");
+                s.pos = from;
+                s.head = look(from, at);
             }
             s.velocity = Vec3::ZERO;
         }
@@ -4614,6 +4648,24 @@ fn custom_view(
                     brake: true,
                     ..Default::default()
                 });
+            }
+        }
+        // Closing a hole without any foam in it.
+        "weld-seam" => {
+            let c = s.ship.pods[0].center + 0.5;
+            s.pos = c + Vec3::new(-2., 2., 8.);
+            s.tool = nominal::sim::Tool::Weld;
+            s.back = Some(nominal::pack::Pack::plate());
+            s.crew.suited = true;
+            let at = s.hull.pick(s.pos, Vec3::NEG_X).expect("a wall");
+            s.pos = at + Vec3::new(24., 3., 5.);
+            s.hull.cut(at + Vec3::X * 4., at - Vec3::X * 5., 5.);
+            s.fracture();
+            s.head = nominal::camera::level((at - s.pos).normalize());
+            for _ in 0..75 {
+                let at = s.pos;
+                s.step(nominal::flight::Input { trigger: true, brake: true, ..Default::default() });
+                (s.pos, s.velocity) = (at, Vec3::ZERO);
             }
         }
         // Halfway through sealing a hole beside the helm.

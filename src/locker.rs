@@ -40,6 +40,41 @@ impl Rack {
         self.eye - Vec3::Y * 8.
     }
 }
+/// Size in fine cells of the outline that an empty rack shows, where a suit goes.
+pub const OUTLINE: IVec3 = IVec3::new(48, 98, 2);
+impl Rack {
+    /// The middle of that outline, just in front of what the rack is bolted to.
+    pub fn outline(&self) -> Vec3 {
+        self.eye + self.turn * Vec3::new(0., 6.8 - OUTLINE.y as f32 / crate::arms::FINE as f32 * 0.5, 3.6)
+    }
+}
+/// The outline of a suit for the atlas of small models. It glows.
+pub fn outline() -> Vec<u8> {
+    let inside = |x: i32, y: i32| {
+        let fine = crate::arms::FINE as f32;
+        let x = ((x as f32 + 0.5 - OUTLINE.x as f32 * 0.5) / fine).abs();
+        // From the eyes up.
+        let y = (y as f32 + 0.5 - OUTLINE.y as f32) / fine + 6.8;
+        let part = |a: f32, b: f32, lo: f32, hi: f32| (a..b).contains(&x) && (lo..hi).contains(&y);
+        x * x + (y - 0.4) * (y - 0.4) < 5.9 * 5.9
+            || part(0., 4.8, -16.5, -5.)
+            || part(4., 7.4, -18.5, -6.2)
+            || part(0.7, 4.8, -23., -15.5)
+            || part(0.7, 5.4, -25.4, -22.)
+    };
+    let mut out = Vec::new();
+    for _ in 0..OUTLINE.z {
+        for y in 0..OUTLINE.y {
+            for x in 0..OUTLINE.x {
+                let mut near = (0..25).map(|k| (k % 5 - 2, k / 5 - 2));
+                let edge = inside(x, y) && near.any(|(a, b)| !inside(x + a, y + b));
+                out.push(if edge { 11 } else { 0 });
+            }
+        }
+    }
+    out.resize(out.len().next_multiple_of(4), 0);
+    out
+}
 /// One that nobody wears.
 #[derive(Clone, Copy, Debug)]
 pub struct Suit {

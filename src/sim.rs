@@ -92,6 +92,8 @@ pub struct Sim {
     pub stone: bool,
     /// Breaching charges that are about to go off.
     pub charges: Vec<crate::arms::Charge>,
+    /// Cells that were just welded on, and for how long.
+    pub seams: Vec<(IVec3, f32)>,
     /// This tick's controls.
     pub(crate) input: Input,
     /// The trigger is still down from the click that took a gun.
@@ -336,6 +338,7 @@ impl Sim {
             guest: false,
             stone: false,
             charges: Vec::new(),
+            seams: Vec::new(),
             input: Input::default(),
             latched: false,
             guns,
@@ -1375,6 +1378,7 @@ impl Sim {
             );
         }
         // Leaks push the ship too, so this comes before measuring its motion.
+        self.cool_seams();
         self.breathe();
         self.step_fires();
         if fixed {

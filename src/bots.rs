@@ -40,6 +40,8 @@ const WORK: i32 = 13;
 /// a little faster than a person with the repair tool.
 const PASS: f32 = 0.1;
 const CELLS_EACH: (usize, usize) = (3, 2);
+/// Missing cells in one place that are worth another bot with a plate.
+const CELLS_A_BOT: u32 = 400;
 /// Seconds between globs of foam.
 const SQUIRT: f32 = 0.16;
 /// Seconds to look over the whole ship once.
@@ -121,6 +123,8 @@ pub struct Bot {
     pub arc: Option<Vec3>,
     /// The damage that it is on its way to, or fetching something for.
     aim: Option<Vec3>,
+    /// That is a leak it sees to, or fetches foam for.
+    leak: bool,
     path: Vec<Vec3>,
     goal: Option<Vec3>,
     stuck: f32,
@@ -139,6 +143,8 @@ struct Spot {
     at: IVec3,
     copper: bool,
     plate: bool,
+    /// Missing cells there.
+    cells: u32,
 }
 /// All the bots of a ship.
 #[derive(Clone, Default)]
@@ -221,7 +227,12 @@ impl Bot {
     pub fn slung(&self) -> (Vec3, Quat) {
         // Cubes are larger than what it hauls otherwise.
         let low = if self.cube.is_some() { -11. } else { -7.5 };
-        (self.pos + self.turn * Vec3::new(0., low, 1.), self.turn)
+        // A plate gets shorter in front, at the tool.
+        let back = match self.has(false) {
+            true => Quat::from_rotation_y(std::f32::consts::PI),
+            false => Quat::IDENTITY,
+        };
+        (self.pos + self.turn * Vec3::new(0., low, 1.), self.turn * back)
     }
     fn stop(&mut self) {
         self.path.clear();
@@ -335,6 +346,7 @@ impl Sim {
                     chips: Vec::new(),
                     arc: None,
                     aim: None,
+                    leak: false,
                     path: Vec::new(),
                     goal: None,
                     stuck: 0.,
@@ -373,7 +385,7 @@ impl Sim {
             let wire = bad.iter().find(copper);
             if let Some(at) = wire.or(bad.get(bad.len() / 2)) {
                 let wires = bad.iter().filter(copper).count();
-                b.fresh.push(Spot { at: *at, copper: wires > 0, plate: wires < bad.len() });
+                b.fresh.push(Spot { at: *at, copper: wires > 0, plate: wires < bad.len(), cells: bad.len() as u32 });
             }
         }
         b.seen += n;
@@ -610,6 +622,32 @@ impl Sim {
         self.bots.cut_off.push((at, RETRY));
         self.done(b);
     }
+    /// How many of the others see to a leak.
+    fn sealing(&self, k: usize, at: Vec3, r: f32) -> usize {
+        let others = self.bots.all.iter().enumerate().filter(|o| o.0 != k).map(|o| o.1);
+        let others = others.filter(|o| o.leak && !matches!(o.task, Task::Home | Task::Docked) && self.bots_live(o.home));
+        others.filter(|o| o.aim.is_some_and(|p| p.distance(at) < SAME + r)).count()
+    }
+    /// How many of the others weld near a place, or are about to.
+    fn plates_near(&self, k: usize, at: Vec3) -> usize {
+        let others = self.bots.all.iter().enumerate().filter(|o| o.0 != k).map(|o| o.1);
+        let others = others.filter(|o| !o.leak && !matches!(o.task, Task::Home | Task::Docked) && self.bots_live(o.home));
+        others.filter(|o| o.aim.is_some_and(|p| p.distance(at) < 2. * SAME)).count()
+    }
+    /// Whether there is a leak that somebody is about to seal, or that bot `k` could.
+    fn leaking(&self, k: usize, b: &Bot) -> bool {
+        let o = self.bots.orders;
+        let Some(c) = self.cabin.as_ref().filter(|_| o.foam && (o.auto || self.bots.sent)) else {
+            return false;
+        };
+        let mut holes = c.holes.iter().filter(|h| h.radius > 0. && !self.bots.closed(h.at)).peekable();
+        if holes.peek().is_none() {
+            return false;
+        }
+        let stocked = !self.bots.short[1] && self.bot_stock(true) > o.keep;
+        let could = b.has(true) || stocked && (b.load.is_none() || self.shelf(b, &[]).is_some());
+        holes.any(|h| could || self.sealing(k, h.at, h.radius) > 0)
+    }
     fn seal_leak(&mut self, k: usize, b: &mut Bot, at: Vec3) {
         // They are measured again now and then, and move a little as they shrink.
         let hole = self.cabin.as_ref().and_then(|c| {
@@ -646,9 +684,14 @@ impl Sim {
     }
     fn weld_spot(&mut self, k: usize, b: &mut Bot, at: IVec3) {
         let to = at.as_vec3() + 0.5;
-        if !self.bots.orders.weld && b.chips.is_empty() {
-            self.check_work(b);
-            return self.done(b);
+        // A new leak comes first, once what is on its way has landed.
+        if !self.bots.orders.weld || self.leaking(k, b) {
+            if b.chips.is_empty() {
+                self.check_work(b);
+                return self.done(b);
+            }
+            b.arc = b.chips.last().map(|c| c.to.as_vec3() + 0.5);
+            return self.hover(k, b);
         }
         match self.fly_bot(k, b, to, REACH) {
             Trip::Going => return,
@@ -744,7 +787,7 @@ impl Sim {
             .filter(|(n, b)| *n != k && !matches!(b.task, Task::Stow(_) | Task::Home | Task::Docked))
             .filter_map(|(_, b)| b.aim)
             .collect();
-        b.aim = None;
+        (b.aim, b.leak) = (None, false);
         let mut wait = false;
         if o.auto || self.bots.sent {
             // Air first.
@@ -755,18 +798,18 @@ impl Sim {
             }
             holes.retain(|h| !self.bots.closed(h.0));
             holes.sort_by(|a, c| b.pos.distance(a.0).total_cmp(&b.pos.distance(c.0)));
-            let sealing = |at: Vec3, r: f32| taken.iter().filter(|p| p.distance(at) < SAME + r).count();
             for &(at, r) in &holes {
-                if sealing(at, r) > (r > 9.) as usize {
+                if self.sealing(k, at, r) > (r > 9.) as usize {
                     continue;
                 }
                 b.aim = Some(at);
-                match self.supplied(k, b, true, at) {
-                    Some(Task::Wait) => return Task::Seal(at),
-                    Some(t) => return t,
-                    None => {}
+                if let Some(t) = self.supplied(k, b, true, at) {
+                    b.leak = true;
+                    return if t == Task::Wait { Task::Seal(at) } else { t };
                 }
             }
+            // The others may get a plate meanwhile, but nobody welds until the air stays in.
+            let leaking = self.leaking(k, b);
             if o.weld {
                 let mut spots = self.bots.spots.clone();
                 spots.retain(|s| !self.bots.closed(s.at.as_vec3()));
@@ -784,15 +827,30 @@ impl Sim {
                         continue;
                     }
                     b.aim = Some(at);
+                    if leaking && b.has(false) {
+                        // It keeps the place for itself meanwhile.
+                        return Task::Wait;
+                    }
+                    if leaking && !s.plate {
+                        wait = true;
+                        break;
+                    }
                     if b.has(false) || !s.plate {
                         match self.reachable(b, at, false) {
                             true => return Task::Weld(s.at),
                             false => return idle,
                         }
                     }
+                    // No more plates than there is work for.
+                    let need: u32 = self.bots.spots.iter().filter(|o| o.at.as_vec3().distance(at) < 2. * SAME).map(|o| o.cells).sum();
+                    if self.plates_near(k, at) as u32 * CELLS_A_BOT >= need {
+                        wait = true;
+                        continue;
+                    }
                     match self.supplied(k, b, false, at) {
                         Some(Task::Wait) => return Task::Weld(s.at),
                         Some(t) => return t,
+                        None if leaking => wait = true,
                         None if s.copper => return Task::Weld(s.at),
                         None => {}
                     }

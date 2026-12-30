@@ -8,7 +8,11 @@
 var<private> screen:vec2f;
 struct Leak { at:vec4f, look:vec4f } // cell and opening radius, severity and in plain view
 struct Leaks { info:vec4f, list:array<Leak,8>, // count, seconds, unused and lack of air
-    marks:vec4f, mark:array<vec4f,8>, arc:vec4f, // count, pain and the nose; place, kind, size or angle; welding arc
+    marks:vec4f, mark:array<vec4f,8>, // count, pain and the nose; place, kind, size or angle
+    // Welding: how many arcs, sparks and hot cells, and the box they are in. Then place,
+    // size and power of arcs, both ends, width and heat of sparks, and place, size and
+    // heat of cells. shower.rs leaves out what is behind a wall.
+    weld:vec4f, around:vec4f, arc:array<vec4f,4>, spark:array<vec4f,112>, seam:array<vec4f,40>,
     // People seen through walls: how many bars, corners of the picture they are in,
     // then both ends of each bar, its radii, whose it is, and whether they are hostile.
     // Next to the first count is one of lines around what point defense covers. Those
@@ -79,24 +83,50 @@ fn ache(p:vec2f,rgb:vec3f)->vec3f{
     let edge=smoothstep(.35,1.35,length(q));
     return mix(rgb,vec3f(.55,.01,.01)*(.4+.6*rgb.r),edge*k*.85);
 }
-// The glare of the repair tool, with a few sparks. It flickers quickly.
+// The color of hot metal, from a dull red to nearly white.
+fn ember(heat:f32)->vec3f{
+    return vec3f(1.,.12,.01)*smoothstep(0.,.35,heat)+vec3f(0.,.5,.06)*smoothstep(.2,.75,heat)+vec3f(0.,.3,.6)*smoothstep(.65,1.,heat);
+}
+// Welding: metal that cools down, sparks, and the glare of the arc, which flickers.
 fn glare(p:vec2f,rgb:vec3f)->vec3f{
-    if(leaks.arc.w==0.){return rgb;}
-    let to=leaks.arc.xyz-cam.eye.xyz;
-    let depth=dot(to,cam.forward.xyz);
-    if(depth<1.){return rgb;}
-    let zoom=1./(depth*cam.forward.w);
-    let uv=helmet((2.*p-screen)/screen.y);
-    let q=(uv-vec2f(dot(to,cam.right.xyz),-dot(to,cam.up.xyz))*zoom)/zoom; // cells
-    let r=length(q);
-    let beat=floor(leaks.info.y*24.);
-    let flick=.7+.3*noise(beat);
-    var glow=flick*(1.6*exp(-r*r*.9)+.5*exp(-r*.45));
-    let lane=atan2(q.y,q.x)*4.4563384; // 28 lanes
-    let n=noise(floor(lane)+beat*3.7);
-    let base=8.*noise(floor(lane)*1.7+beat);
-    glow+=step(.72,n)*step(base,r)*step(r,base+2.5)*(1.-smoothstep(.1,.35,abs(fract(lane)-.5)))*.9;
-    return min(rgb+glow*mix(vec3f(1.,.6,.25),vec3f(.75,.9,1.),exp(-r*.35)),vec3f(1.));
+    if(leaks.weld.x+leaks.weld.y+leaks.weld.z==0.){return rgb;}
+    let uv=(2.*p-screen)/screen.y;
+    if(any(uv<leaks.around.xy)||any(uv>leaks.around.zw)){return rgb;}
+    var add=vec3f(0.);
+    var hot=vec3f(0.);
+    for(var i=0u;i<u32(leaks.weld.z);i++){
+        let c=leaks.seam[i];
+        let q=(uv-c.xy)/c.z;
+        // Square like the cell, with a faint glow around it.
+        let r=max(abs(q.x),abs(q.y));
+        if(r<3.){hot=max(hot,ember(c.w*.8)*min(1.,c.w*2.5)*((1.-smoothstep(.6,.85,r))+.16*exp(-r*r*.7)));}
+    }
+    add+=hot*.85;
+    for(var i=0u;i<u32(leaks.weld.y);i++){
+        let ends=leaks.spark[2u*i];let look=leaks.spark[2u*i+1u];
+        let e=ends.zw-ends.xy;let q=uv-ends.xy;
+        // Thin and cooler toward the tail.
+        let t=clamp(dot(q,e)/max(dot(e,e),1e-9),0.,1.);
+        let r=length(q-e*t)/(look.x*(1.-.6*t));
+        if(r<4.){add+=ember(look.y*(1.-.45*t))*(exp(-r*r)*1.3+.12*exp(-r));}
+    }
+    let beat=floor(leaks.info.y*30.);
+    for(var i=0u;i<u32(leaks.weld.x);i++){
+        let c=leaks.arc[i];
+        let q=(uv-c.xy)/c.z; // cells
+        let r=length(q);
+        if(r>22.){continue;}
+        let flick=.72+.28*noise(beat+f32(i)*17.);
+        let core=2.6*exp(-r*r*.8);
+        let glow=.8*exp(-r*.6);
+        // A few rays that jump about, as in a lens.
+        let angle=atan2(q.y,q.x)+noise(beat*1.7+f32(i))*.5;
+        let rays=pow(abs(cos(angle*3.)),48.)*.55*exp(-r*.55)+pow(abs(cos(angle*2.+.9)),90.)*.3*exp(-r*.35);
+        let halo=.24*exp(-r*.17)*(1.-r/22.);
+        add+=c.w*flick*(vec3f(.85,.94,1.)*(core+rays)+vec3f(.45,.68,1.)*glow+vec3f(.6,.75,1.)*halo);
+    }
+    // Bright on bright gets whiter, not flat.
+    return 1.-(1.-min(rgb,vec3f(1.)))*exp(-add*1.35);
 }
 fn stroke(d:f32,w:f32)->f32{return 1.-smoothstep(w,w*2.,abs(d));}
 fn segment(p:vec2f,a:vec2f,b:vec2f)->f32{
