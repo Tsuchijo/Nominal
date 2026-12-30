@@ -2483,16 +2483,15 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.reach = turned(p, IVec3::new(24, 24, 14));
         }
         "suit lockers" => {
-            for (k, x) in [-6, 5].into_iter().enumerate() {
-                let (l, r) = if k == 0 { (-10, -1) } else { (1, 10) };
+            // Side by side, with room for both helmets.
+            for (k, x) in [-9, 8].into_iter().enumerate() {
+                let (l, r) = if k == 0 { (-17, -1) } else { (1, 17) };
                 p.rect([l, -13, -23], [r, 10, -22], 3);
                 p.rect([l, 11, -23], [r, 11, -16], 1);
                 p.rect([l, 11, -16], [r, 11, -16], 4);
-                // One a little in front of the other, since helmets are wide.
-                let z = -14.5 + 4. * k as f32;
-                m.racks[k] = Some(hang(p, [x, 0, -23], [x as f32 + 0.5, z], Vec3::Z));
+                m.racks[k] = Some(hang(p, [x, 0, -23], [x as f32 + 0.5, -13.5], Vec3::Z));
             }
-            for x in [-10, 0, 10] {
+            for x in [-17, 0, 17] {
                 p.rect([x, -13, -23], [x, 10, -21], 1);
             }
         }

@@ -3968,6 +3968,13 @@ fn custom_view(
             let (pod, k, rack) = s.racks().nth(n).expect("a rack");
             s.pos = rack.eye + rack.turn * Vec3::new(5., 0., -25.);
             s.head = nominal::camera::level((rack.middle() - s.pos).normalize());
+            if view.ends_with("pair") {
+                // It and the next one, from the front.
+                let next = s.racks().nth(n + 1).expect("another rack").2;
+                let to = (rack.eye + next.eye) * 0.5 - Vec3::Y * 5.;
+                s.pos = to + rack.turn * Vec3::new(0., 6., -30.);
+                s.head = nominal::camera::level((to - s.pos).normalize());
+            }
             if view.ends_with("own") {
                 s.act(nominal::coop::Action::Wear([4, 2, 1, 0]));
                 s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100. });
