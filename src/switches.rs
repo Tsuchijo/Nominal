@@ -99,6 +99,7 @@ pub enum Lamp {
     Green,
     Amber,
     Red,
+    Blue,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Switch {
@@ -176,12 +177,12 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool
         }
         let doors = [p.mount.switch].into_iter().chain(p.mount.buttons);
         for plate in doors.flatten() {
-            // The same colors as the lamps on the doors: orange for air, green for none.
+            // The same colors as the lamps on the doors: blue for air, orange for none.
             let lock = cabin.filter(|c| c.phase(pod).is_some());
             let on = !lock.is_some_and(|c| c.fills(pod));
             let lamp = match lock.map(|c| c.airy(pod)) {
-                Some(true) => Lamp::Amber,
-                Some(false) => Lamp::Green,
+                Some(true) => Lamp::Blue,
+                Some(false) => Lamp::Amber,
                 None => Lamp::Dark,
             };
             add(Work::Airlock, plate, AIRLOCK, on, lamp, p.spec.name);

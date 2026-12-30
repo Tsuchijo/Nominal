@@ -242,8 +242,9 @@ fn handle_surf(h:Hit)->Surf{
     if(k==1u){return Surf(HANDLE_INK,.7,0.,HANDLE_INK*.3,h.n);}
     if(k==2u){return Surf(vec3f(.012),.9,0.,vec3f(0),h.n);}
     if(k==6u){return Surf(vec3f(.02,.4,.15),.3,0.,vec3f(.2,2.2,.6),h.n);}
-    if(k==7u){return Surf(vec3f(.6,.3,.02),.3,0.,vec3f(3.,1.3,.08),h.n);}
+    if(k==7u){return Surf(vec3f(.6,.15,.005),.3,0.,vec3f(1.5,.17,.005),h.n);}
     if(k==8u){return Surf(vec3f(.6,.03,.02),.3,0.,vec3f(3.4,.14,.06),h.n);}
+    if(k==9u){return Surf(vec3f(.02,.2,.6),.3,0.,vec3f(.01,.12,1.4),h.n);}
     if(k==5u){return Surf(vec3f(.05),.3,0.,vec3f(0),h.n);}
     // Paint, worn and dirty at a scale to suit them.
     let grain=.8+.25*noise3(h.p*9.);let worn=smoothstep(.62,.8,noise3(h.p*3.1+5.));

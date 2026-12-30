@@ -12,7 +12,8 @@ pub fn opening(class: Class, a: i32, b: i32) -> bool {
         Class::Cargo => a.abs() <= 19 && b.abs() <= 19 && a.abs() + b.abs() <= 36,
     }
 }
-/// A lamp for a room with air behind the door, and for an empty one.
+/// A lamp for a room with air behind the door, which is blue, and for an empty one, which
+/// is orange.
 pub const AIR: u8 = 247;
 pub const VACUUM: u8 = 248;
 /// The strip on a door that is free to open, and on a locked one.

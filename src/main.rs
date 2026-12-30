@@ -107,7 +107,11 @@ const GUNS: usize = 48;
 /// Ships besides the one that the eye is on, rows for each, and rows of their buffer.
 const REST: usize = nominal::encounter::SHIPS - 1;
 const SHIP_ROWS: usize = 14;
-const FLEET_ROWS: usize = REST * SHIP_ROWS + 3 * GUNS;
+const FLEET_ROWS: usize = REST * SHIP_ROWS + 3 * GUNS + 2 * HAZE + 3 * JETS;
+/// Jets of air drawn at once.
+const JETS: usize = 8;
+/// Boxes of haze drawn at once.
+const HAZE: usize = 8;
 const SPARKS: usize = 64;
 /// Rows of the View uniform in trace.wgsl.
 const ROWS: usize = BEACONS + 7;
@@ -1147,7 +1151,64 @@ impl Game {
             a[j + 1] = aim.into();
             a[j + 2] = barrel;
         }
+        for (i, (lo, hi)) in self.haze().into_iter().enumerate() {
+            let j = REST * SHIP_ROWS + 3 * GUNS + 2 * i;
+            (a[j], a[j + 1]) = (lo, hi);
+        }
+        for (i, jet) in self.jets().into_iter().enumerate() {
+            let j = REST * SHIP_ROWS + 3 * GUNS + 2 * HAZE + 3 * i;
+            a[j..j + 3].copy_from_slice(&jet);
+        }
         a
+    }
+    /// Air that blows out of any ship, in the cells of this one: from where and how hard,
+    /// which way and how wide the hole is, and then how far it goes and the time. The
+    /// nearest, if there are too many.
+    fn jets(&self) -> Vec<[[f32; 4]; 3]> {
+        let s = &self.sim;
+        let mut all: Vec<_> = s.cabin.iter().flat_map(|c| c.jets.iter().copied()).collect();
+        for o in s.others() {
+            let link = Link::new(&o.flight, &s.flight);
+            let theirs = o.cabin.iter().flat_map(|c| &c.jets);
+            all.extend(theirs.map(|j| nominal::breach::Jet { at: link.point(j.at), out: link.turn * j.out, ..*j }));
+        }
+        all.sort_by(|a, b| a.at.distance_squared(s.pos).total_cmp(&b.at.distance_squared(s.pos)));
+        all.iter()
+            .take(JETS)
+            .map(|j| {
+                let wide = j.radius.clamp(1., 20.);
+                let far = (30. + 12. * wide).min(240.);
+                [j.at.extend(j.force).into(), j.out.normalize_or(Vec3::Y).extend(wide).into(), [far, s.timer % 600., 0., 0.]]
+            })
+            .collect()
+    }
+    /// Boxes of haze in rooms where the pressure changes, on any ship: a corner and how
+    /// thick it is, the other corner and which ship. The nearest, if there are too many.
+    fn haze(&self) -> Vec<([f32; 4], [f32; 4])> {
+        let s = &self.sim;
+        let own = std::iter::once((s.ship.pods.len(), s.cabin.as_ref(), s.pos));
+        let others = s.others().map(|o| {
+            let link = Link::new(&s.flight, &o.flight);
+            (o.ship.pods.len(), o.cabin.as_ref(), link.point(s.pos))
+        });
+        let mut all = Vec::new();
+        for (deck, (pods, cabin, eye)) in own.chain(others).enumerate() {
+            let Some(cabin) = cabin else { continue };
+            for pod in 0..pods {
+                // In steps, so that the last of it does not keep restarting the image.
+                let thick = (cabin.haze(pod) * 64.).round() / 64.;
+                if thick < 0.03 {
+                    continue;
+                }
+                for (lo, hi) in cabin.boxes(pod) {
+                    let (lo, hi) = (lo.as_vec3(), (*hi + 1).as_vec3());
+                    let far = eye.distance((lo + hi) * 0.5);
+                    all.push((far, lo.extend(thick).into(), hi.extend(deck as f32).into()));
+                }
+            }
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.into_iter().take(HAZE).map(|a| (a.1, a.2)).collect()
     }
     fn yard_params(&self, a: &mut [[f32; 4]]) {
         let s = &self.sim;
@@ -3719,6 +3780,46 @@ fn custom_view(
             for _ in 0..60 {
                 s.step(Default::default());
             }
+        }
+        // Air on its way out through the roof, from outside and from the room below, and
+        // out of an airlock that was thrown open.
+        "jet" | "jet-in" | "jet-lock" => {
+            s.crew.suited = true;
+            for h in &mut s.hatches {
+                h.closing = true;
+            }
+            for _ in 0..100 {
+                s.step(Default::default());
+            }
+            let c = s.ship.pods[0].center + 0.5;
+            let door = s.hatches.iter().position(|h| h.outer).filter(|_| view == "jet-lock");
+            let (at, out) = match door {
+                Some(k) => {
+                    s.hatches[k].closing = false;
+                    let at = s.hatches[k].center.as_vec3() + 0.5;
+                    let far = |p: &&nominal::ship::Pod| p.center.distance_squared(at);
+                    let room = s.ship.pods.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
+                    (at, (at - room.expect("a room").center).normalize())
+                }
+                None => {
+                    let at = c + Vec3::new(9., 20., 9.);
+                    s.hull.cut(at, at + Vec3::Y * 30., 6.);
+                    s.fracture();
+                    (at + Vec3::Y * 4., Vec3::Y)
+                }
+            };
+            let side = out.any_orthonormal_vector();
+            let (eye, to) = match view {
+                "jet-in" => (c + Vec3::new(0., -8., -12.), at),
+                _ => (at + side * 130. + out * 45., at + out * 25.),
+            };
+            for _ in 0..if door.is_some() { 14 } else { 120 } {
+                s.pos = eye;
+                s.velocity = Vec3::ZERO;
+                s.step(Default::default());
+            }
+            s.pos = eye;
+            s.head = nominal::camera::level((to - eye).normalize());
         }
         // Three leaks beside the helm, and one of them again from the next room.
         "leak" | "leak-behind" => {

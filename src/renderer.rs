@@ -407,6 +407,8 @@ fn tracer_source(compact: bool) -> String {
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
         include_str!("trace.wgsl")
             .replace("GUN_ROWS", &(3 * GUNS).to_string())
+            .replace("JET_ROWS", &(3 * JETS).to_string())
+            .replace("HAZE_ROWS", &(2 * HAZE).to_string())
             .replace("HELMET_OPEN", &format!("{:?}", nominal::figure::OPEN))
             .replace("EYE_LID", &format!("{:?}", nominal::figure::LID))
             .replace("EYE_AT", &format!("vec3f{:?}", nominal::figure::EYE.0.to_array()).replace('[', "(").replace(']', ")"))
