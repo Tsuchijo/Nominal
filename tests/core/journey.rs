@@ -37,7 +37,8 @@ fn run(seed: u32, way: usize) -> Vec<u64> {
         job.fights.iter_mut().for_each(|f| f.won = true);
         if s.gate_ahead().is_some() {
             let job = s.job.as_mut().unwrap();
-            job.bank = job.run.toll();
+            // A tanker may want some of it first.
+            job.bank = job.run.toll() + 5000.;
             s.press(Key::Warp);
         } else if s.run().unwrap().dest.is_none() {
             let r = s.run().unwrap();

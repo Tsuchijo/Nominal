@@ -1921,8 +1921,7 @@ fn asteroid_view(s: &mut Sim, view: &str) {
     let scan = view == "asteroid-scan";
     let name = if scan { "GUNSHIP" } else { "SALVAGE TUG" };
     let text = HULLS.iter().find(|p| p.0 == name).expect("a ship").1;
-    let extra = if scan { nominal::scan::EXAMPLE } else { "" };
-    let design = Design::from_text(&format!("{text}{extra}")).expect("a ship");
+    let design = Design::from_text(text).expect("a ship");
     // Which asteroid: one with metal if nothing else is asked for.
     let (view, round) = match view {
         "asteroid-ice" => ("asteroid-cut", 1),
@@ -3374,8 +3373,7 @@ fn custom_view(
         "cover" | "cover-inside" | "cover-firing" | "outlines" | "outlines-helm"
         | "outlines-room" | "nav-scan" => {
             let text = nominal::parts::HULLS.iter().find(|p| p.0 == "GUNSHIP");
-            let text = format!("{}{}", text.unwrap().1, nominal::scan::EXAMPLE);
-            let design = nominal::parts::Design::from_text(&text).expect("room for sensors");
+            let design = nominal::parts::Design::from_text(text.unwrap().1).expect("a ship");
             *s = Sim::hunt(&design, 7, 0, false);
             s.truce = 1e9;
             use nominal::sensors::{Key, Page};
