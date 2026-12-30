@@ -1,5 +1,6 @@
-//! The supply shop on the station. What is bought there lands on its shelves, to
-//! be carried to the ship like anything else.
+//! The supply shop on the station. What is bought there waits in crates in the cargo bay,
+//! to be carried or carted to the ship. See parcel.rs.
+use glam::Vec3;
 use crate::{asteroid::ORES, items::Item, modules::catalog, salvage::Worth, sim::Sim};
 /// What there is to buy, by item id, and the price of each. A metal always costs
 /// more than the buyer next door pays for it.
@@ -33,6 +34,13 @@ pub const PAGE: usize = 10;
 pub const LIST: (usize, usize) = (1, 2);
 pub const TURN: usize = 22;
 pub const ROOM: &str = "SUPPLY SHOP";
+/// A new one of a kind. It is on its way, so where does not matter yet.
+pub(crate) fn goods(kind: usize) -> Item {
+    let mut item = Item::new(kind, Vec3::ZERO);
+    let ore = ORES.iter().position(|o| o.cube == item.spec().id);
+    item.worth = ore.map(Worth::pure);
+    item
+}
 impl Sim {
     /// What is on the page of the price list that shows.
     pub fn price_list(&self) -> impl Iterator<Item = (usize, &'static str, f32)> {
@@ -79,24 +87,12 @@ impl Sim {
             let text = format!("{} COSTS {price:.0} CR   /   YOU HAVE {bank:.0}", spec.name);
             return self.notify(text);
         }
-        let shop = self.ship.pods.iter().position(|p| p.spec.name == ROOM);
-        let taken = |i: usize| self.items.iter().any(|o| o.slot == Some(i));
-        let free = self.slots.iter().enumerate().position(|(i, s)| {
-            s.takes(kind) && !taken(i) && self.ship.tile_pod(s.pos) == shop
-        });
-        let Some(i) = free.filter(|_| shop.is_some()) else {
-            return self.notify("THE SHELVES ARE FULL   /   TAKE WHAT YOU BOUGHT FIRST");
-        };
-        let slot = self.slots[i];
-        let mut item = Item::new(kind, slot.pos);
-        item.secure(i, &slot);
-        if let Some(o) = ORES.iter().position(|o| o.cube == id) {
-            item.worth = Some(Worth::pure(o));
+        if !self.ship_out(vec![goods(kind)]).is_empty() {
+            return self.notify("NO ROOM IN THE CARGO BAY   /   TAKE YOUR CRATES FIRST");
         }
-        self.items.push(item);
         self.job.as_mut().unwrap().bank -= price;
         self.notify(format!(
-            "{}   /   {price:.0} CR   /   ON THE SHELF",
+            "{}   /   {price:.0} CR   /   IN A CRATE IN THE CARGO BAY, BY THE SCRAP BUYER",
             spec.name
         ));
     }

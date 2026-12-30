@@ -28,6 +28,8 @@ pub struct Item {
     pub wire: Option<u32>,
     /// What a cube of scrap or a crate of parts would fetch.
     pub worth: Option<crate::salvage::Worth>,
+    /// What is in a crate.
+    pub pack: Vec<Item>,
     /// Seconds that the magnets of a hold have had it.
     pub(crate) caught: f32,
 }
@@ -45,6 +47,7 @@ impl Item {
             fill: None,
             wire: None,
             worth: None,
+            pack: Vec::new(),
             caught: 0.,
         }
     }
@@ -100,7 +103,8 @@ impl Item {
     }
     pub fn mass(&self) -> f32 {
         let worth = self.worth.as_ref();
-        worth.map_or(self.spec().mass, |w| w.tonnes)
+        let inside: f32 = self.pack.iter().map(Item::mass).sum();
+        worth.map_or(self.spec().mass, |w| w.tonnes) + inside
     }
     pub fn half(&self) -> f32 {
         self.spec().width as f32 * 0.5
@@ -157,6 +161,8 @@ pub enum Offer {
     Plant,
     /// Board up a doorway.
     Seal,
+    /// Into the crate ahead.
+    Pack(crate::parcel::Spot),
     LetGo,
 }
 /// Whether the leading face of a box at `p` would touch the hull.
@@ -182,6 +188,10 @@ fn bump(v: &Volume, p: Vec3, half: f32, axis: usize, forward: bool) -> bool {
 impl Sim {
     /// Loose item under the crosshair, within reach and not behind the hull.
     pub fn aimed_item(&self) -> Option<usize> {
+        self.aimed_past(None)
+    }
+    /// The same, except for one of them.
+    pub(crate) fn aimed_past(&self, not: Option<usize>) -> Option<usize> {
         let d = self.basis()[0];
         let wall = self
             .hull
@@ -191,6 +201,7 @@ impl Sim {
         self.items
             .iter()
             .enumerate()
+            .filter(|(i, _)| Some(*i) != not)
             .filter_map(|(i, item)| {
                 let to = item.pos - self.pos;
                 let reach = item.reach(&self.slots);
@@ -282,6 +293,9 @@ impl Sim {
         }
         if let Some(k) = self.drone_wants(item.spec()) {
             return Some(Offer::Drone(k));
+        }
+        if let Some(at) = self.crate_for(item.kind) {
+            return Some(Offer::Pack(at));
         }
         // Racks may hang right over a pen. The view has to pass through a slot for
         // it to come first.
@@ -430,6 +444,11 @@ impl Sim {
                 // It stays in hand until the work is done.
                 self.carry = Some(i);
                 self.seal();
+            }
+            Offer::Pack(at) => {
+                let item = self.remove_item(i);
+                self.notify(format!("{}   /   IN THE CRATE", item.spec().name));
+                self.put_in(at, item);
             }
             Offer::LetGo => {
                 let push = self.basis()[0] * 8.;

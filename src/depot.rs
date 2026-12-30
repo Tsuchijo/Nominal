@@ -1,11 +1,12 @@
 //! The depot: a screen on the wall of a room with everything that is aboard, what it is
 //! worth, and how much of it there should be. Whatever is short of that, the repair bots
-//! have a crafter make if it can, and at a station the rest can be bought from here.
+//! have a crafter make if it can, and at a station the rest can be ordered from here.
+//! It waits in crates in the cargo bay there. See parcel.rs.
 //! There may always be more than that. Nobody takes away what is over.
 use crate::{
     asteroid::{self, ORES},
     items::Item,
-    modules::{catalog, ItemSpec, Size, System},
+    modules::{catalog, ItemSpec, System},
     press::{stored, Tray},
     salvage::{Worth, SCRAP},
     shop::{self, STOCK},
@@ -116,7 +117,7 @@ impl Sim {
         let hands = self.carry.into_iter().chain(mate.and_then(|m| m.carry));
         // What strangers take along is no longer ours.
         let crew = if self.slot == 0 { self.worn(kind) + hands.filter(held).count() } else { 0 };
-        crew + self.stores().filter(|i| i.kind == kind).count()
+        crew + self.in_crates(kind) + self.stores().filter(|i| i.kind == kind).count()
     }
     /// What all of a kind is worth.
     pub fn worth_of(&self, kind: usize) -> f32 {
@@ -127,8 +128,9 @@ impl Sim {
     }
     /// Metals, scrap and crates of parts, with what waits in the machines.
     pub fn bulk(&self) -> Vec<Bulk> {
-        let count = |id: &str| self.stores().filter(|i| i.spec().id == id).count();
-        let all = stored(&self.press, &self.piles, &self.items);
+        let count = |id: &str| self.stores().chain(self.crated_goods()).filter(|i| i.spec().id == id).count();
+        let mut all = stored(&self.press, &self.piles, &self.items);
+        all.extend(self.crated_goods().filter_map(|i| i.worth.clone()));
         let sum = |f: &dyn Fn(&Worth) -> f32| all.iter().map(f).fold(0., |a, b| a + b);
         let metal = |k: usize| {
             let tonnes = sum(&|w| if w.finds() { 0. } else { w.metals[k] });
@@ -151,9 +153,9 @@ impl Sim {
         let goods = goods.map(|k| self.worth_of(k)).fold(0., |a, b| a + b);
         goods + self.bulk().iter().map(|b| b.value).fold(0., |a, b| a + b)
     }
-    /// How many are missing of a kind.
+    /// How many are missing of a kind, and have not been bought yet.
     pub fn short_of(&self, kind: usize) -> usize {
-        self.depot.keep[kind].saturating_sub(self.in_stock(kind))
+        self.depot.keep[kind].saturating_sub(self.in_stock(kind) + self.on_order(kind))
     }
     /// How many things are missing altogether, and what those cost that the shop has.
     pub fn shortage(&self) -> (usize, f32) {
@@ -192,9 +194,10 @@ impl Sim {
     /// Say which rooms have some of a kind.
     fn tell_where(&mut self, kind: usize) {
         let mut rooms: Vec<(usize, usize)> = Vec::new();
-        let places = self.items.iter().filter(|i| i.slot.is_some() && i.kind == kind).map(|i| i.pos);
+        let holds = |i: &Item| i.pack.iter().any(|p| p.kind == kind);
+        let places = self.items.iter().filter(|i| i.slot.is_some() && i.kind == kind || holds(i)).map(|i| i.pos);
         let piled = self.piles.iter().flat_map(|p| {
-            let here = (0..p.cubes.len()).filter(|i| p.cubes[*i].as_ref().is_some_and(|c| c.item.kind == kind));
+            let here = (0..p.cubes.len()).filter(|i| p.cubes[*i].as_ref().is_some_and(|c| c.item.kind == kind || holds(&c.item)));
             here.map(|i| p.place(i).0.as_vec3() + 0.5)
         });
         for at in places.chain(piled) {
@@ -215,46 +218,35 @@ impl Sim {
         }
         self.notify(format!("{}   /   {}", catalog().items[kind].name, text.join("   ")));
     }
-    /// The best free place for a new item in a room: a bracket or hook for it, or else
-    /// the smallest slot that takes it.
-    fn free_shelf(&self, kind: usize) -> Option<usize> {
-        let size = |s: Size| [Size::Small, Size::Medium, Size::Large].iter().position(|o| *o == s);
-        let dry = |at: Vec3| {
-            let pod = self.ship.tile_pod(at);
-            pod.is_some_and(|p| self.cabin.as_ref().is_none_or(|c| c.air.holds(p)))
-        };
-        let fits = |i: &usize| self.slots[*i].takes(kind) && self.empty_slot(*i) && dry(self.slots[*i].pos);
-        let free = (0..self.slots.len()).filter(fits);
-        free.min_by_key(|i| (self.slots[*i].only.is_none(), size(self.slots[*i].size)))
-    }
-    /// Have the shop bring aboard whatever is short, for as long as money and shelves last.
+    /// Order whatever is short from the shop, for as long as the money lasts.
     fn buy_short(&mut self) {
         if self.shortage().0 == 0 {
             return self.notify("NOTHING IS SHORT");
         }
         if !self.shop_beside() {
-            return self.notify("THE SHOP DELIVERS WHILE YOU ARE DOCKED AT A STATION");
+            return self.notify("YOU CAN BUY WHILE YOU ARE DOCKED AT A STATION");
         }
-        let (mut n, mut bill, mut lack) = (0, 0., None);
+        let bank = self.job.as_ref().map_or(0., |j| j.bank);
+        let (mut list, mut bill, mut lack) = (Vec::new(), 0., None);
         for kind in 0..catalog().items.len() {
             let Some(price) = cost(kind) else { continue };
             for _ in 0..self.short_of(kind) {
-                if self.job.as_ref().is_none_or(|j| j.bank < price) {
+                if bill + price > bank {
                     lack = Some("NOT ENOUGH CREDITS FOR THE REST");
                     break;
                 }
-                let Some(s) = self.free_shelf(kind) else {
-                    lack = Some("NO ROOM ON THE SHELVES FOR THE REST");
-                    break;
-                };
-                let mut item = Item::new(kind, self.slots[s].pos);
-                item.secure(s, &self.slots[s]);
-                self.items.push(item);
-                self.job.as_mut().unwrap().bank -= price;
-                (n, bill) = (n + 1, bill + price);
+                list.push(shop::goods(kind));
+                bill += price;
             }
         }
-        let mut text = format!("{n} DELIVERED FOR {bill:.0} CR");
+        let n = list.len();
+        let rest = self.ship_out(list);
+        for i in &rest {
+            bill -= cost(i.kind).unwrap_or(0.);
+            lack = Some("NO ROOM THERE FOR THE REST");
+        }
+        self.job.as_mut().unwrap().bank -= bill;
+        let mut text = format!("{} FOR {bill:.0} CR   /   IN CRATES IN THE CARGO BAY OF THE STATION", n - rest.len());
         if let Some(why) = lack {
             text += &format!("   /   {why}");
         }

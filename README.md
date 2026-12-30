@@ -65,7 +65,15 @@ You start in the hall of a space station, with your ship in the berth outside. P
 
 There can be 40 loose pieces at once. The visor warns you when it gets close to that. Then the smallest scraps are lost first, so compact them. Cubes do not count.
 
-The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line to buy one: foam, hull plates, door seals, metal for the crafter, ammunition, torpedoes, heavy shells, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy lands on the shelves beside you, and you carry it to your ship from there. The shelves hold eight things.
+The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line to buy one: foam, hull plates, door seals, metal for the crafter, ammunition, torpedoes, heavy shells, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy waits in SUPPLY CRATES on the pens of the station's cargo bay, which is where the SCRAP BUYER is, right by the mouth of your hangar. There is no air there, so wear your suit.
+
+A crate holds eight small things, or fewer larger ones: a set of plates counts for two, and a case or a cube fills one by itself. Click it to carry it, or have the CART take all of them at once with R. The buyer does not touch them. Look at a crate to see what is in it:
+
+- With a crate in hand, press R in a room of your ship to put away all that fits on the shelves there. Cases and cubes go on the pens of a hangar as well. What is left stays in the crate, and an empty one folds up and is gone.
+- Look at one that lies somewhere and press R to take the next thing out.
+- Click it with something in hand to put that in. Crates are good for keeping things together, too.
+
+Crates that you leave behind are sent on, and wait at the next station you come to.
 
 ## Shipyard
 
@@ -421,7 +429,7 @@ A hit on wiring or machinery can start a fire. It uses up the room's oxygen, hea
 
 Ammunition, foam, hull plates, tools, scrap cubes and crates of parts are real objects. All of them reload, refill or repair something, or sell. With hands selected, click one to take it. Aim at a free slot of its size or larger and click to secure it there, or click elsewhere to let go. Pens, cargo cages, scrap racks and cargo stacks have no slots. There you stack things on top of each other, whatever they are, and mix them as you like. Loose objects drift when the ship accelerates.
 
-The DEPOT is a screen on the wall of a room that lists all of it: goods, ammunition, tools and metals, how many are aboard, and what they are worth. Behind each thing is the least there should be, with buttons for less and more. What is short of that is red. There may always be more, and nobody takes away what is over. Touch a name to hear which rooms have it. The repair bots have a crafter make what is short, if the ship has both. While you are docked at a station with a shop, touch the bottom line and the shop delivers the rest to your shelves, as far as your credits and the room there go. A ship may have two of them, and they show the same.
+The DEPOT is a screen on the wall of a room that lists all of it: goods, ammunition, tools and metals, how many are aboard, and what they are worth. Behind each thing is the least there should be, with buttons for less and more. What is short of that is red. There may always be more, and nobody takes away what is over. Touch a name to hear which rooms have it. The repair bots have a crafter make what is short, if the ship has both. While you are docked at a station with a shop, touch the bottom line to order the rest from the shop, as far as your credits go. It waits in crates in the station's cargo bay, and until you fetch it the depot shows it as DUE and does not order it again. Crates aboard count as well, packed or not. A ship may have two of them, and they show the same.
 
 Inside rooms, a SHELF has 9 small slots, a SMALL SHELF 3, a MEDIUM SHELF 2 medium ones, and a CARGO STACK takes 12 items on top of each other. Racks, cages and outside lockers go on the hull or in a hangar. The loading bay has a wide outer door and cargo ports are wider than the rest.
 

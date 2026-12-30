@@ -447,6 +447,7 @@ impl Sim {
             }
             for i in items.iter() {
                 add(&i.pos.to_array());
+                add(&[i.pack.len() as f32]);
             }
             // Bit patterns are as good as numbers here.
             add(bytemuck::cast_slice(&hull.counts));

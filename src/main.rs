@@ -2892,6 +2892,26 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             look(s, c + Vec3::new(14., 3., 4.), c + Vec3::new(-20., 1., 0.));
             s.choose(1);
         }
+        // Crates with what was bought, on the pens and in hand.
+        "parcels" | "parcels-hand" => {
+            s.job.as_mut().unwrap().bank = 50000.;
+            for k in [3, 5, 5, 7, 0, 0, 17, 1, 13, 18] {
+                s.buy(k);
+            }
+            s.crew.suited = true;
+            let all = s.piles.iter().enumerate();
+            let crates = all.flat_map(|(k, p)| (0..p.cubes.len()).map(move |i| (k, i)).filter(|(_, i)| p.top(*i) == Some(*i)));
+            let full = |(k, i): &(usize, usize)| s.piles[*k].cubes[*i].as_ref().map_or(0, |c| c.item.pack.len());
+            let (k, i) = crates.max_by_key(full).expect("a crate");
+            let (lo, hi) = s.piles[k].place(i);
+            let c = (lo + hi + 1).as_vec3() * 0.5;
+            let bay = s.ship.pods.iter().find(|p| p.hold.is_some()).expect("a bay");
+            let way = (bay.center - c).with_y(0.).normalize();
+            look(s, c + way * 34. + Vec3::Y * 16., c);
+            if view == "parcels-hand" {
+                s.act(nominal::coop::Action::Primary);
+            }
+        }
         "shop" => {
             let c = room(s, "SUPPLY SHOP");
             s.job.as_mut().unwrap().bank = 2000.;
@@ -3376,7 +3396,7 @@ fn custom_view(
             station_view(s, &design, "hall");
             figures_view(game, view);
         }
-        "hall" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
+        "hall" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "parcels" | "parcels-hand" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         _ if view.starts_with("range:") => range_view(s, view),

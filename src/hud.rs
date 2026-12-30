@@ -1197,6 +1197,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         h.center(49, 4, &format!(" {}   PUT IT IN A POCKET ", n + nominal::carry::FIRST));
                     }
                 }
+                if s.can_unpack() {
+                    h.center(49, 4, " R   PUT ALL OF IT AWAY IN THIS ROOM ");
+                }
                 h.center(
                     51,
                     3,
@@ -1205,6 +1208,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Stack(..) => " STACK HERE ".to_owned(),
                         Offer::Load(i) => format!(" LOAD {} ", grid.pods[i].spec.name),
                         Offer::LetGo => " LET GO ".to_owned(),
+                        Offer::Pack(_) => " PUT IT IN THE CRATE ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
                         Offer::Wear => " PUT IT ON YOUR BACK ".to_owned(),
                         Offer::Fit(_) => " FIT IT TO THE PORT ".to_owned(),
@@ -1240,6 +1244,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let text = format!(" {name}   {:.0} OF {most:.0}   /   {text} ", p.rounds);
                 h.center(51, style, &text);
             } else if let Some(i) = s.aimed_item() {
+                take_out(&mut h, s);
                 if s.aimed_canister().is_some() {
                     let n = s.foam.percent();
                     h.center(48, 4, &format!(" RIGHT CLICK   REFILL SPRAYER   {n} % "));
@@ -1269,6 +1274,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 };
                 h.center(51, style, &text);
             } else if let Some((pile, i)) = s.aimed_stored() {
+                take_out(&mut h, s);
                 if let Some(w) = &s.piles[pile].cubes[i] {
                     h.center(51, 3, &format!(" TAKE   {} ", s.item_tag(&w.item)));
                 }
@@ -2242,6 +2248,16 @@ fn shop(h: &mut Hud, s: &Sim, bank: f32) {
     h.screen(4, TURN, 3, &format!(" MORE  >        PAGE {page} OF {of}"));
     h.screen(4, TURN + 1, 3, "");
 }
+/// What is in the crate in view, and what R would take out.
+fn take_out(h: &mut Hud, s: &Sim) {
+    let Some(c) = s.aimed_crate().and_then(|at| s.crate_at(at)) else {
+        return;
+    };
+    h.center(46, 4, &format!(" {} ", c.contents()));
+    if let Some(i) = c.pack.last() {
+        h.center(49, 4, &format!(" R   TAKE {} OUT ", i.spec().name));
+    }
+}
 /// The panel of the repair bots. The rows to touch are in bots.rs.
 fn bots(h: &mut Hud, s: &Sim) {
     use nominal::bots::{Task, ROWS};
@@ -2333,16 +2349,16 @@ fn depot(h: &mut Hud, s: &Sim) {
     } else {
         for (n, kind) in s.depot_list().enumerate() {
             let row = LIST.0 + n * LIST.1;
-            let (have, keep) = (s.in_stock(kind), s.depot.keep[kind]);
+            let (have, due, keep) = (s.in_stock(kind), s.on_order(kind), s.depot.keep[kind]);
             // Whole words, as far as there is room.
             let mut name = nominal::modules::catalog().items[kind].name.as_str();
             while name.len() >= LESS {
                 name = name.rsplit_once(' ').map_or(&name[..LESS - 1], |n| n.0);
             }
-            let style = if have < keep { 5 } else { 4 };
+            let style = if have + due < keep { 5 } else { 4 };
             let each = nominal::depot::cost(kind).map_or(String::new(), |c| format!("{c:.0} EACH"));
             put(row, 0..LESS, style, &format!(" {name}"));
-            put(row + 1, 0..32, 1, &format!("   {:11}{each:11}{:>3.0} CR", format!("{have} ABOARD"), s.worth_of(kind)));
+            put(row + 1, 0..32, 1, &format!("   {:11}{each:11}{:>3.0} CR", if due > 0 { format!("{have} + {due} DUE") } else { format!("{have} ABOARD") }, s.worth_of(kind)));
             put(row, LESS..LEVEL, 3, " - ");
             put(row, LEVEL..MORE, style, &if keep > 0 { format!(" MIN{keep:2}") } else { " ANY".into() });
             put(row, MORE..32, 3, " + ");

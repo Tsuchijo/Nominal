@@ -81,9 +81,12 @@ impl Sim {
                 old.secure(s, &self.slots[s]);
                 self.items.push(old);
             }
-            None => {
-                self.set_down(old);
-            }
+            None => match self.crate_for(old.kind) {
+                Some(at) => self.put_in(at, old),
+                None => {
+                    self.set_down(old);
+                }
+            },
         }
         self.notify(match was == name {
             true => format!("{name} CHANGED FOR ANOTHER   /   {} TO USE IT", place + 2),
@@ -111,6 +114,10 @@ impl Sim {
             self.draw_tool(self.loop_for(t));
             return;
         }
+        // A crate in hand is unpacked, and one ahead is there to take from.
+        if self.unpack_crate() || self.take_out() {
+            return;
+        }
         let item = if self.tool != Tool::Hands {
             let place = self.belt.iter().position(|b| *b == Some(self.tool));
             place.and_then(|p| self.unhang(p))
@@ -123,6 +130,10 @@ impl Sim {
             return self.notify("NOTHING TO PUT DOWN");
         };
         let name = item.spec().name.as_str();
+        if let Some(at) = self.crate_for(item.kind) {
+            self.put_in(at, item);
+            return self.notify(format!("{name}   /   IN THE CRATE"));
+        }
         let how = match self.set_down(item) {
             Put::Stowed => "STOWED",
             Put::Stacked => "STACKED",

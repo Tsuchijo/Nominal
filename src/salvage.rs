@@ -169,6 +169,8 @@ pub struct Job {
     /// A delivery that is under way.
     pub haul: Option<crate::freight::Haul>,
     pub cart: crate::cart::Cart,
+    /// Crates that were left at the last station.
+    pub parcels: Vec<crate::items::Item>,
     /// Page of the price list in the station's shop.
     pub page: usize,
     /// Scenarios that are going on.
@@ -204,6 +206,7 @@ impl Job {
             lots: 0,
             haul: None,
             cart: Default::default(),
+            parcels: Vec::new(),
             page: 0,
             story: Default::default(),
             run,

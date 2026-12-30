@@ -112,6 +112,15 @@ width = 14
 mass = 1
 color = [0.1, 0.55, 0.42]
 
+# Holds several things. What is bought at a station comes in them. See parcel.rs.
+[[item]]
+id = "SUPPLY_CRATE"
+name = "SUPPLY CRATE"
+size = "medium"
+width = 14
+mass = 0.05
+color = [0.62, 0.4, 0.16]
+
 # Suit tools. The belt holds two, and the rest have to be somewhere.
 [[item]]
 id = "CUTTER"

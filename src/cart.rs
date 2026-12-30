@@ -184,9 +184,19 @@ impl Sim {
         let piles = self.vessel(slot).map_or(&self.piles, |o| &o.piles);
         let stored = piles.iter().flat_map(|p| p.cubes.iter().flatten());
         let any = stored.filter(|s| wanted(slot, &s.item)).count() > 0;
-        // Home to the buyer, that is the way it goes.
-        let load = any && cart.load.len() < Cart::room() && (slot == 0 || cart.load.is_empty());
+        // Home to the buyer, that is the way it goes. Crates come off in the ship before
+        // scrap goes on, as long as there is a place for them.
+        let crates = || cart.load.iter().any(Item::crated);
+        let full = || self.pens_full(slot);
+        let more = cart.load.is_empty() || slot == 0 && (!crates() || full());
+        let load = any && cart.load.len() < Cart::room() && more;
         (load || !cart.load.is_empty()).then_some(load)
+    }
+    /// Whether every pen of a ship is full.
+    fn pens_full(&self, slot: usize) -> bool {
+        let piles = self.vessel(slot).map_or(&self.piles, |o| &o.piles);
+        let mut pens = piles.iter().filter(|p| !p.outlet());
+        pens.all(|p| (0..p.cubes.len()).all(|i| p.next(i) != Some(i)))
     }
     /// Load the cart from the pens around it, or unload it into them.
     pub(crate) fn work_cart(&mut self) {
@@ -256,13 +266,16 @@ impl Sim {
             self.each_crew(|s| s.notify(text.clone()));
         }
     }
-    /// Take a cube from the top of a stack in this ship.
+    /// Take a cube from the top of a stack in this ship. While there are crates to fetch
+    /// at the station, scrap that is to be sold stays.
     fn next_cube(&mut self, slot: usize) -> Option<Item> {
+        let mut stored = self.piles.iter().flat_map(|p| p.cubes.iter().flatten());
+        let crates = slot == 1 && (stored.any(|s| s.item.crated()) || self.cart().is_some_and(|c| c.load.iter().any(Item::crated)));
         let (pile, i) = self.piles.iter().enumerate().find_map(|(k, p)| {
             let tops = (0..p.cubes.len()).filter(|i| p.top(*i) == Some(*i));
             let good = |i: &usize| {
                 let s = p.cubes[*i].as_ref();
-                s.is_some_and(|s| wanted(slot, &s.item))
+                s.is_some_and(|s| wanted(slot, &s.item) && (!crates || s.item.worth.is_none()))
             };
             Some((k, tops.into_iter().find(good)?))
         })?;
@@ -272,7 +285,7 @@ impl Sim {
     }
     /// The next free place in the pens of this ship, the nearest to something in a
     /// hold if there is one.
-    fn free_pen(&self, near: Option<(Vec3, (IVec3, IVec3))>) -> Option<(usize, usize)> {
+    pub(crate) fn free_pen(&self, near: Option<(Vec3, (IVec3, IVec3))>) -> Option<(usize, usize)> {
         let pens = self.piles.iter().enumerate().filter(|(_, p)| !p.outlet());
         let middle = |p: &crate::press::Pile, i: usize| {
             let (a, b) = p.place(i);
@@ -296,8 +309,8 @@ impl Sim {
             .map(|a| (a.1, a.2))
             .find(|(k, i)| self.vacant(self.piles[*k].place(*i)))
     }
-    /// Magnets take loose things that come into a hold of this ship. Whatever sells
-    /// goes on a stack, and the rest comes to a stop.
+    /// Magnets take loose things that come into a hold of this ship. Crates and whatever
+    /// sells go on a stack, and the rest comes to a stop.
     pub(crate) fn step_catch(&mut self) {
         if self.derelict || self.items.iter().all(|i| i.slot.is_some()) {
             return;
@@ -321,7 +334,7 @@ impl Sim {
                 self.items[i].caught = 0.;
                 continue;
             };
-            let sells = item.worth.is_some() && item.spec().width <= CUBE;
+            let sells = (item.worth.is_some() || item.crated()) && item.spec().width <= CUBE;
             let goal = sells.then(|| self.free_pen(Some((at, *hold)))).flatten();
             let to = goal.map(|(k, n)| {
                 let (a, b) = self.piles[k].place(n);
