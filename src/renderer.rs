@@ -741,9 +741,14 @@ fn display(device: &w::Device, format: w::TextureFormat) -> w::RenderPipeline {
     })
 }
 
+/// The look is the same for the whole program, so tests that need one take turns.
+#[cfg(test)]
+static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 #[ignore = "requires compute-capable adapter"]
 fn gameplay_render() {
+    let _turn = LOOK.lock().unwrap_or_else(|e| e.into_inner());
     use nominal::flight::Input;
     let mut app = setup(None, 320, 320, Sim::default());
     let gpu = app.world().resource::<Gpu>();
@@ -816,6 +821,7 @@ mod tests {
             front::wgsl::parse_str,
             valid::{Capabilities, ValidationFlags, Validator},
         };
+        let _turn = super::LOOK.lock().unwrap_or_else(|e| e.into_inner());
         for look in ["classic", "cassette"] {
             assert!(nominal::dress::choose(look));
             let mut all = vec![super::tracer_source(true), super::tracer_source(false)];
