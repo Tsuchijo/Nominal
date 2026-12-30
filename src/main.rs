@@ -1203,7 +1203,7 @@ impl Game {
         let mut near: Vec<_> = s
             .items
             .iter()
-            .map(|i| (i.seen(&s.slots), i.rotation, i.spec(), i.half()))
+            .map(|i| (i.seen(&s.slots), i.rotation, i.spec(), i.half(), i.boxed(&s.slots)))
             .collect();
         for o in s.others() {
             let link = Link::new(&o.flight, &s.flight);
@@ -1213,6 +1213,7 @@ impl Game {
                     link.turn * i.rotation,
                     i.spec(),
                     i.half(),
+                    i.boxed(&o.slots),
                 )
             }));
         }
@@ -1245,7 +1246,7 @@ impl Game {
                     Some(l) => l.back(c.at),
                     None => c.at,
                 };
-                near.push((at, glam::Quat::IDENTITY, spec, 2.5));
+                near.push((at, glam::Quat::IDENTITY, spec, 2.5, false));
             }
         }
         // Charges and the like on people's backs.
@@ -1259,7 +1260,7 @@ impl Game {
                 None => frame,
             };
             let at = frame.eye + frame.trunk * Vec3::new(0., -9., 8.5);
-            near.push((at, frame.trunk, p.spec(), 3.5));
+            near.push((at, frame.trunk, p.spec(), 3.5, false));
         }
         // Cells on their way into a hull, from a plate or the repair tool.
         let mut chips = Vec::new();
@@ -1296,7 +1297,7 @@ impl Game {
                     Some(l) => (l.back(at), l.turn.inverse() * turn),
                     None => (at, turn),
                 };
-                near.push((at, turn, l.spec(), l.spec().width as f32 * 0.5));
+                near.push((at, turn, l.spec(), l.spec().width as f32 * 0.5, false));
             }
         }
         chips.truncate(CHIPS);
@@ -1324,11 +1325,11 @@ impl Game {
         ];
         let props = nominal::torpedo::model().len() + nominal::arm::boom().len() + nominal::arm::hand().len();
         for (i, item) in near.iter().take(room).enumerate() {
-            let (pos, rotation, spec, half) = item;
+            let (pos, rotation, spec, half, boxed) = item;
             a[1 + 3 * i] = pos.extend(*half).into();
             a[2 + 3 * i] = (*rotation).into();
             // Tools and canisters have models, which come after those of the arm.
-            if let Some((size, at, fine)) = nominal::arms::model(spec) {
+            if let Some((size, at, fine)) = nominal::arms::model(spec, *boxed) {
                 let far = size.as_vec3().length() * 0.5 / fine / 3f32.sqrt();
                 a[1 + 3 * i][3] = far;
                 let packed = size.x + 128 * (size.y + 128 * size.z);
@@ -2279,12 +2280,19 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             let side = (first.pose * Vec3::X).with_y(0.);
             let out = if side == Vec3::ZERO { Vec3::new(0.5, 0.8, 0.2) } else { side };
             s.items.retain(|i| !near(i.pos));
-            let kinds = ["CUTTER", "SHOTGUN", "FOAM", "SAW", "SPRAYER", "PISTOL", "WELDER", "EXTINGUISHER", "FOAM"];
+            let kinds = ["CUTTER", "FOAM", "SAW", "SPRAYER", "PISTOL", "WELDER", "EXTINGUISHER", "FOAM"];
             let slots = s.slots.iter().enumerate().filter(|(_, p)| near(p.pos) && p.only.is_none());
             for ((k, slot), id) in slots.zip(kinds) {
                 let mut i = nominal::items::Item::new(nominal::modules::item(id).unwrap(), slot.pos);
                 i.secure(k, slot);
                 s.items.push(i);
+            }
+            for (k, slot) in s.slots.iter().enumerate().filter(|(_, p)| near(p.pos)) {
+                if let Some((kind, _)) = slot.only {
+                    let mut i = nominal::items::Item::new(kind, slot.pos);
+                    i.secure(k, slot);
+                    s.items.push(i);
+                }
             }
             look(s, to + out * 30. + Vec3::Y * 5. + Vec3::Y.cross(out) * 6., to);
         }

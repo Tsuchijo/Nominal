@@ -60,7 +60,7 @@ impl Item {
     /// How something with a model of its own lies in a slot. Boxes are straight.
     fn lie(&self, slot: &Slot) -> Quat {
         let spec = self.spec();
-        if crate::arms::model(spec).is_none() {
+        if crate::arms::model(spec, true).is_none() {
             return Quat::IDENTITY;
         }
         let stands = spec.foam || spec.tool == Some(Tool::Extinguisher);
@@ -71,11 +71,23 @@ impl Item {
         let tilt = if spec.tool == Some(Tool::Shotgun) { 0.75 } else { 0. };
         slot.pose * Quat::from_rotation_x(tilt)
     }
+    /// Whether it is in a slot between others, rather than on a hook or bracket.
+    pub fn boxed(&self, slots: &[Slot]) -> bool {
+        self.slot.and_then(|i| slots.get(i)).is_some_and(|s| s.only.is_none())
+    }
+    /// How far to each side of its middle one can point at it.
+    fn reach(&self, slots: &[Slot]) -> Vec3 {
+        let long = self.spec().tool == Some(Tool::Shotgun) && self.slot.is_some() && !self.boxed(slots);
+        match crate::arms::model(self.spec(), false).filter(|_| long) {
+            Some((size, _, fine)) => (self.rotation * (size.as_vec3() * 0.5 / fine)).abs().max(Vec3::splat(1.5)),
+            None => Vec3::splat(self.half()),
+        }
+    }
     /// The middle of what is drawn. Models are flatter than their box, and lie on the
     /// tray all the same.
     pub fn seen(&self, slots: &[Slot]) -> Vec3 {
         let slot = self.slot.and_then(|i| slots.get(i)).filter(|s| s.only.is_none());
-        let (Some(slot), Some((size, _, fine))) = (slot, crate::arms::model(self.spec())) else {
+        let (Some(slot), Some((size, _, fine))) = (slot, crate::arms::model(self.spec(), true)) else {
             return self.pos;
         };
         let up = slot.up.as_vec3();
@@ -94,7 +106,7 @@ impl Item {
     }
     /// From its middle to where hands hold it.
     pub fn girth(&self) -> f32 {
-        crate::arms::model(self.spec()).map_or(self.half(), |(size, _, fine)| size.x as f32 * 0.5 / fine)
+        crate::arms::model(self.spec(), false).map_or(self.half(), |(size, _, fine)| size.x as f32 * 0.5 / fine)
     }
 }
 /// A place to secure one item.
@@ -180,7 +192,8 @@ impl Sim {
             .enumerate()
             .filter_map(|(i, item)| {
                 let to = item.pos - self.pos;
-                let (a, b) = ((to - item.half()) * inv, (to + item.half()) * inv);
+                let reach = item.reach(&self.slots);
+                let (a, b) = ((to - reach) * inv, (to + reach) * inv);
                 let near = a.min(b).max_element();
                 (near < a.max(b).min_element() && near > 0. && near < wall + 1.)
                     .then_some((i, near))
@@ -253,8 +266,10 @@ impl Sim {
             for _ in have..want {
                 let mut item = Item::new(kind, self.pos + Vec3::Y * 6.);
                 let used: Vec<usize> = self.items.iter().filter_map(|i| i.slot).collect();
-                let mut slots = self.slots.iter().enumerate();
-                if let Some((i, s)) = slots.find(|(i, s)| s.size == spec.size && s.takes(kind) && !used.contains(i))
+                // On its own hook or bracket if there is one.
+                let slots = self.slots.iter().enumerate();
+                let free = slots.filter(|(i, s)| s.size == spec.size && s.takes(kind) && !used.contains(i));
+                if let Some((i, s)) = free.min_by_key(|(_, s)| s.only.is_none())
                 {
                     item.secure(i, s);
                 }

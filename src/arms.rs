@@ -420,13 +420,14 @@ pub fn prop(tool: Tool) -> Option<(IVec3, usize, Vec3)> {
     find(Some(tool))
 }
 /// The model of an item that is not a plain box: its size in voxels, where that begins
-/// among `props`, and voxels to a cell. A shotgun is drawn smaller, to fit its slot.
-pub fn model(i: &crate::modules::ItemSpec) -> Option<(IVec3, usize, f32)> {
+/// among `props`, and voxels to a cell. In a `small` place a shotgun is drawn smaller, or
+/// it would not fit.
+pub fn model(i: &crate::modules::ItemSpec, small: bool) -> Option<(IVec3, usize, f32)> {
     if i.tool.is_none() && !i.foam {
         return None;
     }
     let (size, at, _) = find(i.tool)?;
-    let fine = if i.tool == Some(Tool::Shotgun) { 4.2 } else { FINE as f32 };
+    let fine = if small && i.tool == Some(Tool::Shotgun) { 4.2 } else { FINE as f32 };
     Some((size, at, fine))
 }
 fn find(tool: Option<Tool>) -> Option<(IVec3, usize, Vec3)> {

@@ -141,6 +141,7 @@ count = [1, 2, 5]        # along x, y, z
 step = [0, 20, 21]
 holds = ["SHELLS"]       # what is there at launch
 # only = "EXTINGUISHER"  # nothing else goes here, and there is no tray, so draw a bracket
+#                       # At x = 0 it hangs flat on the wall. Off to a side it is a hook on the bar below it
 ```
 
 A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 29 cells wide. Leave one more cell of height for the tray. A tray has to touch a wall, a shelf or another tray. Inside a room, stay within 23 cells of the middle, and keep |x| + |y| under 41 because the edges are beveled. The power trunk runs along the floor below y = -20.

@@ -84,6 +84,8 @@ impl Pen<'_> {
             .into_iter()
             .map(|(c, size, item, only)| {
                 let (mut lo, hi) = tray(c, size);
+                // Hooks are on the front of a bar, out to one side.
+                let hook = only.is_some() && c.x != 0;
                 if only.is_some() {
                     // Held by a bracket on the wall behind it.
                     lo.y = 0;
@@ -93,7 +95,14 @@ impl Pen<'_> {
                 }
                 // Upright on a wall, and sideways to it.
                 let [x, _, z] = self.basis.0.map(|a| a.as_vec3());
-                let turn = glam::Mat3::from_cols((-z).cross(x), -z, x);
+                let turn = match hook {
+                    // The muzzle up, and the grip away from the shelf.
+                    true => {
+                        let (top, aft) = (-x * c.x.signum() as f32, if z.y > 0. { -z } else { z });
+                        glam::Mat3::from_cols(top.cross(aft), top, aft)
+                    }
+                    false => glam::Mat3::from_cols((-z).cross(x), -z, x),
+                };
                 // Flat on what is mounted, and on edge in a rack along a wall.
                 let up = self.basis.0[1].as_vec3();
                 let side = if module.mount.is_some() { up } else { x * -(c.x.signum() as f32) };
@@ -103,7 +112,10 @@ impl Pen<'_> {
                 let slot = Slot {
                     pos: self.cell(c).as_vec3() + 0.5,
                     size,
-                    root: self.cell(c.with_y(lo.y)),
+                    root: self.cell(match hook {
+                        true => c - IVec3::new(c.x.signum(), 1, 0),
+                        false => c.with_y(lo.y),
+                    }),
                     up: self.basis.0[1],
                     only: only.map(|k| (k, glam::Quat::from_mat3(&turn))),
                     pose: glam::Quat::from_mat3(&pose),
