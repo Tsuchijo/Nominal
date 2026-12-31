@@ -122,14 +122,30 @@ impl Sim {
         let shelved = self.items.iter().filter(|i| i.slot.is_some());
         shelved.chain(piled.map(|s| &s.item))
     }
-    /// How many of a kind there are aboard, with what the crew has on them.
-    pub fn in_stock(&self, kind: usize) -> usize {
-        let held = |i: &usize| self.items[*i].kind == kind && self.items[*i].slot.is_none();
+    /// Those of the items that somebody has in their hands.
+    pub(crate) fn hands(&self) -> [Option<usize>; 2] {
         let mate = self.mate.as_ref().filter(|m| m.slot == self.slot);
-        let hands = self.carry.into_iter().chain(mate.and_then(|m| m.carry));
+        [self.carry, mate.and_then(|m| m.carry)]
+    }
+    /// How many of a kind the crew has on them and in their hands.
+    pub fn carried(&self, kind: usize) -> usize {
         // What strangers take along is no longer ours.
-        let crew = if self.slot == 0 { self.worn(kind) + hands.filter(held).count() } else { 0 };
-        crew + self.in_crates(kind) + self.stores().filter(|i| i.kind == kind).count()
+        if self.slot != 0 {
+            return 0;
+        }
+        let held = |i: &usize| self.items[*i].kind == kind && self.items[*i].slot.is_none();
+        self.worn(kind) + self.hands().into_iter().flatten().filter(held).count()
+    }
+    /// How many of a kind there are aboard: put away, in crates, lying about, and with the
+    /// crew and the bots.
+    pub fn in_stock(&self, kind: usize) -> usize {
+        let hands = self.hands();
+        let loose = self.items.iter().enumerate().filter(|(n, i)| {
+            i.kind == kind && i.slot.is_none() && !hands.contains(&Some(*n)) && self.ship.tile_pod(i.pos).is_some()
+        });
+        let bots = self.bots.all.iter().filter(|b| b.load.is_some_and(|l| l.kind == kind));
+        let put = self.stores().filter(|i| i.kind == kind);
+        self.carried(kind) + self.in_crates(kind) + loose.count() + bots.count() + put.count()
     }
     /// What all of a kind is worth.
     pub fn worth_of(&self, kind: usize) -> f32 {
@@ -230,6 +246,9 @@ impl Sim {
         text.extend(rooms.iter().take(3).map(|(pod, n)| format!("{n} IN {}", self.room_name(*pod))));
         if rooms.len() > 3 {
             text.push("MORE ELSEWHERE".into());
+        }
+        if self.carried(kind) > 0 {
+            text.push(format!("{} WITH THE CREW", self.carried(kind)));
         }
         if text.is_empty() {
             text.push("NONE PUT AWAY".into());

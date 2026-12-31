@@ -902,8 +902,6 @@ impl Sim {
                 return None;
             }
         }
-        // What is on its way to a shelf counts.
-        let moving: Vec<usize> = self.bots.all.iter().filter_map(|o| Some(o.load?.kind)).collect();
         let kinds = GOODS.map(|id| crate::modules::item(id).expect("in the catalog"));
         let goal = kinds.map(|k| self.depot.keep[k]);
         let made = |k: usize| {
@@ -911,7 +909,7 @@ impl Sim {
             trays.flat_map(|p| p.cubes.iter().flatten()).filter(|c| c.item.kind == k).count()
         };
         // On the tray of a crafter it is not put away yet.
-        let have = kinds.map(|k| self.in_stock(k) - made(k) + moving.iter().filter(|m| **m == k).count());
+        let have = kinds.map(|k| self.in_stock(k) - made(k));
         if (0..GOODS.len()).all(|g| have[g] >= goal[g]) {
             self.press.want = None;
             return None;
@@ -1051,6 +1049,17 @@ impl Sim {
         let mut coming: Vec<usize> = others.iter().filter_map(kind_of).collect();
         let loads = self.bots.all.iter().enumerate().filter(|(n, _)| *n != k);
         coming.extend(loads.filter_map(|(_, o)| Some(o.load?.kind)));
+        // So is what the crew uses or has just let go of: a slot stays free for that until
+        // it is used up.
+        let hands = self.hands();
+        let new = self.items.iter().enumerate().filter(|(n, i)| {
+            !at_rest(i) && (hands.contains(&Some(*n)) || self.ship.tile_pod(i.pos).is_some())
+        });
+        coming.extend(new.map(|(_, i)| i.kind));
+        if self.slot == 0 {
+            let all = (0..crate::modules::catalog().items.len()).filter(|k| crate::labels::supply(*k));
+            coming.extend(all.flat_map(|k| std::iter::repeat_n(k, self.worn(k))));
+        }
         // Rooms that people use come before the storage rooms.
         let mut gaps: Vec<(bool, f32, usize)> = (0..self.slots.len())
             .filter_map(|s| Some((s, self.label(s).filter(|k| crate::labels::supply(*k))?)))

@@ -2557,6 +2557,7 @@ fn depot(h: &mut Hud, s: &Sim) {
             let (style, state) = match () {
                 _ if have + due < keep => (5, format!("SHORT {}", keep - have - due)),
                 _ if have < keep => (1, "ON ORDER".into()),
+                _ if full < slots && full + s.carried(kind) >= slots => (4, format!("{} CARRIED", s.carried(kind))),
                 _ if full < slots => (5, format!("SHELF {full}/{slots}")),
                 _ if have == 0 => (1, "NONE".into()),
                 _ => (4, "STOCKED".into()),
