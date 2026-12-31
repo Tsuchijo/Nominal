@@ -389,6 +389,9 @@ struct Raw {
     open: bool,
     #[serde(default)]
     retired: bool,
+    lot: Option<String>,
+    #[serde(default)]
+    odds: f32,
     #[serde(default)]
     fixtures: Vec<String>,
     pack: Option<[i32; 2]>,
@@ -456,6 +459,10 @@ pub struct Spec {
     pub keep: Vec<Block>,
     /// Only for ships that already have it. Left out of the parts list.
     pub retired: bool,
+    /// The empty unit on a station that this can move into, and how likely it is to turn
+    /// up there, next to the others. See lots.rs.
+    pub lot: Option<String>,
+    pub odds: f32,
     pub fixtures: Vec<String>,
     pub pack: Option<[i32; 2]>,
     pub draw: Vec<(Draw, u8)>,
@@ -680,7 +687,7 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 36] = [
+pub const FIXTURES: [&str; 39] = [
     "crafter arm",
     "bay crafter arm",
     "reactor unit",
@@ -713,6 +720,9 @@ pub const FIXTURES: [&str; 36] = [
     "shipyard desk",
     "buyer",
     "shop counter",
+    "vacant",
+    "fitting out",
+    "bonded store",
     "cargo bay",
     "fuel sphere",
     "solar array",
@@ -1090,6 +1100,8 @@ fn build(raw: Raw) -> Result<Spec, String> {
         bulk,
         keep,
         retired: raw.retired,
+        lot: raw.lot,
+        odds: raw.odds,
         fixtures: raw.fixtures,
         pack: raw.pack,
         draw,
