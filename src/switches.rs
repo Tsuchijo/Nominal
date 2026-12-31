@@ -19,6 +19,8 @@ const DEEP: f32 = 1.4;
 /// cover.
 pub const TOP: usize = 4;
 pub const COLUMNS: usize = 8;
+/// What is written on the breakers where there is more than one panel.
+const MAINS: [&str; 6] = ["PANEL 1 MAIN", "PANEL 2 MAIN", "PANEL 3 MAIN", "PANEL 4 MAIN", "PANEL 5 MAIN", "PANEL 6 MAIN"];
 /// Half the size of the plates.
 const BREAKER: Vec2 = Vec2::new(2.5, 3.8);
 const AIRLOCK: Vec2 = Vec2::new(1.75, 2.65);
@@ -57,7 +59,9 @@ pub struct Board {
 impl Board {
     /// The nth of `count` switches, and half its size. They share out the height.
     fn place(&self, n: usize, count: usize) -> (Plate, Vec2) {
+        // A row less wide, if that leaves no hole at the end.
         let k = self.columns;
+        let k = if k > 1 && count % k > 0 && count % (k - 1) == 0 { k - 1 } else { k };
         let (wide, each) = (self.wide / k as f32, (self.tall / count.div_ceil(k) as f32).min(3.));
         let aside = (n % k) as f32 + 0.5 - k as f32 * 0.5;
         let down = each * ((n / k) as f32 + 0.5);
@@ -72,6 +76,8 @@ pub enum Work {
     Airlock,
     /// A row of circuits.
     Circuit(usize),
+    /// A place on a panel for one more.
+    Spare,
     /// Above the captain's screens.
     Helm(Knob),
     /// On the keypad of the sensor station.
@@ -147,12 +153,15 @@ impl Switch {
     pub fn words(&self) -> [&'static str; 2] {
         match self.work {
             Work::Airlock => ["AIR", "VACUUM"],
-            Work::Sensor(_) => ["", ""],
+            Work::Sensor(_) | Work::Spare => ["", ""],
             _ => ["ON", "OFF"],
         }
     }
     /// How far along a line it is.
     pub(crate) fn meet(&self, o: Vec3, d: Vec3) -> Option<f32> {
+        if self.work == Work::Spare {
+            return None;
+        }
         let p = &self.plate;
         let turn = |v: Vec3| Vec3::new(v.dot(p.right), v.dot(p.up), v.dot(p.out()));
         let (o, d) = (turn(o - p.at), turn(d));
@@ -174,6 +183,7 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool
     let mut out = Vec::new();
     let rows = ship.rows();
     let pitch = ship.pitch();
+    let panels = ship.panels();
     for (pod, p) in ship.pods.iter().enumerate() {
         let mut number = 0;
         let mut add = |work, plate: Plate, half, on, lamp, label| {
@@ -188,7 +198,7 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool
                     lamp,
                     label,
                     board: matches!(work, Work::Helm(_))
-                        || matches!(work, Work::Circuit(_)) && p.mount.board.is_some(),
+                        || matches!(work, Work::Circuit(_) | Work::Spare) && p.mount.board.is_some(),
                 });
             }
             number += 1;
@@ -200,7 +210,10 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool
                 _ => Lamp::Dark,
             };
             let on = !ship.tripped;
-            add(Work::Breaker, plate, BREAKER, on, lamp, "MAIN BREAKER");
+            // Which of the pages is about this one.
+            let k = panels.iter().position(|q| q.pod == pod).filter(|_| panels.len() > 1);
+            let label = k.and_then(|k| MAINS.get(k)).unwrap_or(&"MAIN BREAKER");
+            add(Work::Breaker, plate, BREAKER, on, lamp, label);
         }
         let doors = [p.mount.switch].into_iter().chain(p.mount.buttons);
         for plate in doors.flatten() {
@@ -235,9 +248,14 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool
         let Some(panel) = p.mount.panel.filter(|q| matches!(q.material, 16 | 17)) else {
             continue;
         };
+        let own = panels.iter().find(|q| q.pod == pod);
         let shown = rows.iter().enumerate();
-        let shown = shown.filter(|(_, r)| role == Role::Distribution || r.drive);
-        let count = shown.clone().count();
+        let shown = shown.filter(|(i, r)| match role {
+            Role::Distribution => own.is_some_and(|q| q.rows.contains(i)),
+            _ => r.drive,
+        });
+        let taken = shown.clone().count();
+        let count = own.map_or(taken, |q| q.slots);
         for (line, (row, r)) in shown.enumerate() {
             let lamp = match (r.requested, r.live) {
                 (_, true) => Lamp::Green,
@@ -252,6 +270,10 @@ pub(crate) fn all(ship: &Ship, hull: &Volume, cabin: Option<&Cabin>, helm: [bool
                 }
             };
             add(Work::Circuit(row), plate, half, r.requested, lamp, r.label);
+        }
+        for (b, line) in p.mount.board.iter().flat_map(|b| (taken..count).map(move |n| (b, n))) {
+            let (plate, half) = b.place(line, count);
+            add(Work::Spare, plate, half, false, Lamp::Dark, "SPARE");
         }
     }
     out
@@ -408,6 +430,7 @@ impl Sim {
                 return self.notify("PANEL DESTROYED");
             }
             Work::Circuit(row) => self.ship.switch(row),
+            Work::Spare => {}
             _ if self.ship.tripped => self.ship.reset(),
             _ => self.ship.tripped = true,
         }

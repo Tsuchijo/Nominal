@@ -1183,7 +1183,7 @@ impl Game {
             };
             thrown.insert(key, now);
             let kind = match w.work {
-                Work::Circuit(_) | Work::Helm(_) => 0.,
+                Work::Circuit(_) | Work::Helm(_) | Work::Spare => 0.,
                 Work::Breaker => 1.,
                 Work::Airlock => 2.,
                 Work::Sensor(_) => 6.,
@@ -1209,7 +1209,7 @@ impl Game {
                 p.up.extend(w.lamp as u8 as f32)
                     .to_array()
                     .map(f32::to_bits);
-            a[3] = [w.half.x, w.half.y, label as f32, w.board as u8 as f32].map(f32::to_bits);
+            a[3] = [w.half.x, w.half.y, label as f32, w.board as u8 as f32 + (w.work == Work::Spare) as u8 as f32].map(f32::to_bits);
             text(w.label, 16, 0, &mut a[4]);
             let [on, off] = w.words();
             text(on, 8, 0, &mut a[5]);

@@ -127,6 +127,8 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 
 An engine pushes toward its own front, -z. An `rcs` cluster pushes both ways along the face it is mounted on.
 
+`breakers` is how many circuits have a place on the panel of a reactor, 18 at most. Without it, ships with only that reactor cannot fly.
+
 Any module can have `mass`, `toughness`, `fuel`, `battery` and `discharge`. Units: tonnes, MW, MJ, kN, kN m, and kg/s. `heat` and `burn` are at full power. `cooling` is with coolant at 80 °C.
 
 Each stat has a usual spread in the `stats!` table in `src/modules.rs`. Adding a stat is one line there. A run number picks the actual values, the same way every time. Run 0 gives the numbers in the file.

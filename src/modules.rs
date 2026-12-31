@@ -53,6 +53,8 @@ stats! {
     Scrap "scrap" "COMPACTOR" "T" 0.0 true;
     // How many rooms its life support keeps in air.
     Rooms "rooms" "AIR FOR" "ROOMS" 0.0 true;
+    // How many circuits have a place on its panel.
+    Breakers "breakers" "BREAKERS" "" 0.0 true;
 }
 const COUNT: usize = STATS.len();
 #[derive(Clone, Copy, PartialEq, Debug, Default)]

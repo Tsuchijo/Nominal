@@ -545,6 +545,8 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         bad(rooms > most),
         format!(" AIR      {most:3} / {rooms} ROOMS"),
     );
+    let (used, places) = draft.breakers();
+    side(h, bad(used > places), format!(" BREAKERS {used:3} / {places}"));
     if !s.slots.is_empty() {
         let freight: f32 = s.items.iter().map(|i| i.mass()).sum();
         let used = s.items.len();
@@ -1047,6 +1049,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     let mut j = 0;
     let pitch = grid.pitch();
     let most = grid.rows().iter().map(|r| r.mw).fold(0.1, f32::max);
+    let listed = s.listed().and_then(|k| grid.panels().into_iter().nth(k));
+    if let Some(p) = &listed {
+        for row in (p.rows.len()..p.slots).map(|n| TOP + n * pitch).filter(|r| *r < FOOT) {
+            h.screen(1, row, 1, "       - SPARE BREAKER -");
+        }
+    }
     for (i, c) in grid.rows().iter().enumerate() {
         // Yard ships have many small loads that would round to nothing.
         let mw = if c.gives >= 0.05 {
@@ -1089,8 +1097,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             }
             h.cells(id, row, 32 - state.len(), style, state);
         };
-        if !grid.graphed() && TOP + i * pitch < FOOT {
-            line(1, TOP + i * pitch);
+        let own = listed.as_ref().filter(|p| p.rows.contains(&i)).map(|p| TOP + (i - p.rows.start) * pitch);
+        if let Some(row) = own.filter(|r| *r < FOOT) {
+            line(1, row);
         }
         if c.drive {
             line(2, TOP + j * pitch);
@@ -1577,8 +1586,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     15 => " TAKE HELM ",
                     26 => " TAKE THE SENSORS ",
                     16 | 17 => match s.point().and_then(|p| s.grid_key(p.0, p.1)) {
-                        Some(GridKey::Page) if grid.graphed() => " SHOW CIRCUITS ",
-                        Some(GridKey::Page) => " SHOW GRAPH ",
+                        Some(GridKey::Page(0)) => " SHOW GRAPH ",
+                        Some(GridKey::Page(n)) => {
+                            touch = if grid.panels().len() == 1 { " SHOW CIRCUITS ".into() } else { format!(" SHOW PANEL {n} ") };
+                            &touch
+                        }
                         Some(GridKey::Circuit(n)) => {
                             let rows = grid.rows();
                             let row = rows.iter().filter(|r| m == 16 || r.drive).nth(n);
@@ -2648,6 +2660,19 @@ fn reactor(h: &mut Hud, s: &Sim) {
     let main = if grid.tripped { "MAIN OFF" } else { "MAIN ON" };
     let (style, text) = advice(s);
     h.screen(1, FOOT, style, &format!(" {text}"));
+    let (panels, listed) = (grid.panels(), s.listed());
+    if nominal::crt::on() {
+        for (k, t) in nominal::meter::tabs(panels.len()).into_iter().enumerate() {
+            let name = match k {
+                0 => "GRAPH".to_owned(),
+                _ if panels.len() == 1 => "CIRCUITS".to_owned(),
+                _ if t.len() < 8 => k.to_string(),
+                _ => format!("PANEL {k}"),
+            };
+            let on = k == listed.map_or(0, |n| n + 1);
+            h.cells(1, 23, t.start, if on { 3 } else { 4 }, &format!(" {name:<w$}", w = t.len() - 2));
+        }
+    }
     if grid.graphed() {
         h.screen(1, 0, 3, &format!(" 02   POWER USE   /   {main}"));
         h.screen(1, 1, 1, &format!(" LAST {SPAN} S"));
@@ -2658,12 +2683,16 @@ fn reactor(h: &mut Hud, s: &Sim) {
             h.cells(1, row, col + 1, 1, &format!(" {name}"));
             h.cells(1, row, col + 11, MIDDLE, &format!("{mw:4.1}"));
         }
-        h.screen(1, 23, 3, &format!("{:<30}>", " TOUCH FOR CIRCUITS"));
         let past = grid.meter.past.iter().copied().collect();
         h.graph = Some(Graph { past, most: if grid.supply { grid.capacity } else { 0. } });
         return;
     }
-    h.screen(1, 0, 3, &format!(" 02   REACTOR   /   {main}"));
+    let title = listed.map_or(String::new(), |k| {
+        let p = &panels[k];
+        let name = if panels.len() == 1 { "CIRCUITS".to_owned() } else { format!("PANEL {}", k + 1) };
+        format!("{name}  {} OF {} USED", p.rows.len(), p.slots)
+    });
+    h.screen(1, 0, 3, &format!(" 02   {title}"));
     let packs = || grid.pods.iter().filter(|p| p.spec.capacity > 0.);
     let (charge, room) = packs().fold((0., 0.), |a, p| (a.0 + p.charge, a.1 + p.spec.capacity));
     let reactors = || grid.pods.iter().filter(|p| p.system == System::Reactor);
@@ -2686,9 +2715,6 @@ fn reactor(h: &mut Hud, s: &Sim) {
         if nominal::crt::on() {
             h.cells(1, 3, col, BAR + off, &format!("{} ", meter(8, part)));
         }
-    }
-    if nominal::crt::on() {
-        h.screen(1, 23, 3, &format!("{:<30}>", " TOUCH FOR GRAPH"));
     }
 }
 /// Minutes and seconds that the fuel lasts.

@@ -164,6 +164,146 @@ fn ring(a: i32, b: i32) -> i32 {
     let (a, b) = (a.abs(), b.abs());
     a.max(b).max((a + b) * 7 / 10)
 }
+/// The circuits of a module. Rows are ranked here and closed up once every circuit is known.
+pub(crate) fn wire(circuits: &mut Vec<Circuit>, guns: &mut usize, id: u16, module: Module, stats: &crate::modules::Stats, facing: IVec3) {
+    let mut add = |device, label, rank: usize, mw, requested| {
+        circuits.push(Circuit {
+            device,
+            pod: id,
+            label,
+            row: rank * 10,
+            mw,
+            requested,
+            live: false,
+        })
+    };
+    let draw = stats.get(Stat::Draw);
+    match module.system {
+        System::Helm => {
+            add(Device::Guidance, "GUIDANCE", 1, draw, true);
+            if stats.get(Stat::Rooms) > 0. {
+                add(Device::LifeSupport, "LIFE SUPP", 1, HELM_AIR, true);
+                circuits.last_mut().unwrap().row += 1;
+            }
+        }
+        System::LifeSupport => {
+            add(Device::LifeSupport, "LIFE SUPP", 1, draw, true);
+            circuits.last_mut().unwrap().row += 1;
+        }
+        System::Engine => {
+            // One switch for each direction of thrust.
+            let (n, label) = [
+                (IVec3::NEG_Z, "MAIN DRIVE"),
+                (IVec3::Z, "RETROS"),
+                (IVec3::NEG_X, "PORT DRIVE"),
+                (IVec3::X, "STBD DRIVE"),
+                (IVec3::Y, "DRIVE UP"),
+                (IVec3::NEG_Y, "DRIVE DOWN"),
+            ]
+            .into_iter()
+            .enumerate()
+            .find_map(|(n, (d, label))| (d == facing).then_some((n, label)))
+            .unwrap();
+            add(Device::Propulsion, label, 2, draw, true);
+            circuits.last_mut().unwrap().row += n;
+            let id = circuits.last().unwrap().pod;
+            circuits.push(Circuit {
+                device: Device::Boost,
+                pod: id,
+                label: "OVERDRIVE",
+                row: 30,
+                mw: draw * 0.6,
+                requested: false,
+                live: false,
+            });
+        }
+        System::Railgun | System::Burstrail => {
+            let n = (*guns).min(2);
+            *guns += 1;
+            let label = ["RAILGUN", "RAILGUN 2", "OTHER GUNS"][n];
+            add(Device::Rail, label, 4, 0., true);
+            circuits.last_mut().unwrap().row += n;
+        }
+        System::Chaingun => {
+            add(Device::Chain, "CHAIN GUNS", 4, draw, true);
+            circuits.last_mut().unwrap().row += 4;
+        }
+        System::Beam => {
+            add(Device::Beam, "CUTTER", 4, 0., true);
+            circuits.last_mut().unwrap().row += 5;
+        }
+        System::Pulse => {
+            add(Device::Pulse, "PULSE LAS", 4, 0., true);
+            circuits.last_mut().unwrap().row += 7;
+        }
+        System::Autocannon | System::Artillery | System::Fragcannon => {
+            add(Device::Cannon, "CANNONS", 4, draw, true);
+            circuits.last_mut().unwrap().row += 8;
+        }
+        System::Torpedo => {
+            add(Device::Tube, "TORPEDOES", 4, draw, true);
+            circuits.last_mut().unwrap().row += 3;
+        }
+        System::Arm => {
+            add(Device::Arm, "ROBOT ARM", 4, draw, true);
+            circuits.last_mut().unwrap().row += 6;
+        }
+        System::DroneBay => {
+            add(Device::Drones, "DRONE BAY", 9, draw, true);
+            circuits.last_mut().unwrap().row += 1;
+        }
+        System::Crafter => {
+            add(Device::Crafter, "CRAFTER", 9, 0., true);
+            circuits.last_mut().unwrap().row += 2;
+        }
+        System::RepairStation => {
+            add(Device::Bots, "BOTS", 9, draw, true);
+            circuits.last_mut().unwrap().row += 3;
+        }
+        System::Medbay => {
+            add(Device::Medbay, "MEDBAY", 9, draw, true);
+            circuits.last_mut().unwrap().row += 4;
+        }
+        System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
+        System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
+        System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
+        System::PointDefense => add(Device::PointDefense, "POINT DEF", 8, draw, true),
+        System::Floodlight => add(Device::Floodlight, "FLOODS", 9, draw, true),
+        System::None
+        | System::Magazine
+        | System::Reactor
+        | System::Battery
+        | System::Tank
+        | System::Camera
+        | System::ArmStation
+        | System::Depot
+        | System::DroneStation
+        | System::Viewing
+        | System::WeaponsStation
+        | System::Solar
+        | System::LifeSensor
+        | System::SystemSensor
+        | System::DefenseSensor
+        | System::Socket
+        | System::Bracket => {}
+    }
+    if module.mount.is_none() && module.walkable {
+        let mw = match module.system {
+            System::Helm => 1.,
+            System::None => 0.1,
+            _ => 0.3,
+        };
+        circuits.push(Circuit {
+            device: Device::Light(id),
+            pod: id,
+            label: "CAB LIGHTS",
+            row: 0,
+            mw,
+            requested: true,
+            live: false,
+        });
+    }
+}
 pub fn assemble(design: &Design) -> Built {
     let shift = design.offset();
     let joints: Vec<Joint> = design
@@ -184,146 +324,6 @@ pub fn assemble(design: &Design) -> Built {
     let mut guns = 0;
     // Corner, directions, size, and whether it is the tray of a compactor.
     let mut stacks: Vec<(IVec3, [IVec3; 3], IVec3, Tray)> = Vec::new();
-    // Rows are ranked here and closed up once every circuit is known.
-    let mut wire = |id: u16, module: Module, stats: &crate::modules::Stats, facing: IVec3| {
-        let mut add = |device, label, rank: usize, mw, requested| {
-            circuits.push(Circuit {
-                device,
-                pod: id,
-                label,
-                row: rank * 10,
-                mw,
-                requested,
-                live: false,
-            })
-        };
-        let draw = stats.get(Stat::Draw);
-        match module.system {
-            System::Helm => {
-                add(Device::Guidance, "GUIDANCE", 1, draw, true);
-                if stats.get(Stat::Rooms) > 0. {
-                    add(Device::LifeSupport, "LIFE SUPP", 1, HELM_AIR, true);
-                    circuits.last_mut().unwrap().row += 1;
-                }
-            }
-            System::LifeSupport => {
-                add(Device::LifeSupport, "LIFE SUPP", 1, draw, true);
-                circuits.last_mut().unwrap().row += 1;
-            }
-            System::Engine => {
-                // One switch for each direction of thrust.
-                let (n, label) = [
-                    (IVec3::NEG_Z, "MAIN DRIVE"),
-                    (IVec3::Z, "RETROS"),
-                    (IVec3::NEG_X, "PORT DRIVE"),
-                    (IVec3::X, "STBD DRIVE"),
-                    (IVec3::Y, "DRIVE UP"),
-                    (IVec3::NEG_Y, "DRIVE DOWN"),
-                ]
-                .into_iter()
-                .enumerate()
-                .find_map(|(n, (d, label))| (d == facing).then_some((n, label)))
-                .unwrap();
-                add(Device::Propulsion, label, 2, draw, true);
-                circuits.last_mut().unwrap().row += n;
-                let id = circuits.last().unwrap().pod;
-                circuits.push(Circuit {
-                    device: Device::Boost,
-                    pod: id,
-                    label: "OVERDRIVE",
-                    row: 30,
-                    mw: draw * 0.6,
-                    requested: false,
-                    live: false,
-                });
-            }
-            System::Railgun | System::Burstrail => {
-                let n = guns.min(2);
-                guns += 1;
-                let label = ["RAILGUN", "RAILGUN 2", "OTHER GUNS"][n];
-                add(Device::Rail, label, 4, 0., true);
-                circuits.last_mut().unwrap().row += n;
-            }
-            System::Chaingun => {
-                add(Device::Chain, "CHAIN GUNS", 4, draw, true);
-                circuits.last_mut().unwrap().row += 4;
-            }
-            System::Beam => {
-                add(Device::Beam, "CUTTER", 4, 0., true);
-                circuits.last_mut().unwrap().row += 5;
-            }
-            System::Pulse => {
-                add(Device::Pulse, "PULSE LAS", 4, 0., true);
-                circuits.last_mut().unwrap().row += 7;
-            }
-            System::Autocannon | System::Artillery | System::Fragcannon => {
-                add(Device::Cannon, "CANNONS", 4, draw, true);
-                circuits.last_mut().unwrap().row += 8;
-            }
-            System::Torpedo => {
-                add(Device::Tube, "TORPEDOES", 4, draw, true);
-                circuits.last_mut().unwrap().row += 3;
-            }
-            System::Arm => {
-                add(Device::Arm, "ROBOT ARM", 4, draw, true);
-                circuits.last_mut().unwrap().row += 6;
-            }
-            System::DroneBay => {
-                add(Device::Drones, "DRONE BAY", 9, draw, true);
-                circuits.last_mut().unwrap().row += 1;
-            }
-            System::Crafter => {
-                add(Device::Crafter, "CRAFTER", 9, 0., true);
-                circuits.last_mut().unwrap().row += 2;
-            }
-            System::RepairStation => {
-                add(Device::Bots, "BOTS", 9, draw, true);
-                circuits.last_mut().unwrap().row += 3;
-            }
-            System::Medbay => {
-                add(Device::Medbay, "MEDBAY", 9, draw, true);
-                circuits.last_mut().unwrap().row += 4;
-            }
-            System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
-            System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
-            System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
-            System::PointDefense => add(Device::PointDefense, "POINT DEF", 8, draw, true),
-            System::Floodlight => add(Device::Floodlight, "FLOODS", 9, draw, true),
-            System::None
-            | System::Magazine
-            | System::Reactor
-            | System::Battery
-            | System::Tank
-            | System::Camera
-            | System::ArmStation
-            | System::Depot
-            | System::DroneStation
-            | System::Viewing
-            | System::WeaponsStation
-            | System::Solar
-            | System::LifeSensor
-            | System::SystemSensor
-            | System::DefenseSensor
-            | System::Socket
-            | System::Bracket => {}
-        }
-        if module.mount.is_none() && module.walkable {
-            let mw = match module.system {
-                System::Helm => 1.,
-                System::None => 0.1,
-                _ => 0.3,
-            };
-            circuits.push(Circuit {
-                device: Device::Light(id),
-                pod: id,
-                label: "CAB LIGHTS",
-                row: 0,
-                mw,
-                requested: true,
-                live: false,
-            });
-        }
-    };
     let pod = |id: u16, module: Module, run: u32, mount: Mount| {
         let stats = module.stats(run);
         let role = match module.system {
@@ -428,7 +428,7 @@ pub fn assemble(design: &Design) -> Built {
         };
         p.core = part.module.core.map(place);
         p.hold = part.module.hold.map(place);
-        wire(i as u16, part.module, &p.stats, front);
+        wire(&mut circuits, &mut guns, i as u16, part.module, &p.stats, front);
         pods.push(p);
     }
     for j in &joints {
@@ -708,7 +708,7 @@ pub fn assemble(design: &Design) -> Built {
         }
         p.aim = g.dir.as_vec3();
         p.host = host;
-        wire(id, g.module, &p.stats, p.facing);
+        wire(&mut circuits, &mut guns, id, g.module, &p.stats, p.facing);
         extra.push((k, p));
     }
     extra.sort_by_key(|e| e.0);
@@ -2642,8 +2642,10 @@ fn fixture(p: &mut Pen, module: Module, name: &str, m: &mut Mount) {
             m.breaker = Some(plate(p, [C as f32 + 20.5, 0.5, 10.], Vec3::NEG_Z));
             if crate::crt::on() {
                 // Switches on one side of the screen, and the breaker on the other.
-                board(p, [C + 17, -13, 9], [C + 24, 13, 9]);
-                m.board = Some(Board { top: plate(p, [C as f32 + 21., 13., 9.], Vec3::NEG_Z), wide: 6., tall: 25., columns: 1 });
+                p.rect([C + 25, -15, 11], [C + 31, 15, 18], 3);
+                p.rect([C + 24, -14, 10], [C + 30, 14, 10], 4);
+                board(p, [C + 17, -13, 9], [C + 30, 13, 9]);
+                m.board = Some(Board { top: plate(p, [C as f32 + 24., 13., 9.], Vec3::NEG_Z), wide: 12.4, tall: 25., columns: 2 });
                 m.breaker = Some(plate(p, [C as f32 - 21., 0.5, 10.], Vec3::NEG_Z));
             }
             m.core = Some(p.cell(IVec3::new(C, 0, C)));

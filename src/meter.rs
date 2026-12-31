@@ -24,10 +24,17 @@ fn burner(system: System) -> usize {
         _ => 3,
     }
 }
+/// Columns of the tabs along the foot of the screen: the graph, and then every panel.
+pub fn tabs(panels: usize) -> Vec<std::ops::Range<usize>> {
+    let wide = (24 / panels.max(1)).clamp(2, 12);
+    let panel = |k: usize| 8 + k * wide..8 + (k + 1) * wide;
+    std::iter::once(0..8).chain((0..panels).map(panel)).collect()
+}
 #[derive(Default)]
 pub struct Meter {
-    /// The screen shows the circuits instead of the graph.
-    pub list: bool,
+    /// What the screens of all reactors show: the graph, or the panel with this number,
+    /// from 1.
+    pub page: usize,
     /// Averages over one second each, the latest last.
     pub past: VecDeque<Draw>,
     sum: Draw,
@@ -56,7 +63,7 @@ impl Device {
 impl Ship {
     /// Whether the graph is up. The classic look has switches where it goes.
     pub fn graphed(&self) -> bool {
-        crate::crt::on() && !self.meter.list
+        crate::crt::on() && self.meter.page == 0
     }
     /// What is drawn right now, without what is switched off or gets nothing.
     pub fn drawn(&self) -> Draw {

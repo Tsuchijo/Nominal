@@ -455,9 +455,9 @@ pub(crate) fn bay(ship: &Ship, tiled: bool, p: Vec3) -> Option<usize> {
 /// What can be touched on the screen of a reactor or an engine.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GridKey {
-    /// Between the circuits and the graph.
-    Page,
-    /// Counted among those on that screen.
+    /// The graph, or the panel with this number, from 1.
+    Page(usize),
+    /// Counted among all of the ship, or among those of the engines on their screens.
     Circuit(usize),
 }
 impl Sim {
@@ -868,7 +868,7 @@ impl Sim {
                     return;
                 };
                 match self.grid_key(m, p) {
-                    Some(GridKey::Page) => self.ship.meter.list = !self.ship.meter.list,
+                    Some(GridKey::Page(n)) => self.ship.meter.page = n,
                     Some(GridKey::Circuit(row)) => {
                         self.mode = Mode::Console(if m == 16 { Role::Distribution } else { Role::Engine });
                         self.station = pod;
@@ -888,21 +888,38 @@ impl Sim {
             _ => {}
         }
     }
+    /// The panel whose circuits the screens of the reactors list, counted from 0. In the
+    /// classic look the switches are on the glass, so each shows its own.
+    pub fn listed(&self) -> Option<usize> {
+        let all = self.ship.panels();
+        if crate::crt::on() {
+            let page = self.ship.meter.page.checked_sub(1)?;
+            return Some(page.min(all.len().checked_sub(1)?));
+        }
+        let far = |k: &usize| {
+            let panel = self.ship.pods[all[*k].pod].mount.panel;
+            panel.map_or(f32::MAX, |p| p.corner.distance_squared(self.pos))
+        };
+        (0..all.len()).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
     /// What a place on the screen of a reactor or an engine does.
     pub fn grid_key(&self, material: u8, p: Vec3) -> Option<GridKey> {
-        let (_, v) = self.panel_at(material, p)?.locate(p)?;
+        let (u, v) = self.panel_at(material, p)?.locate(p)?;
         let main = material == 16;
         if main && v >= crate::ship::FOOT as f32 {
             // The classic look has switches where the graph goes.
-            return crate::crt::on().then_some(GridKey::Page);
+            let n = crate::meter::tabs(self.ship.panels().len()).iter().rposition(|t| u >= t.start as f32);
+            return n.filter(|_| crate::crt::on()).map(GridKey::Page);
         }
         if main && self.ship.graphed() {
             return None;
         }
         let row = ((v - 4.) / self.ship.pitch() as f32).floor();
-        let rows = self.ship.rows();
-        let count = rows.iter().filter(|r| main || r.drive).count();
-        (row >= 0. && row < count as f32).then_some(GridKey::Circuit(row as usize))
+        let rows = match main {
+            true => self.ship.panels().swap_remove(self.listed()?).rows,
+            false => 0..self.ship.rows().iter().filter(|r| r.drive).count(),
+        };
+        (row >= 0. && row < rows.len() as f32).then_some(GridKey::Circuit(rows.start + row as usize))
     }
     pub fn fracture(&mut self) {
         let _t = crate::watch::time(crate::watch::Part::Breaks);

@@ -569,6 +569,14 @@ pub struct Row {
     /// Its place in meter::KINDS.
     pub kind: usize,
 }
+/// The breakers of one reactor. Every row of circuits is on one of them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Breakers {
+    pub pod: usize,
+    pub rows: std::ops::Range<usize>,
+    /// Places for circuits, taken or not.
+    pub slots: usize,
+}
 /// Conductor cells reachable through copper from `feed`.
 fn energize(v: &Volume, feed: (IVec3, IVec3)) -> Cells {
     flood(feed, |p| matches!(v.get(p), 9 | 13))
@@ -701,7 +709,7 @@ impl Ship {
         }
         let mut ship = Self::wire(pods, circuits, seams, specs[0].console());
         // Its switches are on the glass, where the graph would go.
-        ship.meter.list = true;
+        ship.meter.page = 1;
         ship.inspect(&v);
         ship.solve(0.);
         (ship, v)
@@ -762,9 +770,27 @@ impl Ship {
         }
         out
     }
+    /// The panels of all reactors. They share out the circuits by how many they have
+    /// places for, so all of them have some left.
+    pub fn panels(&self) -> Vec<Breakers> {
+        let rows = self.circuits.iter().map(|c| c.row + 1).max().unwrap_or(0);
+        let all = self.pods.iter().enumerate().filter(|(_, p)| p.spec.role == Role::Distribution);
+        let all: Vec<_> = all.map(|(i, p)| (i, p.stats.get(Stat::Breakers) as usize)).collect();
+        let room = all.iter().map(|a| a.1).sum::<usize>();
+        let (mut from, mut sum) = (0, 0);
+        let last = all.len().saturating_sub(1);
+        let share = |(k, (pod, slots)): (usize, (usize, usize))| {
+            sum += slots;
+            let to = if k == last { rows } else { (rows * sum * 2 + room) / (room * 2).max(1) };
+            let rows = from..to.min(rows);
+            from = rows.end;
+            Breakers { pod, slots: slots.max(rows.len()), rows }
+        };
+        all.into_iter().enumerate().map(share).collect()
+    }
     /// Screen rows between switches. Large ships need single spacing.
     pub fn pitch(&self) -> usize {
-        if self.circuits.iter().any(|c| c.row >= 8) {
+        if self.circuits.iter().any(|c| c.row >= 8) || self.panels().iter().any(|p| p.slots > 8) {
             1
         } else {
             2

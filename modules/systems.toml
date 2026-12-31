@@ -147,7 +147,7 @@ fixtures = ["reactor"]
 pack = [19, 19]
 price = 9000
 core = [-7, 15, -22, 7, 23, 22]
-stats = { mass = 8, toughness = 1.3, power = 10, battery = 48, discharge = 3, heat = 6 }
+stats = { mass = 8, toughness = 1.3, power = 10, battery = 48, discharge = 3, heat = 6, breakers = 10 }
 
 [[module]]
 id = "REACTOR_COMPACT"
@@ -156,7 +156,7 @@ like = "REACTOR"
 name = "COMPACT REACTOR"
 note = "LIGHT AND COOL, BUT ONLY 6 MW"
 price = 6500
-stats = { mass = 4, power = 6, heat = 3 }
+stats = { mass = 4, power = 6, heat = 3, breakers = 8 }
 
 [[module]]
 id = "REACTOR_HEAVY"
@@ -165,7 +165,7 @@ like = "REACTOR"
 name = "HEAVY REACTOR"
 note = "18 MW. BRING PLENTY OF RADIATORS"
 price = 14000
-stats = { mass = 17, toughness = 1.8, power = 18, heat = 12 }
+stats = { mass = 17, toughness = 1.8, power = 18, heat = 12, breakers = 12 }
 
 # Two by two, with the vessel in the middle and a walkway all around it.
 [[module]]
@@ -188,7 +188,7 @@ fixtures = ["large reactor"]
 pack = [-19, -19]
 price = 30000
 core = [15, -23, 15, 49, 23, 49]
-stats = { mass = 36, toughness = 2, power = 45, battery = 140, discharge = 9, heat = 28 }
+stats = { mass = 36, toughness = 2, power = 45, battery = 140, discharge = 9, heat = 28, breakers = 18 }
 
 [[module]]
 id = "ENGINE"

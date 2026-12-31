@@ -445,6 +445,21 @@ impl Design {
     pub fn with(&self, system: System) -> usize {
         self.modules().filter(|m| m.system == system).count()
     }
+    /// How many breakers its circuits take, and how many its reactors have.
+    pub fn breakers(&self) -> (usize, usize) {
+        let (mut all, mut guns, mut room) = (Vec::new(), 0, 0);
+        let parts = self.parts.iter().map(|p| (p.module, p.run, Basis::of(p.rot).apply(IVec3::NEG_Z)));
+        let gear = self.gear.iter().copied().chain(self.built().map(|g| g.0));
+        for (m, run, way) in parts.chain(gear.map(|g| (g.module, g.run, IVec3::NEG_Z))) {
+            let stats = m.stats(run);
+            room += stats.get(Stat::Breakers) as usize;
+            crate::yard::wire(&mut all, &mut guns, 0, m, &stats, way);
+        }
+        let mut rows: Vec<usize> = all.iter().map(|c| c.row).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        (rows.len(), room)
+    }
     /// Weapons on the hull.
     fn armed(&self) -> usize {
         let all = self.gear.iter().filter(|g| g.module.system.weapon());
@@ -881,6 +896,10 @@ impl Design {
         }
         if self.armed() > 0 && self.with(System::WeaponsStation) == 0 {
             return Err("ADD A WEAPONS STATION TO WORK THE GUNS");
+        }
+        let (used, room) = self.breakers();
+        if used > room {
+            return Err("BREAKERS FULL, ADD A REACTOR");
         }
         Ok(())
     }

@@ -16,7 +16,7 @@ fixtures = ["reactor unit"]
 bulk = [[-18, 0, -23, 18, 10, 23]]
 keep = [[-10, 11, -16, 10, 21, 6]]
 price = 9000
-stats = { mass = 8, toughness = 1.3, power = 10, battery = 48, discharge = 3, heat = 6 }
+stats = { mass = 8, toughness = 1.3, power = 10, battery = 48, discharge = 3, heat = 6, breakers = 10 }
 
 [[module]]
 id = "REACTOR_UNIT_COMPACT"
@@ -24,7 +24,7 @@ like = "REACTOR_UNIT"
 name = "COMPACT REACTOR"
 note = "LIGHT AND COOL, BUT ONLY 6 MW. STANDS AGAINST A WALL"
 price = 6500
-stats = { mass = 4, power = 6, heat = 3 }
+stats = { mass = 4, power = 6, heat = 3, breakers = 8 }
 
 [[module]]
 id = "REACTOR_UNIT_HEAVY"
@@ -32,7 +32,7 @@ like = "REACTOR_UNIT"
 name = "HEAVY REACTOR"
 note = "18 MW. STANDS AGAINST A WALL. BRING PLENTY OF RADIATORS"
 price = 14000
-stats = { mass = 17, toughness = 1.8, power = 18, heat = 12 }
+stats = { mass = 17, toughness = 1.8, power = 18, heat = 12, breakers = 15 }
 
 [[module]]
 id = "LIFE_UNIT"

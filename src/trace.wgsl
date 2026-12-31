@@ -547,9 +547,15 @@ fn handle_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 // The rim of an airlock's can be seen from afar.
                 if(edge<.1){m=94u;}
                 if(w.at.w>1.5&&edge<.2){m=lamp_of(w);}
+                // A cover over an empty place, with a screw at both ends.
+                if(w.size.w>1.5){
+                    let screw=length(vec2f(abs(p.x)-half.x+.4,p.y));
+                    m=select(select(select(92u,94u,edge<.14||screw<.17),92u,screw<.17&&abs(p.y)<.04),91u,!SHARP&&inked(p,w,.02)>.5);
+                }
             }
             h=Hit(o+d*best.w,basis*best.xyz,m,best.w,0u);held=i;
         }
+        if(w.size.w>1.5){return h;}
         if(w.at.w<.5){
             // A toggle that slides.
             let x=mix(-.2,1.3,thrown);let y=min(.27,.7*half.y);

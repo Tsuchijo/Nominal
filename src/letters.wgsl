@@ -74,6 +74,11 @@ fn inked(p:vec2f,w:Handle,soft:f32)->f32{
             padlock(p-vec2f(1.05-half.x,0.),w.up.w<1.5,soft));
     }
     let on=letters(w.words,0u);let away=letters(w.words,8u);
+    if(w.size.w>1.5){
+        // Nothing there yet.
+        let l=min(.5,half.y*.6);
+        return engraved(p/vec2f(l,l*1.2),w.label,0u,w.size.z,soft/l);
+    }
     if(w.size.w>.5){
         // On a board of its own.
         let q=p-vec2f(.35,bat_at(half));
