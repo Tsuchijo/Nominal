@@ -34,6 +34,8 @@ mod ink {
     pub const HAIR: u8 = 7;
     pub const SHELL: u8 = 8;
     pub const METAL: u8 = 9;
+    /// Stripes, of the same color as brows.
+    pub const MARK: u8 = 14;
     pub const LAMP: u8 = 11;
     pub const CLOTH: u8 = 16;
     pub const TRIM: u8 = 17;
@@ -109,10 +111,11 @@ impl Livery {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Piece {
-    /// With one of the hairstyles.
+    /// With one of the hairstyles, and 16 more for a cat.
     Head(u8),
     Torso,
-    Tail,
+    /// The same for that: a fox or a cat.
+    Tail(u8),
     Upper,
     /// Forearm and hand, one for each side.
     Fore(Fist),
@@ -125,9 +128,11 @@ pub enum Piece {
 }
 /// Nobody's head at all, for a suit on its rack.
 pub const EMPTY: u8 = HAIRS as u8;
-const PIECES: [Piece; 14 + HAIRS as usize] = {
+/// What is added to a hairstyle for the head of a cat.
+pub const CAT: u8 = 16;
+const PIECES: [Piece; 15 + 2 * HAIRS as usize] = {
     use {Fist::*, Piece::*};
-    [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Head(EMPTY), Torso, Tail, Upper, Fore(Loose), Fore(Round), Fore(Flat), ForeLeft(Loose), ForeLeft(Round), ForeLeft(Flat), Thigh, Shin, Hock, Foot]
+    [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Head(EMPTY), Head(16), Head(17), Head(18), Head(19), Head(20), Head(21), Head(22), Head(23), Torso, Tail(0), Tail(1), Upper, Fore(Loose), Fore(Round), Fore(Flat), ForeLeft(Loose), ForeLeft(Round), ForeLeft(Flat), Thigh, Shin, Hock, Foot]
 };
 /// Pieces that somebody is drawn with.
 pub const COUNT: usize = 15;
@@ -166,7 +171,11 @@ impl Piece {
     /// The box it is in, in cells.
     fn bounds(self, suited: bool) -> (IVec3, IVec3) {
         let v = IVec3::new;
-        match (self, suited) {
+        let same = match self {
+            Piece::Head(h) => Piece::Head(h % CAT),
+            p => p,
+        };
+        match (same, suited) {
             (Piece::Head(MOHAWK), false) => (v(-8, -4, -6), v(8, 10, 9)),
             (Piece::Head(PONYTAIL), false) => (v(-8, -6, -6), v(8, 8, 11)),
             (Piece::Head(MANE), false) => (v(-8, -7, -6), v(8, 8, 8)),
@@ -174,7 +183,8 @@ impl Piece {
             (Piece::Head(_), true) => (v(-7, -8, -7), v(7, 7, 8)),
             (Piece::Torso, false) => (v(-5, -15, -4), v(5, -2, 3)),
             (Piece::Torso, true) => (v(-6, -15, -4), v(6, -4, 7)),
-            (Piece::Tail, _) => (v(-2, -2, 0), v(2, 2, 6)),
+            (Piece::Tail(0), _) => (v(-2, -2, 0), v(2, 2, 6)),
+            (Piece::Tail(_), _) => (v(-2, -4, -1), v(2, 7, 13)),
             (Piece::Upper, _) => (v(-2, -6, -2), v(2, 2, 2)),
             (Piece::Fore(_) | Piece::ForeLeft(_), _) => (v(-3, -9, -2), v(3, 2, 3)),
             (Piece::Thigh, _) => (v(-3, -8, -3), v(3, 3, 3)),
@@ -198,7 +208,8 @@ impl Piece {
             Piece::Head(h) => face(a, p, false, grain, h).unwrap_or(0),
             Piece::Torso if suited => pack(a, p),
             Piece::Torso => jumpsuit(a, p),
-            Piece::Tail => {
+            Piece::Tail(1) => cat_tail(p, suited),
+            Piece::Tail(_) => {
                 // Thickest past the middle, and pale at the tip.
                 let thick = 0.75 + 0.7 * (p.z / 5. * PI).sin().max(0.);
                 let whole = p.x.abs().max(p.y.abs()) <= thick && (0. ..5.).contains(&p.z);
@@ -477,7 +488,9 @@ fn pack(a: Vec3, p: Vec3) -> u8 {
 fn helmet(p: Vec3) -> Option<u8> {
     let q = p - BALL.0;
     let r = q.length();
-    if !(BALL.1 - 0.75..=BALL.1).contains(&r) || p.y < -6. {
+    // Thicker at the sides, where whole cells would leave a hole.
+    let thick = if q.x.abs() > 5.2 { 1.25 } else { 0.75 };
+    if !(BALL.1 - thick..=BALL.1).contains(&r) || p.y < -6. {
         return None;
     }
     let ahead = Vec3::new(0., -TIP, -1.).normalize().dot(q / r);
@@ -582,8 +595,93 @@ fn hair(style: u8, a: Vec3, p: Vec3) -> Option<u8> {
     };
     there.then_some(FUR)
 }
+/// The long tail of a cat, which hangs and then curls up at the end, with rings.
+fn cat_tail(p: Vec3, suited: bool) -> u8 {
+    const WAY: [Vec2; 6] = [
+        Vec2::new(0., 0.),
+        Vec2::new(3., -1.5),
+        Vec2::new(6.5, -2.),
+        Vec2::new(9.5, -0.5),
+        Vec2::new(10.8, 2.5),
+        Vec2::new(10., 5.4),
+    ];
+    let q = Vec2::new(p.z, p.y);
+    let mut best = (f32::MAX, 0.);
+    for (k, w) in WAY.windows(2).enumerate() {
+        let way = w[1] - w[0];
+        let s = ((q - w[0]).dot(way) / way.length_squared()).clamp(0., 1.);
+        let off = q.distance(w[0] + way * s);
+        if off < best.0 {
+            best = (off, k as f32 + s);
+        }
+    }
+    let (off, along) = best;
+    if off.hypot(p.x) > 1.12 {
+        return 0;
+    }
+    let ring = along > 4.4 || (3.2..3.75).contains(&along) || (2.1..2.45).contains(&along);
+    match (suited, ring) {
+        (true, true) => BAND,
+        (true, false) => SUIT,
+        (_, true) => MARK,
+        _ => FUR,
+    }
+}
+/// The head of a cat, with the same eyes and hair.
+fn cat(a: Vec3, p: Vec3, suited: bool, grain: i32, style: u8) -> Option<u8> {
+    if suited && p.distance(BALL.0) > BALL.1 - 1.2 {
+        return None;
+    }
+    // Two round pads side by side below the nose, and a small chin.
+    if round(a, [0.95, -1.95, -3.1], [1.15, 0.98, 1.05], 2.8) || round(p, [0., -2.7, -2.9], [1.15, 0.8, 0.85], 2.8) {
+        return Some(PALE);
+    }
+    // The bridge of the nose.
+    if boxed(a, [0., -1.1, -3.6], [1., 0.6, -2.]) {
+        return Some(FUR);
+    }
+    let fur = if grain != SMOOTH && speck(p) > 0.82 { HAIR } else { FUR };
+    if !suited {
+        // Ears that stand up in line with the sides of the head, and slope inward.
+        let (inner, outer) = (1. + 0.8 * (p.y - 4.), 5.2 - 0.15 * (p.y - 3.));
+        if (3. ..8.).contains(&p.y) && (inner..=outer).contains(&a.x) && (0. ..=2.).contains(&p.z) {
+            let open = p.z < 1. && a.x > inner + 0.7 && a.x < 4.1 && (4. ..6.4).contains(&p.y);
+            return Some(if open { PAD } else { fur });
+        }
+    }
+    let q = (a - EYE.0) / EYE.1;
+    let room = if q.y > 0. { 1.09 } else { 0.98 };
+    if q.length() < room && p.z < EYE.0.z + 0.6 {
+        return None;
+    }
+    if round(a, [2., 1.95, -1.5], [2., 0.75, 1.5], 2.3) {
+        return Some(fur);
+    }
+    if let Some(ink) = hair(style, a, p) {
+        return Some(if ink == FUR { fur } else { ink });
+    }
+    // Full cheeks that end in a short ruff.
+    let ruff = [([3.4, -1.3, 0.2], [5.8, -2.3, 0.8], 1.6), ([2.6, -2.2, 0.4], [4.2, -4., 0.8], 1.3)];
+    if ruff.iter().any(|t| tuft(a, t.0, t.1, t.2)) {
+        return Some(PALE);
+    }
+    if !round(p, [0., 0.2, 0.9], [4.7, 3.9, 3.95], 2.7) {
+        return None;
+    }
+    // Stripes over the brow and back over the top, and on the cheeks.
+    let top = p.y > 2.4 && (a.x < 1. && p.z < 3. || (2. ..3.).contains(&a.x) && p.z < 2.);
+    let side = a.x > 3.6 && p.z > 0. && ((0. ..1.).contains(&p.y) && p.z < 4. || (2. ..3.).contains(&p.y));
+    Some(match () {
+        _ if top || side => MARK,
+        _ if p.y < -1.7 && p.z < 1. => PALE,
+        _ => fur,
+    })
+}
 /// `a` is the same place with both sides folded onto one.
 fn face(a: Vec3, p: Vec3, suited: bool, grain: i32, style: u8) -> Option<u8> {
+    if style >= CAT {
+        return cat(a, p, suited, grain, style - CAT);
+    }
     // Nothing sticks out through the helmet.
     if suited && p.distance(BALL.0) > BALL.1 - 1.2 {
         return None;
@@ -977,8 +1075,15 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
     let weight = weight * weight * (3. - 2. * weight);
     let wag = 0.3 * sway(1.7, 0.) + 0.25 * (act.stride * TAU).sin() * weight;
     let lift = if act.sit.is_some() { -0.9 } else { -0.45 + 0.1 * sway(0.8, 1.) };
-    let tail = t * Quat::from_rotation_y(wag) * Quat::from_rotation_x(lift);
-    out[2] = put(Piece::Tail, world(RUMP), tail);
+    let kin = act.hair / CAT;
+    // A long one stays below what a suit has on its back, and beside a chair.
+    let (aside, lift) = match (kin, act.sit.is_some()) {
+        (0, _) => (0., lift),
+        (_, true) => (1.1, 0.35),
+        _ => (0., lift + if act.suited { 0.75 } else { 0.3 }),
+    };
+    let tail = t * Quat::from_rotation_y(wag + aside) * Quat::from_rotation_x(lift);
+    out[2] = put(Piece::Tail(kin), world(RUMP), tail);
     let speed = t.inverse() * act.speed;
     let rush = rush(speed.length());
     // In a jump, 1 on the way up and 0 on the way down.

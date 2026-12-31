@@ -557,10 +557,14 @@ fn expression(i:u32,p:vec3f,m:u32)->u32{
     let a=abs(p.x);let back=max(0.,4.1+p.z);
     // The corners go back and up the cheeks when it opens or snarls.
     let far=1.35+min(1.5,1.3*open+.9*max(0.,mood));
-    if(a<.08&&back<.6&&p.y<-1.6&&p.y>-2.){return 10u;}
+    let cat=feline(i);
+    if(a<.08&&back<.6&&p.y<-1.4&&p.y>-2.){return 10u;}
+    // That of a cat goes down and up again on both sides, and is not as wide.
+    if(cat&&a>1.15+.5*max(open,max(0.,mood))){return m;}
     if(back>far){return m;}
     let up=max(0.,back-.9);
-    let top=-2.02+up*up*select(.17+.1*mood,.17+.27*mood,mood<0.);
+    var top=-2.02+up*up*select(.17+.1*mood,.17+.27*mood,mood<0.);
+    if(cat){top-=.3*(1.-.6*open)*sin(3.14159*min(1.,a/1.2));}
     let front=smoothstep(1.3,.3,back);
     let low=top-.62*open*sqrt(1.-back/far);
     if(p.y>top+.08){return m;}
@@ -597,16 +601,34 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
     let gaze=handles.people[i].gaze;
     // The nose, smaller than whole cells could make it.
-    let n0=o-vec3f(0.,-1.32,-4.1);
+    let cat=feline(i);
+    let n0=o-vec3f(0.,-1.32,select(-4.1,-4.,cat));
+    let small=select(vec3f(1.),vec3f(.72,.6,.7),cat);
     var nose=vec4f(0.,0.,0.,-1.);
     if(info.w<2.5){
-        nose=slab(n0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(.6,.4,.5),vec3f(.6,.4,.5));
+        nose=slab(n0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(.6,.4,.5)*small,vec3f(.6,.4,.5)*small);
     }else{
-        let half=vec3f(.66,.46,.55);
+        let half=vec3f(.66,.46,.55)*small;
         let tn=into_ball(n0/half,d/half,1.);
         if(tn>0.){nose=vec4f(normalize((n0+d*tn)/(half*half)),tn);}
     }
-    if(nose.w>0.&&nose.w<best.w){eye_seen=4u;best=nose;}
+    if(nose.w>0.&&nose.w<best.w){eye_seen=select(4u,6u,cat);best=nose;}
+    if(cat){
+        // Whiskers, three on each side, as long as there is room for.
+        let long=select(5.6,4.1,info.z>.5);
+        for(var k=0;k<6;k++){
+            let s=select(-1.,1.,k>2);let tilt=.16*f32(k%3-1);
+            let along=normalize(vec3f(s,tilt,.22));let up=normalize(cross(along,vec3f(0.,0.,-s)));let out=cross(along,up);
+            let w0=o-vec3f(1.6*s,-1.75+.28*f32(k%3-1),-3.75);
+            let w1=vec3f(dot(w0,along),dot(w0,up),dot(w0,out));
+            let w2=vec3f(dot(d,along),dot(d,up),dot(d,out));
+            let hit=slab(w1,1./select(w2,vec3f(1e-6),abs(w2)<vec3f(1e-6)),vec3f(0.,-.045,-.045),vec3f(long-1.6,.045,.045));
+            if(hit.w>0.&&hit.w<best.w){
+                eye_seen=5u;
+                best=vec4f(along*hit.x+up*hit.y+out*hit.z,hit.w);
+            }
+        }
+    }
     // Whole cells go with thick lashes.
     let lash=select(.1,.2,info.w<1.5);
     for(var k=0;k<2;k++){
@@ -651,8 +673,8 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
             u=e+r*t;
             gap=opening(u,shut,mood,gaze.z);
             m=3u;
-            // Large round pupils.
-            let q=(u.xy-vec2f(gaze.x*s,gaze.y-.04))/vec2f(.47,.58);
+            // Large round pupils, or upright ones.
+            let q=(u.xy-vec2f(gaze.x*s,gaze.y-.04))/select(vec2f(.47,.58),vec2f(.23,.66),cat);
             if(u.z<.12){m=1u;}
             else if(dot(q,q)<1.){m=4u;}
             else if(dot(u.xy,u.xy)>.72||gap.x<.12){m=12u;}
@@ -714,10 +736,12 @@ fn clad(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
     return 2000u+64u*(k%16u)+1024u*((k/16u)%32u);
 }
+// Whether somebody is a cat.
+fn feline(i:u32)->bool{return (u32(handles.people[i].info.y)&4096u)!=0u;}
 // The same for eyes, whose color takes the place of the fur.
 fn gaze(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
-    return 2000u+64u*(k%16u)+1024u*(k/512u);
+    return 2000u+64u*(k%16u)+1024u*((k/512u)%8u);
 }
 // People, in voxels that are finer than cells. See figure.rs.
 fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
@@ -781,7 +805,7 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                             m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
                         }
                         if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
-                        let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
+                        let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||(m>=12u&&m<15u)));
                         let n=turn(q,up);
                         h=Hit(o+(start+s)*d+n*.08,n,clad(i)+m+lamp,start+s,0u);
                         break;
@@ -800,7 +824,7 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 if(m!=0u){
                     if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
                     // The helmet has a lamp for the face in it.
-                    let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
+                    let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||(m>=12u&&m<15u)));
                     h=Hit(o+(start+t)*d,turn(q,n),clad(i)+m+lamp,start+t,0u);break;
                 }
                 t=min(next.x,min(next.y,next.z));

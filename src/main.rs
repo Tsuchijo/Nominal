@@ -448,7 +448,7 @@ impl Game {
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
             let count = parts.len() as f32 + 0.9 * p.act.shut;
-            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes) as f32, visor, fine));
+            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * (p.act.hair / figure::CAT) as u32) as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
@@ -757,7 +757,7 @@ impl Game {
             let hair = match (known, f) {
                 (Some(name), _) => figure::hair_of_name(name),
                 (_, Some(f)) => figure::hair_of(seed ^ f.uid.wrapping_mul(7919), m.id as u32),
-                _ => m.look.map_or(0, |l| l.hair),
+                _ => m.look.map_or(0, |l| l.style()),
             };
             // At a desk the eyes go from one thing to the next and the head comes after,
             // unless they really turn it.
@@ -3053,6 +3053,33 @@ fn figures_view(game: &mut Game, view: &str) {
             }
             (at, to) = (Vec3::new(32., -4., 88.), Vec3::new(32., -7.5, 48.));
         }
+        // Cats of several colors from all sides, and one in a suit.
+        "figures-cat" | "figures-cat-face" | "figures-cat-moods" => {
+            for k in 0..5 {
+                let x = 8. + 12. * k as f32;
+                let toward = front - ((x - 32.) / 36.).atan();
+                let turn = match view {
+                    "figures-cat" => [toward, toward - 0.7, 1.6, 0.5, toward + 0.3][k],
+                    _ => toward + 0.25,
+                };
+                let act = Act { hair: figure::CAT + [7, 0, 7, 7, 3][k], suited: view == "figures-cat" && k == 4, ..plain };
+                let act = match (view, k) {
+                    ("figures-cat-moods", 1) => Act { open: 0.6, ..act },
+                    ("figures-cat-moods", 2) => Act { shut: 1., ..act },
+                    ("figures-cat-moods", 3) => Act { mood: 1., open: 0.3, ..act },
+                    ("figures-cat-moods", 4) => Act { mood: -1., open: 0.7, ..act },
+                    _ => act,
+                };
+                let mut p = stand(x, 48., turn, act, Livery::Crew(k as u8), figure::grain());
+                p.fur = [4, 10, 7, 16, 13][k];
+                p.eyes = [2, 0, 3, 3, 1][k];
+                out.push(p);
+            }
+            (at, to) = match view {
+                "figures-cat" => (Vec3::new(32., -4., 84.), Vec3::new(32., -9., 48.)),
+                _ => (Vec3::new(32., 1., 77.), Vec3::new(32., 0., 48.)),
+            };
+        }
         // A jump from start to end, and somebody afloat, still and at speed.
         "figures-jump" => {
             let off = |lift: f32, rise: f32| Act { lift, rise: Some(rise), ..plain };
@@ -3964,7 +3991,7 @@ fn custom_view(
             if view != "wardrobe-aim" {
                 s.act(nominal::coop::Action::Interact);
                 assert!(s.mirror.is_some(), "a bunk");
-                let row = if view == "wardrobe" { 1 } else { 5 };
+                let row = if view == "wardrobe" { 2 } else { 6 };
                 s.act(nominal::coop::Action::Draw(row));
             }
         }

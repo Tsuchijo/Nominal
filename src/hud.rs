@@ -2059,7 +2059,7 @@ fn wardrobe(h: &mut Hud, s: &Sim) {
         h.line(6, 18 + 3 * k, 4, &format!(" {}   {name:<8}", k + 1));
         h.line(20, 18 + 3 * k, 3, &format!(" {now:<7}"));
     }
-    h.center(53, 4, " 1 TO 5   CHANGE       MOUSE   TURN       F   DONE ");
+    h.center(53, 4, " 1 TO 6   CHANGE       MOUSE   TURN       F   DONE ");
 }
 /// The names of people close by, who there is to talk to, and what they say.
 fn people(h: &mut Hud, s: &Sim) {
