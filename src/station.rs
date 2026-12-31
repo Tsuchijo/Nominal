@@ -282,9 +282,9 @@ impl Sim {
     /// Metres per second, for show.
     pub fn trip_speed(&self) -> f32 {
         self.trip().map_or(0., |t| match t.leg {
-            Leg::Burn if t.pass.is_some() => t.pass.map_or(0., |p| p.speed() * (t.t / p.time)),
-            Leg::Brake if t.pass.is_some() => t.pass.map_or(0., |p| p.speed() * (1. - t.t / p.slow).max(0.)),
-            Leg::Spool => 0.,
+            Leg::Burn if t.pass.is_some() => t.pass.map_or(0., |p| p.speed_in(t.t)),
+            Leg::Brake if t.pass.is_some() => t.pass.map_or(0., |p| p.speed_out(t.t)),
+            Leg::Spool => t.pass.map_or(0., |p| p.drifting(t.t)),
             Leg::Burn => PUSH * t.t,
             Leg::Transit => PUSH * BURN,
             Leg::Brake => {
@@ -686,11 +686,13 @@ impl Sim {
                     return;
                 }
                 let turn = trip.at.1.slerp(trip.aim, smooth(trip.t / SPOOL * 1.2));
-                self.place_ship(trip.at.0, turn.normalize());
+                let drift = trip.pass.map_or(Vec3::ZERO, |p| p.caught(trip.t));
+                self.place_ship(trip.at.0 + drift, turn.normalize());
                 if trip.t >= SPOOL {
                     next = Some(Leg::Burn);
-                    if trip.pass.is_none() {
-                        self.burn_jump();
+                    match trip.pass {
+                        Some(_) => trip.pass = Some(self.way_through()),
+                        None => self.burn_jump(),
                     }
                     // It would come along otherwise.
                     let arm = self.arm.as_mut();

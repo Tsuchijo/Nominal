@@ -29,8 +29,10 @@ const WAY: Vec3 = Vec3::new(-0.42, 0.12, -0.9);
 /// Seconds to open and to close.
 const OPENS: f32 = 7.;
 const SHUTS: f32 = 3.;
-/// Metres per second squared on the way in.
-const PULL: f32 = 12.;
+/// Metres per second squared on the way in, on average.
+const PULL: f32 = 8.5;
+/// Seconds in which a ship that comes drifting in is caught.
+const CATCH: f32 = 1.1;
 /// Metres in front of the wormhole at which it takes a ship, and how far from the ring one
 /// comes to rest on the other side, in widths of the ring.
 const REACH: f32 = 30.;
@@ -102,6 +104,8 @@ pub struct Pass {
     pub time: f32,
     rest: f32,
     pub slow: f32,
+    /// Metres per second that the ship came with.
+    drift: Vec3,
 }
 fn smooth(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
@@ -110,15 +114,31 @@ fn smooth(t: f32) -> f32 {
 impl Pass {
     /// Metres per second in the throat.
     pub fn speed(&self) -> f32 {
-        PULL * self.time
+        2. * self.far / self.time
+    }
+    /// The same at any time on the way in and on the way out. The pull comes and goes
+    /// softly, and there is none in the middle of the throat.
+    pub fn speed_in(&self, t: f32) -> f32 {
+        self.speed() * smooth(t / self.time)
+    }
+    pub fn speed_out(&self, t: f32) -> f32 {
+        self.speed() * (1. - smooth(t / self.slow))
+    }
+    /// How far it still drifts before that, and how fast.
+    pub fn caught(&self, t: f32) -> Vec3 {
+        self.drift * CATCH * (1. - (-t / CATCH).exp())
+    }
+    pub fn drifting(&self, t: f32) -> f32 {
+        self.drift.length() * (-t / CATCH).exp()
     }
     /// How far from the middle, on the way in and on the way out.
     pub fn inward(&self, t: f32) -> f32 {
-        (self.far - 0.5 * PULL * t * t).max(0.)
+        let u = (t / self.time).clamp(0., 1.);
+        self.far * (1. - u * u * u * (2. - u))
     }
     pub fn outward(&self, t: f32) -> f32 {
-        let left = (1. - t / self.slow).max(0.);
-        self.rest * (1. - left * left)
+        let u = (t / self.slow).clamp(0., 1.);
+        self.rest * u * (2. - u * u * (2. - u))
     }
     fn side(&self, t: f32) -> Vec3 {
         let (_, [_, _, out]) = frame();
@@ -187,7 +207,12 @@ impl Sim {
         let far = depth(to.length());
         let time = (2. * far / PULL).sqrt();
         let rest = depth(2. * half() * block() * 0.05 * REST);
-        Pass { from: to.normalize_or(frame().1[2]), far, time, rest, slow: 2. * rest / (PULL * time) }
+        let from = to.normalize_or(frame().1[2]);
+        // Whatever it does sideways ends soon, since the ring is not far.
+        let v = if self.slot == 0 { self.flight.velocity } else { self.vessel(0).map_or(Vec3::ZERO, |o| o.flight.velocity) };
+        let along = v.dot(from);
+        let drift = from * along.clamp(-20., 4.) + (v - from * along).clamp_length_max(4.);
+        Pass { from, far, time, rest, slow: rest * time / far, drift }
     }
     /// Put the ship where it is `l` from the middle of the throat.
     pub(crate) fn place_in_wormhole(&mut self, side: Vec3, l: f32, turn: Quat) {
