@@ -198,7 +198,7 @@ fn source(k:u32,p:vec3f)->vec4f{
 }
 // How bright one is at p, for a face that looks right at it.
 fn glow_of(k:u32,p:vec3f,l:vec4f)->vec3f{
-    if(k==0u){return SUN;}
+    if(k==0u){return sunshine();}
     if(k<3u){
         let lamp=p+l.xyz*l.w;
         return (cabin_lamp()*zone(lamp).y+vec3f(1.3,.05,.03)*alert(lamp))*330./(230.+l.w*l.w);
@@ -336,11 +336,14 @@ fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
 fn glimpse(o:vec3f,d:vec3f)->vec3f{
     if(!FULL){return sheen(d);}
     let h=trace(o,d,500.);
-    if(h.m==0u){return select(sky(d)*.5,sheen(d),fit().x>0.&&indoor(o)>0.);}
+    if(h.m==0u){
+        if(fit().x>0.&&indoor(o)>0.){return sheen(d);}
+        return rough_sky(d)*.5;
+    }
     if((h.m>=15u&&h.m<=18u)||h.m==26u||h.m==27u||h.m==28u||h.m==29u){return vec3f(.03);}
     let s=surf(h);
     let l=sunlight();var c=FILL;
-    if(dot(h.n,l)>0.&&!blocked(h.p+h.n*.03,l,900.)){c+=SUN*dot(h.n,l);}
+    if(dot(h.n,l)>0.&&!blocked(h.p+h.n*.03,l,900.)){c+=sunshine()*dot(h.n,l);}
     c+=cabin_lamp()*.45*zone(h.p+h.n).y;
     return s.a*c+s.e;
 }
@@ -507,31 +510,14 @@ fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
     return c;
 }
 // A page of a console, set in type by paint.rs.
-fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
-    // The repair bots, the depot and machines have the last pages, without pictures.
-    let far=select(6u+(text-66040u)/56064u,10u+(text-290296u)/768u,text>=290296u);
-    let k=select((text-5856u)/768u,far,text>=66040u);
+fn glass(uv:vec2f,text:u32)->vec3f{
+    // The pages of the sensor station that hang on walls, the repair bots, the depot and
+    // machines have the last ones.
+    let k=select((text-5856u)/768u,6u+(text-10744u)/768u,text>=10744u);
     return glowing(textureSampleLevel(sheets,even,uv/vec2f(32.,24.),i32(k),0.).rgb);
 }
 // Names on the screens at the helm.
 fn label(q:vec2f,word:u32)->vec3f{
     let g=vec2u(shape_at(fract(q)));
     return named(f32(shapes[((word&127u)-32u)*LETTER*LETTER+g.y*LETTER+g.x])/255.,word/256u);
-}
-fn planet(d:vec3f,center:vec3f,size:f32)->vec4f{
-    let o=cam.ship.xyz+world((cam.eye.xyz-cam.mid.xyz)*.05);
-    let to=center-o;let along=dot(to,d);let sep=length(to-along*d);
-    if(along<0.||sep>size){return vec4f(0,0,0,select(1e3,sep/size,along>0.));}
-    return vec4f(normalize(d*(along-sqrt(size*size-sep*sep))-to),sep/size);
-}
-// Stars that keep their size: their brightness, and a number of their own.
-fn stars(d:vec3f,grid:f32,odds:f32,size:f32)->vec2f{
-    let a=abs(d);var uv=d.xy/d.z;var side=5.;
-    if(a.x>=a.y&&a.x>=a.z){uv=d.yz/d.x;side=1.;}else if(a.y>=a.z){uv=d.xz/d.y;side=3.;}
-    side+=select(0.,1.,d.x+d.y+d.z>0.);
-    let p=uv*grid;let c=vec2i(floor(p));let k=h3(vec3i(c,i32(side)));
-    if(k>odds){return vec2f(0);}
-    let at=vec2f(h3(vec3i(c,i32(side)+20)),h3(vec3i(c,i32(side)+40)))*.7+.15;
-    let r=length(fract(p)-at);let n=k/odds;
-    return vec2f(1.-smoothstep(size*(.3+.7*n*n)*.6,size*(.3+.7*n*n),r),n);
 }

@@ -57,7 +57,7 @@ talk = ["visit"]
 
 [[stage]]
 id = "meet"
-task = "Answer the call on the COMM page of the sensor station"
+task = "Answer the call at the sensor station"
 go = "wreck"
 
 [[stage]]

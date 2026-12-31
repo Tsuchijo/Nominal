@@ -162,7 +162,7 @@ const BEARING: f32 = 0.05;
 impl Sim {
     /// Direction of the sun in ship axes.
     pub fn sun(&self) -> Vec3 {
-        self.flight.attitude.inverse() * Vec3::new(1., 0.95, 0.35).normalize()
+        self.flight.attitude.inverse() * crate::space::sunward()
     }
     /// Weigh what is left of the ship. Needed only after the hull changes.
     pub fn weigh(&mut self) {

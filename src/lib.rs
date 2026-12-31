@@ -275,6 +275,7 @@ pub mod seal;
 pub mod sensors;
 pub mod ship;
 pub mod sim;
+pub mod space;
 impl Volume {
     pub fn get(&self, p: IVec3) -> u8 {
         if inside(p) {

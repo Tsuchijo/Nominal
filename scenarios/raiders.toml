@@ -29,7 +29,7 @@ talk = ["busy"]
 
 [[stage]]
 id = "hail"
-task = "A raider is calling. Answer on the COMM page of the sensor station"
+task = "A raider is calling. Answer at the sensor station"
 go = "raider"
 
 [[stage]]

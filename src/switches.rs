@@ -100,28 +100,21 @@ pub const KNOBS: [(Knob, &str); 6] = [
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Button {
     Page(Page),
-    /// To what the model of the other ship shows next.
-    Layer,
-    /// Along the contacts, rooms or lines.
+    /// Along the contacts.
     Step(i32),
-    /// Close to the ship that is looked at, or back.
-    Ship,
     /// Closer, or farther away.
     Zoom(i32),
     /// The view as it was to begin with.
     Reset,
 }
 /// In the order they stand in.
-pub const KEYPAD: [(Button, &str); 12] = [
-    (Button::Page(Page::Radar), "TAC"),
-    (Button::Page(Page::Rooms), "ROOMS"),
-    (Button::Page(Page::Camera), "CAM"),
-    (Button::Page(Page::Tasks), "MAP"),
-    (Button::Page(Page::Comms), "COMM"),
-    (Button::Layer, "LAYER"),
+pub const KEYPAD: [(Button, &str); 9] = [
+    (Button::Page(Page::System), "SYSTEM"),
+    (Button::Page(Page::Sector), "SECTOR"),
+    (Button::Page(Page::Tactical), "TAC"),
+    (Button::Page(Page::Life), "LIFE"),
     (Button::Step(-1), "PREV"),
     (Button::Step(1), "NEXT"),
-    (Button::Ship, "SHIP"),
     (Button::Zoom(-1), "ZOOM -"),
     (Button::Zoom(1), "ZOOM +"),
     (Button::Reset, "RESET"),
@@ -351,16 +344,6 @@ impl Sim {
     pub fn far_balls(&self, o: &crate::encounter::Vessel) -> Vec<Ball> {
         balls(&o.ship, &o.hull, &o.nav)
     }
-    /// Whether somebody at the sensor station has the trackball in the middle of the view.
-    pub fn aimed_ball(&self) -> bool {
-        let d = self.aim();
-        self.mode == Mode::Console(Role::Nav)
-            && self.balls().iter().any(|b| {
-                let to = b.plate.at + b.plate.out() * BALL.0 - self.viewpoint();
-                let along = to.dot(d);
-                along > 0. && along < REACH && to.distance(d * along) < BALL.1 * 1.3
-            })
-    }
     /// Those of another ship, in its own cells.
     pub fn far_sticks(&self, o: &crate::encounter::Vessel) -> Vec<Stick> {
         sticks(&o.ship, &o.hull, &[])
@@ -378,15 +361,13 @@ impl Sim {
     }
     /// The one under the crosshair, within reach.
     pub fn aimed_handle(&self) -> Option<Switch> {
-        let nav = self.mode == Mode::Console(Role::Nav);
-        if self.mode != Mode::Suit && !self.looking() && !nav {
+        if self.mode != Mode::Suit && !self.looking() {
             return None;
         }
         let (d, eye) = (self.aim(), self.viewpoint());
         let wall = self.hull.pick(eye, d);
         let far = wall.map_or(REACH, |h| eye.distance(h).min(REACH)) + 0.1;
         let near = self.switches().into_iter();
-        let near = near.filter(|w| !nav || matches!(w.work, Work::Sensor(_)));
         let near = near.filter_map(|w| Some((w.meet(eye, d).filter(|t| *t < far)?, w)));
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
     }

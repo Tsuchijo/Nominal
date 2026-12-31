@@ -24,7 +24,7 @@ fn sheen(d:vec3f)->vec3f{return SKYLIGHT*mix(vec3f(.016,.016,.016),vec3f(.34,.33
 // Bounced light where there is no time to follow it.
 fn usual(h:Hit,n:vec3f,gap:f32)->vec3f{
     let inside=indoor(h.p+n);
-    return mix(SUN*.026,vec3f(.35,.32,.28),inside)*(.4+.6*gap);
+    return mix(sunshine()*.026,vec3f(.35,.32,.28),inside)*(.4+.6*gap);
 }
 fn dirt(p:vec3f)->f32{return smoothstep(.35,.75,fbm(p*.09));}
 // Paint with grime on it, and bare metal where edges are worn. No rust.
@@ -285,32 +285,4 @@ fn mist(c:vec3f,t:f32,d:vec3f,inside:f32)->vec3f{
     if(inside==0.){return c;}
     return mix(c,vec3f(.1,.1,.098),1.-exp(-min(t,600.)*.0007));
 }
-fn sky(local:vec3f)->vec3f{return SKYLIGHT*far_sky(local);}
-fn far_sky(local:vec3f)->vec3f{
-    let d=world(local);let sun=world(cam.sun.xyz);
-    let s=stars(d,190.,.12,.1);
-    var col=vec3f(1.,.86,.66)*s.x*(.15+1.5*pow(s.y,6.));
-    // Brown dust across it.
-    let band=exp(-pow(dot(d,normalize(vec3f(.25,.9,.32)))*2.2+.25*(fbm(d*3.)-.5),2.)*3.);
-    let cloud=fbm(d*4.+11.);
-    col=col*(1.-.6*band*cloud)+vec3f(.10,.036,.012)*band*pow(cloud,1.6)*1.9+vec3f(.004,.014,.014)*fbm(d*2.+30.);
-    let disk=max(dot(d,sun),0.);
-    col+=vec3f(1.,.8,.5)*(select(0.,90.,disk>.99998)+.5*pow(disk,1800.)+.05*pow(disk,40.));
-    // A rusty giant with a ring.
-    let g=planet(d,vec3f(6400,-5000,-16600),6330.);
-    let axis=normalize(vec3f(.34,.9,-.22));
-    if(g.w<1.){
-        let n=g.xyz;let lat=dot(n,axis)+.02*fbm(n*9.);
-        let b=.5+.3*sin(26.*lat)+.2*sin(71.*lat+3.*fbm(n*6.));
-        col=mix(vec3f(.12,.035,.012),vec3f(.62,.33,.14),b)*(.02+1.9*max(dot(n,sun),0.));
-        col+=vec3f(.5,.2,.06)*pow(g.w,14.)*max(dot(n,sun)+.2,0.)*.5;
-    }
-    let o=cam.ship.xyz;let to=vec3f(6400,-5000,-16600)-o;
-    let t=dot(to,axis)/dot(d,axis);
-    let r=length(d*t-to)/6330.;
-    if(t>0.&&r>1.25&&r<2.1&&(g.w>1.||t<dot(to,d))){
-        let bands=.35+.65*noise3(vec3f(r*34.,1.,2.))*noise3(vec3f(r*9.,5.,2.));
-        col=mix(col,vec3f(.75,.52,.32)*1.1,bands*.75*smoothstep(1.25,1.32,r)*smoothstep(2.1,1.95,r));
-    }
-    return col;
-}
+fn sky(local:vec3f)->vec3f{return heavens(local)*.62;}

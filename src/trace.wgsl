@@ -20,8 +20,11 @@ struct View {
     glow:vec4f, // lines, and whether anything is in the air. Sparks are in sparks.wgsl
     sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
     feeds:array<vec4f,7>, // working screens, one bit per tile
-    monitors:array<vec4f,40>, // screens at the desk in use, five rows each, and the sensor station. See main.rs
+    monitors:array<vec4f,35>, // screens at the desk in use, five rows each. See main.rs
     beacons:array<vec4f,7>, // emergency lights that are lit, one bit per tile
+    space:array<vec4f,78>, // what the system looks like, see space.wgsl
+    place:vec4f, // where in the system this is, and how far off everything begins to show
+    shine:vec4f, // color of the light of the star
 }
 const DIM=vec3u(448,448,512);
 @group(0) @binding(0) var<uniform> cam: View;
@@ -1144,7 +1147,7 @@ fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
         mirror+=vec3f(1.3,1.4,1.5)*(1.-smoothstep(.5,1.,length(bent/vec2f(.24,.075))))*select(1.,.9*room,room>0.);
         // Outside it is the sky, and the sun with a glow around it.
         if(room<=0.){
-            mirror+=min(sky(r),vec3f(2.))+vec3f(.05,.06,.075)*smoothstep(-.3,.9,dot(r,cam.sun.xyz));
+            mirror+=min(rough_sky(r),vec3f(2.))+vec3f(.05,.06,.075)*smoothstep(-.3,.9,dot(r,cam.sun.xyz));
             let near=max(0.,dot(r,cam.sun.xyz));
             let sun=60.*pow(near,400.)+2.5*pow(near,24.);
             if(sun>.02){if(mainHull(p+n*.6,cam.sun.xyz,600.).m==0u){mirror+=vec3f(1.,.95,.86)*sun;}}
@@ -1226,7 +1229,6 @@ fn trace_all(o:vec3f,d:vec3f,limit:f32,switches:bool)->Hit{
     lined=false;
     return moving(o,d,h,switches);
 }
-const PICTURE=10744u;
 fn panel(h:Hit)->vec3f{
     if(deck>0u){return vec3f(.01,.05,.06);}
     var uv=vec2f(0);var page=0u;
@@ -1237,11 +1239,11 @@ fn panel(h:Hit)->vec3f{
         let deep=abs(dot(d,cross(across,down)));
         if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;page=u32(cam.panels[3u*i+1u].w);remark(1.+f32(i),h.p,c.xyz,across,down);break;}
     }
-    if(page>0u){return glass(uv,page,0u);}
-    return glass(uv,5856u+select(h.m-15u,h.m-22u,h.m>=26u)*768u,select(0u,PICTURE,h.m==26u));
+    if(page>0u){return glass(uv,page);}
+    return glass(uv,5856u+select(h.m-15u,h.m-22u,h.m>=26u)*768u);
 }
-// Text, and a picture over it if there is one. Places are in letters, 32 by 24.
-fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
+// Text. Places are in letters, 32 by 24.
+fn glass(uv:vec2f,text:u32)->vec3f{
     let q=clamp(uv,vec2f(0),vec2f(31.999,23.999));
     let cell=ui[text+u32(q.x)+32u*u32(q.y)];
     let ink=letter(cell,fract(q),pixel);
@@ -1256,16 +1258,6 @@ fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
     if(style==6u){fill=vec3f(.42,1.25,.02);fg=vec3f(0.);}
     if(style==7u){fill=vec3f(.1,.105,.115);fg=vec3f(1.6);}
     if(style==8u){fill=vec3f(.95,.012,.016);fg=vec3f(1.6);}
-    if(picture>0u){
-        // The picture over the text, with three pixels to one of its own.
-        let f=vec2u(clamp(uv,vec2f(0),vec2f(31.999,23.999))*24.);let k=f.y*768u+f.x;
-        let v=(ui[picture+k/8u]>>(4u*(k%8u)))&15u;
-        if((v&7u)>0u){
-            let light=f32(v&7u)/7.;
-            let color=select(vec3f(.1,1.1,.75),vec3f(2.4,.5,.05),v>7u);
-            return mix(mix(fill,fg,ink),color,light*light);
-        }
-    }
     return mix(fill,fg,ink);
 }
 
@@ -1488,28 +1480,14 @@ fn flood(h:Hit)->vec3f{
 }
 fn world(v:vec3f)->vec3f{return mat3x3f(cam.basis_x.xyz,cam.basis_y.xyz,cam.basis_z.xyz)*v;}
 fn sky(local:vec3f)->vec3f{return SKY*heavens(local);}
+fn space_row(i:u32)->vec4f{return cam.space[i];}
+// Light of the stars and planets that can be seen from here. See space.wgsl.
 fn heavens(local:vec3f)->vec3f{
-    let d=world(local);
-    let o=cam.ship.xyz+world((cam.eye.xyz-cam.mid.xyz)*.05);
-    let c=vec3i(floor(d*620.));
-    let star=hash(u32(c.x*151+c.y*17581+c.z*777731));
-    let t=f32(star&65535u)/65535.;
-    let disk=max(dot(local,cam.sun.xyz),0.);
-    var col=vec3f(select(0.,.035+pow(t,10.),(star>>16u)<180u))+vec3f(1.,.97,.89)*(select(0.,100.,disk>.999989)+.36*pow(disk,3300.));
-    // Distant banded giant, visible on the screens and through any opening.
-    let sun=world(cam.sun.xyz);
-    let center=vec3f(6400,-5000,-16600);
-    let to=center-o;
-    let along=dot(to,d);let sep=length(to-along*d);
-    if(along>0. && sep<6330.){
-        let n=normalize(d*(along-sqrt(max(0.,6330.*6330.-sep*sep)))-to);
-        let lat=n.y+.22*n.x+.009*sin(n.x*31.+n.y*10.)+.004*sin(n.x*72.);
-        let band=.48+.19*sin(45.*lat)+.12*sin(120.*lat)+.075*sin(320.*lat)+.04*sin(760.*lat);
-        let edge=pow(1.-max(dot(n,-d),0.),4.);
-        col=(mix(vec3f(.016,.05,.105),vec3f(.39,.63,.85),band*band)+edge*vec3f(.2,.54,.87))*(.055+1.5*max(dot(n,sun),0.));
-    }
-    return col;
+    let c=space(cam.place.xyz,world(local),2.*cam.forward.w/cam.frame.y);
+    return pow(max(c,vec3f(0.)),vec3f(2.2))*(1.+2.*smoothstep(.9,1.5,max(c.r,max(c.g,c.b))));
 }
+fn rough_sky(local:vec3f)->vec3f{sp_rough=true;let c=sky(local);sp_rough=false;return c;}
+fn sunshine()->vec3f{return SUN*cam.shine.rgb;}
 // Whether the screen at p has a picture.
 fn picture(p:vec3f)->bool{
     if(cam.cfg.x==0.){
@@ -1561,7 +1539,12 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
         past=(cam.cfg.w-eye.y)/d.y;
         o+=d*past;
     }
-    glazing=cam.cfg.w==0.;
+    let cut=cam.place.w>0.;
+    if(cut){
+        past=cam.place.w/max(dot(d,cam.forward.xyz),.05);
+        o+=d*past;
+    }
+    glazing=cam.cfg.w==0.&&!cut;
     var h=trace_all(o,d,1e5,true);
     glazing=false;
     // Rows of screens in view are at most 720 or so, and a cell is about a letter.
@@ -1598,37 +1581,22 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
                 return settled(out,mix(back,front,ink));
             }
         }
-        var way=through(at);
+        let way=through(at);
         if(state>8.){
             // A page of the sensor station, below the label and in the middle.
             let page=u32(state)/8u-1u;
             let wide=cam.monitors[5u*i+1u].w;let tall=cam.monitors[5u*i+2u].w-2.;
             let p=vec2f(at.x-.5*(wide-tall*4./3.),at.y-2.)*24./tall;
             if(any(p<vec2f(0))||p.x>=32.||p.y>=24.){return settled(out,vec3f(.003,.011,.022));}
-            let lens=cam.monitors[5u*i+3u].w;
-            if(page!=2u||lens==0.||p.y<1.||p.y>=20.){
-                guide=600.;
-                remark(20.+at.z,h.p,cam.monitors[5u*i].xyz,cam.monitors[5u*i+1u].xyz,cam.monitors[5u*i+2u].xyz);
-                let start=66040u+page*56064u;
-                return settled(out,glass(p,start,start+768u));
-            }
-            // The camera of a room, where its text leaves space for it.
-            let v=vec2f(2.*p.x-32.,21.-2.*p.y)/19.*lens;
-            way=normalize(turn(cam.monitors[5u*i+4u],vec3f(v,-1.)));
+            guide=600.;
+            remark(20.+at.z,h.p,cam.monitors[5u*i].xyz,cam.monitors[5u*i+1u].xyz,cam.monitors[5u*i+2u].xyz);
+            let start=10744u+page*768u;
+            return settled(out,glass(p,start));
         }
         if(state%4.>1.5){
             // Carry on from the camera instead.
             feed=raster(h,d);
             d=way;o=cam.monitors[5u*i+3u].xyz;
-            ray_o=o;ray_d=d;
-            h=trace(o,d,1e5);
-        }
-    }else if(h.m==26u){
-        // The camera of a room, on the sensor station.
-        let at=monitor(h.p,7u,8u);
-        if(at.z>0.&&cam.monitors[35].w>1.5){
-            feed=raster(h,d);
-            d=through(at);o=cam.monitors[38].xyz;
             ray_o=o;ray_d=d;
             h=trace(o,d,1e5);
         }
@@ -1654,7 +1622,7 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
     }
     deck=found;
     lined=lined&&deck==0u;
-    sliced=above&&h.t<.01;
+    sliced=(above||cut)&&h.t<.01;
     h.t+=past;
     return Seen(h,d,vec3f(0));
 }
@@ -1745,7 +1713,7 @@ fn wisps(p:vec3f)->f32{
 // What a window reflects, for looks that have no better idea.
 fn reflected(p:vec3f,r:vec3f)->vec3f{
     let room=zone(p).y;
-    if(room<=0.){return min(sky(r),vec3f(1.));}
+    if(room<=0.){return min(rough_sky(r),vec3f(1.));}
     return vec3f(.42,.45,.48)*room*(.3+.7*smoothstep(-.4,.7,r.y));
 }
 // The glare of the window in front of this pixel: the room in it, streaks that slide

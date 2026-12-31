@@ -61,6 +61,10 @@ pub(crate) struct Gpu {
     /// What goes over the world, in pixels of the window.
     painter: paint::Painter,
     ui: quads::Ui,
+    heavens: heavens::Heavens,
+    glass: chart::Glass,
+    /// A page of the sensor station takes the place of the world.
+    charted: bool,
     /// Stretches the picture of the world to the window. See display.wgsl.
     display: (w::RenderPipeline, w::BindGroup),
     /// Size of the picture in the window.
@@ -370,6 +374,7 @@ impl Gpu {
         });
         let format = screen.as_ref().map_or(PLAIN, |s| s.config.format);
         let ui = quads::Ui::new(&device, format, styles::styled());
+        let heavens = heavens::Heavens::new(&device, format);
         let window = init(&[0; 16], U::UNIFORM | U::COPY_DST);
         let sheet = screen.is_none().then(|| {
             device.create_texture(&w::TextureDescriptor {
@@ -529,6 +534,9 @@ impl Gpu {
             waited: 0.,
             painter,
             ui,
+            heavens,
+            glass: Default::default(),
+            charted: false,
             display,
             window,
             sheet,
@@ -595,7 +603,7 @@ fn tracer_source(compact: bool) -> String {
         .collect();
     let shader = format!(
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
-        (styles::file("trace.wgsl", include_str!("trace.wgsl")) + &styles::file("fog.wgsl", include_str!("fog.wgsl")))
+        (styles::file("trace.wgsl", include_str!("trace.wgsl")) + &styles::file("fog.wgsl", include_str!("fog.wgsl")) + heavens::SOURCE)
             .replace("GUN_ROWS", &(3 * GUNS).to_string())
             .replace("NODE_ROWS", &NODE_ROWS.to_string())
             .replace("HAZE_ROWS", &(2 * HAZE).to_string())
@@ -736,6 +744,13 @@ impl Gpu {
         });
         let [x, y, w, h] = self.frame();
         p.set_viewport(x, y, w, h, 0., 1.);
+        if self.charted {
+            self.heavens.draw(&mut p, 0, true);
+            if !bare {
+                self.ui.over(&mut p);
+            }
+            return;
+        }
         p.set_pipeline(&self.display.0);
         p.set_bind_group(0, &self.display.1, &[]);
         p.draw(0..3, 0..1);
@@ -774,7 +789,7 @@ impl Gpu {
 }
 /// Whether the passes of again.wgsl run for this picture.
 fn styled_and_working(gpu: &Gpu) -> bool {
-    styles::styled() && gpu.frame < 512
+    styles::styled() && gpu.frame < 512 && !gpu.charted
 }
 pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     // A picture for a file has to be of the finished ship.
@@ -785,6 +800,18 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     let [width, height] = gpu.pace.size;
     game.look_back();
     let still = gpu.screen.is_none();
+    let time = match still {
+        true => 0.4,
+        false => gpu.start.elapsed().as_secs_f32(),
+    };
+    // Whoever sits at the sensor station looks at space from there.
+    let seated = game.yard.is_none() && chart::open(&game.sim);
+    {
+        let Game { nav, sim, .. } = &mut *game;
+        nav.step(sim, (!still).then_some(time - gpu.drawn));
+    }
+    let scope = game.nav.scope(&game.sim).filter(|_| seated);
+    (game.sim.scope, game.cut) = (scope.map(|s| s.0), scope.map_or(0., |s| s.1));
     {
         // The world stands still behind a card or in the yard.
         let jets = game.jets();
@@ -810,16 +837,14 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.frame = 0;
         gpu.last = params;
     }
-    // Captures hold the animation still, so they come out the same each time.
-    let time = match gpu.screen {
-        Some(_) => gpu.start.elapsed().as_secs_f32(),
-        None => 0.4,
-    };
     let Game { shower, sim, .. } = &mut *game;
     shower.step(sim, still);
     let light = game.visor_light(time);
     let mut leaks = game.leak_params(time);
     leaks[0][2] = light;
+    if seated {
+        leaks.fill([0.; 4]);
+    }
     gpu.queue
         .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));
     // Without a screen nothing is seen to move.
@@ -832,7 +857,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
             .write_buffer(&gpu.handles, 0, bytemuck::cast_slice(&handles));
         gpu.thrown = handles;
     }
-    let mut hud = hud::draw(&game.sim, game.overlay, game.yard.as_ref(), &game.notes);
+    let mut hud = hud::draw(&game.sim, game.overlay && !seated, game.yard.as_ref(), &game.notes);
     if let Some((does, done)) = &game.held {
         hud.hold(&game.sim, does, *done);
     }
@@ -853,13 +878,42 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     gpu.queue
         .write_buffer(&gpu.window, 0, bytemuck::cast_slice(&[wide, tall, 0., 0.]));
     gpu.painter.tidy();
-    let pages = match styles::styled() {
+    let mut pages = match styles::styled() {
         true => gpu.painter.consoles(words),
         false => Vec::new(),
     };
-    let visor = gpu
-        .painter
-        .visor([wide, tall], &hud, &game.sim, game.yard.is_some(), game.overlay, dt);
+    let mut scenes = Vec::new();
+    if styles::styled() && !seated && game.yard.is_none() {
+        let Gpu { glass, painter, .. } = &mut *gpu;
+        for (k, c, scene) in glass.fresh(painter, &game.sim) {
+            let show = scenes.len() + 1;
+            if show < heavens::SHOWS {
+                pages.push(quads::Page { k, quads: c.quads, scene: Some(show) });
+                scenes.push((show, scene, [c.w, c.h]));
+                // Everybody sees it by the light of the last one.
+                gpu.frame = 0;
+            }
+        }
+    }
+    let visor = if seated {
+        let Game { nav, sim, .. } = &mut *game;
+        let (c, scene) = gpu.painter.station(sim, Some(nav), sim.nav.page, [wide, tall], tall / 900., time);
+        gpu.charted = scene.is_some();
+        scenes.extend(scene.map(|s| (0, s, [wide, tall])));
+        c
+    } else {
+        gpu.charted = false;
+        gpu.painter.visor([wide, tall], &hud, &game.sim, game.yard.is_some(), game.overlay, dt)
+    };
+    if !game.sim.hull.dirty.is_empty() {
+        gpu.heavens.touch();
+    }
+    {
+        let gpu = &mut *gpu;
+        for (k, scene, size) in &scenes {
+            gpu.heavens.prepare(&gpu.device, &gpu.queue, *k, scene, *size, &game.sim.hull);
+        }
+    }
     if game.sim.debris.dirty {
         gpu.queue
             .write_buffer(&gpu.pieces, 0, &game.sim.debris.packed);
@@ -992,7 +1046,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     {
         // Consoles come first, since they are seen in the world.
         gpu.ui
-            .prepare(&gpu.device, &gpu.queue, &mut enc, gpu.painter.sheet(), &pages, &visor);
+            .prepare(&gpu.device, &gpu.queue, &mut enc, gpu.painter.sheet(), &pages, &gpu.heavens, &visor);
     }
     let styled = styles::styled();
     let run = |enc: &mut w::CommandEncoder, k: usize, pipe, group| {
@@ -1014,7 +1068,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
             _ => p.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1),
         }
     };
-    let working = gpu.frame < 512;
+    let working = gpu.frame < 512 && !gpu.charted;
     if working {
         for (k, pipe) in &gpu.pipes {
             match k {
@@ -1025,11 +1079,11 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
             run(&mut enc, *k, pipe, &gpu.group);
         }
         gpu.frame += 1;
-    } else if let Some((k, pipe)) = gpu.pipes.iter().find(|p| p.0 == 6) {
+    } else if let Some((k, pipe)) = gpu.pipes.iter().find(|p| p.0 == 6 && !gpu.charted) {
         // Smoke moves on over a picture that is done.
         run(&mut enc, *k, pipe, &gpu.group);
     }
-    {
+    if !gpu.charted {
         let mut p = enc.begin_compute_pass(&w::ComputePassDescriptor {
             label: Some("finish"),
             timestamp_writes: gpu.pace.marks(8),
@@ -1056,6 +1110,8 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     } else if let Some(s) = &gpu.sheet {
         gpu.show(&mut enc, &s.create_view(&Default::default()), false);
     }
+    // Nothing but the picture may be drawn from out there.
+    lab.sim.scope = None;
     let shot = gpu.snapshot(&mut enc);
     gpu.queue.submit([enc.finish()]);
     if let Some(k) = read {
@@ -1238,6 +1294,7 @@ mod tests {
             all.push(super::resolve_source());
             all.extend([false, true].map(super::display_source));
             all.extend([false, true].map(crate::quads::source));
+            all.extend([false, true].map(crate::heavens::source));
             all.extend([false, true].map(super::sparks_source));
             for text in all {
                 let module = parse_str(&text).unwrap_or_else(|e| panic!("{look}: {}", e.emit_to_string(&text)));

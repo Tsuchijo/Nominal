@@ -11,8 +11,6 @@ pub const DT: f32 = 1. / 60.;
 pub const MID: Vec3 = Vec3::new(96., 64., 160.);
 pub(crate) const RADIUS: f32 = 5.2;
 /// Strongest zoom, and the one a single key gives.
-/// How far the trackball rolls for a turn of the head with the mouse.
-const ROLL: f32 = 2.5;
 const ZOOM: f32 = 10.;
 const QUICK: f32 = 4.;
 use crate::airlock::FLING;
@@ -92,6 +90,8 @@ pub struct Sim {
     pub mirror: Option<crate::wardrobe::Mirror>,
     /// The view from behind. Only for show, and not the same on both computers.
     pub onlook: Option<crate::onlook::Onlook>,
+    /// Where the picture on the tactical page is taken from. Only this computer knows.
+    pub scope: Option<(Vec3, Quat)>,
     pub(crate) guest: bool,
     /// Built into rock that no weapon gets through.
     pub stone: bool,
@@ -113,9 +113,6 @@ pub struct Sim {
     pub path: bool,
     /// How far a seated crew member has turned to look, left and up.
     pub glance: [f32; 2],
-    /// See `pointing`. And whether the button that is down has hold of the trackball.
-    pub pointer: [f32; 2],
-    pub(crate) rolling: Option<bool>,
     /// Which camera is on the large screen at the helm.
     pub camera: usize,
     /// Magnification asked for, and what the view has eased to.
@@ -137,7 +134,7 @@ pub struct Sim {
     pub autopilot: bool,
     /// Bricks of the hull that are not empty.
     pub shell: Vec<IVec3>,
-    pub(crate) girth: (Vec3, Vec3),
+    pub girth: (Vec3, Vec3),
     /// Seconds until damaged parts are checked for loose pieces.
     pub(crate) cracked: f32,
     pub(crate) falling: Vec<&'static str>,
@@ -355,6 +352,7 @@ impl Sim {
             look: None,
             mirror: None,
             onlook: None,
+            scope: None,
             guest: false,
             stone: false,
             charges: Vec::new(),
@@ -407,8 +405,6 @@ impl Sim {
             follow: false,
             path: false,
             glance: [0.; 2],
-            pointer: [0.; 2],
-            rolling: None,
             camera: 0,
             zoom: 1.,
             power: 1.,
@@ -506,15 +502,9 @@ impl Sim {
             self.head * Vec3::Y,
         ]
     }
-    /// Where the pointer is on the view of somebody at the sensor station who does not look
-    /// around, 1 being the lower edge.
-    pub fn pointing(&self) -> Option<[f32; 2]> {
-        (self.mode == Mode::Console(Role::Nav) && !self.input.look).then_some(self.pointer)
-    }
     /// The way that whatever they touch is in.
     pub fn aim(&self) -> Vec3 {
-        let [x, y] = self.pointing().unwrap_or_default().map(|v| v * crate::editor::LENS);
-        (self.head * Vec3::new(x, -y, -1.)).normalize()
+        self.head * Vec3::NEG_Z
     }
     pub fn notify(&mut self, t: impl Into<String>) {
         self.message = t.into();
@@ -694,7 +684,6 @@ impl Sim {
                 .filter(|_| nav.is_none())
                 .map_or(nav.map_or(mount.facing, |n| n.view()), |g| g.orientation());
             self.glance = [0.; 2];
-            self.pointer = [0.; 2];
             if r == Role::Arm {
                 self.camera = 0;
             }
@@ -777,15 +766,7 @@ impl Sim {
                 self.fire();
                 return;
             }
-            Mode::Console(Role::Nav) => {
-                match self.aimed_handle() {
-                    Some(w) => self.throw(w),
-                    None => {
-                        self.touch_radar();
-                    }
-                }
-                return;
-            }
+            Mode::Console(Role::Nav) => return,
             Mode::Console(Role::Drone) => {
                 self.click_drone();
                 return;
@@ -860,13 +841,7 @@ impl Sim {
             return;
         }
         match m {
-            15 | 18 => self.use_station(),
-            // Contacts can be picked from the glass without sitting down.
-            26 => {
-                if !self.touch_radar() {
-                    self.use_station()
-                }
-            }
+            15 | 18 | 26 => self.use_station(),
             27 => {
                 let row = self.panel_at(m, p).and_then(|q| q.locate(p));
                 let whole = self.facing().is_some_and(|i| self.ship.pods[i].terminal);
@@ -914,21 +889,6 @@ impl Sim {
             }
             _ => {}
         }
-    }
-    /// Contact on the radar screen under the crosshair.
-    pub fn radar_aim(&self) -> Option<crate::track::Target> {
-        match self.nav_aim()? {
-            crate::sensors::Key::Contact(t) => Some(t),
-            _ => None,
-        }
-    }
-    /// Use whatever is under the crosshair on the sensor station.
-    fn touch_radar(&mut self) -> bool {
-        let key = self.nav_aim();
-        if let Some(k) = key {
-            self.press(k);
-        }
-        key.is_some()
     }
     pub fn fracture(&mut self) {
         let _t = crate::watch::time(crate::watch::Part::Breaks);
@@ -1225,6 +1185,9 @@ impl Sim {
     }
     /// Half the height of the view at unit distance.
     pub fn lens(&self) -> f32 {
+        if self.scope.is_some() {
+            return SCOPE;
+        }
         if let Some(l) = self.free_lens() {
             return l;
         }
@@ -1281,33 +1244,16 @@ impl Sim {
     /// Turn the head of someone who is seated.
     pub(crate) fn look_about(&mut self, i: Input) {
         if self.mode == Mode::Console(Role::Nav) {
-            self.turn_model(i.axes);
-            // A press on the ball, or on the picture where there is nothing to choose, has
-            // hold of it until the button is let go.
-            self.rolling = match (i.trigger, self.rolling) {
-                (false, _) => None,
-                (true, None) => Some(self.aimed_ball() || self.aimed_model()),
-                (true, held) => held,
-            };
-            if self.rolling == Some(true) {
-                let [x, y] = i.turn.map(|t| t * ROLL);
-                if x != 0. || y != 0. {
-                    self.roll_ball([x, -y]);
-                }
-                return;
-            }
-            if !i.look {
-                // The eyes stay on the glass, and the mouse goes across it.
-                let [x, y] = &mut self.pointer;
-                *x = (*x + i.turn[0] / crate::editor::LENS).clamp(-1.7, 1.7);
-                *y = (*y + i.turn[1] / crate::editor::LENS).clamp(-0.95, 0.95);
+            // The hand on the ball goes along with the view. See chart.rs.
+            for (b, t) in self.nav.ball.iter_mut().zip([i.turn[0], -i.turn[1]]) {
+                *b = crate::maths::wrap(*b + t);
             }
         }
         let (base, free) = match self.mode {
             Mode::Console(Role::Bridge) => (Quat::IDENTITY, i.look),
             Mode::Console(Role::Nav) => {
                 let nav = self.active().and_then(|p| self.ship.pods[p].mount.nav);
-                (nav.map_or(Quat::IDENTITY, |n| n.facing), i.look)
+                (nav.map_or(Quat::IDENTITY, |n| n.facing), false)
             }
             Mode::Console(Role::Passenger) => {
                 let room = self.active().map(|p| self.ship.pods[p].mount.facing);
@@ -1539,3 +1485,5 @@ impl Sim {
         }
     }
 }
+/// Half the height of what the sensor station shows, at a distance of one: 38 degrees in all.
+pub const SCOPE: f32 = 0.344_33;

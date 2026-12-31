@@ -7,7 +7,7 @@ use crate::{
     encounter::{Link, Vessel},
     modules::System,
     salvage::SCRAP,
-    sensors::{boxed, tiles_of, Key, Model},
+    sensors::tiles_of,
     ship::{Device, Pod},
     sim::{Sim, DT},
     station::Place,
@@ -21,53 +21,14 @@ use glam::{IVec3, Vec3};
 const INTACT: f32 = 0.9;
 /// Seconds between looks at what still works over there.
 const LOOK: f32 = 1.;
-/// Text rows at the right of the glass: the layers, two to a row, then the list, and how
-/// many lines of that fit. Then the first column.
-pub const LAYERS_AT: usize = 1;
-pub const ROWS: (usize, usize) = (6, 9);
-pub const RIGHT: f32 = 21.;
 /// Seconds that it takes to scan a ship close by, and one far away.
 const NEAR: f32 = 3.;
 const FAR: f32 = 7.;
-/// How near a click has to be to something on the model, in pixels.
-const TOUCH: f32 = 7.;
-/// What the model of another ship shows.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum Layer {
-    #[default]
-    All,
-    Crew,
-    Weapons,
-    Power,
-    Doors,
-    Value,
-}
-pub const LAYERS: [(Layer, &str); 6] = [
-    (Layer::All, "ALL"),
-    (Layer::Crew, "CREW"),
-    (Layer::Weapons, "WEAPONS"),
-    (Layer::Power, "SYSTEMS"),
-    (Layer::Doors, "DOORS"),
-    (Layer::Value, "VALUE"),
-];
-/// Something on that ship: a part or a room by its pod, a door, or a seam in a rock.
+/// Something on that ship: a part by its pod, or a seam in a rock.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pick {
     Part(usize),
-    Room(usize),
-    Door(usize),
     Seam(usize),
-}
-impl Pick {
-    pub(crate) fn number(self) -> f32 {
-        let (k, n) = match self {
-            Pick::Part(n) => (0, n),
-            Pick::Room(n) => (1, n),
-            Pick::Door(n) => (2, n),
-            Pick::Seam(n) => (3, n),
-        };
-        (k * 10000 + n) as f32
-    }
 }
 /// One of the parts of a kind.
 #[derive(Clone, Copy, Debug)]
@@ -78,15 +39,6 @@ pub struct Part {
     /// Share of it that is left.
     pub left: f32,
     pub price: f32,
-}
-/// A line in the list beside the model.
-#[derive(Clone, Debug)]
-pub struct Line {
-    pub name: String,
-    pub note: String,
-    pub hot: bool,
-    /// What it stands for.
-    pub picks: Vec<Pick>,
 }
 /// Parts of one kind.
 #[derive(Clone, Debug)]
@@ -247,10 +199,6 @@ impl Sim {
         .map(|(id, f)| (f, id >= FOE))
         .collect()
     }
-    /// The model of the ship nearby.
-    pub fn other_model(&self) -> Option<Model> {
-        Some(self.portrait(&self.other_tiles()))
-    }
     /// Tiles with a room in them, or with anything in them for an asteroid.
     fn other_tiles(&self) -> Vec<(IVec3, usize)> {
         let Some(o) = self.subject() else {
@@ -277,7 +225,7 @@ impl Sim {
         let read = self.read();
         let subject = self.subject().map(|o| (o.slot, o.flight.pos.distance(self.flight.pos)));
         if self.nav.subject != subject.map(|s| s.0) {
-            (self.nav.look, self.nav.survey, self.nav.pick) = (0., None, None);
+            (self.nav.look, self.nav.survey) = (0., None);
             self.nav.subject = subject.map(|s| s.0);
         }
         // Whatever the ship is locked onto gets a closer look, from bow to stern.
@@ -291,8 +239,7 @@ impl Sim {
                 false => 0.,
             };
         }
-        let shown = self.nav.close && self.page_open(crate::sensors::Page::Radar);
-        if !read || !self.system_sensor() || !shown {
+        if !read || !self.system_sensor() || !self.nav.close {
             (self.nav.look, self.nav.survey) = (0., None);
             return;
         }
@@ -321,202 +268,6 @@ impl Sim {
         }
         let (lo, hi) = (lo as f32 * 64. - 64., hi as f32 * 64. + 128.);
         lo + (hi - lo) * depth
-    }
-    /// The room of that ship that a place is in, or right beside.
-    fn other_room(&self, p: Vec3) -> Option<usize> {
-        let ship = &self.subject()?.ship;
-        ship.tile_pod(p)
-    }
-    /// The rooms on either side of a door over there.
-    pub fn other_sides(&self, door: usize) -> [Option<usize>; 2] {
-        let Some(h) = self.subject().and_then(|o| o.hatches.get(door)) else {
-            return [None; 2];
-        };
-        let out = [Vec3::X, Vec3::Y, Vec3::Z][h.axis] * 20.;
-        let c = h.center.as_vec3() + 0.5;
-        [-1., 1.].map(|k| self.other_room(c + out * k))
-    }
-    pub fn other_room_name(&self, pod: usize) -> &'static str {
-        self.subject().map_or("", |o| o.ship.pods[pod].spec.name)
-    }
-    /// Lowest and highest corner of one of its rooms, in tiles.
-    pub fn other_box(&self, pod: usize) -> Option<(Vec3, Vec3)> {
-        boxed(&self.other_tiles(), pod)
-    }
-    /// Kinds of parts that the layer shows, as far as the scan has got.
-    pub fn shown_entries(&self) -> Vec<&Entry> {
-        let Some(v) = self.survey_of_other() else { return Vec::new() };
-        let (layer, end) = (self.nav.layer, self.swept());
-        let wanted = |e: &&Entry| match layer {
-            _ if self.surveying_rock() => true,
-            Layer::All | Layer::Value => true,
-            Layer::Weapons => e.weapon,
-            Layer::Power => !e.weapon,
-            Layer::Crew | Layer::Doors => false,
-        };
-        let there = |e: &&Entry| e.parts.iter().any(|p| p.at.z < end);
-        v.entries.iter().filter(wanted).filter(there).collect()
-    }
-    /// The list beside the model.
-    pub fn scan_lines(&self) -> Vec<Line> {
-        let (Some(o), end) = (self.subject(), self.swept()) else {
-            return Vec::new();
-        };
-        match self.nav.layer {
-            Layer::Crew if !self.surveying_rock() => {
-                let mut rooms: Vec<(usize, usize, bool)> = Vec::new();
-                for (p, hostile) in self.located().into_iter().filter(|p| p.0.z < end) {
-                    let Some(pod) = self.other_room(p) else { continue };
-                    match rooms.iter_mut().find(|r| r.0 == pod) {
-                        Some(r) => (r.1, r.2) = (r.1 + 1, r.2 | hostile),
-                        None => rooms.push((pod, 1, hostile)),
-                    }
-                }
-                rooms.sort_unstable();
-                let line = |(pod, n, hot): (usize, usize, bool)| Line {
-                    name: o.ship.pods[pod].spec.name.into(),
-                    note: n.to_string(),
-                    hot,
-                    picks: vec![Pick::Room(pod)],
-                };
-                rooms.into_iter().map(line).collect()
-            }
-            Layer::Doors if !self.surveying_rock() => {
-                if !self.system_sensor() {
-                    return Vec::new();
-                }
-                let all = o.hatches.iter().enumerate();
-                let all = all.filter(|(_, h)| (h.center.z as f32) < end);
-                let line = |(i, h): (usize, &crate::hatch::Hatch)| {
-                    let name = match (h.outer, self.other_sides(i)) {
-                        (true, _) => "WAY IN",
-                        (_, [Some(p), _] | [_, Some(p)]) => o.ship.pods[p].spec.name,
-                        _ => "DOOR",
-                    };
-                    let note = match (h.dead, h.locked, h.closing) {
-                        (true, ..) => "BROKEN",
-                        (_, true, _) => "LOCKED",
-                        (.., true) => "SHUT",
-                        _ => "OPEN",
-                    };
-                    Line {
-                        name: name.into(),
-                        note: note.into(),
-                        hot: h.locked || h.dead,
-                        picks: vec![Pick::Door(i)],
-                    }
-                };
-                let mut all: Vec<Line> = all.map(line).collect();
-                // The ways in are what boarders look for.
-                all.sort_by_key(|l| l.name != "WAY IN");
-                all
-            }
-            layer => {
-                let money = layer == Layer::Value || self.surveying_rock();
-                let line = |e: &Entry| Line {
-                    name: e.name.into(),
-                    note: match money {
-                        true => format!("{:.0}", e.price),
-                        false => format!("{}/{}", e.whole, e.count),
-                    },
-                    hot: e.weapon,
-                    picks: e.parts.iter().filter(|p| p.at.z < end).map(|p| p.pick).collect(),
-                };
-                self.shown_entries().into_iter().map(line).collect()
-            }
-        }
-    }
-    /// The line of what is picked, and the first one shown.
-    pub fn listed_line(&self, all: &[Line]) -> (Option<usize>, usize) {
-        let pick = self.nav.pick;
-        let at = pick.and_then(|p| all.iter().position(|l| l.picks.contains(&p)));
-        (at, at.map_or(0, |k| (k + 1).saturating_sub(ROWS.1)))
-    }
-    /// Pick a line, or the next thing that it stands for.
-    pub(crate) fn pick_line(&mut self, n: usize) {
-        let all = self.scan_lines();
-        let Some(l) = all.get(n) else { return };
-        let at = l.picks.iter().position(|p| Some(*p) == self.nav.pick);
-        let next = at.map_or(0, |k| (k + 1) % l.picks.len());
-        self.nav.pick = l.picks.get(next).copied();
-    }
-    /// To the first of the next line.
-    pub(crate) fn next_line(&mut self, by: i32) {
-        let all = self.scan_lines();
-        if all.is_empty() {
-            return;
-        }
-        let at = self.listed_line(&all).0;
-        let at = at.map_or(if by < 0 { -1 } else { 0 }, |k| k as i32 + by);
-        let at = at.rem_euclid(all.len() as i32) as usize;
-        self.nav.pick = all[at].picks.first().copied();
-    }
-    /// The part that is picked, with what it is.
-    pub fn picked_part(&self) -> Option<(&Entry, &Part)> {
-        let pick = self.nav.pick?;
-        let all = &self.survey_of_other()?.entries;
-        all.iter().find_map(|e| Some((e, e.parts.iter().find(|p| p.pick == pick)?)))
-    }
-    /// Where something on that ship is, in its tiles.
-    pub fn spot_of(&self, pick: Pick) -> Option<Vec3> {
-        match pick {
-            Pick::Room(pod) => self.other_box(pod).map(|(a, b)| (a + b) * 0.5),
-            Pick::Door(i) => {
-                let h = self.subject()?.hatches.get(i)?;
-                Some((h.center.as_vec3() + 0.5) / 64.)
-            }
-            _ => {
-                let all = self.survey_of_other()?.entries.iter().flat_map(|e| &e.parts);
-                all.into_iter().find(|p| p.pick == pick).map(|p| p.at / 64.)
-            }
-        }
-    }
-    pub(crate) fn picked_at(&self) -> Option<Vec3> {
-        self.spot_of(self.nav.pick?)
-    }
-    /// What is under a place on the glass while it shows another ship, in columns and
-    /// rows.
-    pub(crate) fn scan_key(&self, u: f32, v: f32) -> Option<Key> {
-        let row = v as usize;
-        if u < crate::track::LEFT {
-            return match row {
-                _ if row >= crate::track::LIST.0 + crate::track::FEW => Some(Key::Close(false)),
-                _ => self.radar_pick(u, v).map(Key::Contact),
-            };
-        }
-        if u >= RIGHT {
-            if let Some(k) = row.checked_sub(LAYERS_AT).filter(|k| *k < 3) {
-                let right = u >= (RIGHT + 32.) * 0.5;
-                return Some(Key::Layer(LAYERS[k * 2 + right as usize].0));
-            }
-            let all = self.scan_lines();
-            let at = row.checked_sub(ROWS.0).filter(|k| *k < ROWS.1)?;
-            let at = at + self.listed_line(&all).1;
-            return (at < all.len()).then_some(Key::Entry(at));
-        }
-        let (m, end) = (self.other_model()?, self.swept());
-        let p = glam::Vec2::new(u, v) * 8.;
-        let mut picks: Vec<Pick> = self.scan_lines().into_iter().flat_map(|l| l.picks).collect();
-        picks.retain(|k| !matches!(k, Pick::Room(_)));
-        let near = picks.into_iter().filter_map(|k| {
-            let off = m.place(self.spot_of(k)?).0.distance(p);
-            (off < TOUCH).then_some((off, k))
-        });
-        if let Some(b) = near.min_by(|a, b| a.0.total_cmp(&b.0)) {
-            return Some(Key::Part(b.1));
-        }
-        if self.surveying_rock() {
-            return None;
-        }
-        // Or else the room there, the one nearest to the viewer.
-        let tiles = self.other_tiles().into_iter().filter_map(|(t, pod)| {
-            let mid = t.as_vec3() + 0.5;
-            let (at, near) = m.place(mid);
-            let hit = at.distance(p) < m.size * 0.6 && mid.z * 64. < end;
-            hit.then_some((near, pod))
-        });
-        let best = tiles.max_by(|a, b| a.0.total_cmp(&b.0))?;
-        Some(Key::Part(Pick::Room(best.1)))
     }
     /// Whether the thing nearby is an asteroid.
     pub fn surveying_rock(&self) -> bool {

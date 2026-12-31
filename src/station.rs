@@ -209,7 +209,7 @@ impl Sim {
         a.pos = a.ship.pods[0].mount.spawn.unwrap_or(a.pos);
         let run = a.run().expect("a run");
         let last = run.systems[run.goal_system()].name;
-        let text = format!("MAKE YOUR WAY TO {last}   /   CHART A COURSE ON THE MAP OF YOUR SHIP");
+        let text = format!("MAKE YOUR WAY TO {last}   /   PICK THE NEXT PLACE ON THE MAP OF YOUR SHIP");
         a.message = text.clone();
         a.remaining = 9.;
         if let Some(m) = &mut a.mate {
@@ -533,7 +533,7 @@ impl Sim {
             return Err("NOWHERE TO GO");
         }
         if self.goal().is_none() {
-            return Err("CHART A COURSE ON THE MAP AT THE SENSOR STATION");
+            return Err("PICK THE NEXT PLACE ON THE MAP AT THE SENSOR STATION");
         }
         self.held_up()?;
         let ship = match &self.other {
@@ -1001,8 +1001,8 @@ impl Sim {
         }
         if job.place == Place::Wreck {
             let idle = self.goal().is_none();
-            let next = idle.then_some("WHEN YOU ARE DONE, CHART A COURSE ON THE MAP");
-            let to = idle.then_some("CHART A COURSE TO AN OUTPOST ON THE MAP FOR YOUR CONTAINERS");
+            let next = idle.then_some("WHEN YOU ARE DONE, PICK THE NEXT PLACE ON THE MAP");
+            let to = idle.then_some("PICK AN OUTPOST ON THE MAP FOR YOUR CONTAINERS");
             let Some(h) = job.haul.as_ref().filter(|_| !self.at_site()) else {
                 return next;
             };
@@ -1019,9 +1019,9 @@ impl Sim {
         Some(if self.takings().0 > 0. || self.on_offer().0 > 0. {
             "SELL YOUR SCRAP TO THE BUYER"
         } else if self.goal().is_none() && self.slot == 1 {
-            "LOOK AT THE CONTRACTS, OR BOARD YOUR SHIP AND CHART A COURSE"
+            "LOOK AT THE CONTRACTS, OR BOARD YOUR SHIP AND PICK THE NEXT PLACE"
         } else if self.goal().is_none() {
-            "CHART A COURSE ON THE MAP AT THE SENSOR STATION"
+            "PICK THE NEXT PLACE ON THE MAP AT THE SENSOR STATION"
         } else if self.slot == 1 && job.bridge.fits() {
             "BOARD YOUR SHIP   /   THROUGH THE AIRBRIDGE AT THE AIRLOCK"
         } else if self.slot == 1 {

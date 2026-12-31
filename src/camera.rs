@@ -49,6 +49,8 @@ pub enum Feed {
     Drone(usize),
     /// A page of the sensor station.
     Page(Page),
+    /// The camera in a room, by pod.
+    Room(usize),
 }
 /// A desk with screens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -89,11 +91,11 @@ impl Sim {
             // Everything there is. Hull cameras come first, as at the helm.
             let hull = self.cameras().into_iter().map(Feed::Hull);
             let nav = self.ship.pods.iter().any(|p| p.mount.nav.is_some());
-            // The rest are of no use without somebody at the glass.
-            let pages = PAGES.iter().take(3).filter(|_| nav).map(|p| Feed::Page(p.0));
+            let pages = PAGES.iter().filter(|_| nav).map(|p| Feed::Page(p.0));
+            let rooms = self.ship.eyes.iter().map(|e| Feed::Room(e.pod));
             let all = hull.chain(pages).chain(self.first_feed());
             let all = all.chain(self.feeds(Desk::Guns));
-            return all.chain(self.feeds(Desk::Drones)).collect();
+            return all.chain(self.feeds(Desk::Drones)).chain(rooms).collect();
         }
         if desk == Desk::Helm {
             return self.cameras().into_iter().map(Feed::Hull).collect();
@@ -174,8 +176,7 @@ impl Sim {
                 self.wrist_view().filter(|_| lit)
             }
             Feed::Drone(k) => self.drone_view(k),
-            // Only one of the pages has a picture in it.
-            Feed::Page(Page::Camera) => self.room_view(self.chosen()?),
+            Feed::Room(pod) => self.room_view(pod),
             Feed::Page(_) => None,
             Feed::Gun(k) => {
                 let g = &self.guns[k];
@@ -265,6 +266,7 @@ impl Sim {
             Feed::Wrist => format!("{} ARM", n + 1),
             Feed::Gun(k) => format!("{} {}", n + 1, self.guns[k].nick()),
             Feed::Drone(_) => format!("{} DRONE", n + 1),
+            Feed::Room(pod) => format!("{} {}", n + 1, self.room_name(pod)),
             Feed::Page(p) => {
                 let name = PAGES.iter().find(|q| q.0 == p).map_or("", |q| q.1);
                 format!("{} {name}", n + 1)
