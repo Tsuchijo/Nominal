@@ -70,8 +70,8 @@ impl Supply {
             Supply::Short => "SHORT",
             Supply::Open => "OPEN",
             Supply::Backup => "SPARE",
-            Supply::Pumped => "PUMPED",
-            Supply::Vented => "VENTED",
+            Supply::Pumped => "PUMP",
+            Supply::Vented => "VENT",
         }
     }
 }
@@ -133,6 +133,11 @@ fn trouble(ship: &Ship, plant: usize) -> Option<&'static str> {
     (fuel <= 1e-6).then_some("NO FUEL")
 }
 impl Sim {
+    /// A pressure as a share of what is usual aboard, in percent.
+    pub fn air_share(&self, pressure: f32) -> u32 {
+        let full = self.cabin.as_ref().map_or(0.2, |c| c.air.settings.full);
+        (pressure / full * 100.).round() as u32
+    }
     /// One tick of every plant aboard.
     pub(crate) fn replenish(&mut self, cabin: &mut Cabin) {
         let plants: Vec<usize> = (0..self.ship.pods.len())

@@ -718,7 +718,7 @@ fn drone(h: &mut Hud, s: &Sim) {
             (_, true) => ("OPEN TO SPACE", "CLOSE AND FILL IT"),
             _ => ("CLOSED", "EMPTY AND OPEN IT"),
         };
-        h.line(2, 51, 4, &format!(" BAY {state}   {air:.2} ATM "));
+        h.line(2, 51, 4, &format!(" BAY {state}   {air:.2} ATM   {} % ", s.air_share(air)));
         h.line(2, 49, 3, &format!(" R   {act} "));
     }
     let Some(k) = s.my_drone() else {
@@ -1622,7 +1622,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             }
             if let Some(p) = s.pressure().filter(|_| s.bay().is_some()) {
                 let low = p < 0.15;
-                h.line(2, 51, if low { 2 } else { 4 }, &format!(" AIR {p:.2} ATM "));
+                h.line(2, 51, if low { 2 } else { 4 }, &format!(" AIR {p:.2} ATM   {} % ", s.air_share(p)));
             }
             if s.crew.suited {
                 let t = s.crew.tank.ceil() as u32;
@@ -2658,9 +2658,12 @@ fn valves(h: &mut Hud, s: &Sim) {
             Supply::Good | Supply::Filling | Supply::Pumped => 1,
             _ => 5,
         };
-        let valve = if v.open { "OPEN" } else { "SHUT" };
+        let valve = if v.open { "ON" } else { "OFF" };
         let name = s.ship.pods[v.pod].spec.name;
-        let text = format!(" {valve}  {name:12.12} {:.2} {}", v.air, v.supply.label());
+        // Without the zero, or it does not fit.
+        let air = format!("{:.2}", v.air);
+        let air = air.trim_start_matches('0');
+        let text = format!(" {valve:3} {name:12.12} {air} {:3}% {}", s.air_share(v.air), v.supply.label());
         h.screen(5, TOP + n, style, &text);
     }
     if pages > 1 {

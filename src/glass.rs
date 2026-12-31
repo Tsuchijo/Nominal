@@ -76,7 +76,7 @@ fn air(s: &Sim, pod: usize) -> (String, bool) {
                 v.supply,
                 Supply::Good | Supply::Filling | Supply::Backup | Supply::Pumped
             );
-            let text = format!("AIR {:.2} {}", v.air, v.supply.label());
+            let text = format!("{:.2} {}% {}", v.air, s.air_share(v.air), v.supply.label());
             (text, !calm || v.air < LOW && v.supply != Supply::Pumped)
         }
         None => ("NO AIR HELD".into(), false),
@@ -399,7 +399,7 @@ fn camera(h: &mut Hud, s: &Sim, pod: usize) {
         ID,
         20,
         style,
-        &format!(" {:14.14}{air:>16.16}", s.room_name(pod)),
+        &format!(" {:14.14} {air:>15.15}", s.room_name(pod)),
     );
     let fire = if s.burning(pod) { "FIRE" } else { "" };
     let style = if fire.is_empty() { 1 } else { 5 };
@@ -571,7 +571,7 @@ pub fn ship(h: &mut Hud, s: &Sim) {
             }
             if s.system_sensor() {
                 let air = o.cabin.as_ref().map_or(0., |c| c.air.pressure(pod));
-                all.push((air < LOW, "AIR", format!("{air:.2}")));
+                all.push((air < LOW, "AIR", format!("{air:.2} {}%", s.air_share(air))));
                 let on = o.ship.supply && !o.ship.tripped && o.ship.pods[pod].connected;
                 all.push((!on, "POWER", if on { "ON" } else { "OFF" }.into()));
             }
