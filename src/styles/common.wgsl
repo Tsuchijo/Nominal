@@ -498,7 +498,7 @@ fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
         return c0;
     }
     var c=select(c0,RIM,pane>1.)*shadowed(pane_q);
-    let own=c;
+    let own=c;let fed=feed;
     deck=0u;feed=0.;
     let r=reflect(d,pane_n);
     let f=.016+.5*pow(1.-max(0.,dot(-d,pane_n)),5.);
@@ -507,6 +507,8 @@ fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
     let g=pane_q-vec2f(-.45,-.62);
     c+=vec3f(.022,.023,.025)*exp(-dot(g*vec2f(1.6,3.2),g*vec2f(1.6,3.2)));
     extra=c-own;
+    // air() has to know that this is the picture of a camera, and look from there too.
+    feed=fed;
     return c;
 }
 // A page of a console, set in type by paint.rs.

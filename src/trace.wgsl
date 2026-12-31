@@ -2006,7 +2006,9 @@ fn air_one(id:vec2u){
     sample_color=visors(sample_color,ray_o,ray_d);
     sample_color=hazy(sample_color,ray_o,ray_d);
     // Dust and gates are drawn as soft lines in front of whatever is behind.
-    for(var k=0u;k<u32(cam.glow.x);k++){
+    // Screens show them as their cameras see them, but not on the rim.
+    let rim=feed>0.&&((a.w>>9u)&3u)==2u;
+    for(var k=0u;k<select(u32(cam.glow.x),0u,rim);k++){
         let a=cam.sparks[2u*k];let b=cam.sparks[2u*k+1u];
         let u=b.xyz-a.xyz;let w=ray_o-a.xyz;
         let uu=dot(u,u);let ud=dot(u,ray_d);let uw=dot(u,w);let dw=dot(ray_d,w);
