@@ -10,8 +10,9 @@
 //! more do when there is nothing else. They never open a door between air and space, and keep
 //! out of airlocks that are in use. With nothing else to do they bring supplies from the
 //! storage rooms, hangars and crates to the slots that are labelled for them. They hear
-//! from their station by radio, and stay where they are without its router. One at a time goes into a hangar for metal and ice,
-//! through the lock in front of it, which it empties and fills as people do.
+//! from their station by radio, and stay where they are without its router. They get into hangars from
+//! outside, or without a flap one at a time through the lock in front of it. They can be
+//! destroyed, and the station builds new ones: see bots/loss.rs.
 use crate::{
     airlock::Phase,
     asteroid::{ICE, METAL},
@@ -28,6 +29,8 @@ use crate::{
     CELLS,
 };
 use glam::{IVec3, Quat, Vec3};
+mod loss;
+pub use loss::{COST, REBUILD};
 /// Bots in one station.
 pub const CREW: usize = 3;
 /// Width, height and length in cells. The nose is at z = 0.
@@ -112,6 +115,8 @@ pub enum Task {
     Stow(usize),
     /// Into the gun with this pod.
     Load(usize),
+    /// Scrap for new bots into the station with this pod.
+    Scrap(usize),
     Seal(Vec3),
     Weld(IVec3),
     /// Somebody else has to be done first.
@@ -137,6 +142,12 @@ pub struct Bot {
     pub arc: Option<Vec3>,
     /// The damage that it is on its way to, or fetching something for.
     aim: Option<Vec3>,
+    /// 1 is whole. Whether it was destroyed, and how much of the next one is made.
+    pub health: f32,
+    pub lost: bool,
+    pub built: f32,
+    /// It is after scrap for the station.
+    scrap: bool,
     /// The gun that it loads, or fetches a case for.
     gun: Option<usize>,
     /// That is a leak it sees to, or fetches foam for.
@@ -210,6 +221,8 @@ pub struct Bots {
     out: bool,
     /// Whether somebody looked for a way outside in vain, in this tick.
     lost: bool,
+    /// Tonnes of scrap to make new ones of.
+    pub scrap: f32,
     /// A router is down.
     pub deaf: bool,
 }
@@ -231,7 +244,10 @@ impl Bots {
         };
         match self.all.is_empty() {
             true => Vec::new(),
-            false => std::iter::once(head).chain(self.all.iter().map(one)).collect(),
+            false => {
+                let state = |b: &Bot| [b.health, b.built, self.scrap, b.lost as u32 as f32, 0., 0.];
+                std::iter::once(head).chain(self.all.iter().flat_map(|b| [one(b), state(b)])).collect()
+            }
         }
     }
     /// Damage that they know of, and how much of it they cannot get to.
@@ -244,6 +260,43 @@ impl Bots {
     }
 }
 impl Bot {
+    /// One in its bay, at `pos`.
+    fn new(home: usize, bay: usize, pos: Vec3, out: Vec3) -> Self {
+        Self {
+            home,
+            bay,
+            pos,
+            velocity: Vec3::ZERO,
+            turn: crate::camera::level(out),
+            task: Task::Docked,
+            load: None,
+            cube: None,
+            lag: 0.,
+            chips: Vec::new(),
+            arc: None,
+            aim: None,
+            gun: None,
+            leak: false,
+            path: Vec::new(),
+            goal: None,
+            stuck: 0.,
+            wait: 0.,
+            vain: 0.,
+            worked: false,
+            cleared: false,
+            doors: Vec::new(),
+            walk: None,
+            pause: 0.,
+            up: Vec3::Y,
+            cling: 0.,
+            edge: 0.,
+            across: None,
+            health: 1.,
+            lost: false,
+            built: 0.,
+            scrap: false,
+        }
+    }
     pub fn has(&self, foam: bool) -> bool {
         self.load.is_some_and(|l| l.left > 0 && if foam { l.spec().foam } else { l.spec().plate })
     }
@@ -257,7 +310,7 @@ impl Bot {
             Task::Docked => "IN ITS BAY",
             Task::Home => "COMING BACK",
             Task::Fetch(_) | Task::Take(..) | Task::Unpack(..) | Task::Cross(_) => "FETCHING",
-            Task::Feed(_) => "HAULING",
+            Task::Feed(_) | Task::Scrap(_) => "HAULING",
             Task::Stow(_) => "STOWING",
             Task::Load(_) => "LOADING GUNS",
             Task::Seal(_) => "SEALING",
@@ -384,40 +437,12 @@ impl Sim {
         for home in homes {
             for bay in 0..CREW {
                 let Some((pos, out)) = self.bot_bay(home, bay) else { return };
-                all.push(Bot {
-                    home,
-                    bay,
-                    pos,
-                    velocity: Vec3::ZERO,
-                    turn: crate::camera::level(out),
-                    task: Task::Docked,
-                    load: None,
-                    cube: None,
-                    lag: 0.,
-                    chips: Vec::new(),
-                    arc: None,
-                    aim: None,
-                    gun: None,
-                    leak: false,
-                    path: Vec::new(),
-                    goal: None,
-                    stuck: 0.,
-                    wait: 0.,
-                    vain: 0.,
-                    worked: false,
-                    cleared: false,
-                    doors: Vec::new(),
-                    walk: None,
-                    pause: 0.,
-                    up: Vec3::Y,
-                    cling: 0.,
-                    edge: 0.,
-                    across: None,
-                });
+                all.push(Bot::new(home, bay, pos, out));
             }
         }
         let bays: Vec<(usize, usize)> = all.iter().map(|b| (b.home, b.bay)).collect();
         self.bots.all = all;
+        self.bots.scrap = loss::FIRST;
         self.bots.chutes.clear();
         for (home, bay) in bays {
             self.fit_chute(home, bay);
@@ -478,6 +503,7 @@ impl Sim {
             return;
         }
         self.check_ship();
+        self.step_wrecked();
         let held = [self.carry, self.mate.as_ref().and_then(|m| m.carry)];
         for (n, i) in self.items.iter_mut().enumerate() {
             i.lying = if i.slot.is_some() || held.contains(&Some(n)) { 0. } else { i.lying + DT };
@@ -526,6 +552,10 @@ impl Sim {
     }
     fn step_bot(&mut self, k: usize, b: &mut Bot, free: bool) {
         b.arc = None;
+        if b.lost {
+            return self.shut_behind(b);
+        }
+        self.wear_bot(b);
         if !b.chips.is_empty() {
             let (back, worked) = self.land_chips(&mut b.chips);
             b.worked |= worked;
@@ -701,6 +731,7 @@ impl Sim {
                 }
             }
             Task::Load(g) => self.feed_gun(k, b, g),
+            Task::Scrap(home) => self.drop_scrap(k, b, home),
             Task::Seal(at) => self.seal_leak(k, b, at),
             Task::Weld(at) => self.weld_spot(k, b, at),
         }
@@ -708,7 +739,7 @@ impl Sim {
     /// Whether they bring over what is bought.
     pub(crate) fn bots_deliver(&self) -> bool {
         let o = self.bots.orders;
-        o.auto && o.tidy && self.bots.all.iter().any(|b| self.bots_live(b.home))
+        o.auto && o.tidy && self.bots.all.iter().any(|b| !b.lost && self.bots_live(b.home))
     }
     /// Through the airbridge for something that was bought, and back again.
     fn fetch_across(&mut self, k: usize, b: &mut Bot, kind: usize) {
@@ -943,7 +974,7 @@ impl Sim {
             .filter(|(n, b)| *n != k && !matches!(b.task, Task::Stow(_) | Task::Home | Task::Docked))
             .filter_map(|(_, b)| b.aim)
             .collect();
-        (b.aim, b.leak, b.gun) = (None, false, None);
+        (b.aim, b.leak, b.gun, b.scrap) = (None, false, None, false);
         let mut wait = false;
         if o.auto || self.bots.sent {
             // Air first.
@@ -962,6 +993,13 @@ impl Sim {
                 if let Some(t) = self.supplied(k, b, true, at) {
                     b.leak = true;
                     return if t == Task::Wait { Task::Seal(at) } else { t };
+                }
+            }
+            // One that is lost comes before the rest.
+            if self.bots.all.iter().any(|b| b.lost) {
+                if let Some(t) = self.fetch_scrap(k, b, &others) {
+                    b.scrap = true;
+                    return t;
                 }
             }
             // One of them keeps the guns loaded while the others mend.
@@ -1034,6 +1072,10 @@ impl Sim {
                 if let Some(t) = self.rearm(k, b, &others) {
                     return t;
                 }
+            }
+            if let Some(t) = self.fetch_scrap(k, b, &others) {
+                b.scrap = true;
+                return t;
             }
             // A cube is on its way to where it is of use.
             if let Some(ore) = b.cube.as_ref().and_then(|w| self.press_takes(w)) {
@@ -1579,11 +1621,11 @@ impl Sim {
         let shut = |p: usize| self.cabin.as_ref().is_some_and(|c| c.shunned(p));
         let here = self.ship.tile_pod(from);
         let enters = |p: usize| here == Some(p) || p == l.pod || !shut(p);
-        self.way(from, to, (GIRTH + 1., 3), |i| self.bot_door(i) || self.beside(i).contains(&l.pod) && !self.hatches[i].outer, enters)
+        self.way_past(from, to, (GIRTH + 1., 3), self.shuns(from), |i| self.bot_door(i) || self.beside(i).contains(&l.pod) && !self.hatches[i].outer, enters)
     }
     fn bay_way(&self, from: Vec3, to: Vec3, l: BayLock, plan: bool) -> Vec<Vec3> {
         let enters = |p: usize| p == l.pod || self.cabin.as_ref().is_some_and(|c| !c.air.holds(p));
-        self.way(from, to, (GIRTH + 1., 3), |i| i == l.outer && (plan || self.lock_dry(l)), enters)
+        self.way_past(from, to, (GIRTH + 1., 3), self.shuns(from), |i| i == l.outer && (plan || self.lock_dry(l)), enters)
     }
     /// Whether the outer door of a lock may be opened, and its inner ones.
     fn lock_dry(&self, l: BayLock) -> bool {
@@ -1875,7 +1917,7 @@ impl Sim {
         }
         let here = self.ship.tile_pod(from);
         let enters = |p: usize| here == Some(p) || self.cabin.as_ref().is_none_or(|c| !c.shunned(p));
-        self.way(from, to, (GIRTH + 1., 3), |i| self.bot_door(i), enters)
+        self.way_past(from, to, (GIRTH + 1., 3), self.shuns(from), |i| self.bot_door(i), enters)
     }
     /// Whether they may go through a door. Low air behind it is all right, if they are
     /// told to. A room where it is critical would take the air out of the next one, so
@@ -1995,6 +2037,12 @@ impl Sim {
             self.hover(k, b);
             return Trip::There;
         };
+        // A fire broke out on the way.
+        if self.too_hot(next) && !self.too_hot(b.pos) {
+            b.stop();
+            self.hover(k, b);
+            return Trip::Going;
+        }
         self.open_for(b, next);
         let way = next - b.pos;
         let most = if b.load.is_some() { SPEED.1 } else { SPEED.0 };
@@ -2086,7 +2134,8 @@ impl Sim {
     }
     fn push_bot(&mut self, k: usize, b: &mut Bot, want: Vec3) {
         let mut want = want;
-        // Out of the way of people and of each other.
+        // Out of the flames, and out of the way of people and of each other.
+        want += self.off_flames(b.pos);
         let bots = self.bots.all.iter().enumerate().filter(|o| o.0 != k && o.1.task != Task::Docked);
         let bots = bots.map(|(_, o)| (o.pos, 12.));
         // It squeezes past whoever stands in a doorway.

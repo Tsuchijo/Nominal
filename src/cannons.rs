@@ -196,6 +196,9 @@ impl Sim {
         if self.hit_drone(from, end, (PULSE_WIDTH.get(), PULSE_DEPTH.get())) {
             (hit, what) = (None, Some("DRONE"));
         }
+        if self.hit_bot(from, end, 1.5, PULSE_HARM.get()).is_some() {
+            (hit, what) = (None, Some("REPAIR BOT"));
+        }
         for (who, part, t) in self.people_on(muzzle, muzzle + dir * far, 1.5) {
             if who != self.id {
                 self.wound(who, part, PULSE_HARM.get(), true, "A PULSE LASER");

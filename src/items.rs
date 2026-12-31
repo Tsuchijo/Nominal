@@ -178,6 +178,8 @@ pub enum Offer {
     Swap(usize),
     /// Metal or ice into a crafter.
     Feed(usize),
+    /// Scrap into the station of the repair bots.
+    Scrap,
     /// Into the drone ahead.
     Drone(usize),
     Rewire,
@@ -253,7 +255,7 @@ impl Sim {
             Tool::Hands => self.back?.kind,
             t => catalog().items.iter().position(|i| i.tool == Some(t))?,
         };
-        if let Some(p) = self.free_socket().filter(|_| hands && catalog().items[kind].breather) {
+        if let Some(p) = self.free_socket().filter(|_| hands && catalog().items[kind].ported()) {
             return socket(p);
         }
         // Those come first.
@@ -361,10 +363,10 @@ impl Sim {
                 return Some(Offer::Load(g));
             }
         }
-        if let Some(p) = self.free_socket().filter(|_| item.spec().breather) {
+        if let Some(p) = self.free_socket().filter(|_| item.spec().ported()) {
             return Some(Offer::Fit(p));
         }
-        if let Some(u) = self.aimed_unit().filter(|_| item.spec().tank) {
+        if let Some(u) = self.aimed_unit().filter(|u| self.units[*u].takes(item.spec())) {
             return Some(Offer::Swap(u));
         }
         if item.spec().seal {
@@ -375,6 +377,9 @@ impl Sim {
         }
         if let Some(k) = self.crafter_wants(item) {
             return Some(Offer::Feed(k));
+        }
+        if self.station_wants(item) {
+            return Some(Offer::Scrap);
         }
         if let Some(k) = self.drone_wants(item.spec()) {
             return Some(Offer::Drone(k));
@@ -489,8 +494,10 @@ impl Sim {
             }
             Offer::Wear => self.wear(i),
             Offer::Fit(p) => {
-                let left = self.items[i].fill.map_or(crate::backup::TANK, |n| n as f32);
-                if self.fit_unit(p, left) {
+                let kind = self.items[i].kind;
+                let most = crate::pack::full(self.items[i].spec()).unwrap_or(0);
+                let left = self.items[i].fill.unwrap_or(most) as f32;
+                if self.fit_unit(p, kind, left) {
                     self.remove_item(i);
                 } else {
                     self.carry = Some(i);
@@ -498,6 +505,7 @@ impl Sim {
             }
             Offer::Swap(u) => self.swap_tank(u, i),
             Offer::Feed(k) => self.feed(i, k),
+            Offer::Scrap => self.feed_station(i),
             Offer::Drone(k) => {
                 let item = self.remove_item(i);
                 self.supply_drone(k, &item);

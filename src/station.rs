@@ -414,7 +414,7 @@ impl Sim {
             (i.fill, i.wire) = (None, None);
         }
         for u in &mut self.units {
-            u.left = crate::backup::TANK;
+            u.left = u.full();
         }
     }
     /// One tick of the station or the trip. Runs last, so that nothing else has

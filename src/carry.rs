@@ -126,7 +126,7 @@ impl Sim {
         }
         match place {
             1 => Ok((i, 1)),
-            4 if spec.plate || spec.charge || spec.seal || spec.breather => Ok((i, 4)),
+            4 if spec.plate || spec.charge || spec.seal || spec.ported() => Ok((i, 4)),
             4 => Err(format!("{name}   /   DOES NOT GO ON YOUR BACK")),
             5..=6 if spec.pocket => Ok((i, place)),
             5..=6 => Err(format!("{name}   /   TOO LARGE FOR A POCKET")),

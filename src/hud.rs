@@ -1307,7 +1307,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             };
             let used = s.back.is_some_and(|p| match p.spec() {
                 i if i.plate => s.tool == Tool::Weld,
-                i if i.breather => s.free_socket().is_some(),
+                i if i.ported() => s.free_socket().is_some(),
                 i if i.seal => s.aimed_doorway().is_some_and(|h| s.sealable(h).is_ok()),
                 _ => s.aimed_wall().is_some(),
             });
@@ -1447,10 +1447,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
                         Offer::Wear => " PUT IT ON YOUR BACK ".to_owned(),
                         Offer::Fit(_) => " FIT IT TO THE PORT ".to_owned(),
+                        Offer::Swap(u) if !s.units[u].breather() => " REFILL IT WITH FOAM ".to_owned(),
                         Offer::Swap(_) => " REPLACE THE TANK ".to_owned(),
                         Offer::Feed(k) => {
                             format!(" PUT THE {} IN ", nominal::asteroid::ORES[k].name)
                         }
+                        Offer::Scrap => " PUT THE SCRAP IN   /   FOR NEW BOTS ".to_owned(),
                         Offer::Drone(k) => format!(" LOAD DRONE {} ", k + 1),
                         Offer::Rewire => " RESTOCK WIRE ".to_owned(),
                         Offer::Rearm => " TAKE THE ROUNDS ".to_owned(),
@@ -1536,13 +1538,19 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     (2, "TANK EMPTY".to_owned())
                 } else if !u.ready {
                     (2, format!("NO POWER   /   {time}"))
+                } else if !u.breather() {
+                    match u.rooms {
+                        0 => (4, format!("COVERS {:.0} % OF THE ROOM   /   {:.0} % FOAM", s.coverage(u.port) * 100., u.left / u.full() * 100.)),
+                        _ => (3, format!("PUTTING OUT A FIRE   /   {:.0} % FOAM", u.left / u.full() * 100.)),
+                    }
                 } else if u.rooms == 0 {
                     (4, format!("STANDBY   /   {time} FOR ONE ROOM"))
                 } else {
                     let many = if u.rooms == 1 { "" } else { "S" };
                     (3, format!("{} ROOM{many}   /   {time} LEFT", u.rooms))
                 };
-                h.center(51, style, &format!(" LIFE SUPPORT   /   {state} "));
+                let name = if u.breather() { "LIFE SUPPORT" } else { "FIRE SUPPRESSION" };
+                h.center(51, style, &format!(" {name}   /   {state} "));
                 h.center(47, 4, " CLICK TO TAKE IT DOWN ");
             } else if let Some(pod) = s.aimed_crafter() {
                 use nominal::craft::State;
@@ -1570,8 +1578,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     h.center(45, 4, " CLICK TO MAKE SOMETHING ELSE ");
                 }
             } else if let Some(pod) = s.aimed_socket() {
-                if s.back.is_some_and(|p| p.spec().breather) && s.free_socket().is_some() {
-                    h.center(47, 3, " 4   FIT EMERGENCY LIFE SUPPORT ");
+                if let Some(p) = s.back.filter(|p| p.spec().ported() && s.free_socket().is_some()) {
+                    let covers = match p.spec().quencher {
+                        true => format!("   /   COVERS {:.0} % OF THE ROOM", s.coverage(pod) * 100.),
+                        false => String::new(),
+                    };
+                    h.center(47, 3, &format!(" 4   FIT {}{covers} ", p.spec().name));
                 }
                 if s.socket_live(pod) {
                     h.center(51, 4, " POWER PORT   /   LIVE ");
@@ -2587,10 +2599,17 @@ fn bots(h: &mut Hud, s: &Sim) {
             (Some(l), Some(n)) if l.spec().foam => format!("FOAM {n:3} %"),
             (Some(l), Some(n)) if l.spec().plate => format!("PLATE {n:3} %"),
             (Some(l), _) => l.spec().name.clone(),
+            _ if bot.health < 0.95 => format!("HULL {:3.0} %", bot.health * 100.),
             _ => String::new(),
         };
-        let style = if matches!(bot.task, Task::Docked) { 1 } else { 4 };
-        line(21 + k, style, &format!(" {}  {:13}{load:>13}", k + 1, if s.ship.pods[bot.home].deaf { "NO SIGNAL" } else { bot.doing() }));
+        let (style, doing, load) = match bot.task {
+            _ if bot.lost && bot.built > 0. => (5, "REBUILDING", format!("{:3.0} %", bot.built * 100.)),
+            _ if bot.lost => (5, "DESTROYED", if b.scrap < nominal::bots::COST { "NEEDS SCRAP".into() } else { "NEXT".into() }),
+            _ if s.ship.pods[bot.home].deaf => (4, "NO SIGNAL", load),
+            Task::Docked => (1, bot.doing(), load),
+            _ => (4, bot.doing(), load),
+        };
+        line(21 + k, style, &format!(" {}  {doing:13}{load:>13}", k + 1));
     }
 }
 /// What is aboard, and how much of it there should be. The places to touch are in depot.rs.

@@ -557,6 +557,7 @@ impl Sim {
     /// Burn everyone in the way of the beam except whoever aims it.
     fn scorch(&mut self, line: (Vec3, Vec3), far: f32, harm: f32) {
         let end = line.0 + line.1 * far;
+        self.hit_bot(self.global(line.0), self.global(end), BEAM_WIDTH.get(), harm);
         for (who, part, _) in self.people_on(line.0, end, BEAM_WIDTH.get()) {
             if who == self.id {
                 continue;
@@ -654,6 +655,13 @@ impl Sim {
             }
             // Point defense shells burst before they do any harm.
             if !s.quiet && self.hit_drone(from, s.pos, s.bite()) && !s.slug {
+                return false;
+            }
+            let harm = crate::arms::wounds(s).0;
+            if let Some(t) = self.hit_bot(from, s.pos, s.radius, harm).filter(|_| !s.slug) {
+                if s.bomb {
+                    self.go_off(from + (s.pos - from) * t, None);
+                }
                 return false;
             }
             self.speed_on(s, from);

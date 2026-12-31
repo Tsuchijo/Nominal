@@ -273,6 +273,16 @@ mass = 0.05
 color = [0.62, 0.66, 0.68]
 breather = true
 
+# Fitted to a power port as well. It puts out fires by itself, with foam.
+[[item]]
+id = "QUENCHER"
+name = "FIRE SUPPRESSION UNIT"
+size = "small"
+width = 10
+mass = 0.05
+color = [0.55, 0.03, 0.02]
+quencher = true
+
 [[item]]
 id = "AIR_TANK"
 name = "OXYGEN TANK"

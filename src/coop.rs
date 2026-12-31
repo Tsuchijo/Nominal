@@ -366,7 +366,7 @@ impl Sim {
             }
         }
         for u in &self.units {
-            add(&[u.port as f32, u.left]);
+            add(&[u.port as f32, u.left, u.kind as f32]);
         }
         for t in &self.ordnance.torpedoes {
             add(&t.pos.to_array());

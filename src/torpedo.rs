@@ -473,6 +473,9 @@ impl Sim {
             if self.hit_drone(from, f.pos, if f.splinter { (3., 0.8) } else { (f.bite.0.min(8.), f.bite.1.min(1.8)) }) {
                 return false;
             }
+            if self.hit_bot(from, f.pos, f.swath.min(1.), f.harm).is_some() {
+                return false;
+            }
             // What passes some way off does nothing to those behind a wall.
             let bare = |(id, part, _, at): &(usize, Part, f32, Vec3)| {
                 let body = folk.iter().find(|b| b.0 == *id).expect("one of them");

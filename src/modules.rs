@@ -578,6 +578,9 @@ pub struct ItemSpec {
     /// Emergency life support, worn on the back and fitted to a power port.
     #[serde(default)]
     pub breather: bool,
+    /// Puts out fires by itself. Worn and fitted like that, and refilled with foam.
+    #[serde(default)]
+    pub quencher: bool,
     /// A fresh tank for it.
     #[serde(default)]
     pub tank: bool,
@@ -611,6 +614,12 @@ pub struct ItemSpec {
     pub keep: usize,
     /// A suit tool, which goes on the belt when taken.
     pub tool: Option<crate::sim::Tool>,
+}
+impl ItemSpec {
+    /// Whether it hangs on a power port.
+    pub fn ported(&self) -> bool {
+        self.breather || self.quencher
+    }
 }
 /// The group of parts that only stations have. Just the workshop offers them.
 pub const STATION: &str = "STATION";

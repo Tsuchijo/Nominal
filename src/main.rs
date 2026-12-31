@@ -1667,8 +1667,8 @@ impl Game {
                 chips.push((at, turn, look));
             }
         }
-        let own = s.bots.all.iter().map(|b| (s.slot, b));
-        for (slot, b) in own.chain(s.others().flat_map(|o| o.bots.all.iter().map(|b| (o.slot, b)))) {
+        let own = s.bots.all.iter().filter(|b| !b.lost).map(|b| (s.slot, b));
+        for (slot, b) in own.chain(s.others().flat_map(|o| o.bots.all.iter().filter(|b| !b.lost).map(|b| (o.slot, b)))) {
             for c in &b.chips {
                 let (at, turn) = match link(slot) {
                     Some(l) => (l.back(c.pos()), l.turn.inverse()),
@@ -1991,8 +1991,8 @@ impl Game {
         let bridge = bridge.map(move |(p, q, size, at)| (p, q, size, tube + at));
         // Bots, each with its plate.
         let model = tube + nominal::bridge::BYTES;
-        let own = s.bots.all.iter().map(|b| (None, b));
-        let theirs = s.others().flat_map(|o| o.bots.all.iter().map(|b| (Some(o.slot), b)));
+        let own = s.bots.all.iter().filter(|b| !b.lost).map(|b| (None, b));
+        let theirs = s.others().flat_map(|o| o.bots.all.iter().filter(|b| !b.lost).map(|b| (Some(o.slot), b)));
         let mut bots: Vec<_> = Vec::new();
         for (slot, b) in own.chain(theirs) {
             let l = slot.and_then(link);
@@ -4915,7 +4915,7 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
             let kind = nominal::modules::item("BREATHER").unwrap();
             if view == "breather" {
-                s.fit_unit(port, 512.);
+                s.fit_unit(port, kind, 512.);
             } else {
                 s.back = Some(nominal::pack::Pack { kind, left: 512 });
             }

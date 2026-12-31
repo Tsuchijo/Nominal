@@ -900,7 +900,11 @@ impl Ears {
         }
         for (k, u) in s.units.iter().enumerate().filter(|(_, u)| u.ready && u.left > 0.) {
             let at = ship.pods.get(u.port).map_or(s.pos, |p| p.center);
-            self.hold(s, "breather_run", k, self.cell(s, at), 1., 1.);
+            match u.breather() {
+                true => self.hold(s, "breather_run", k, self.cell(s, at), 1., 1.),
+                false if u.rooms > 0 => self.hold(s, "tool_extinguisher", 1 + k, self.cell(s, at), 1., 0.8),
+                false => {}
+            }
         }
         for c in &s.care {
             self.hold(s, "surgeon_work", c.pod, self.cell(s, ship.pods[c.pod].center), 1., 1.);

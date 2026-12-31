@@ -40,6 +40,8 @@ impl Pack {
 pub fn full(spec: &ItemSpec) -> Option<u32> {
     if spec.plate {
         Some(FULL)
+    } else if spec.quencher {
+        Some(crate::backup::FOAM as u32)
     } else if spec.breather || spec.tank {
         Some(crate::backup::TANK as u32)
     } else {
@@ -120,7 +122,7 @@ pub fn place(eye: Vec3, head: Quat, trunk: Quat, out: f32, near: f32) -> (Vec3, 
 impl Sim {
     /// Whether an item goes on the back when it is taken.
     pub fn fits_back(&self, spec: &ItemSpec) -> bool {
-        self.back.is_none() && (spec.plate || spec.charge || spec.seal || spec.breather)
+        self.back.is_none() && (spec.plate || spec.charge || spec.seal || spec.ported())
     }
     pub(crate) fn wear(&mut self, i: usize) {
         let item = self.remove_item(i);
@@ -134,7 +136,7 @@ impl Sim {
             "4 SETS IT ON THE WALL AHEAD"
         } else if spec.seal {
             "4 BOARDS UP THE DOORWAY AHEAD"
-        } else if spec.breather {
+        } else if spec.ported() {
             "4 FITS IT TO A POWER PORT"
         } else {
             "USE THE REPAIR TOOL"
@@ -152,7 +154,7 @@ impl Sim {
     pub(crate) fn use_back(&mut self) {
         let Some(p) = self.back else {
             return self
-                .notify("NOTHING ON YOUR BACK   /   PLATES, CHARGES, DOOR SEALS AND LIFE SUPPORT GO THERE");
+                .notify("NOTHING ON YOUR BACK   /   PLATES, CHARGES, DOOR SEALS AND PORT UNITS GO THERE");
         };
         if p.spec().plate {
             if self.has(Tool::Weld) {
@@ -165,9 +167,9 @@ impl Sim {
             if !self.seal() {
                 self.notify("AIM AT A DOORWAY TO SEAL IT");
             }
-        } else if p.spec().breather {
+        } else if p.spec().ported() {
             if let Some(port) = self.free_socket() {
-                if self.fit_unit(port, p.left as f32) {
+                if self.fit_unit(port, p.kind, p.left as f32) {
                     self.back = None;
                 }
             } else {

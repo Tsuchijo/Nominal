@@ -993,7 +993,7 @@ impl Vessel {
     }
 }
 /// The way that something takes past a ship within a tick, in cells of that ship.
-fn passing(f: &Flight, from: Vec3, to: Vec3) -> (Vec3, Vec3) {
+pub(crate) fn passing(f: &Flight, from: Vec3, to: Vec3) -> (Vec3, Vec3) {
     let place = |p: Vec3| f.pivot + f.attitude.inverse() * (p - f.pos) * 20.;
     (place(from), place(to - f.drift(from) * DT))
 }

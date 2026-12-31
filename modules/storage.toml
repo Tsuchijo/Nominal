@@ -29,7 +29,7 @@ size = "small"
 at = [-18, -12, -12]
 count = [2, 3, 3]
 step = [36, 12, 12]
-holds = ["AMMO", "AMMO", "AMMO", "PLATES", "FOAM", "PLATES", "FOAM", "BREATHER", "AIR_TANK", "AIR_TANK", "WIRE"]
+holds = ["AMMO", "AMMO", "AMMO", "PLATES", "FOAM", "PLATES", "FOAM", "BREATHER", "AIR_TANK", "QUENCHER", "WIRE"]
 
 [[module]]
 id = "STORAGE_MEDIUM"

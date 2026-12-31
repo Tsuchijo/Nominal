@@ -38,6 +38,8 @@ impl Duty {
     }
 }
 // Everything to adjust for gameplay balance.
+/// How far away they see a repair bot, in cells.
+const BOTS_SEEN: f32 = 180.;
 /// Seconds to react to somebody who comes into view, and how far they see.
 const REACT: f32 = 0.55;
 const SIGHT: f32 = 420.;
@@ -1006,6 +1008,14 @@ impl Sim {
         } else if let Some((at, t)) = f.seen {
             f.seen = (t < HUNT).then_some((at, t + DT));
         }
+        // With nobody to fight they go for the repair bots. Only crews like ours have those.
+        let bot = || {
+            let out = self.bots.all.iter().filter(|b| !b.lost && b.task != crate::bots::Task::Docked);
+            let near = out.map(|b| b.pos).filter(|p| p.distance(eye) < BOTS_SEEN);
+            let clear = |at: &Vec3| self.strike(eye, (*at - eye).normalize_or_zero(), at.distance(eye) - 5.).is_none();
+            near.filter(clear).min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)))
+        };
+        let seen = seen.or_else(|| if calm || f.seen.is_some() { None } else { bot() });
         // Whoever is not suited needs to be when the air goes.
         if !air && !self.crew.suited && seen.is_none_or(|at| at.distance(eye) > 120.) {
             self.mode = Mode::Suit;
@@ -1368,7 +1378,11 @@ impl Sim {
     /// The same for something of another size, which looks this many steps around either
     /// end for a place to be, and gets through the doors that `opens` says and the rooms
     /// that `enters` does.
-    pub(crate) fn way(&self, from: Vec3, to: Vec3, (girth, n): (f32, i32), opens: impl Fn(usize) -> bool, enters: impl Fn(usize) -> bool) -> Vec<Vec3> {
+    pub(crate) fn way(&self, from: Vec3, to: Vec3, size: (f32, i32), opens: impl Fn(usize) -> bool, enters: impl Fn(usize) -> bool) -> Vec<Vec3> {
+        self.way_past(from, to, size, |_| false, opens, enters)
+    }
+    /// The same, but not through any place that it `shuns`.
+    pub(crate) fn way_past(&self, from: Vec3, to: Vec3, (girth, n): (f32, i32), shuns: impl Fn(Vec3) -> bool, opens: impl Fn(usize) -> bool, enters: impl Fn(usize) -> bool) -> Vec<Vec3> {
         let _t = crate::watch::time(crate::watch::Part::Routes);
         let spot = |c: IVec3| (c * STEP + STEP / 2).as_vec3();
         let node = |p: Vec3| (p / STEP as f32).floor().as_ivec3();
@@ -1378,7 +1392,7 @@ impl Sim {
             .map(|(_, h)| h)
             .collect();
         let free = |p: Vec3| {
-            if !self.ship.tile_pod(p).is_some_and(&enters) {
+            if !self.ship.tile_pod(p).is_some_and(&enters) || shuns(p) {
                 return false;
             }
             // They open hatches as they come to them.

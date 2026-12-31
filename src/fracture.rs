@@ -631,6 +631,11 @@ impl Debris {
         });
         true
     }
+    /// Something of these cells that flies about from now on. `mid` is its middle, in
+    /// cells, which goes to that place in space.
+    pub(crate) fn throw(&mut self, cells: &[(IVec3, u8)], mid: Vec3, (at, turn): (Vec3, Quat), velocity: Vec3, spin: Vec3, owner: usize) -> bool {
+        self.add(cells, Setting { cell: mid, at, turn, velocity, spin }, owner, 0.)
+    }
     /// Put together something new that is clamped to a ship: its cells within a
     /// box, where its middle is in space, and its place on the ship. Returns its
     /// number, or nothing if there is no room.

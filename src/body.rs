@@ -569,6 +569,7 @@ impl Sim {
     /// A blast at `at`, in cells of this ship. `reach` is where its force has
     /// fallen to half.
     pub(crate) fn concuss(&mut self, at: Vec3, reach: f32, force: f32, cause: &'static str) {
+        self.jolt_bots(self.global(at), reach, force);
         for (who, f) in self.folk() {
             let mid = f.eye + f.trunk * Vec3::NEG_Y * 9.;
             let to = mid - at;

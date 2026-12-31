@@ -4,7 +4,7 @@ use glam::Vec3;
 use crate::{asteroid::ORES, items::Item, modules::catalog, salvage::Worth, sim::Sim};
 /// What there is to buy, by item id, and the price of each. A metal always costs
 /// more than the buyer next door pays for it.
-pub const STOCK: [(&str, f32); 23] = [
+pub const STOCK: [(&str, f32); 24] = [
     ("FOAM", 150.),
     ("PLATES", 300.),
     ("MEDKIT", 250.),
@@ -22,6 +22,7 @@ pub const STOCK: [(&str, f32); 23] = [
     ("SHOTGUN", 900.),
     ("AIR_TANK", 200.),
     ("BREATHER", 800.),
+    ("QUENCHER", 700.),
     ("WELDER", 400.),
     ("CUTTER", 600.),
     ("SPRAYER", 300.),

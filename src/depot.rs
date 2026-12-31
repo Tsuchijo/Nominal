@@ -89,7 +89,7 @@ pub(crate) fn page_of(i: &ItemSpec) -> Option<Page> {
     } else if i.wire {
         (crate::weld::WIRE_USE > 0).then_some(Page::Supplies)
     } else {
-        let of_use = i.foam || i.plate || i.breather || i.tank || i.arms || i.heals || i.oxygen || i.charge || i.seal;
+        let of_use = i.foam || i.plate || i.ported() || i.tank || i.arms || i.heals || i.oxygen || i.charge || i.seal;
         of_use.then_some(Page::Supplies)
     }
 }

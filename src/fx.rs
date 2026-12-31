@@ -592,6 +592,22 @@ impl Fx {
                 quads.push((Vec3::new(0.5, 0.56, 0.6) * 0.3 * (1. - t)).extend(0.).into());
             }
         }
+        for (n, u) in s.units.iter().enumerate() {
+            // From the nozzle on the wall to each fire.
+            let from = s.nozzle(u);
+            for (m, to) in s.sprayed(u).into_iter().take(4).enumerate() {
+                let far = from.distance(to);
+                for k in 0..30 {
+                    let k = k + 40 * (n as u32 * 4 + m as u32);
+                    let t = (s.timer * 2.2 + noise(k) * 7.).fract();
+                    let off = Vec3::new(noise(k + 100), noise(k + 200), noise(k + 300)) * 2. - 1.;
+                    let at = from.lerp(to, t) + off * (0.5 + 0.13 * far.min(70.) * t);
+                    quads.push(at.extend((0.05 + 0.3 * t) * 20.).into());
+                    quads.push(at.extend(1.).into());
+                    quads.push((Vec3::new(0.5, 0.56, 0.6) * 0.3 * (1.1 - t)).extend(0.).into());
+                }
+            }
+        }
         quads.truncate(QUADS * QUAD_ROWS);
         Rows { quads, air }
     }
