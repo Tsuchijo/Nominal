@@ -586,11 +586,11 @@ fn expression(i:u32,p:vec3f,m:u32)->u32{
     if(synthetic(i)){
         // A long jaw that drops at the front, with small teeth.
         if(p.z>-.6){return m;}
-        if(p.z<-5.95&&abs(a-.75)<.2&&abs(p.y+1.45)<.13){return 10u;}
-        let top=-2.42+.1*sin(p.z*2.1+a);let drop=.62*open*min(1.,(-.6-p.z)/3.);
+        if(p.z<-6.95&&abs(a-.55)<.17&&abs(p.y+.75)<.11){return 10u;}
+        let top=-1.42-.11*(p.z+7.);let drop=.55*open*min(1.,(-.6-p.z)/3.);
         if(p.y>top+.05||p.y<top-.06-drop){return m;}
         if(drop<.05||p.y>top-.05){return 10u;}
-        let along=select(p.z,p.x,p.z<-5.95);
+        let along=a-p.z;
         return select(13u,5u,top-p.y<.34*abs(fract(along*1.5)-.5)*2.);
     }
     // The corners go back and up the cheeks when it opens or snarls.
@@ -781,45 +781,73 @@ fn synthetic(i:u32)->bool{return (u32(handles.people[i].info.y)&8192u)!=0u;}
 fn helmeted(i:u32)->bool{return handles.people[i].info.z>.5&&!synthetic(i);}
 // What a piece is made of: `m` is the ink of figure.rs. What glows has the color of eyes.
 fn inked_as(i:u32,m:u32)->u32{return select(clad(i),gaze(i),m==26u||m==3u||m==12u)+m;}
-// Whether a pixel of the screen that a synth has for eyes is lit: 16 across and 7 up.
-fn screen_face(i:u32,at:vec2f)->bool{
+// Whether a pixel of a screen that a synth has for an eye is lit: 11 long from the front to
+// the back, and 7 high. `s` is the side of the head it is on.
+fn screen_eye(i:u32,at:vec2f,s:f32)->bool{
     let person=handles.people[i];
     let shut=fract(person.info.x)/.9;let mood=person.ahead.w;
-    let open=min(1.,fract(person.info.z)/.4);
-    // A line that jumps while they speak.
-    if(at.y<.5){return open>.08&&abs(at.x-7.5)<1.+4.*open;}
-    let x=at.x-clamp(round(person.gaze.x*7.),-2.,2.);
-    let y=at.y-clamp(round(person.gaze.y*4.),-1.,1.);
-    let a=abs(x-7.5);
-    // Out: crosses.
-    if(shut>1.04){return a>2.&&a<7.&&abs(abs(a-4.5)-abs(y-3.))<.1&&y>0.;}
-    if(y<.5||y>5.5||a<2.||a>7.){return false;}
-    if(shut>.6){return y>1.5&&y<2.5&&a<6.;}
+    let x=at.x-5.-s*clamp(round(person.gaze.x*7.),-2.,2.);
+    let y=at.y-3.-clamp(round(person.gaze.y*4.),-1.,1.);
+    let a=abs(x);let b=abs(y);
+    // Out: a cross.
+    if(shut>1.04){return a<2.5&&abs(a-b)<.1;}
+    if(b>2.5){return false;}
     // Pinched together in pain.
-    if(mood<-.35){let e=a-2.5-abs(y-3.)*1.;return e>-.1&&e<1.1;}
-    if(a>6.){return false;}
-    if(shut>.2&&y>3.5){return false;}
-    // Slanted down to the middle in anger.
-    if(mood>.35){return y<=2.6+(a-2.5)*.8&&y>.5;}
-    if(person.gaze.z>.5){return y>1.5&&y<4.5;}
-    return !((a<3.||a>5.)&&(y<1.5||y>4.5));
+    if(mood<-.35){let e=x+2.-b;return e>-.1&&e<1.1;}
+    if(shut>.6){return a<2.5&&abs(y+1.)<.1;}
+    if(shut>.2&&y>.5){return false;}
+    // Slanted down to the front in anger.
+    if(mood>.35){return a<3.5&&y<=-.9+(x+3.)*.5;}
+    if(person.gaze.z>.5){return a<2.5&&b<1.5;}
+    // Longer than high, and pointed at the front and the back.
+    return a+b<4.5&&a<3.5;
 }
-const SCREEN_AT=vec3f(0.,.55,-2.75);
-const SCREEN=vec3f(3.5,1.6,.5);
+// The same for the band that joins them, 5 deep: a line, that jumps while they speak.
+fn screen_band(i:u32,at:vec2f)->bool{
+    let info=handles.people[i].info;
+    if(fract(info.x)/.9>1.04){return false;}
+    let open=min(1.,fract(info.z)/.4);
+    let level=open*(1.4+1.2*sin(at.x*2.4+open*9.));
+    return abs(at.y-2.)<=max(.1,level);
+}
+// Pixels are this large, with thin gaps between them for whoever is close enough.
+const SCREEN=.36;
+fn screen_gap(p:vec2f)->bool{
+    let f=abs(fract(p)-.5);
+    return pixel<.07&&max(f.x,f.y)>.43;
+}
+// As PANEL in figure.rs.
+const PANEL_AT=vec3f(2.5,.75,-1.5);
+const PANEL_TURN=vec2f(.8139,.581);
 fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
-    let hit=slab(o-SCREEN_AT,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-SCREEN,SCREEN);
-    if(hit.w<=0.||hit.w>=most){return vec4f(0.,0.,0.,most);}
-    eye_seen=4u;
-    if(hit.z<-.5){
-        let p=(o+d*hit.w-SCREEN_AT).xy/.4125+vec2f(8.,3.5);
-        if(all(p>vec2f(0.))&&all(p<vec2f(16.,7.))){
-            // Thin gaps between the pixels, as long as one is close enough for them.
-            let f=abs(fract(p)-.5);
-            let gap=pixel<.07&&max(f.x,f.y)>.43;
-            eye_seen=select(27u,26u,screen_face(i,floor(p))&&!gap);
+    var best=vec4f(0.,0.,0.,most);
+    for(var k=0;k<2;k++){
+        let s=select(-1.,1.,k==1);
+        // Out of the face of the screen, and along it to the back.
+        let out=vec3f(PANEL_TURN.x*s,0.,-PANEL_TURN.y);let along=vec3f(PANEL_TURN.y*s,0.,PANEL_TURN.x);
+        let from_=o-PANEL_AT*vec3f(s,1.,1.);
+        let e=vec3f(dot(from_,along),from_.y,dot(from_,out)+.55);
+        let r=vec3f(dot(d,along),d.y,dot(d,out));
+        let hit=slab(e,1./select(r,vec3f(1e-6),abs(r)<vec3f(1e-6)),-vec3f(2.05,1.33,.75),vec3f(2.05,1.33,.75));
+        if(hit.w<=0.||hit.w>=best.w){continue;}
+        eye_seen=27u;
+        if(hit.z>.5){
+            let p=(e+r*hit.w).xy/SCREEN+vec2f(5.5,3.5);
+            if(all(p>vec2f(0.))&&all(p<vec2f(11.,7.))&&screen_eye(i,floor(p),s)&&!screen_gap(p)){eye_seen=26u;}
         }
+        best=vec4f(along*hit.x+vec3f(0.,hit.y,0.)+out*hit.z,hit.w);
     }
-    return hit;
+    let b0=o-vec3f(0.,1.6,-.45);
+    let hit=slab(b0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(2.8,.65,.8),vec3f(2.8,.65,.8));
+    if(hit.w>0.&&hit.w<best.w){
+        eye_seen=27u;
+        if(hit.y>.5){
+            let p=(b0+d*hit.w).xz/SCREEN+vec2f(7.5,2.5);
+            if(all(p>vec2f(0.3))&&all(p<vec2f(15.,4.7))&&screen_band(i,floor(p))&&!screen_gap(p)){eye_seen=26u;}
+        }
+        best=hit;
+    }
+    return best;
 }
 // Whether somebody is a cat.
 fn feline(i:u32)->bool{return (u32(handles.people[i].info.y)&4096u)!=0u;}

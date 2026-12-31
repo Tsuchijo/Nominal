@@ -213,7 +213,7 @@ A locked door has an orange strip instead of a mint one. It opens with G for the
 
 The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: a fox, a cat or a synth, the color and shade of your fur or scales, your hair or crest, your eyes or screen, and your suit. The game remembers it.
 
-A SYNTH is a lizard that is partly machine, with a screen for eyes. It plays by other rules:
+A SYNTH is a lizard that is partly machine, with screens for eyes on both sides of its head and a band that joins them. It plays by other rules:
 
 - It does not breathe. It runs on a battery of five minutes, shown on the visor, that charges in about 20 seconds in any room with power, and beside an oxygen station that has some. Empty, it has 30 seconds left.
 - Open space hurts it as much as anybody, so it needs a suit out there. The suit leaves its head free, and does not protect it from bullets. A suit from any rack will do.

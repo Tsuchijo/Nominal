@@ -207,7 +207,7 @@ impl Piece {
         };
         match (self, suited) {
             (Piece::Head(h), _) if h == SYNTH + EMPTY => return (v(-1, -1, -1), v(1, 1, 1)),
-            (Piece::Head(h), _) if h >= SYNTH => return (v(-8, -7, -7), v(8, 9, 8)),
+            (Piece::Head(h), _) if h >= SYNTH => return (v(-7, -8, -8), v(7, 5, 11)),
             _ => {}
         }
         match (same, suited) {
@@ -354,13 +354,13 @@ impl Piece {
             Piece::SynthUpper if suited => Piece::Upper.look(p, suited, grain),
             Piece::SynthUpper => match () {
                 // Guards over the shoulders.
-                _ if blob(p, [0., 0.5, 0.], [2., 1.4, 2.], 0.6) => METAL,
+                _ if blob(p, [0., 0.2, 0.], [1.6, 1.2, 1.6], 0.5) => METAL,
                 _ if !blob(p, [0., -2.1, 0.], [1.4, 2.9, 1.4], 0.45) => 0,
                 _ if (-3.1..-2.).contains(&p.y) => TRIM,
                 _ => FUR,
             },
             Piece::SynthThigh if suited => Piece::Thigh.look(p, suited, grain),
-            Piece::SynthThigh => match limb(p, LEG.0, 2.2, 1.6, grain) {
+            Piece::SynthThigh => match limb(p, LEG.0, 1.9, 1.4, grain) {
                 true if p.y < -4.4 => METAL,
                 true => CLOTH,
                 false => 0,
@@ -368,7 +368,7 @@ impl Piece {
             Piece::SynthShin if suited => Piece::Shin.look(p, suited, grain),
             // A plate in front, and a piston behind it.
             Piece::SynthShin => match () {
-                _ if blob(p, [0., -2., -0.9], [1.6, 2.8, 0.9], 0.4) => METAL,
+                _ if blob(p, [0., -2., -0.9], [1.1, 2.8, 0.9], 0.3) => METAL,
                 _ if boxed(a, [0., -LEG.1, 0.], [1., 0., 1.]) => DARK,
                 _ if boxed(a, [0., -4.2, 1.], [1., -1., 2.]) => if p.y < -2.9 { TRIM } else { METAL },
                 _ if limb(p, LEG.1, 1.2, 1., grain) => DARK,
@@ -767,55 +767,64 @@ fn cat(a: Vec3, p: Vec3, suited: bool, grain: i32, style: u8) -> Option<u8> {
         _ => fur,
     })
 }
-/// The head of a synth: that of a lizard, with a screen for eyes that trace.wgsl draws.
+/// How far the nose of a synth points down. All of the head is built at that angle, so
+/// that its long sides are smooth and not in steps.
+const SLANT: f32 = 0.36;
+/// The screen on the right side of that head, in its own axes: the middle of its face, how
+/// far it is turned to the front, and half its length and height. trace.wgsl has the same.
+const PANEL: (Vec3, f32, Vec2) = (Vec3::new(2.5, 0.75, -1.5), 0.62, Vec2::new(1.98, 1.26));
+/// The head of a synth: that of a lizard, a wedge from the horns to the nose, with screens
+/// for eyes on both sides that are joined over the top.
 fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
-    // Two short horns at the back, a little curved.
-    let horn = |from: [f32; 3], to: [f32; 3], r: f32| bar(a, from, to, r);
-    if horn([2.4, 2.4, 3.4], [2.7, 4.6, 5.2], 1.05) || horn([2.7, 4.6, 5.2], [2.6, 6.8, 5.8], 0.75) {
-        return Some(if a.y > 5.8 { DARK } else { PALE });
-    }
-    // The case of the screen: a hood over it, and hinges at the temples.
-    if boxed(a, [0., 2., -3.2], [4., 3., -0.8]) || boxed(a, [3., -1., -2.], [5., 2., 1.]) {
-        return Some(if a.x > 4. && p.z < -1. && (0. ..1.).contains(&p.y) { GLOW } else { METAL });
+    // Two short horns that go on along the line of the head.
+    if bar(a, [2.1, 1.1, 3.6], [2.4, 1.9, 6.6], 0.95) || bar(a, [2.4, 1.9, 6.6], [2.4, 2.9, 8.6], 0.65) {
+        return Some(if p.z > 7. { DARK } else { PALE });
     }
     let there = match style {
-        // Fins on both sides, a row of spines, or an antenna.
-        0 => {
-            let fan = tuft(a, [3.2, 0.6, 2.2], [7.8, 3.2, 4.6], 1.5) || tuft(a, [3.2, -1.2, 2.2], [7.2, -1.8, 4.4], 1.5);
-            fan.then_some(MARK)
-        }
+        // Fins that lie back, a ridge of spines, or an antenna.
+        0 => tuft(a, [2.8, -0.4, 1.6], [5.9, 0.5, 6.4], 1.35).then_some(MARK),
         1 => {
-            let tall = 5.6 - 0.5 * (p.z - 1.).abs() + if (p.z.floor() as i32) % 2 == 0 { 1. } else { 0. };
-            (a.x < 1. && (-1. ..6.).contains(&p.z) && (0. ..tall).contains(&p.y)).then_some(MARK)
+            let tall = if (p.z.floor() as i32) % 2 == 0 { 4. } else { 3. };
+            (a.x < 1. && (0. ..6.).contains(&p.z) && (0. ..tall).contains(&p.y)).then_some(MARK)
         }
-        2 => {
-            let rod = boxed(p, [3., 1., 1.], [4., 8., 2.]);
-            rod.then_some(if p.y > 7. { GLOW } else { DARK })
-        }
+        2 => boxed(p, [3., 0., 1.], [4., 1., 9.]).then_some(if p.z > 8. { GLOW } else { DARK }),
         _ => None,
     };
     if there.is_some() {
         return there;
     }
-    // The snout is long and flat, and a little wider at its end than halfway.
-    let t = ((-1.5 - p.z) / 4.5).clamp(0., 1.);
-    let half = [2.95 - 1.1 * t, 1.5 - 0.45 * t];
-    if p.z > -6. && p.z < 1. && a.x <= half[0] && (p.y + 2.1).abs() <= half[1] {
-        return Some(if p.y < -2. { PALE } else { FUR });
-    }
-    // Hoses from the jaw to the back of the neck.
-    if bar(a, [3.2, -2.2, 1.], [2.6, -4.2, 3.], 0.75) || bar(a, [2.6, -4.2, 3.], [1.4, -6.4, 3.2], 0.75) {
+    // Hoses from the jaw to the neck, which is upright.
+    let up = Quat::from_rotation_x(-SLANT) * a;
+    if bar(up, [2.2, -2.4, 1.6], [1.4, -6.2, 3.], 0.7) {
         return Some(DARK);
     }
-    if !round(p, [0., 0., 1.3], [4., 3.4, 3.8], 2.8) {
+    // Room for the screens, which stand out a little.
+    let (at, turn, half) = PANEL;
+    let (out, along) = (Vec3::new(turn.cos(), 0., -turn.sin()), Vec3::new(turn.sin(), 0., turn.cos()));
+    let to = a - at;
+    if to.dot(along).abs() < half.x && to.y.abs() < half.y && to.dot(out) > -0.75 {
         return None;
     }
-    let scale = if grain != SMOOTH && speck(p) > 0.7 { HAIR } else { FUR };
+    // Narrower to the nose and to the back, and flat on top.
+    let ahead = ((-1. - p.z) / 6.).clamp(0., 1.);
+    let behind = ((p.z - 2.) / 4.).clamp(0., 1.);
+    let wide = 3.2 - 1.9 * ahead.powf(0.7) - 1.2 * behind;
+    let top = 2. - 2. * ((-2. - p.z) / 4.).clamp(0., 1.);
+    let low = -3. + 2.4 * behind + 1. * ((-4. - p.z) / 2.).clamp(0., 1.);
+    if !(-7. ..6.).contains(&p.z) || a.x > wide || p.y > top || p.y < low {
+        return None;
+    }
+    // The edges along the top are taken off.
+    if a.x > wide - 0.8 && p.y > top - 0.8 && p.z > 0. {
+        return None;
+    }
+    let scale = if grain != SMOOTH && speck(p) > 0.75 { HAIR } else { FUR };
     Some(match () {
-        // A plate at the back, where it is wired.
-        _ if a.x < 1.1 && p.z > 4. && p.y < 1. => METAL,
-        _ if p.y < -1.8 => PALE,
-        _ if a.x < 1.1 && p.y > 2. => MARK,
+        // A strip of metal from the screens to the horns, and a socket at the back.
+        _ if a.x > 1.9 && (0. ..1.).contains(&p.y) && p.z > 0. => METAL,
+        _ if p.z > 4. && a.x < 1.1 && p.y < 1. => METAL,
+        _ if p.y < -1.9 || p.z < -5. && p.y < -1. => PALE,
+        _ if a.x < 1. && p.y > top - 1. && p.z > 0. => MARK,
         _ => scale,
     })
 }
@@ -884,7 +893,8 @@ fn synth_torso(a: Vec3, p: Vec3, suited: bool) -> u8 {
     if a.x < 1. && (2. ..3.).contains(&p.z) && p.y > -14. {
         return if (p.y.floor() as i32) % 2 == 0 { METAL } else { DARK };
     }
-    let taper = 3.5 - 0.4 * (1. - ((p.y + 11.2) / 1.8).abs()).max(0.);
+    // Broad at the shoulders and slim at the waist.
+    let taper = 3.5 - 1.1 * (1. - ((p.y + 11.4) / 3.2).abs()).max(0.);
     match blob(p, [0., -9.4, 0.2], [taper, 4.8, 2.], 0.6) {
         false => 0,
         true if front && a.x < 2. && (-11. ..-8.).contains(&p.y) => METAL,
@@ -1345,6 +1355,9 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
         false => (act.time * rate + shift).sin(),
     };
     let mut out = [put(Piece::Head(act.hair), f.eye, head); COUNT];
+    if kin == SYNTH / CAT {
+        out[0] = put(Piece::Head(act.hair), f.eye, head * Quat::from_rotation_x(-SLANT));
+    }
     out[1] = put(Piece::Torso, f.eye, t);
     // Share of the weight that is on the feet.
     let weight = act.floor.map_or(0., |_| 1. - act.lift.clamp(0., 1.));
