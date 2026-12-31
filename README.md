@@ -211,7 +211,7 @@ A locked door has an orange strip instead of a mint one. It opens with G for the
 - **Cut its power.** A lock lets go when the rooms on both sides have none.
 - **Take the doors over.** Click TAKE OVER twice at the ship's own sensor station. They then open for you, and the locked ones no longer open for its crew.
 
-The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: a fox, a cat or a synth, the color and shade of your fur or scales, your hair or crest, your eyes or screen, and your suit. A synth can also pick the metal of its skull. The game remembers it.
+The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: a fox, a cat or a synth, the color and shade of your fur or scales, your hair or crest, your eyes or screen, and your suit. A synth can also pick the metal of its skull, shoulders and knees. The game remembers it.
 
 A SYNTH is a lizard that is partly machine, with screens for eyes on both sides of its head and a band that joins them. It plays by other rules:
 

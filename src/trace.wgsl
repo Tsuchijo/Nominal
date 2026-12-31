@@ -629,7 +629,7 @@ fn jaws(i:u32,p:vec3f,m:u32)->u32{
     let open=min(1.,fract(handles.people[i].info.z)/.4);
     let top=-1.98;let drop=.72*open*min(1.,-p.z/3.);
     if(p.y>top+.05||p.y<top-.07-drop){return m;}
-    if(drop<.05||p.y>top-.04){return 10u;}
+    if(drop<.05||p.y>top-.04){return 4u;}
     // Slim teeth of steel with gaps in between, counted from the corner in front along both
     // sides of it: a fang there, another farther back, and short ones for the rest.
     let c=9.-(a-p.z);let n=round((c-.32)/.56);let e=abs(c-.32-.56*n);
@@ -833,7 +833,7 @@ fn helmeted(i:u32)->bool{return handles.people[i].info.z>.5&&!synthetic(i);}
 // What a piece is made of: `m` is the ink of figure.rs. What glows has the color of eyes.
 fn inked_as(i:u32,m:u32)->u32{
     if(m==15u){return 2015u+1024u*(u32(handles.people[i].info.y)/16384u);}
-    return select(clad(i),gaze(i),m==26u||m==3u||m==12u)+m;
+    return select(clad(i),gaze(i),m==26u||m==28u||m==3u||m==12u)+m;
 }
 // Whether a pixel of a screen that a synth has for an eye is lit: 11 long from the front to
 // the back, and 7 high. `s` is the side of the head it is on.
@@ -906,10 +906,10 @@ fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         let left=select(1.,-1.,side==1);
         let from_=at-PANEL_AT*vec3f(left,1.,1.);
         let p=vec2f(dot(from_,vec3f(s*left,0.,c)),from_.y)/SCREEN+vec2f(5.5,3.5);
-        if(all(p>vec2f(0.))&&all(p<vec2f(11.,7.))&&screen_eye(i,floor(p),left)&&!screen_gap(p)){eye_seen=26u;}
+        if(all(p>vec2f(0.))&&all(p<vec2f(11.,7.))&&!screen_gap(p)){eye_seen=select(28u,26u,screen_eye(i,floor(p),left));}
     }else if(side==2){
         let p=vec2f(at.x,at.z-PANEL_AT.z)/SCREEN+.5;
-        if(screen_top(i,floor(p))&&!screen_gap(p)){eye_seen=26u;}
+        if(abs(p.x-.5)<8.&&abs(p.y-.5)<3.&&!screen_gap(p)){eye_seen=select(28u,26u,screen_top(i,floor(p)));}
     }
     return vec4f(planes[side].xyz,near);
 }
@@ -1092,6 +1092,8 @@ fn coat(m:u32)->vec3f{
         case 15u:{return skulls[min(m/1024u,7u)];}
         case 26u:{return eyes[e];}
         case 27u:{return vec3f(.01,.013,.017);}
+        // Pixels that are off.
+        case 28u:{return .01+eyes[e]*.018;}
         case 24u:{return vec3f(.36,.012,.012);}
         case 25u:{return vec3f(.07,.012,.012);}
         case 12u:{return eyes[e+1u];}

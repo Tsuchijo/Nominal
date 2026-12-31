@@ -360,8 +360,8 @@ impl Piece {
             },
             Piece::SynthUpper if suited => Piece::Upper.look(p, suited, grain),
             Piece::SynthUpper => match () {
-                // Guards over the shoulders.
-                _ if blob(p, [0., 0.2, 0.], [1.6, 1.2, 1.6], 0.5) => METAL,
+                // Guards over the shoulders, of the same metal as the skull.
+                _ if blob(p, [0., 0.2, 0.], [1.6, 1.2, 1.6], 0.5) => STEEL,
                 _ if !blob(p, [0., -2.1, 0.], [1.4, 2.9, 1.4], 0.45) => 0,
                 _ if (-3.1..-2.).contains(&p.y) => TRIM,
                 _ => FUR,
@@ -375,7 +375,7 @@ impl Piece {
             Piece::SynthShin if suited => Piece::Shin.look(p, suited, grain),
             // A plate in front, and a piston behind it.
             Piece::SynthShin => match () {
-                _ if blob(p, [0., -2., -0.9], [1.1, 2.8, 0.9], 0.3) => METAL,
+                _ if blob(p, [0., -2., -0.9], [1.1, 2.8, 0.9], 0.3) => if p.y > -2. { STEEL } else { METAL },
                 _ if boxed(a, [0., -LEG.1, 0.], [1., 0., 1.]) => DARK,
                 _ if boxed(a, [0., -4.2, 1.], [1., -1., 2.]) => if p.y < -2.9 { TRIM } else { METAL },
                 _ if limb(p, LEG.1, 1.2, 1., grain) => DARK,
@@ -801,6 +801,10 @@ fn cat(a: Vec3, p: Vec3, suited: bool, grain: i32, style: u8) -> Option<u8> {
         _ => fur,
     })
 }
+/// Hoses and the spine of a synth: rings of metal with something darker in between.
+fn ribbed(y: f32) -> u8 {
+    if (y.floor() as i32) % 2 == 0 { METAL } else { DARK }
+}
 /// How far the nose of a synth points down. All of the head is built at that angle, so
 /// that its long sides are smooth and not in steps.
 const SLANT: f32 = 0.36;
@@ -816,7 +820,10 @@ fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
     }
     let there = match style {
         // Fins that lie back, a ridge of spines, or an antenna.
-        0 => tuft(a, [2.8, -0.4, 1.6], [5.9, 0.5, 6.4], 1.35).then_some(MARK),
+        0 => {
+            let root = boxed(a, [3., -1., 2.], [4., 1., 5.]);
+            (root || boxed(a, [3., 0., 5.], [4., 1., 7.]) || boxed(a, [4., 0., 4.], [5., 1., 8.])).then_some(MARK)
+        }
         1 => {
             let tall = if (p.z.floor() as i32) % 2 == 0 { 4. } else { 3. };
             (a.x < 1. && (0. ..6.).contains(&p.z) && (0. ..tall).contains(&p.y)).then_some(MARK)
@@ -830,7 +837,7 @@ fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
     // Hoses from the jaw to the neck, which is upright.
     let up = Quat::from_rotation_x(-SLANT) * a;
     if bar(up, [2.2, -2.4, 1.6], [1.4, -6.2, 3.], 0.7) {
-        return Some(DARK);
+        return Some(ribbed(p.y));
     }
     // Room for the screens, which stand out a little.
     let (at, turn, half) = PANEL;
@@ -873,7 +880,8 @@ fn synth_tail(p: Vec3, suited: bool) -> u8 {
     }
     let (off, along, over) = best;
     let thick = 2.75 - 0.45 * along;
-    if off.hypot(p.x) > thick {
+    // Nothing of it may show between the legs.
+    if off.hypot(p.x) > thick || p.z < 1. && p.y < 0. {
         return 0;
     }
     // Rings of metal around it, with a lamp on top of each.
@@ -892,7 +900,8 @@ fn synth_tail(p: Vec3, suited: bool) -> u8 {
 /// collar, but no helmet goes on it, and a flat battery on the back.
 fn synth_torso(a: Vec3, p: Vec3, suited: bool) -> u8 {
     let front = p.z < -1.;
-    if front && a.x < 1. && (-10. ..-8.).contains(&p.y) && p.z > -3. {
+    // The light is level with the plate around it.
+    if (-2. ..-1.).contains(&p.z) && a.x < 1. && (-10. ..if suited { -8. } else { -9. }).contains(&p.y) {
         return GLOW;
     }
     // The neck, with hoses down its back.
@@ -900,7 +909,7 @@ fn synth_torso(a: Vec3, p: Vec3, suited: bool) -> u8 {
         return match () {
             _ if suited && p.y < -4. && a.x < 3. && (-2. ..3.).contains(&p.z) => METAL,
             _ if a.x < 2. && (-1. ..2.).contains(&p.z) => FUR,
-            _ if (1. ..2.).contains(&a.x) && (2. ..4.).contains(&p.z) => DARK,
+            _ if (1. ..2.).contains(&a.x) && (2. ..4.).contains(&p.z) => ribbed(p.y),
             _ => 0,
         };
     }
@@ -920,56 +929,57 @@ fn synth_torso(a: Vec3, p: Vec3, suited: bool) -> u8 {
         };
     }
     if a.x < 1. && (2. ..3.).contains(&p.z) && p.y > -14. {
-        return if (p.y.floor() as i32) % 2 == 0 { METAL } else { DARK };
+        return ribbed(p.y);
     }
     // Broad at the shoulders and slim at the waist.
-    let taper = 3.5 - 1.1 * (1. - ((p.y + 11.4) / 3.2).abs()).max(0.);
+    let taper = if p.y > -8. { 3.5 } else { 2.9 };
     match blob(p, [0., -9.4, 0.2], [taper, 4.8, 2.], 0.6) {
         false => 0,
         true if front && a.x < 2. && (-11. ..-8.).contains(&p.y) => METAL,
         true if (-12.6..-11.6).contains(&p.y) => TRIM,
         // Hoses into both sides.
-        true if a.x > 2.9 && (-10. ..-9.).contains(&p.y) => DARK,
+        true if a.x > 2. && (-10. ..-9.).contains(&p.y) => DARK,
         true => CLOTH,
     }
 }
-/// Large feet: three long toes with claws, and a heel of metal.
-/// The foot of a large lizard: three long toes that spread, with a claw on each and one more
-/// at the heel. Boots leave room for all of them.
+/// The foot of a large lizard: three long toes with a claw on each, and one more at the heel.
+/// Boots leave room for all of them.
 fn synth_foot(a: Vec3, p: Vec3, suited: bool, grain: i32) -> u8 {
-    for outer in [false, true] {
-        // How far out the toe is, which is more toward its end.
-        let mid = if outer { 1.35 + 0.17 * (-p.z).clamp(0., 5.) } else { 0. };
-        let (off, from) = ((a.x - mid).abs(), if outer { -3.7 } else { -4.35 });
-        // Claws bend down to the ground.
-        let s = (from - p.z) / 1.65;
-        if (0. ..=1.).contains(&s) && off < 0.52 - 0.3 * s && (-0.1 - 0.9 * s * s..0.55 - 1.2 * s * s).contains(&p.y) {
-            return if suited { METAL } else { DARK };
+    let claw = if suited { METAL } else { DARK };
+    for (mid, from) in [(0., -4.34), (1.67, -3.67)] {
+        let off = (a.x - mid).abs();
+        // Claws go down to the ground in two steps.
+        let base = off < 0.34 && (from - 0.67..from).contains(&p.z) && (-0.67..0.01).contains(&p.y);
+        let point = off < 0.34 && (from - 1.34..from - 0.66).contains(&p.z) && (-1. ..-0.33).contains(&p.y);
+        if base || point {
+            return claw;
         }
-        let knuckle = if (from + 0.3..from + 1.4).contains(&p.z) { 0.67 } else { 0.34 };
-        if !suited && off < 0.68 && (from..-1.).contains(&p.z) && (-1. ..knuckle).contains(&p.y) {
+        if !suited && off < 0.67 && (from..-1.66).contains(&p.z) && (-1. ..0.34).contains(&p.y) {
             return if p.y < -0.67 { PALE } else { FUR };
         }
     }
-    if a.x < 0.5 - 0.3 * (p.z - 2.) && (2. ..3.).contains(&p.z) && (-1. ..0.4 - 1.2 * (p.z - 2.)).contains(&p.y) {
-        return if suited { METAL } else { DARK };
+    if a.x < 0.34 && (2. ..2.67).contains(&p.z) && (-1. ..-0.33).contains(&p.y) {
+        return claw;
     }
-    // The rest is as coarse as the body.
-    let fine = a;
-    let g = if grain == SMOOTH { FINE } else { grain } as f32;
-    let p = ((p * g).floor() + 0.5) / g;
     if suited {
-        // Lower and split in front, where the toes are.
-        let toes = p.z < -2.;
-        return match blob(p, [0., 0., -1.], [2.3, 0.98, 3.4], 0.6) && !(toes && p.y > 0.) {
+        // The boot is as coarse as the rest of the suit, lower and split where the toes are.
+        let g = if grain == SMOOTH { FINE } else { grain } as f32;
+        let q = ((p * g).floor() + 0.5) / g;
+        let toes = q.z < -2.;
+        return match blob(q, [0., 0., -1.], [2.3, 0.98, 3.4], 0.6) && !(toes && q.y > 0.) {
             false => 0,
-            true if p.y < -0.6 || toes && (1. ..1.4).contains(&fine.x) => DARK,
+            true if q.y < -0.6 || toes && (0.67..1.).contains(&a.x) => DARK,
             true => BAND,
         };
     }
+    // The instep slopes down to the toes, and a cuff of metal holds the ankle.
+    let slope = 1. - 0.67 * ((-p.z) / 2.).clamp(0., 1.);
     match () {
-        _ if blob(p, [0., 0., 0.6], [2.2, 1., 2.2], 0.4) && p.z > 0. => METAL,
-        _ if p.z <= 0.5 && p.z > -2. && p.y.abs() < 1. && p.x.abs() < 2. => FUR,
+        _ if a.x < 1.67 && (0. ..2.).contains(&p.z) && (-1. ..1.).contains(&p.y) => match p.y < -0.33 {
+            true => DARK,
+            false => METAL,
+        },
+        _ if a.x < 2. && (-2. ..0.).contains(&p.z) && (-1. ..slope).contains(&p.y) => FUR,
         _ => 0,
     }
 }
