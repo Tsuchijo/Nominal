@@ -373,6 +373,7 @@ pub mod editor;
 pub mod encounter;
 pub mod figure;
 pub mod fire;
+mod flap;
 pub mod foam;
 pub mod foe;
 pub mod fortress;
