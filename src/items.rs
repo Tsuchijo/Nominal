@@ -649,6 +649,7 @@ impl Sim {
         });
         let crowd: Vec<Vec3> = self.crowd().collect();
         let tube = self.tube();
+        let mut knocks = Vec::new();
         for i in 0..self.items.len() {
             let held = hands.iter().flatten().find(|h| h.0 == i);
             let item = &mut self.items[i];
@@ -708,6 +709,10 @@ impl Sim {
                         tube.is_some_and(|t| t.blocks(p, half) && !t.blocks(item.pos, half));
                     if walled || bump(&self.hull, p, half, axis, step > 0.) {
                         let hit = item.velocity[axis].abs();
+                        if hit > 8. {
+                            let what = if item.mass() < 0.05 { "item" } else { "freight" };
+                            knocks.push((what, item.pos, hit * 0.05));
+                        }
                         item.velocity[axis] *= -0.35;
                         travel[axis] = 0.;
                         // Walls grip a little, so freight does not slide forever.
@@ -718,6 +723,9 @@ impl Sim {
                     }
                 }
             }
+        }
+        for (what, at, size) in knocks {
+            self.din(what, at, size);
         }
         // Snagged behind something.
         let mut idle = true;

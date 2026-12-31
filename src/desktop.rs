@@ -79,6 +79,7 @@ pub fn launch(width: Option<u32>, lobby: Option<Option<String>>, ready: bool, op
         open,
         eager: ready,
         record: Record::default(),
+        ears: crate::ears::Ears::new(),
         hidden: false,
         command: false,
     };
@@ -151,6 +152,7 @@ struct Client {
     lobby: Option<Option<String>>,
     eager: bool,
     record: Record,
+    ears: crate::ears::Ears,
     /// The window is covered or minimized, and Command is held.
     hidden: bool,
     command: bool,
@@ -540,6 +542,7 @@ impl Client {
             self.record.pause();
             return;
         }
+        self.ears.step(s);
         // The dead look over the shoulder of whoever is left.
         let haunting = s.haunting();
         // This side's own controls show at once, however long they take to come back.
@@ -584,6 +587,10 @@ impl Client {
         let mut game = app.world_mut().resource_mut::<Game>();
         let Some(e) = &mut game.yard else { return };
         let mut after = After::Stay;
+        let before = e.design.parts.len() + e.design.gear.len();
+        if matches!(event, WindowEvent::MouseInput { state: ElementState::Pressed, .. }) {
+            self.ears.click("menu_click");
+        }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let now = [position.x as f32, position.y as f32];
@@ -759,6 +766,11 @@ impl Client {
                 }
             }
             _ => {}
+        }
+        let parts = e.design.parts.len() + e.design.gear.len();
+        // More at once is another ship.
+        if before.abs_diff(parts) == 1 {
+            self.ears.click(if parts > before { "yard_place" } else { "yard_remove" });
         }
         // Somebody works on a file. There is no game to go back to.
         if let Open::Yard(path) = &self.open {

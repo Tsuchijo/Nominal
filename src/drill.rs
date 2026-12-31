@@ -183,6 +183,9 @@ impl Sim {
                 all.len()
             })
         };
+        if n > 0 {
+            self.din("crack", self.pos + d * hit.range, n as f32);
+        }
         if done && n == 0 {
             self.notify("NOTHING LEFT TO CRACK HERE   /   TAKE THE PIECES");
         }

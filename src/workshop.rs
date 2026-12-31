@@ -86,7 +86,7 @@ fn advice(d: &Design) -> Option<&'static str> {
     }
 }
 /// Text as it is written in JSON, and safe inside a script.
-fn quoted(s: &str) -> String {
+pub fn quoted(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
@@ -125,22 +125,29 @@ struct Bench {
     key: String,
     port: u16,
 }
-struct Request {
-    method: String,
-    path: String,
+pub struct Request {
+    pub method: String,
+    pub path: String,
     query: Vec<(String, String)>,
-    host: String,
-    key: String,
+    pub host: String,
+    pub key: String,
     body: String,
 }
-type Answer = (u16, &'static str, String);
-fn no(code: u16, why: &str) -> Answer {
+impl Request {
+    /// Something from the part of the address after the question mark.
+    pub fn asked(&self, k: &str) -> &str {
+        let found = self.query.iter().find(|q| q.0 == k);
+        found.map_or("", |q| q.1.as_str())
+    }
+}
+pub type Answer = (u16, &'static str, String);
+pub fn no(code: u16, why: &str) -> Answer {
     let text = format!("{{\"error\":{}}}", quoted(why));
     (code, "application/json", text)
 }
-/// The page in the browser, until this is stopped with ctrl-c.
-pub fn serve() -> Result<(), String> {
-    let folder = work().ok_or("start this in the folder of the project")?;
+/// Listen for the browser, and open it. Returns the key that every request has to have, and
+/// the port.
+pub fn open(name: &str) -> Result<(TcpListener, String, u16), String> {
     // Only for programs on this computer, and only for those that know the key.
     let ear = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = ear.local_addr().map_err(|e| e.to_string())?.port();
@@ -149,12 +156,18 @@ pub fn serve() -> Result<(), String> {
     dice.read_exact(&mut noise).map_err(|e| e.to_string())?;
     let key = noise.iter().map(|b| format!("{b:02x}")).collect::<String>();
     let url = format!("http://127.0.0.1:{port}/?k={key}");
-    println!("The workshop is open at\n\n  {url}\n\nCtrl-C closes it.");
+    println!("The {name} is open at\n\n  {url}\n\nCtrl-C closes it.");
     if !std::env::args().any(|a| a == "--no-browser") {
         let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
             .arg(&url)
             .status();
     }
+    Ok((ear, key, port))
+}
+/// The page in the browser, until this is stopped with ctrl-c.
+pub fn serve() -> Result<(), String> {
+    let folder = work().ok_or("start this in the folder of the project")?;
+    let (ear, key, port) = open("workshop")?;
     let bench = Bench { folder, key, port };
     for s in ear.incoming().flatten() {
         let _ = bench.attend(s);
@@ -170,26 +183,14 @@ impl Bench {
             Some(r) => self.answer(&r),
             None => no(400, "what?"),
         };
-        write!(
-            s,
-            "HTTP/1.1 {code} -\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n\
-             Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\
-             X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; \
-             style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; \
-             form-action 'none'; base-uri 'none'\r\nConnection: close\r\n\r\n",
-            body.len()
-        )?;
-        s.write_all(body.as_bytes())
+        reply(&mut s, code, &format!("{kind}; charset=utf-8"), body.as_bytes())
     }
     fn answer(&self, r: &Request) -> Answer {
         // Other web pages can send things here too, but not under this name.
         if r.host != format!("127.0.0.1:{}", self.port) {
             return no(403, "not from here");
         }
-        let asked = |k: &str| {
-            let found = r.query.iter().find(|q| q.0 == k);
-            found.map_or("", |q| q.1.as_str())
-        };
+        let asked = |k: &str| r.asked(k);
         if (r.method.as_str(), r.path.as_str()) == ("GET", "/") {
             if asked("k") != self.key {
                 return no(403, "open the address that the workshop printed");
@@ -325,30 +326,49 @@ impl Bench {
         }
         self.run(&["--yard", id])
     }
-    /// Start the game in a window of its own.
     fn run(&self, args: &[&str]) -> Answer {
-        let root = self.folder.scenarios.parent().unwrap_or(Path::new("."));
-        let own = match std::env::current_exe() {
-            Ok(p) => p,
-            Err(e) => return no(500, &e.to_string()),
-        };
-        match std::process::Command::new(own).args(args).current_dir(root).spawn() {
-            Ok(mut child) => {
-                std::thread::spawn(move || child.wait());
-                (200, "application/json", "{}".into())
-            }
-            Err(e) => no(500, &e.to_string()),
+        launch(self.folder.scenarios.parent().unwrap_or(Path::new(".")), args)
+    }
+}
+/// Start the game in a window of its own.
+pub fn launch(root: &Path, args: &[&str]) -> Answer {
+    let own = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => return no(500, &e.to_string()),
+    };
+    match std::process::Command::new(own).args(args).current_dir(root).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+            (200, "application/json", "{}".into())
         }
+        Err(e) => no(500, &e.to_string()),
     }
 }
 /// Never leaves half a file behind.
-pub fn put(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn put(path: &Path, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     let mut near: PathBuf = path.to_owned();
     near.set_extension("part");
     std::fs::write(&near, text)?;
     std::fs::rename(near, path)
 }
+pub fn reply(s: &mut TcpStream, code: u16, kind: &str, body: &[u8]) -> std::io::Result<()> {
+    write!(
+        s,
+        "HTTP/1.1 {code} -\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
+         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\
+         X-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; \
+         style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; \
+         form-action 'none'; base-uri 'none'\r\nConnection: close\r\n\r\n",
+        body.len()
+    )?;
+    s.write_all(body)
+}
 fn request(s: &mut TcpStream) -> Option<Request> {
+    let (r, body) = read(s, BODY)?;
+    Some(Request { body: String::from_utf8(body).ok()?, ..r })
+}
+/// A request, and what came with it.
+pub fn read(s: &mut TcpStream, most: usize) -> Option<(Request, Vec<u8>)> {
     let mut all = Vec::new();
     let mut some = [0; 4096];
     let end = loop {
@@ -372,7 +392,7 @@ fn request(s: &mut TcpStream) -> Option<Request> {
     };
     let (host, key) = (field("host"), field("x-key"));
     let long = field("content-length").parse::<usize>().unwrap_or(0);
-    if long > BODY {
+    if long > most {
         return None;
     }
     let mut body = all.split_off(end + 4);
@@ -384,14 +404,15 @@ fn request(s: &mut TcpStream) -> Option<Request> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     // Everything that is asked for has plain names, so there is nothing to decode.
     let query = query.split('&').filter_map(|p| p.split_once('='));
-    Some(Request {
+    let r = Request {
         method,
         path: path.to_owned(),
         query: query.map(|(k, v)| (k.to_owned(), v.to_owned())).collect(),
         host,
         key,
-        body: String::from_utf8(body).ok()?,
-    })
+        body: String::new(),
+    };
+    Some((r, body))
 }
 #[cfg(test)]
 mod tests {

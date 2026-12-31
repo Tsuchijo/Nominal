@@ -854,6 +854,12 @@ impl Sim {
         let kick = out * push - slide.clamp_length_max(1.) * push * 0.2;
         self.shove(at, kick);
         self.aboard(slot, |s| s.shove(at, -kick));
+        if last.is_none() || hit > 0.5 {
+            self.din_at("collision", at, hit);
+        }
+        if slide.length() > 0.2 {
+            self.din_at("scrape", at, slide.length());
+        }
         if hit > 0.5 {
             self.each_crew(|s| {
                 if s.slot == pair.0 || s.slot == pair.1 {

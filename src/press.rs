@@ -317,6 +317,7 @@ impl Sim {
         self.press.wait = PRESS;
         if let Some(c) = cube(w, Vec3::ZERO) {
             self.place_item(pile, i, c);
+            self.din("press", self.piles[pile].base.as_vec3(), 1.);
         }
     }
     /// Where the item in hand would go: a pen in view, and the place in it.

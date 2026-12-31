@@ -202,6 +202,14 @@ burst.rs is all that the rules know of effects: Sim::burst writes down what happ
 
 sparks.wgsl draws streaks as quads over the finished picture, in pixels of the window, and once more for each camera screen, through that camera. It asks `kept` whether something is in front. fog.wgsl marches through clouds, jets of air and flames at half the resolution, with one look at the sun for each. resolve.wgsl lays that over the picture, so smoke that moves does not start the light over. A shock wave bends what is behind it. The four brightest blasts are lights like any other, with shadows.
 
+## Sound
+
+din.rs is what the rules know of sounds: Sim::din writes down what happened, where, and how large it was, but never which weapon or tool it was. Like bursts, dins are not in the digest. din.rs also has how air connects places, and alarms.rs what is wrong with a ship or a suit, as names of alarms. Nothing in the rules depends on either.
+
+ears.rs belongs to the window. Ears::step looks at the game once for each picture. It compares the ship and whoever plays with how they were before, and picks sounds from sounds.toml by size and condition. Ears::heard works out how much gets to the ear, as lows and highs, for each way in `by`: air, hull, gas, touch, helmet, alarm or flat. Something that goes on has to be held every time, or it fades. Ears::take_turns has one alarm at a time from the ship and one from the suit.
+
+mixer.rs mixes all of it on the thread of the loudspeaker. sounds.rs reads recordings, trims and levels them, and watches the folder. build.rs puts what is in sounds/ into the program for games that run elsewhere. placeholder.rs makes stand-ins from the recipes in placeholders.toml. soundpage.rs serves the page of --sounds with the server of workshop.rs. To add a sound, add it to sounds.toml and play it in ears.rs. A recipe is optional.
+
 ## The look
 
 dress.rs has two looks: main, which is the usual one, and classic, the plain one before it. --style classic or NOMINAL_LOOK=classic picks the other. Everybody in a game needs the same one, since the relief on a hull of the main look is made of real cells, with mass.

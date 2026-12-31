@@ -618,6 +618,7 @@ impl Sim {
             b.push(kick, arm.cross(kick));
             if kick != Vec3::ZERO {
                 self.shove(t.at, -kick);
+                self.din_at("bump", t.at, kick.length());
             }
         }
     }

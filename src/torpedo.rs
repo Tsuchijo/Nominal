@@ -108,6 +108,7 @@ pub struct Ordnance {
     pub flashes: Vec<Flash>,
     pub shots: Vec<crate::gunnery::Shot>,
     pub bursts: crate::burst::Bursts,
+    pub dins: crate::din::Dins,
     fired: u32,
 }
 impl Ordnance {
@@ -116,6 +117,7 @@ impl Ordnance {
         *self = Self {
             fired: self.fired,
             bursts: std::mem::take(&mut self.bursts),
+            dins: std::mem::take(&mut self.dins),
             ..Default::default()
         };
     }

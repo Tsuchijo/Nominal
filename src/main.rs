@@ -14,11 +14,14 @@ use std::sync::Arc;
 use winit::window::Window;
 mod chart;
 mod desktop;
+mod ears;
 mod fx;
 mod diagnostics;
 mod graffiti;
 mod heavens;
 mod hud;
+mod mixer;
+mod placeholder;
 mod outline;
 mod pace;
 mod paint;
@@ -29,6 +32,8 @@ mod renderer;
 mod replay;
 mod shower;
 mod snapshot;
+mod soundpage;
+mod sounds;
 mod styles;
 mod tree;
 mod workshop;
@@ -5114,6 +5119,8 @@ fn custom_view(
 }
 fn main() {
     fx::check();
+    sounds::check();
+    placeholder::check();
     let a: Vec<String> = std::env::args().collect();
     // --style classic goes back to the plain look before the main one.
     if let Some(i) = a.iter().position(|s| s == "--style") {
@@ -5130,6 +5137,11 @@ fn main() {
         }
         Some("--ships") => std::process::exit(!workshop::ships() as i32),
         Some("--workshop") => match workshop::serve() {
+            Ok(()) => return,
+            Err(why) => quit(&why),
+        },
+        // A page to put recordings on.
+        Some("--sounds") => match soundpage::serve() {
             Ok(()) => return,
             Err(why) => quit(&why),
         },
