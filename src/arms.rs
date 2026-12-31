@@ -160,6 +160,14 @@ impl Sim {
     pub fn weapon(&self) -> Option<Make> {
         self.tool.make()
     }
+    /// How far they are with a fresh magazine, from 0 to 1.
+    pub fn reloaded(&self) -> f32 {
+        self.weapon().map_or(0., |m| 1. - self.arms.reloading / (m.reload * self.slowed()))
+    }
+    /// One hand takes longer.
+    fn slowed(&self) -> f32 {
+        if self.crew.health.hands() < 2 { 2. } else { 1. }
+    }
     /// Put in a fresh magazine.
     pub fn reload(&mut self) {
         let Some(m) = self.weapon().filter(|_| self.mode == Mode::Suit) else {
@@ -175,9 +183,7 @@ impl Sim {
             }
             return;
         }
-        // One hand takes longer.
-        let slow = if self.crew.health.hands() < 2 { 2. } else { 1. };
-        self.arms.reloading = m.reload * slow;
+        self.arms.reloading = m.reload * self.slowed();
     }
     /// Fill the pockets from a box, for each weapon on the belt.
     pub(crate) fn restock_arms(&mut self) {

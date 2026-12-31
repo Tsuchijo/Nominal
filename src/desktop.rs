@@ -234,6 +234,9 @@ fn wear(
     }
 }
 /// Do something now, or with a friend leave it for the next tick.
+/// Seconds until a key counts as held down, and until that shows.
+const HOLD: f32 = 0.35;
+const TAP: f32 = 0.1;
 fn act_on(s: &mut Sim, a: Action, queue: Option<&mut Vec<Action>>) {
     match queue {
         Some(q) => q.push(a),
@@ -452,6 +455,11 @@ impl Client {
             }
             return;
         }
+        // Nothing shows for a tap.
+        game.held = self.pressed.as_ref().and_then(|(_, since, [_, held])| {
+            let t = (since.elapsed().as_secs_f32() - TAP) / (HOLD - TAP);
+            (t > 0.).then_some((*held, t))
+        });
         let s = &mut game.sim;
         let now = Instant::now();
         let pace = self.net.as_ref().map_or(1., Net::pace);
@@ -499,7 +507,7 @@ impl Client {
         wear(s, &mut self.look, &mut self.sent, queue);
         // Keys that were let go of while the game was not in front do nothing.
         self.pressed.take_if(|p| !self.keys.contains(&p.0));
-        if let Some((.., [_, held])) = self.pressed.take_if(|p| p.1.elapsed().as_secs_f32() > 0.35) {
+        if let Some((.., [_, held])) = self.pressed.take_if(|p| p.1.elapsed().as_secs_f32() > HOLD) {
             act_on(s, held, together.then_some(&mut self.actions));
         }
         let begun = Instant::now();

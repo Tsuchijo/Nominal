@@ -55,6 +55,8 @@ struct Game {
     lineup: Vec<Posed>,
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
+    /// What the key that is held down will do, and how far that is.
+    held: Option<(nominal::coop::Action, f32)>,
 }
 /// Rows of the View uniform: the other ships, the frame, the gun, the sight, then
 /// everything that moves by itself.
@@ -2010,6 +2012,7 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
         gaits: Default::default(),
         lineup: Vec::new(),
         notes: Vec::new(),
+        held: None,
     })
     .insert_resource(gpu)
     .add_systems(Update, renderer::draw);

@@ -51,8 +51,16 @@ pub struct Tag {
     pub text: String,
     pub kind: Kind,
 }
+/// Work that takes time: what it is, how much is done from 0 to 1, and the seconds left.
+pub struct Bar {
+    pub name: String,
+    pub done: f32,
+    pub left: Option<f32>,
+}
 pub struct Hud {
     grid: Vec<u32>,
+    /// What is going on, from the lowest up.
+    pub bars: Vec<Bar>,
     pub tags: Vec<Tag>,
     /// Lists at the left and at the right, with small letters: style, name and value.
     pub lists: [Vec<(u32, String, String)>; 2],
@@ -65,6 +73,7 @@ impl Hud {
     fn new() -> Self {
         Self {
             grid: vec![0; WORDS],
+            bars: Vec::new(),
             tags: Vec::new(),
             lists: Default::default(),
             menu: None,
@@ -82,6 +91,21 @@ impl Hud {
         }
         for (k, c) in text.bytes().take(100 - x).enumerate() {
             self.grid[256 + y * 100 + x + k] = c as u32 + color * 256;
+        }
+    }
+    fn bar(&mut self, name: impl Into<String>, done: f32, left: Option<f32>) {
+        self.bars.push(Bar { name: name.into(), done: done.clamp(0., 1.), left });
+    }
+    /// A key that does something once it was down for long enough.
+    pub fn hold(&mut self, s: &Sim, does: &nominal::coop::Action, done: f32) {
+        use nominal::coop::Action;
+        let name = match does {
+            Action::Drop => s.in_hand().map(|n| format!("DROP {n}")),
+            Action::Trade(n) => s.trade_at(*n as usize).map(|i| format!("TAKE {}", s.items[i].spec().name)),
+            _ => None,
+        };
+        if let Some(name) = name {
+            self.bar(name, done, None);
         }
     }
     fn point(&mut self, at: glam::Vec2, style: u32, text: String) {
@@ -1292,7 +1316,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         h.line(78, 53, style, &format!(" WIRE {n} % "));
                     }
                     if w.arc.is_some() && w.todo > 0 {
-                        h.center(51, 3, &format!(" REPAIRING   {} S LEFT ", w.time()));
+                        h.bar("REPAIRING", w.done(), Some(w.time() as f32));
                     } else if w.arc.is_some() {
                         h.center(51, 3, " CLEARING FOAM ");
                     } else {
@@ -1303,7 +1327,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     let style = if r.clip == 0 { 2 } else { 4 };
                     h.line(78, 53, style, &format!(" ROUNDS {} / {} ", r.clip, r.spare));
                     if s.arms.reloading > 0. {
-                        h.center(51, 3, " RELOADING ");
+                        h.bar("RELOADING", s.reloaded(), Some(s.arms.reloading));
                     } else if r.clip * 3 <= m.clip && (r.spare > 0 || s.pockets.iter().flatten().any(|p| p.spec().arms)) {
                         h.center(51, 4, " V   RELOAD ");
                     }
@@ -1314,7 +1338,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     h.center(51, 4, " HOLD ON THE BASE OF A FIRE ");
                 } else if s.tool == Tool::Drill {
                     match (s.drilled(), s.aimed_stone()) {
-                        (Some((t, true)), _) => h.center(51, 3, &format!(" CRACKING THE ROCK   {:.0} % ", t * 100.)),
+                        (Some((t, true)), _) => h.bar("CRACKING THE ROCK", t, Some((1. - t) * nominal::tune::DRILL_TIME.get())),
                         (Some(_), _) | (_, Some((_, false))) => h.center(51, 4, " THE DRILL HARDLY GETS INTO SCRAP "),
                         (_, Some(_)) => h.center(51, 3, " HOLD TO CRACK THE ROCK "),
                         _ => h.center(51, 4, " THE DRILL BREAKS UP ROCK, FROM UP CLOSE "),
@@ -1329,12 +1353,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     }
                 } else if let Some((_, k)) = s.aimed_mount() {
                     let name = s.mounts()[k].name;
-                    let text = if s.sawn() > 0. {
-                        format!(" FREEING {name}   {:.0} % ", s.sawn() * 100.)
+                    if s.sawn() > 0. {
+                        h.bar(format!("FREEING {name}"), s.sawn(), None);
                     } else {
-                        format!(" HOLD TO FREE {name} ")
-                    };
-                    h.center(51, 3, &text);
+                        h.center(51, 3, &format!(" HOLD TO FREE {name} "));
+                    }
                 } else {
                     h.center(51, 4, " AIM AT EQUIPMENT ON THE OUTSIDE OF A WRECK ");
                 }
@@ -1912,7 +1935,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             );
         }
     }
-    if let Some((phase, left)) = s.bay().and_then(|i| s.airlock(i)) {
+    // Of the lock they are in, or whose switch they look at from outside.
+    let near = match s.mode {
+        Mode::Console(Role::Drone) => s.my_bay(),
+        _ => s.aimed_switch().or_else(|| s.bay()),
+    };
+    if let Some((phase, left, done)) = near.and_then(|i| s.airlock(i)) {
         use nominal::airlock::Phase;
         let text = match phase {
             Phase::Emptying => Some("PUMPING AIR OUT"),
@@ -1920,18 +1948,18 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             _ => None,
         };
         if let Some(text) = text {
-            h.center(40, 3, &format!(" {text}   {:.0} S ", left.ceil()));
+            h.bar(text, done, Some(left));
         }
     }
     if let Some((t, _)) = s.crew.changing {
-        let left = (nominal::locker::CHANGE - t).ceil();
-        h.center(44, 3, &format!(" CHANGING   {left:.0} S "));
+        let all = nominal::locker::CHANGE;
+        let what = if s.crew.suited { "TAKING THE SUIT OFF" } else { "PUTTING THE SUIT ON" };
+        h.bar(what, t / all, Some(all - t));
     }
     if let Some(w) = s.crew.sealing {
-        let done = (w.t / nominal::seal::TIME * 10.) as usize;
-        let bar = format!("{}{}", "=".repeat(done), "-".repeat(10 - done.min(10)));
         let what = if w.down { "TAKING DOWN THE SEAL" } else { "SEALING THE DOORWAY" };
-        h.center(44, 3, &format!(" {what}   {bar} "));
+        let all = nominal::seal::TIME;
+        h.bar(what, w.t / all, Some(all - w.t));
     }
     if let Some(left) = s.crew.left() {
         let what = if s.breathable() || s.crew.suited && s.crew.tank > 0. {

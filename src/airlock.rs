@@ -161,10 +161,12 @@ impl Sim {
         let pod = aimed.filter(|w| w.work == Work::Airlock)?.pod;
         self.cabin.as_ref()?.locks[pod].map(|_| pod)
     }
-    /// What the pressure switch in a pod is doing, and the seconds it has left.
-    pub fn airlock(&self, pod: usize) -> Option<(Phase, f32)> {
+    /// What the pressure switch in a pod is doing, the seconds it has left, and how much of
+    /// that is done.
+    pub fn airlock(&self, pod: usize) -> Option<(Phase, f32, f32)> {
         let c = self.cabin.as_ref()?;
-        Some((c.phase(pod)?, c.wait(pod)))
+        let (phase, air) = (c.phase(pod)?, c.air.pressure(pod) / c.air.settings.full);
+        Some((phase, c.wait(pod), if phase == Phase::Emptying { 1. - air } else { air }))
     }
     /// Whether the switch would let air in rather than pump it out.
     pub fn switch_fills(&self, pod: usize) -> bool {

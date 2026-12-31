@@ -481,6 +481,9 @@ impl Painter {
             }
             if overlay && !yard {
                 self.lists(&mut c, hud, u);
+                if words[256] != 0 && s.mirror.is_none() {
+                    self.bars(&mut c, hud, u);
+                }
             }
             return c;
         }
@@ -582,10 +585,33 @@ impl Painter {
             self.figure(&mut c, s, [30. * u, 28. * u], u);
         }
         if aim {
+            self.bars(&mut c, hud, u);
             let at = hud.aim.unwrap_or([0.5; 2]);
             self.pointer(&mut c, s, [at[0] * w, at[1] * h], u);
         }
         c
+    }
+    /// Work that takes time, below the middle and above the line of messages: what it is,
+    /// and a bar under that.
+    fn bars(&mut self, c: &mut Canvas, hud: &Hud, u: f32) {
+        const TALL: f32 = 50.;
+        let t = theme();
+        for (k, bar) in hud.bars.iter().enumerate() {
+            let text = match bar.left {
+                Some(left) => format!("{}   {:.0} S", bar.name, left.max(0.).ceil()),
+                None => bar.name.clone(),
+            };
+            let wide = self.fonts.width(Face::Bold, &text, 19. * u);
+            let w = (wide + 32. * u).max(264. * u);
+            let y = 610. - k as f32 * (TALL + 5.);
+            let b = Box2 { x: c.snap((c.w - w) * 0.5), y: c.snap(y * u), w: w.round(), h: (TALL * u).round() };
+            c.rect(b, 0., t.plate);
+            // As much room above the letters as below the bar.
+            c.text(&mut self.fonts, Face::Bold, &text, 19. * u, b.x + b.w * 0.5, b.y + 18. * u, Align::Middle, t.text);
+            let slot = Box2 { x: b.x + 16. * u, y: b.y + 31. * u, w: b.w - 32. * u, h: 8. * u };
+            c.rect(slot, 0., [t.dim[0], t.dim[1], t.dim[2], t.dim[3] * 0.35]);
+            c.rect(Box2 { w: slot.w * bar.done, ..slot }, 0., t.on);
+        }
     }
     /// Small print at both sides, a name and a value on every line.
     fn lists(&mut self, c: &mut Canvas, hud: &Hud, u: f32) {

@@ -584,7 +584,10 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
             .write_buffer(&gpu.handles, 0, bytemuck::cast_slice(&handles));
         gpu.thrown = handles;
     }
-    let hud = hud::draw(&game.sim, game.overlay, game.yard.as_ref(), &game.notes);
+    let mut hud = hud::draw(&game.sim, game.overlay, game.yard.as_ref(), &game.notes);
+    if let Some((does, done)) = &game.held {
+        hud.hold(&game.sim, does, *done);
+    }
     let words = hud.words();
     if gpu.screens != words[5856..] {
         gpu.frame = 0;
