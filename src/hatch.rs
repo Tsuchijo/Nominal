@@ -139,11 +139,11 @@ impl Hatch {
         self
     }
     /// Whether it is all the way shut, or boarded up.
-    pub(crate) fn shut_now(&self) -> bool {
+    pub fn shut_now(&self) -> bool {
         self.closing && self.travel == self.stroke() || self.sealed()
     }
     /// Travel that hides the leaf completely.
-    fn stroke(&self) -> i32 {
+    pub fn stroke(&self) -> i32 {
         if self.class == Class::Crew {
             39
         } else {

@@ -31,6 +31,25 @@ fn main() {
     fs::write(Path::new(&to).join("modules.rs"), modules).unwrap();
     let scenarios = embed("SCENARIOS", "scenarios", "toml") + &embed("SHIPS", "ships", "txt");
     fs::write(Path::new(&to).join("scenarios.rs"), scenarios).unwrap();
+    // Recordings, as they are. They are not part of the number below: two people with other
+    // sounds can still play together.
+    println!("cargo:rerun-if-changed=sounds");
+    println!("cargo:rerun-if-changed=sounds.toml");
+    let mut files: Vec<_> = fs::read_dir(Path::new(&root).join("sounds"))
+        .into_iter()
+        .flatten()
+        .map(|f| f.unwrap().path())
+        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e != "md" && e != "part"))
+        .filter(|p| !p.file_name().unwrap().to_string_lossy().starts_with('.'))
+        .collect();
+    files.sort();
+    let mut out = String::from("pub const RECORDINGS: &[(&str, &[u8])] = &[\n");
+    for f in files {
+        println!("cargo:rerun-if-changed={}", f.display());
+        writeln!(out, "    ({:?}, include_bytes!({f:?})),", f.file_name().unwrap().to_string_lossy()).unwrap();
+    }
+    out.push_str("];\n");
+    fs::write(Path::new(&to).join("sounds.rs"), out).unwrap();
     let mut all = vec!["Cargo.toml".into(), "Cargo.lock".into(), "balance.toml".into(), "styles.toml".into(), "effects.toml".into()];
     for dir in ["src", "modules", "ships", "scenarios"] {
         println!("cargo:rerun-if-changed={dir}");

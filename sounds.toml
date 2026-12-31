@@ -1,0 +1,2330 @@
+# Every sound in the game: what it should be like, when it plays, and how it gets to the
+# ear. The recordings themselves are in sounds/, and "nominal --sounds" opens a page to put
+# them there. src/ears.rs decides when each one plays. Something without a recording is
+# silent.
+#
+#   id       name of its files: sounds/<id>.1.wav, sounds/<id>.2.wav and so on
+#   like     what to record
+#   when     what sets it off
+#   length   how long a recording should be
+#   takes    how many recordings it is worth having. One is picked at random each time
+#   loop     goes on for as long as whatever makes it does. The ends are joined by the game
+#   by       the ways it gets to the ear:
+#              air    through the air of a room, and of others through open doors
+#              hull   through the metal, to whoever touches the ship or is in air inside it
+#              gas    as a wave of gas that spreads through the vacuum
+#              touch  through the hands and the bones of whoever it happens to
+#              helmet inside the helmet, or right at the ear
+#              alarm  from loudspeakers in the rooms, or over the radio of a suit
+#              flat   not in the world at all, such as a menu
+#   volume   decibels, on top of what the page says. Every recording is first brought to
+#            the same loudness, so this is all that makes one louder than another
+#   reach    metres at which it has fallen to half
+#   gap      least seconds between two of them
+# Only for alarms:
+#   every    seconds from one time it sounds to the next
+#   urgent   does not come less often after a while
+#   once     only when it begins
+
+# ---------------------------------------------------------------- Ship alarms
+[[sound]]
+id = "alarm_fire"
+group = "Ship alarms"
+title = "Fire"
+like = "Fast, harsh and even: a bell or a rattling buzzer. The one alarm that sounds like a school fire bell."
+when = "Something burns aboard."
+length = "0.8 to 1.5 s"
+by = ["alarm"]
+every = 1.8
+urgent = true
+[[sound]]
+id = "alarm_leak_small"
+group = "Ship alarms"
+title = "Small leak"
+like = "Two soft, thin notes going down, like a kettle letting go. Worth a look, not a reason to run."
+when = "The worst hole in any room that still has air is a small one (16 cells or less, about the size of a coin)."
+length = "0.6 to 1.2 s"
+by = ["alarm"]
+every = 7.0
+[[sound]]
+id = "alarm_leak_medium"
+group = "Ship alarms"
+title = "Leak"
+like = "The small leak again, but three notes going down and with more edge, so that it is plainly the same family."
+when = "The worst hole is medium sized (17 to 80 cells). The room is empty in 45 seconds."
+length = "0.8 to 1.2 s"
+by = ["alarm"]
+every = 3.5
+urgent = true
+[[sound]]
+id = "alarm_breach"
+group = "Ship alarms"
+title = "Breach"
+like = "One long siren that falls and falls, and starts again. The top of the leak family, and the loudest alarm on the ship."
+when = "The worst hole is large, or most of a wall is gone. The room is empty in seconds."
+length = "1 to 2 s"
+by = ["alarm"]
+every = 2.0
+urgent = true
+volume = 2
+[[sound]]
+id = "alarm_air_low"
+group = "Ship alarms"
+title = "Thin air in a room"
+like = "A slow, breathy double pulse, like somebody short of breath."
+when = "A room is down to three quarters of its air, but people can still breathe there."
+length = "0.8 to 1.5 s"
+by = ["alarm"]
+every = 8.0
+[[sound]]
+id = "alarm_no_air"
+group = "Ship alarms"
+title = "Room without air"
+like = "The thin air pulse, but flat, low and held: the breath that does not come."
+when = "Nobody can breathe in some room, and it was not pumped out on purpose."
+length = "1 to 2 s"
+by = ["alarm"]
+every = 6.0
+[[sound]]
+id = "alarm_life_support"
+group = "Ship alarms"
+title = "Life support down"
+like = "Four slow, even notes, all the same, like the monitor beside a hospital bed."
+when = "No life support plant on the ship works: damaged, too hot, no power or no fuel."
+length = "1 to 2 s"
+by = ["alarm"]
+every = 5.0
+urgent = true
+[[sound]]
+id = "alarm_venting"
+group = "Ship alarms"
+title = "Room is being vented"
+like = "A spoken-warning chime: high, low, high, low, and very regular, like a reversing truck."
+when = "Somebody empties a room into space from the sensor station."
+length = "0.8 to 1.5 s"
+by = ["alarm"]
+every = 1.6
+urgent = true
+[[sound]]
+id = "alarm_breaker"
+group = "Ship alarms"
+title = "Main breaker tripped"
+like = "A relay clack and then a hollow, unpowered buzz that dies away. It should sound like something let go."
+when = "The main breaker is out, and stays out until somebody turns it on again."
+length = "0.8 to 1.5 s"
+by = ["alarm"]
+every = 4.5
+[[sound]]
+id = "alarm_reactor"
+group = "Ship alarms"
+title = "No reactor runs"
+like = "Three very low notes, slow and heavy, each lower than the last. The ship's heart has stopped."
+when = "The ship has a reactor, and none of them runs."
+length = "1.5 to 2.5 s"
+by = ["alarm"]
+every = 5.0
+urgent = true
+[[sound]]
+id = "alarm_on_battery"
+group = "Ship alarms"
+title = "Running on batteries"
+like = "A single dry tick-tock pair, like a clock. Calm."
+when = "The ship uses more power than it makes, and the batteries make up for it."
+length = "0.3 to 0.8 s"
+by = ["alarm"]
+every = 6.0
+[[sound]]
+id = "alarm_battery_low"
+group = "Ship alarms"
+title = "Batteries nearly empty"
+like = "The same clock, but quick and doubled, running out of time."
+when = "They will be empty in less than 20 seconds, and then the breaker trips."
+length = "0.4 to 0.8 s"
+by = ["alarm"]
+every = 1.2
+urgent = true
+[[sound]]
+id = "alarm_hot"
+group = "Ship alarms"
+title = "Running hot"
+like = "A warble that climbs a little, like a pan starting to boil."
+when = "Some machine is above 95 C. It shuts down at 120 C."
+length = "0.8 to 1.2 s"
+by = ["alarm"]
+every = 7.0
+[[sound]]
+id = "alarm_overheat"
+group = "Ship alarms"
+title = "Shut down by heat"
+like = "The same warble, now shrill, and it goes up all the way and breaks off."
+when = "Some machine got too hot and has shut down until it cools."
+length = "0.8 to 1.5 s"
+by = ["alarm"]
+every = 4.0
+[[sound]]
+id = "alarm_fuel_low"
+group = "Ship alarms"
+title = "Fuel low"
+like = "Two hollow knocks, as on an empty drum."
+when = "Less than 15 % of the fuel is left."
+length = "0.4 to 0.8 s"
+by = ["alarm"]
+every = 20.0
+[[sound]]
+id = "alarm_fuel_out"
+group = "Ship alarms"
+title = "Out of fuel"
+like = "The two knocks, then a cough or a sputter that does not catch."
+when = "An engine or a reactor has nothing left to burn."
+length = "0.8 to 1.5 s"
+by = ["alarm"]
+every = 9.0
+[[sound]]
+id = "alarm_engine"
+group = "Ship alarms"
+title = "Engines lost"
+like = "A low horn, twice, like a ship in fog."
+when = "Every engine is destroyed or cut off. One that somebody turned off does not count."
+length = "1 to 2 s"
+by = ["alarm"]
+every = 8.0
+[[sound]]
+id = "alarm_guidance"
+group = "Ship alarms"
+title = "Helm lost"
+like = "A note that wanders up and down and never settles, like a compass that cannot find north."
+when = "No helm works, so nobody can steer."
+length = "1 to 2 s"
+by = ["alarm"]
+every = 7.0
+[[sound]]
+id = "alarm_structure"
+group = "Ship alarms"
+title = "Ship is breaking up"
+like = "A deep, rough klaxon with metal in it. General quarters. Nothing else on board sounds this big."
+when = "A room blew up or a large part came off, for as long as the computer needs to get the ship back under control."
+length = "1 to 2 s"
+by = ["alarm"]
+every = 1.8
+urgent = true
+volume = 2
+[[sound]]
+id = "alarm_torpedo"
+group = "Ship alarms"
+title = "Torpedo or heavy shell inbound"
+like = "A hard, dry double beep, high up. Pure electronics, like a missile warning in a jet."
+when = "One is on its way to the ship and more than 4 seconds away."
+length = "0.2 to 0.4 s"
+by = ["alarm"]
+every = 0.8
+urgent = true
+[[sound]]
+id = "alarm_torpedo_close"
+group = "Ship alarms"
+title = "Torpedo about to hit"
+like = "The same beep as one frantic stutter, with no gaps left. Brace."
+when = "It is less than 4 seconds away."
+length = "0.3 to 0.5 s"
+by = ["alarm"]
+every = 0.35
+urgent = true
+volume = 2
+[[sound]]
+id = "alarm_collision"
+group = "Ship alarms"
+title = "Collision course"
+like = "WHOOP, WHOOP: a sweep up, quick, like the terrain warning of an airliner."
+when = "Another ship will hit this one within 6 seconds at more than 4 m/s."
+length = "0.5 to 1 s"
+by = ["alarm"]
+every = 1.0
+urgent = true
+[[sound]]
+id = "alarm_intruder"
+group = "Ship alarms"
+title = "Intruders aboard"
+like = "Three short knocks and a pause, tense and quiet, as if on the other side of the door."
+when = "Somebody hostile is aboard the ship."
+length = "0.6 to 1.2 s"
+by = ["alarm"]
+every = 3.0
+[[sound]]
+id = "alarm_hostile"
+group = "Ship alarms"
+title = "Battle stations"
+like = "A bugle or a bosun's pipe made of electronics: a call that rises and holds. Exciting rather than sad."
+when = "Once, when a hostile ship picks this one as its target."
+length = "1.5 to 3 s"
+by = ["alarm"]
+every = 60.0
+once = true
+[[sound]]
+id = "alarm_guard_empty"
+group = "Ship alarms"
+title = "Point defense empty"
+like = "Two empty clicks, as of a gun without rounds."
+when = "No point defense turret has any rounds left."
+length = "0.3 to 0.6 s"
+by = ["alarm"]
+every = 12.0
+[[sound]]
+id = "alarm_clear"
+group = "Ship alarms"
+title = "All clear"
+like = "Two or three warm notes going up. The only friendly sound from these loudspeakers."
+when = "The last alarm that was urgent is over."
+length = "0.8 to 1.5 s"
+by = ["alarm"]
+
+# ---------------------------------------------------------------- Suit alarms
+[[sound]]
+id = "suit_oxygen_low"
+group = "Suit alarms"
+title = "Oxygen low"
+like = "A small, close, thin beep, twice. All suit alarms should be small and near, so nobody takes them for the ship's."
+when = "One minute of oxygen or less is left in the suit, and there is no air around."
+length = "0.3 to 0.6 s"
+by = ["helmet"]
+every = 5.0
+urgent = true
+[[sound]]
+id = "suit_oxygen_out"
+group = "Suit alarms"
+title = "Oxygen gone"
+like = "The same beep as one unbroken tone. It should be hard to stand."
+when = "The tank is empty. 30 seconds until they black out."
+length = "0.8 to 1.5 s"
+by = ["helmet"]
+every = 1.5
+urgent = true
+[[sound]]
+id = "suit_battery_low"
+group = "Suit alarms"
+title = "Synth: battery low"
+like = "A soft double click with a falling whine, like a camera flash that will not charge."
+when = "A synth has one minute of battery or less."
+length = "0.4 to 0.8 s"
+by = ["helmet"]
+every = 6.0
+urgent = true
+[[sound]]
+id = "suit_battery_out"
+group = "Suit alarms"
+title = "Synth: battery empty"
+like = "The same, broken up and slowing down, as if the voice itself ran out."
+when = "A synth runs on nothing. 30 seconds until it stops."
+length = "0.8 to 1.5 s"
+by = ["helmet"]
+every = 2.0
+urgent = true
+[[sound]]
+id = "suit_mask_low"
+group = "Suit alarms"
+title = "Emergency oxygen nearly gone"
+like = "The reed whistle of a firefighter's mask: a rattling, breathy flutter."
+when = "Less than 15 seconds are left in an emergency oxygen pack."
+length = "0.5 to 1 s"
+by = ["helmet"]
+every = 1.5
+urgent = true
+[[sound]]
+id = "suit_pressure"
+group = "Suit alarms"
+title = "Pressure is dropping"
+like = "A quick run of notes going down, in the small voice of the suit."
+when = "The air around rushes out while somebody has a suit on."
+length = "0.4 to 0.8 s"
+by = ["helmet"]
+every = 4.0
+[[sound]]
+id = "suit_bleeding"
+group = "Suit alarms"
+title = "Bleeding"
+like = "Slow, wet-sounding drips turned into beeps: one, two."
+when = "A wound that a medkit would close."
+length = "0.4 to 0.8 s"
+by = ["helmet"]
+every = 7.0
+[[sound]]
+id = "suit_bleeding_heavy"
+group = "Suit alarms"
+title = "Heavy bleeding"
+like = "The same drips, fast and many."
+when = "An arm or a leg is gone, and nobody has seen to it."
+length = "0.4 to 0.8 s"
+by = ["helmet"]
+every = 2.0
+urgent = true
+[[sound]]
+id = "suit_vitals"
+group = "Suit alarms"
+title = "Vital signs failing"
+like = "A heart monitor that skips."
+when = "Little is left of the head or the torso."
+length = "0.8 to 1.5 s"
+by = ["helmet"]
+every = 3.0
+urgent = true
+[[sound]]
+id = "suit_g_force"
+group = "Suit alarms"
+title = "Too many g"
+like = "A tight, straining tone that bends upward."
+when = "A hard turn keeps the blood from the head. They black out if it goes on."
+length = "0.4 to 0.8 s"
+by = ["helmet"]
+every = 1.5
+urgent = true
+[[sound]]
+id = "suit_heat"
+group = "Suit alarms"
+title = "Suit is burning"
+like = "A quick, sizzling trill."
+when = "There is fire on the suit."
+length = "0.3 to 0.6 s"
+by = ["helmet"]
+every = 1.0
+urgent = true
+
+# ---------------------------------------------------------------- Damage to the ship
+[[sound]]
+id = "damage_scuff"
+group = "Damage"
+title = "Hit that does nothing"
+like = "A ping, a tick or a short ricochet on thick plate."
+when = "A round, a splinter or a fragment hits the ship and breaks nothing off."
+length = "0.1 to 0.4 s"
+takes = 6
+by = ["air", "hull"]
+volume = -9
+reach = 4
+gap = 0.03
+[[sound]]
+id = "damage_tiny"
+group = "Damage"
+title = "Tiny damage"
+like = "A crisp crack with a few crumbs of metal."
+when = "Up to 40 cells go: a chip, or a hole a finger wide."
+length = "0.1 to 0.5 s"
+takes = 6
+by = ["air", "hull"]
+volume = -5
+reach = 5
+gap = 0.04
+[[sound]]
+id = "damage_small"
+group = "Damage"
+title = "Small damage"
+like = "A punch through sheet metal: a clang with a tear in it."
+when = "41 to 120 cells go: a hole one could put a fist in."
+length = "0.3 to 0.8 s"
+takes = 5
+by = ["air", "hull"]
+volume = -2
+reach = 7
+gap = 0.06
+[[sound]]
+id = "damage_medium"
+group = "Damage"
+title = "Medium damage"
+like = "A heavy blow on a big plate. Metal buckles, and loose things rattle after it."
+when = "121 to 700 cells go."
+length = "0.5 to 1.5 s"
+takes = 4
+by = ["air", "hull"]
+volume = 1
+reach = 10
+gap = 0.1
+[[sound]]
+id = "damage_large"
+group = "Damage"
+title = "Large damage"
+like = "A crash that goes through the whole ship, deep and long, with tearing on top."
+when = "701 to 4000 cells go: a hole one could climb through."
+length = "1 to 2.5 s"
+takes = 3
+by = ["air", "hull"]
+volume = 4
+reach = 16
+gap = 0.15
+[[sound]]
+id = "damage_huge"
+group = "Damage"
+title = "Huge damage"
+like = "The end of a wall: a boom, a long rip, and a rain of pieces."
+when = "More than 4000 cells go at once."
+length = "2 to 4 s"
+takes = 3
+by = ["air", "hull"]
+volume = 6
+reach = 25
+gap = 0.2
+[[sound]]
+id = "damage_machine"
+group = "Damage"
+title = "Machine stops working"
+like = "Something with moving parts seizes: a crunch, a whine that dies, a clatter inside a housing."
+when = "A console, a reactor, a gun or any other machine is broken by damage."
+length = "0.6 to 2 s"
+takes = 3
+by = ["air", "hull"]
+volume = 1
+reach = 8
+gap = 0.1
+[[sound]]
+id = "damage_wire"
+group = "Damage"
+title = "Power line cut"
+like = "A fat electric snap and a short fizz."
+when = "A room or a machine loses its connection to the power trunk."
+length = "0.2 to 0.8 s"
+takes = 3
+by = ["air", "hull"]
+volume = -2
+reach = 5
+gap = 0.1
+[[sound]]
+id = "damage_pipe"
+group = "Damage"
+title = "Air pipe cut"
+like = "A pipe bursts: a thunk and a dying hiss."
+when = "A room loses its pipe to life support."
+length = "0.4 to 1.2 s"
+takes = 2
+by = ["air", "hull"]
+reach = 5
+gap = 0.2
+[[sound]]
+id = "damage_sparks"
+group = "Damage"
+title = "Sparks from broken gear"
+like = "Short electric spitting and crackling, never twice the same."
+when = "Every few seconds from a broken machine that still has power."
+length = "0.2 to 1 s"
+takes = 5
+by = ["air"]
+volume = -8
+reach = 3
+[[sound]]
+id = "beam_burn"
+group = "Damage"
+title = "Beam burning into the ship"
+like = "A roaring sizzle, like a cutting torch, with metal boiling in it."
+when = "A beam weapon or a pulse laser burns into the ship."
+length = "2 to 4 s"
+loop = true
+by = ["air", "hull"]
+volume = 1
+reach = 8
+
+# ---------------------------------------------------------------- Breaches and leaks
+[[sound]]
+id = "breach_small"
+group = "Breaches and leaks"
+title = "Small leak opens"
+like = "A pop, like a cork, and the start of a whistle."
+when = "A room that was tight gets a small hole."
+length = "0.2 to 0.6 s"
+takes = 3
+by = ["air", "hull"]
+volume = -3
+reach = 6
+[[sound]]
+id = "breach_medium"
+group = "Breaches and leaks"
+title = "Medium leak opens"
+like = "A bang and a hard rush of air that sets in at once."
+when = "The holes in a room add up to a medium leak."
+length = "0.4 to 1 s"
+takes = 3
+by = ["air", "hull"]
+reach = 9
+[[sound]]
+id = "breach_large"
+group = "Breaches and leaks"
+title = "Large breach opens"
+like = "A thunderclap, and the air of the room begins to howl."
+when = "They add up to a large breach."
+length = "0.8 to 2 s"
+takes = 2
+by = ["air", "hull"]
+volume = 4
+reach = 14
+[[sound]]
+id = "breach_wall"
+group = "Breaches and leaks"
+title = "A wall is gone"
+like = "All the air leaves in one blow: a boom that is sucked away into nothing. The silence after it is the point."
+when = "Most of a wall of a room with air goes at once."
+length = "0.8 to 2 s"
+takes = 2
+by = ["air", "hull"]
+volume = 6
+reach = 20
+[[sound]]
+id = "leak_small"
+group = "Breaches and leaks"
+title = "Air through a small hole"
+like = "A thin, steady whistle. It should be possible to walk toward it with closed eyes."
+when = "Air gets out through a small hole. Also heard outside, in the thin jet itself."
+length = "2 to 6 s"
+loop = true
+by = ["air", "hull", "gas"]
+volume = -8
+reach = 3
+[[sound]]
+id = "leak_medium"
+group = "Breaches and leaks"
+title = "Air through a medium hole"
+like = "A strong hiss with a wobble in it, like an open valve on a compressor."
+when = "Air gets out through a medium hole."
+length = "2 to 6 s"
+loop = true
+by = ["air", "hull", "gas"]
+volume = -3
+reach = 6
+[[sound]]
+id = "leak_large"
+group = "Breaches and leaks"
+title = "Air through a large hole"
+like = "A roar, like the door of an aircraft open in flight."
+when = "Air gets out through a large hole, or through an outer door that stands open."
+length = "3 to 8 s"
+loop = true
+by = ["air", "hull", "gas"]
+volume = 3
+reach = 12
+[[sound]]
+id = "wind_rush"
+group = "Breaches and leaks"
+title = "Wind that pulls at you"
+like = "Air tearing past the ears and at the clothes. No hiss, only wind."
+when = "Air rushes past whoever listens, louder the harder it pulls."
+length = "3 to 8 s"
+loop = true
+by = ["touch"]
+volume = -2
+[[sound]]
+id = "breach_sealed"
+group = "Breaches and leaks"
+title = "Leak is sealed"
+like = "The whistle chokes and stops with a soft, tight thup."
+when = "The last hole in a room is closed."
+length = "0.3 to 0.8 s"
+takes = 2
+by = ["air", "hull"]
+volume = -2
+reach = 8
+
+# ---------------------------------------------------------------- Explosions
+[[sound]]
+id = "blast_small"
+group = "Explosions"
+title = "Small explosion"
+like = "A sharp, dry bang, over at once."
+when = "A cannon round, a breaching charge or a piece of equipment goes off in a room or against the ship."
+length = "0.5 to 1.5 s"
+takes = 4
+by = ["air", "hull"]
+volume = 3
+reach = 12
+gap = 0.05
+[[sound]]
+id = "blast_medium"
+group = "Explosions"
+title = "Medium explosion"
+like = "A heavy detonation, felt in the chest."
+when = "A torpedo or a heavy shell goes off within a few metres of the ship."
+length = "1 to 2.5 s"
+takes = 3
+by = ["air", "hull"]
+volume = 6
+reach = 20
+gap = 0.08
+[[sound]]
+id = "blast_large"
+group = "Explosions"
+title = "Large explosion"
+like = "A room full of machinery blows apart. First the crack, then a long, rolling collapse."
+when = "A whole room of the ship explodes."
+length = "2 to 5 s"
+takes = 3
+by = ["air", "hull"]
+volume = 9
+reach = 30
+gap = 0.1
+[[sound]]
+id = "gas_small"
+group = "Explosions"
+title = "Gas from a small explosion, in space"
+like = "No bang. A quick puff of grit and gas across a helmet, soft at both ends."
+when = "The gas of a small explosion gets to somebody through the vacuum, or washes over the hull around them. It comes late and fades fast with distance."
+length = "0.3 to 0.8 s"
+takes = 3
+by = ["gas"]
+volume = -2
+reach = 5
+[[sound]]
+id = "gas_medium"
+group = "Explosions"
+title = "Gas from a medium explosion, in space"
+like = "A deep, muffled whump with no attack, then a patter as of sand."
+when = "The same for a torpedo, a heavy shell or a warhead that was shot down."
+length = "0.6 to 1.5 s"
+takes = 3
+by = ["gas"]
+volume = 2
+reach = 12
+[[sound]]
+id = "gas_large"
+group = "Explosions"
+title = "Gas from a large explosion, in space"
+like = "A long, low wave that swells, pushes and passes, with debris ticking in it."
+when = "The same for a room of a ship, or a whole ship."
+length = "1.5 to 3 s"
+takes = 2
+by = ["gas"]
+volume = 5
+reach = 25
+[[sound]]
+id = "ear_ring"
+group = "Explosions"
+title = "Ringing ears"
+like = "A high, thin ringing with nothing else in it."
+when = "For a while after a blast nearby. Everything else is dull meanwhile."
+length = "3 to 6 s"
+loop = true
+by = ["touch"]
+volume = -8
+
+# ---------------------------------------------------------------- Breaking up
+[[sound]]
+id = "break_small"
+group = "Breaking up"
+title = "A small piece comes off"
+like = "A snap and a clink as it lets go."
+when = "Up to 1500 cells come loose from the ship: a plate or a corner."
+length = "0.3 to 0.8 s"
+takes = 4
+by = ["air", "hull"]
+volume = -3
+reach = 8
+gap = 0.1
+[[sound]]
+id = "break_large"
+group = "Breaking up"
+title = "A section tears off"
+like = "Beams bend and give way one after the other: groan, pop, pop, rip."
+when = "Up to 20 000 cells come loose: part of a room."
+length = "1 to 3 s"
+takes = 3
+by = ["air", "hull"]
+volume = 3
+reach = 18
+gap = 0.2
+[[sound]]
+id = "break_ship"
+group = "Breaking up"
+title = "The ship breaks in two"
+like = "The worst sound in the game. A long scream of metal, a last crack, and then only the parts that are left, creaking."
+when = "More than that comes off at once."
+length = "3 to 6 s"
+takes = 2
+by = ["air", "hull"]
+volume = 7
+reach = 40
+gap = 0.5
+[[sound]]
+id = "hull_groan"
+group = "Breaking up"
+title = "Hull under load"
+like = "A low, slow groan of a big structure that bends a little."
+when = "The ship turns or accelerates hard, more often if it is damaged."
+length = "1.5 to 4 s"
+takes = 4
+by = ["air", "hull"]
+volume = -4
+reach = 20
+gap = 4
+[[sound]]
+id = "hull_creak"
+group = "Breaking up"
+title = "Hull settles"
+like = "A tick, a creak or a distant knock, as metal warms and cools."
+when = "Now and then aboard, for no reason. More often on a damaged ship or a wreck."
+length = "0.2 to 1.5 s"
+takes = 6
+by = ["air", "hull"]
+volume = -14
+reach = 12
+
+# ---------------------------------------------------------------- Collisions and bumps
+[[sound]]
+id = "collision_light"
+group = "Collisions and bumps"
+title = "Ships touch"
+like = "A dull, heavy bonk: two very large things that barely meet."
+when = "Two ships touch at up to 1 m/s."
+length = "0.5 to 1.5 s"
+takes = 3
+by = ["air", "hull"]
+reach = 20
+gap = 0.5
+[[sound]]
+id = "collision_medium"
+group = "Collisions and bumps"
+title = "Ships collide"
+like = "A car crash in slow motion: a boom, then crumpling."
+when = "Two ships hit at 1 to 5 m/s."
+length = "1 to 2 s"
+takes = 3
+by = ["air", "hull"]
+volume = 4
+reach = 30
+gap = 0.4
+[[sound]]
+id = "collision_heavy"
+group = "Collisions and bumps"
+title = "Ships crash"
+like = "Tonnes of steel driven into tonnes of steel. Everything on board jumps."
+when = "Two ships hit at more than 5 m/s."
+length = "1.5 to 4 s"
+takes = 2
+by = ["air", "hull"]
+volume = 8
+reach = 40
+gap = 0.4
+[[sound]]
+id = "collision_scrape"
+group = "Collisions and bumps"
+title = "Hulls scrape along"
+like = "A long, shuddering grind of plate on plate."
+when = "Two ships slide along each other."
+length = "2 to 4 s"
+loop = true
+by = ["air", "hull"]
+volume = 1
+reach = 25
+[[sound]]
+id = "debris_small"
+group = "Collisions and bumps"
+title = "Scrap taps the hull"
+like = "A tink, or a light rattle on the outside of a plate."
+when = "A small loose piece bumps into the ship."
+length = "0.1 to 0.5 s"
+takes = 6
+by = ["air", "hull"]
+volume = -8
+reach = 6
+gap = 0.08
+[[sound]]
+id = "debris_large"
+group = "Collisions and bumps"
+title = "Wreckage hits the hull"
+like = "A deep clang with a long tail."
+when = "A large loose piece bumps into the ship."
+length = "0.5 to 2 s"
+takes = 4
+by = ["air", "hull"]
+volume = 1
+reach = 16
+gap = 0.25
+[[sound]]
+id = "item_light"
+group = "Collisions and bumps"
+title = "Small thing knocks against a wall"
+like = "A tool or a small box taps metal."
+when = "A loose item under 50 kg bumps into something."
+length = "0.1 to 0.4 s"
+takes = 5
+by = ["air", "hull"]
+volume = -8
+reach = 3
+gap = 0.1
+[[sound]]
+id = "item_heavy"
+group = "Collisions and bumps"
+title = "Heavy crate knocks against a wall"
+like = "A full crate thuds into a bulkhead."
+when = "Heavier freight does."
+length = "0.2 to 0.8 s"
+takes = 4
+by = ["air", "hull"]
+volume = -2
+reach = 7
+gap = 0.15
+[[sound]]
+id = "body_soft"
+group = "Collisions and bumps"
+title = "Somebody bumps into a wall"
+like = "A soft thud of a padded suit or a shoulder."
+when = "Somebody floats or walks into something at up to 3 m/s."
+length = "0.1 to 0.4 s"
+takes = 4
+by = ["air", "touch"]
+volume = -9
+reach = 3
+gap = 0.35
+[[sound]]
+id = "body_hard"
+group = "Collisions and bumps"
+title = "Somebody slams into a wall"
+like = "A hard thump with a grunt of gear and straps."
+when = "The same at more than 3 m/s."
+length = "0.2 to 0.6 s"
+takes = 3
+by = ["air", "touch"]
+volume = -1
+reach = 5
+gap = 0.35
+
+# ---------------------------------------------------------------- Weapons
+[[sound]]
+id = "fire_small"
+group = "Weapons"
+title = "Hand weapon"
+like = "A pistol or a shotgun in a metal room: a crack with hard echoes."
+when = "Somebody fires one. In space only the one who holds it feels it, through the gloves."
+length = "0.2 to 0.8 s"
+takes = 4
+by = ["air", "touch"]
+volume = 1
+reach = 10
+gap = 0.04
+[[sound]]
+id = "fire_light"
+group = "Weapons"
+title = "Light ship weapon"
+like = "One shot of something that fires twenty times a second. Short, dry and tight, so that a row of them purrs."
+when = "Every shot of a chain gun or a point defense turret of this ship."
+length = "0.05 to 0.15 s"
+takes = 6
+by = ["air", "hull"]
+volume = -4
+reach = 10
+gap = 0.04
+[[sound]]
+id = "fire_medium"
+group = "Weapons"
+title = "Medium ship weapon"
+like = "A cannon's recoil as the ship feels it: a hard kick in the frame and a slide running back."
+when = "An autocannon, a fragment cannon or a burst railgun of this ship fires."
+length = "0.3 to 1 s"
+takes = 4
+by = ["air", "hull"]
+volume = 3
+reach = 16
+gap = 0.05
+[[sound]]
+id = "fire_heavy"
+group = "Weapons"
+title = "Heavy ship weapon"
+like = "One enormous blow with a snap of electricity, and the ship rings."
+when = "A railgun or heavy artillery of this ship fires."
+length = "0.8 to 2 s"
+takes = 3
+by = ["air", "hull"]
+volume = 6
+reach = 25
+gap = 0.1
+[[sound]]
+id = "fire_launch"
+group = "Weapons"
+title = "Torpedo leaves the tube"
+like = "Compressed gas throws something heavy out: a cough, a slide, a clunk."
+when = "This ship launches a torpedo."
+length = "0.6 to 1.5 s"
+takes = 2
+by = ["air", "hull"]
+volume = 3
+reach = 16
+[[sound]]
+id = "fire_beam"
+group = "Weapons"
+title = "Beam weapon"
+like = "A thick, rising hum on the edge of pain, with coils singing."
+when = "A beam cutter of this ship fires, for as long as it does."
+length = "2 to 4 s"
+loop = true
+by = ["air", "hull"]
+volume = 1
+reach = 12
+[[sound]]
+id = "fire_pulse"
+group = "Weapons"
+title = "Pulse laser"
+like = "A capacitor bank lets go: thwack, and a short whine as it fills again."
+when = "A pulse laser of this ship fires."
+length = "0.3 to 0.6 s"
+takes = 3
+by = ["air", "hull"]
+volume = 1
+reach = 12
+gap = 0.05
+[[sound]]
+id = "turret_turn"
+group = "Weapons"
+title = "Turret turns"
+like = "A strong servo with gears."
+when = "A gun of this ship swings around."
+length = "1 to 3 s"
+loop = true
+by = ["air", "hull"]
+volume = -7
+reach = 7
+[[sound]]
+id = "weapon_reload"
+group = "Weapons"
+title = "Hand weapon is loaded"
+like = "Magazine out, magazine in, slide forward."
+when = "Somebody reloads a pistol or a shotgun."
+length = "1 to 1.5 s"
+takes = 2
+by = ["air", "touch"]
+volume = -7
+reach = 3
+[[sound]]
+id = "weapon_empty"
+group = "Weapons"
+title = "Nothing left to fire"
+like = "One dry click."
+when = "The trigger is pulled without any rounds."
+length = "0.05 to 0.2 s"
+takes = 2
+by = ["air", "touch"]
+volume = -9
+reach = 2
+gap = 0.25
+[[sound]]
+id = "charge_set"
+group = "Weapons"
+title = "Breaching charge is set"
+like = "A magnet snaps on, a switch, a first beep."
+when = "Somebody sticks a charge to a wall."
+length = "0.4 to 1 s"
+by = ["air", "touch"]
+volume = -4
+reach = 4
+[[sound]]
+id = "charge_tick"
+group = "Weapons"
+title = "Breaching charge counts down"
+like = "A single short beep. The game plays it faster and faster."
+when = "Until the charge goes off."
+length = "0.05 to 0.1 s"
+by = ["air", "hull"]
+volume = -6
+reach = 6
+[[sound]]
+id = "hit_confirm"
+group = "Weapons"
+title = "You hit something"
+like = "A tiny tick, well out of the way of everything else."
+when = "The game tells whoever fired that they hit."
+length = "0.03 to 0.1 s"
+by = ["flat"]
+volume = -14
+gap = 0.08
+
+# ---------------------------------------------------------------- Engines and power
+[[sound]]
+id = "engine_start"
+group = "Engines and power"
+title = "Engine starts"
+like = "Pumps spin up, valves open, ignition. It has 3 seconds for that."
+when = "An engine is switched on and gets power."
+length = "3 s"
+by = ["air", "hull"]
+reach = 14
+[[sound]]
+id = "engine_stop"
+group = "Engines and power"
+title = "Engine goes out"
+like = "The flame cuts off, and the pumps run down."
+when = "An engine loses power or is switched off."
+length = "1 to 3 s"
+by = ["air", "hull"]
+reach = 14
+[[sound]]
+id = "engine_run"
+group = "Engines and power"
+title = "Engine pushes"
+like = "A deep, steady rumble at full thrust. The game makes it lower and quieter when it idles. Seldom heard as a roar, since it comes through the frame."
+when = "A main engine burns, as loud as it works hard."
+length = "4 to 10 s"
+loop = true
+by = ["air", "hull"]
+volume = 1
+reach = 20
+[[sound]]
+id = "engine_boost"
+group = "Engines and power"
+title = "Engine in overdrive"
+like = "A layer on top of the engine: a scream and a shudder that says this will not last."
+when = "Overdrive is on and the engine burns."
+length = "3 to 8 s"
+loop = true
+by = ["air", "hull"]
+volume = 2
+reach = 20
+[[sound]]
+id = "thruster"
+group = "Engines and power"
+title = "Maneuvering thrusters"
+like = "Gas through a small nozzle, as heard through the wall it is bolted to: a dull, rough hiss."
+when = "A thruster cluster fires. Loudest in the rooms next to it."
+length = "1 to 4 s"
+loop = true
+by = ["air", "hull"]
+volume = -5
+reach = 6
+[[sound]]
+id = "thruster_kick"
+group = "Engines and power"
+title = "Thruster valve opens"
+like = "The clunk of a valve: the sharp start of each burst."
+when = "A thruster cluster begins to fire."
+length = "0.05 to 0.2 s"
+takes = 4
+by = ["air", "hull"]
+volume = -9
+reach = 5
+gap = 0.08
+[[sound]]
+id = "gyro"
+group = "Engines and power"
+title = "Flywheels turn the ship"
+like = "A smooth, heavy whirr."
+when = "The flywheels under the helm push the ship around."
+length = "2 to 5 s"
+loop = true
+by = ["air", "hull"]
+volume = -11
+reach = 6
+[[sound]]
+id = "reactor_run"
+group = "Engines and power"
+title = "Reactor hums"
+like = "The heart of the ship: a low hum with a slow beat in it. It should be missed when it stops."
+when = "A reactor runs. Higher and louder the more power is drawn."
+length = "5 to 12 s"
+loop = true
+by = ["air", "hull"]
+volume = -8
+reach = 10
+[[sound]]
+id = "reactor_start"
+group = "Engines and power"
+title = "Reactor comes up"
+like = "A hum that rises out of nothing and settles, with relays closing."
+when = "A reactor begins to run."
+length = "1.5 to 4 s"
+by = ["air", "hull"]
+reach = 16
+[[sound]]
+id = "reactor_stop"
+group = "Engines and power"
+title = "Reactor stops"
+like = "The hum sinks, slows and is gone."
+when = "A reactor stops: destroyed, too hot or out of fuel."
+length = "1.5 to 4 s"
+by = ["air", "hull"]
+volume = 1
+reach = 16
+[[sound]]
+id = "breaker_trip"
+group = "Engines and power"
+title = "Main breaker trips"
+like = "One great CLACK, and every fan on the ship runs down."
+when = "The ship drew more than it had."
+length = "1 to 3 s"
+by = ["air", "hull"]
+volume = 3
+reach = 40
+[[sound]]
+id = "breaker_reset"
+group = "Engines and power"
+title = "Main breaker goes back on"
+like = "A heavy lever, a clack, and everything comes back to life."
+when = "Somebody turns the main breaker on."
+length = "0.8 to 2 s"
+by = ["air", "hull"]
+volume = 1
+reach = 40
+[[sound]]
+id = "power_strain"
+group = "Engines and power"
+title = "Trunk close to its limit"
+like = "A nervous mains hum with a buzz in it."
+when = "The ship draws nearly all the power it can get."
+length = "2 to 5 s"
+loop = true
+by = ["air"]
+volume = -11
+reach = 12
+[[sound]]
+id = "light_flicker"
+group = "Engines and power"
+title = "Lights flicker"
+like = "The tink and buzz of a lamp that goes out for a moment."
+when = "The cabin lights dip."
+length = "0.1 to 0.4 s"
+takes = 4
+by = ["air"]
+volume = -13
+reach = 5
+gap = 0.15
+[[sound]]
+id = "coolant_boil"
+group = "Engines and power"
+title = "Evaporator boils off fuel"
+like = "A rough, wet hiss, like a steam iron."
+when = "An evaporator cools the ship."
+length = "2 to 5 s"
+loop = true
+by = ["air", "hull"]
+volume = -9
+reach = 6
+
+# ---------------------------------------------------------------- Rooms and machines
+[[sound]]
+id = "room_tone"
+group = "Rooms and machines"
+title = "Air in a room"
+like = "Air from a vent: soft, wide and dull. The sound of being safe. It fades out with the air."
+when = "Aboard a ship with working life support."
+length = "8 to 20 s"
+loop = true
+by = ["helmet"]
+volume = -20
+[[sound]]
+id = "wreck_tone"
+group = "Rooms and machines"
+title = "Inside a dead ship"
+like = "Almost nothing: a faint, low, uneasy presence that comes through the boots."
+when = "Aboard a wreck."
+length = "8 to 20 s"
+loop = true
+by = ["touch"]
+volume = -22
+[[sound]]
+id = "station_tone"
+group = "Rooms and machines"
+title = "On the station"
+like = "A large hall with people somewhere in it: ventilation, far steps, a door now and then."
+when = "Aboard the station."
+length = "15 to 40 s"
+loop = true
+by = ["helmet"]
+volume = -16
+[[sound]]
+id = "life_support_run"
+group = "Rooms and machines"
+title = "Life support plant"
+like = "Fans, a pump and a gurgle."
+when = "A life support plant runs."
+length = "4 to 8 s"
+loop = true
+by = ["air", "hull"]
+volume = -10
+reach = 5
+[[sound]]
+id = "console_hum"
+group = "Rooms and machines"
+title = "Screens and electronics"
+like = "A faint whine and a slow tick of electronics."
+when = "Close to a console that has power."
+length = "3 to 8 s"
+loop = true
+by = ["air"]
+volume = -18
+reach = 1.5
+[[sound]]
+id = "crafter_run"
+group = "Rooms and machines"
+title = "Crafter works"
+like = "A small workshop in a box: whirring, stamping, sorting."
+when = "A crafter makes something."
+length = "4 to 8 s"
+loop = true
+by = ["air", "hull"]
+volume = -5
+reach = 6
+[[sound]]
+id = "crafter_done"
+group = "Rooms and machines"
+title = "Crafter is done"
+like = "A tray slides out, and a bright ding."
+when = "It has finished something."
+length = "0.5 to 1.2 s"
+by = ["air"]
+volume = -4
+reach = 6
+[[sound]]
+id = "press_crush"
+group = "Rooms and machines"
+title = "Compactor crushes scrap"
+like = "Hydraulics, a crunch, and a cube that drops out."
+when = "The compactor puts out a cube."
+length = "1 to 2.5 s"
+takes = 3
+by = ["air", "hull"]
+volume = 2
+reach = 10
+[[sound]]
+id = "arm_move"
+group = "Rooms and machines"
+title = "Robot arm moves"
+like = "Long, slow servos, heard through the wall."
+when = "The robot arm moves."
+length = "2 to 4 s"
+loop = true
+by = ["air", "hull"]
+volume = -7
+reach = 8
+[[sound]]
+id = "arm_grab"
+group = "Rooms and machines"
+title = "Robot arm takes hold or lets go"
+like = "A claw clamps shut on something heavy."
+when = "The robot arm grabs or drops something."
+length = "0.3 to 0.8 s"
+takes = 2
+by = ["air", "hull"]
+volume = -2
+reach = 10
+[[sound]]
+id = "surgeon_work"
+group = "Rooms and machines"
+title = "Surgeon at work"
+like = "Precise little servos, snips and sprays."
+when = "The surgeon in a medbay treats somebody."
+length = "3 to 6 s"
+loop = true
+by = ["air"]
+volume = -7
+reach = 4
+[[sound]]
+id = "breather_run"
+group = "Rooms and machines"
+title = "Emergency life support"
+like = "A box on the wall that breathes: puff, puff, puff."
+when = "Emergency life support keeps a room in air."
+length = "3 to 6 s"
+loop = true
+by = ["air"]
+volume = -9
+reach = 4
+
+# ---------------------------------------------------------------- Doors and airlocks
+[[sound]]
+id = "door_open"
+group = "Doors and airlocks"
+title = "Door opens"
+like = "Unlatch, then a motor slides a steel leaf aside for about 0.7 seconds."
+when = "A crew door starts to open."
+length = "0.7 to 1 s"
+takes = 2
+by = ["air", "hull"]
+volume = -5
+reach = 6
+[[sound]]
+id = "door_close"
+group = "Doors and airlocks"
+title = "Door closes"
+like = "The motor the other way."
+when = "A crew door starts to close."
+length = "0.6 to 0.8 s"
+takes = 2
+by = ["air", "hull"]
+volume = -5
+reach = 6
+[[sound]]
+id = "door_shut"
+group = "Doors and airlocks"
+title = "Door is shut"
+like = "A solid thunk, and a seal that presses tight. After this the next room is quiet."
+when = "A door reaches the end of its way and seals."
+length = "0.2 to 0.5 s"
+takes = 2
+by = ["air", "hull"]
+volume = -2
+reach = 7
+[[sound]]
+id = "door_big"
+group = "Doors and airlocks"
+title = "Cargo door moves"
+like = "A much heavier motor and more rattle."
+when = "A cargo or bay door starts to open or close."
+length = "0.8 to 1.2 s"
+takes = 2
+by = ["air", "hull"]
+reach = 10
+[[sound]]
+id = "door_blown"
+group = "Doors and airlocks"
+title = "Door thrown open by pressure"
+like = "The leaf is ripped aside with a bang, and air screams after it."
+when = "An airlock is opened to space with air still in it."
+length = "0.5 to 1.2 s"
+by = ["air", "hull"]
+volume = 4
+reach = 12
+[[sound]]
+id = "door_jam"
+group = "Doors and airlocks"
+title = "Door is blocked"
+like = "The motor strains, a bump, and it goes back."
+when = "Somebody stands in a door that closes."
+length = "0.4 to 0.8 s"
+by = ["air", "hull"]
+volume = -3
+reach = 6
+[[sound]]
+id = "door_lock"
+group = "Doors and airlocks"
+title = "Door locks"
+like = "Bolts slide home."
+when = "A door is locked."
+length = "0.2 to 0.5 s"
+by = ["air", "hull"]
+volume = -8
+reach = 5
+gap = 0.1
+[[sound]]
+id = "door_unlock"
+group = "Doors and airlocks"
+title = "Door unlocks"
+like = "Bolts slide back."
+when = "A door is unlocked."
+length = "0.2 to 0.5 s"
+by = ["air", "hull"]
+volume = -8
+reach = 5
+gap = 0.1
+[[sound]]
+id = "door_denied"
+group = "Doors and airlocks"
+title = "Door stays shut"
+like = "A flat, rude double buzz."
+when = "Somebody tries a door that is locked."
+length = "0.2 to 0.5 s"
+by = ["air", "touch"]
+volume = -7
+reach = 4
+gap = 0.4
+[[sound]]
+id = "door_torn"
+group = "Doors and airlocks"
+title = "Door is destroyed"
+like = "A steel leaf comes out of its frame."
+when = "A door is lost for good."
+length = "0.6 to 1.5 s"
+by = ["air", "hull"]
+volume = 3
+reach = 12
+gap = 0.1
+[[sound]]
+id = "seal_work"
+group = "Doors and airlocks"
+title = "Boarding up a doorway"
+like = "Straps, a ratchet, a panel being fitted."
+when = "Somebody puts up or takes down a door seal."
+length = "2 to 4 s"
+loop = true
+by = ["air", "touch"]
+volume = -5
+reach = 4
+[[sound]]
+id = "seal_done"
+group = "Doors and airlocks"
+title = "Doorway is sealed"
+like = "The last clamp, and a thump as it holds."
+when = "The seal is up."
+length = "0.3 to 0.7 s"
+by = ["air", "hull"]
+volume = -2
+reach = 7
+[[sound]]
+id = "pump_out"
+group = "Doors and airlocks"
+title = "Airlock pumps air out"
+like = "A pump that labours, its sound getting thinner. The game makes it fade as the air goes."
+when = "An airlock is being emptied, about 1.5 seconds."
+length = "2 to 3 s"
+loop = true
+by = ["air", "hull"]
+volume = -3
+reach = 7
+[[sound]]
+id = "pump_in"
+group = "Doors and airlocks"
+title = "Airlock fills"
+like = "Air floods in: a hiss that grows out of silence."
+when = "Air is let back in."
+length = "2 to 3 s"
+loop = true
+by = ["air", "hull"]
+volume = -3
+reach = 7
+[[sound]]
+id = "pump_done"
+group = "Doors and airlocks"
+title = "Airlock is ready"
+like = "One clear, short tone and a valve that shuts."
+when = "It is empty or full, and the next door may be opened."
+length = "0.3 to 0.7 s"
+by = ["alarm"]
+volume = -8
+
+# ---------------------------------------------------------------- Docking and travel
+[[sound]]
+id = "dock_clamp"
+group = "Docking and travel"
+title = "Clamps take the ship"
+like = "Four big clamps, one after the other."
+when = "The station takes hold of the ship."
+length = "1 to 2.5 s"
+by = ["air", "hull"]
+volume = 3
+reach = 40
+[[sound]]
+id = "dock_release"
+group = "Docking and travel"
+title = "Clamps let go"
+like = "A release, a push, and then a new kind of quiet."
+when = "The ship is free again."
+length = "0.8 to 2 s"
+by = ["air", "hull"]
+volume = 2
+reach = 40
+[[sound]]
+id = "bridge_move"
+group = "Docking and travel"
+title = "Airbridge moves"
+like = "A long tube cranks out on rails."
+when = "The airbridge reaches out or goes back."
+length = "2 to 5 s"
+loop = true
+by = ["air", "hull"]
+volume = -3
+reach = 15
+[[sound]]
+id = "bridge_lock"
+group = "Docking and travel"
+title = "Airbridge is on"
+like = "It meets the hull with a thud, seals, and fills with air."
+when = "People can walk through without a suit."
+length = "0.8 to 2 s"
+by = ["air", "hull"]
+volume = 1
+reach = 20
+[[sound]]
+id = "jump_spool"
+group = "Docking and travel"
+title = "Getting ready to leave"
+like = "Everything on board winds up. Tension, and more tension."
+when = "The ship is about to go on a trip."
+length = "3 to 8 s"
+loop = true
+by = ["helmet"]
+volume = -6
+[[sound]]
+id = "jump_go"
+group = "Docking and travel"
+title = "Off it goes"
+like = "The blow in the back when it all lets go."
+when = "The trip begins."
+length = "1.5 to 4 s"
+by = ["helmet"]
+volume = 3
+[[sound]]
+id = "jump_run"
+group = "Docking and travel"
+title = "Under way"
+like = "A long, strong, even rush, felt more than heard."
+when = "Until the ship begins to brake, and while it does."
+length = "5 to 12 s"
+loop = true
+by = ["helmet"]
+volume = -6
+[[sound]]
+id = "jump_end"
+group = "Docking and travel"
+title = "Arrival"
+like = "The rush falls away, the frame relaxes."
+when = "The ship is there."
+length = "1.5 to 3 s"
+by = ["helmet"]
+
+# ---------------------------------------------------------------- Fire
+[[sound]]
+id = "fire_start"
+group = "Fire"
+title = "Something catches fire"
+like = "A whoomp of flame that takes hold."
+when = "A fire starts or jumps."
+length = "0.4 to 1 s"
+takes = 3
+by = ["air"]
+volume = -2
+reach = 6
+gap = 0.2
+[[sound]]
+id = "fire_burn"
+group = "Fire"
+title = "Small fire"
+like = "Crackle and flutter. In free fall flames are round and quiet, so not a campfire."
+when = "A fire that has not grown yet."
+length = "4 to 8 s"
+loop = true
+by = ["air"]
+volume = -8
+reach = 4
+[[sound]]
+id = "fire_roar"
+group = "Fire"
+title = "Large fire"
+like = "A blaze that eats a room, with popping plastic."
+when = "A fire at more than half its full size."
+length = "4 to 8 s"
+loop = true
+by = ["air"]
+volume = -1
+reach = 7
+[[sound]]
+id = "fire_out"
+group = "Fire"
+title = "Fire goes out"
+like = "A sizzle, a sigh, and drips."
+when = "A fire is put out or has no more air."
+length = "0.5 to 1.5 s"
+takes = 2
+by = ["air"]
+volume = -6
+reach = 5
+gap = 0.2
+
+# ---------------------------------------------------------------- Tools
+[[sound]]
+id = "tool_laser"
+group = "Tools"
+title = "Laser cutter"
+like = "A tight buzz, and metal that spits where it cuts."
+when = "Somebody cuts with it."
+length = "2 to 4 s"
+loop = true
+by = ["air", "touch"]
+volume = -5
+reach = 5
+[[sound]]
+id = "tool_saw"
+group = "Tools"
+title = "Mount saw"
+like = "A circular saw with its teeth in steel."
+when = "Somebody saws equipment off its mount."
+length = "2 to 4 s"
+loop = true
+by = ["air", "touch"]
+volume = 1
+reach = 8
+[[sound]]
+id = "tool_saw_done"
+group = "Tools"
+title = "Equipment comes free"
+like = "The last bolt gives way with a ping, and something heavy shifts."
+when = "The saw is through."
+length = "0.4 to 1 s"
+by = ["air", "touch"]
+reach = 6
+[[sound]]
+id = "tool_drill"
+group = "Tools"
+title = "Rock drill"
+like = "A hammer drill in stone, felt in the wrists."
+when = "Somebody drills."
+length = "2 to 4 s"
+loop = true
+by = ["air", "touch"]
+volume = 1
+reach = 8
+[[sound]]
+id = "rock_crack"
+group = "Tools"
+title = "Rock cracks"
+like = "A brittle split and a trickle of gravel."
+when = "The drill breaks stone off."
+length = "0.3 to 1 s"
+takes = 3
+by = ["air", "touch"]
+volume = 1
+reach = 7
+gap = 0.1
+[[sound]]
+id = "tool_weld"
+group = "Tools"
+title = "Repair tool"
+like = "An arc welder: a frying, uneven crackle, with small plates clicking into place."
+when = "Somebody, or a repair bot, welds."
+length = "2 to 5 s"
+loop = true
+by = ["air", "touch"]
+volume = -4
+reach = 5
+[[sound]]
+id = "tool_foam"
+group = "Tools"
+title = "Foam sprayer"
+like = "A thick, wet spray."
+when = "Somebody sprays foam."
+length = "1 to 3 s"
+loop = true
+by = ["air", "touch"]
+volume = -6
+reach = 4
+[[sound]]
+id = "foam_land"
+group = "Tools"
+title = "Foam lands and swells"
+like = "A splat that puffs up and creaks as it sets."
+when = "A blob of foam gets to where it stays."
+length = "0.3 to 0.8 s"
+takes = 4
+by = ["air", "hull"]
+volume = -9
+reach = 4
+gap = 0.08
+[[sound]]
+id = "tool_extinguisher"
+group = "Tools"
+title = "Fire extinguisher"
+like = "A cold, hard blast of powder and gas."
+when = "Somebody uses one."
+length = "1 to 3 s"
+loop = true
+by = ["air", "touch"]
+reach = 7
+[[sound]]
+id = "hook_fire"
+group = "Tools"
+title = "Grapple shoots"
+like = "A spring, and a thin line running out fast."
+when = "Somebody shoots the hook on their wrist."
+length = "0.3 to 1 s"
+by = ["air", "touch"]
+volume = -3
+reach = 4
+[[sound]]
+id = "hook_catch"
+group = "Tools"
+title = "Grapple catches"
+like = "The line snaps tight. The clink itself is too far off to hear in space, but the line carries it."
+when = "The hook is in something."
+length = "0.2 to 0.6 s"
+by = ["touch"]
+volume = -4
+[[sound]]
+id = "hook_reel"
+group = "Tools"
+title = "Grapple reels in"
+like = "A small winch under load."
+when = "The line pulls them along."
+length = "1 to 3 s"
+loop = true
+by = ["touch"]
+volume = -9
+[[sound]]
+id = "hook_free"
+group = "Tools"
+title = "Grapple lets go"
+like = "The line goes slack and whips back."
+when = "They let go of it, or it came loose."
+length = "0.2 to 0.6 s"
+by = ["touch"]
+volume = -6
+[[sound]]
+id = "tool_empty"
+group = "Tools"
+title = "Tool is empty"
+like = "A sputter and a click."
+when = "The sprayer, the extinguisher or the repair tool has nothing left."
+length = "0.2 to 0.5 s"
+by = ["air", "touch"]
+volume = -8
+reach = 2
+gap = 0.5
+
+# ---------------------------------------------------------------- Hands and items
+[[sound]]
+id = "hand_draw"
+group = "Hands and items"
+title = "Tool in hand"
+like = "Something comes off a belt clip."
+when = "Somebody takes a tool or a weapon in hand."
+length = "0.2 to 0.4 s"
+takes = 3
+by = ["touch"]
+volume = -11
+[[sound]]
+id = "hand_away"
+group = "Hands and items"
+title = "Tool put away"
+like = "It clips back on."
+when = "They put it back."
+length = "0.2 to 0.4 s"
+takes = 2
+by = ["touch"]
+volume = -13
+[[sound]]
+id = "item_take"
+group = "Hands and items"
+title = "Pick something up"
+like = "Gloves on a case, a latch."
+when = "They take an item in hand."
+length = "0.1 to 0.4 s"
+takes = 3
+by = ["touch"]
+volume = -9
+[[sound]]
+id = "item_drop"
+group = "Hands and items"
+title = "Let go of something"
+like = "The same gloves, opening."
+when = "They let go of an item."
+length = "0.1 to 0.3 s"
+takes = 2
+by = ["touch"]
+volume = -13
+[[sound]]
+id = "item_stow"
+group = "Hands and items"
+title = "Something snaps into its place"
+like = "A crate locks into a rack. Very satisfying, since people do it a lot."
+when = "An item is put on a shelf, in a rack or on a mount."
+length = "0.2 to 0.5 s"
+takes = 3
+by = ["air", "touch"]
+volume = -4
+reach = 5
+gap = 0.06
+[[sound]]
+id = "item_pocket"
+group = "Hands and items"
+title = "Into a pocket or on the back"
+like = "Cloth, a zip or a strap."
+when = "They put something in a pocket or on their back."
+length = "0.2 to 0.5 s"
+takes = 2
+by = ["touch"]
+volume = -10
+[[sound]]
+id = "item_use"
+group = "Hands and items"
+title = "Medkit"
+like = "A packet tears, a spray, a bandage pulled tight."
+when = "Somebody is patched up."
+length = "0.8 to 2 s"
+by = ["air", "touch"]
+volume = -4
+reach = 3
+[[sound]]
+id = "scrap_grab"
+group = "Hands and items"
+title = "Take hold of wreckage"
+like = "Both gloves close on a big, cold piece of metal."
+when = "They grab a loose piece, or let go of it."
+length = "0.2 to 0.5 s"
+takes = 2
+by = ["touch"]
+volume = -8
+[[sound]]
+id = "scrap_clamp"
+group = "Hands and items"
+title = "Magnets catch a piece"
+like = "A heavy magnetic slam, damped at once."
+when = "A piece of wreckage comes to rest in a hold."
+length = "0.4 to 1 s"
+takes = 2
+by = ["air", "hull"]
+volume = 1
+reach = 10
+gap = 0.2
+
+# ---------------------------------------------------------------- Body and suit
+[[sound]]
+id = "step_walk"
+group = "Body and suit"
+title = "Step on the deck"
+like = "One boot on a steel grating. Many takes, or it becomes a machine gun."
+when = "Every step of anybody who walks on a ship that spins."
+length = "0.1 to 0.3 s"
+takes = 8
+by = ["air", "touch"]
+volume = -14
+reach = 3
+gap = 0.12
+[[sound]]
+id = "step_run"
+group = "Body and suit"
+title = "Running step"
+like = "The same boot, harder and with more ring."
+when = "Every step of anybody who runs."
+length = "0.1 to 0.3 s"
+takes = 8
+by = ["air", "touch"]
+volume = -9
+reach = 5
+gap = 0.1
+[[sound]]
+id = "step_land"
+group = "Body and suit"
+title = "Both feet land"
+like = "Two boots and the weight on top of them."
+when = "After a jump, or when somebody first gets a floor under their feet."
+length = "0.2 to 0.4 s"
+takes = 3
+by = ["air", "touch"]
+volume = -7
+reach = 5
+gap = 0.3
+[[sound]]
+id = "hand_grip"
+group = "Body and suit"
+title = "Grab a handhold"
+like = "A glove closes around a rail."
+when = "Somebody takes hold of a wall in free fall."
+length = "0.1 to 0.3 s"
+takes = 4
+by = ["air", "touch"]
+volume = -12
+reach = 2
+gap = 0.25
+[[sound]]
+id = "push_off"
+group = "Body and suit"
+title = "Push off a wall"
+like = "A shove with both legs, and cloth."
+when = "They jump off into free fall."
+length = "0.2 to 0.4 s"
+takes = 3
+by = ["air", "touch"]
+volume = -9
+reach = 3
+[[sound]]
+id = "suit_jets"
+group = "Body and suit"
+title = "Suit jets"
+like = "Small cold gas nozzles in the backpack, heard from inside the suit."
+when = "Somebody in a suit flies."
+length = "1 to 3 s"
+loop = true
+by = ["air", "touch"]
+volume = -11
+reach = 3
+[[sound]]
+id = "body_move"
+group = "Body and suit"
+title = "Float along without a suit"
+like = "Cloth, and hands that slide over surfaces."
+when = "Somebody without a suit pulls themselves along in free fall."
+length = "2 to 4 s"
+loop = true
+by = ["touch"]
+volume = -19
+[[sound]]
+id = "suit_on"
+group = "Body and suit"
+title = "Suit goes on"
+like = "The helmet locks and the world goes dull. Then the first breath."
+when = "The suit is on."
+length = "0.8 to 2 s"
+by = ["helmet"]
+volume = -3
+[[sound]]
+id = "suit_off"
+group = "Body and suit"
+title = "Suit comes off"
+like = "The helmet unlocks with a hiss, and the room is back."
+when = "The suit is off."
+length = "0.8 to 2 s"
+by = ["helmet"]
+volume = -3
+[[sound]]
+id = "suit_change"
+group = "Body and suit"
+title = "Getting into or out of a suit"
+like = "Zips, straps, clasps and stiff fabric."
+when = "While they change."
+length = "2 to 4 s"
+loop = true
+by = ["helmet"]
+volume = -8
+[[sound]]
+id = "breath_suit"
+group = "Body and suit"
+title = "Breath in the helmet"
+like = "Calm breath through a regulator, close to the ear. In space this is nearly all there is, so take time over it."
+when = "They wear a suit and are not in any trouble."
+length = "6 to 20 s, several breaths"
+loop = true
+by = ["helmet"]
+volume = -15
+[[sound]]
+id = "breath_hard"
+group = "Body and suit"
+title = "Hard breath"
+like = "Fast and deep, from work or fear."
+when = "After a sprint, when badly hurt, or at many g."
+length = "4 to 12 s, several breaths"
+loop = true
+by = ["helmet"]
+volume = -9
+[[sound]]
+id = "breath_choke"
+group = "Body and suit"
+title = "No air"
+like = "Gasps that get nothing."
+when = "They have 30 seconds until they black out."
+length = "4 to 10 s"
+loop = true
+by = ["touch"]
+volume = -4
+[[sound]]
+id = "heartbeat"
+group = "Body and suit"
+title = "Heartbeat"
+like = "One slow double beat after the other. The game speeds it up."
+when = "Badly hurt, out of air, or about to pass out."
+length = "2 to 4 s, at one beat a second"
+loop = true
+by = ["touch"]
+volume = -7
+[[sound]]
+id = "synth_idle"
+group = "Body and suit"
+title = "Synth: inner workings"
+like = "What a synth has in place of breath: a soft pump and a fan."
+when = "Whoever plays a synth, outside of rooms with air."
+length = "4 to 10 s"
+loop = true
+by = ["touch"]
+volume = -18
+[[sound]]
+id = "hurt_light"
+group = "Body and suit"
+title = "Lightly hurt"
+like = "A sharp breath or a short grunt, with an impact on cloth."
+when = "They lose a little health."
+length = "0.2 to 0.6 s"
+takes = 4
+by = ["touch"]
+volume = -4
+gap = 0.4
+[[sound]]
+id = "hurt_heavy"
+group = "Body and suit"
+title = "Badly hurt"
+like = "The blow, and a cry."
+when = "They lose more than a quarter of some part."
+length = "0.4 to 1.2 s"
+takes = 3
+by = ["touch"]
+gap = 0.4
+[[sound]]
+id = "hurt_burn"
+group = "Body and suit"
+title = "On fire"
+like = "Flames on the body, close, with sizzling."
+when = "They burn."
+length = "2 to 4 s"
+loop = true
+by = ["touch"]
+volume = -5
+[[sound]]
+id = "hurt_vacuum"
+group = "Body and suit"
+title = "In space without a suit"
+like = "No outside at all: blood rushing, a high whine, something that boils."
+when = "They are in vacuum with nothing on."
+length = "3 to 6 s"
+loop = true
+by = ["touch"]
+volume = -4
+[[sound]]
+id = "black_out"
+group = "Body and suit"
+title = "Pass out"
+like = "Everything sinks away downward."
+when = "They lose consciousness."
+length = "1 to 2.5 s"
+by = ["touch"]
+[[sound]]
+id = "wake_up"
+group = "Body and suit"
+title = "Come to"
+like = "The world comes back with one deep breath."
+when = "They wake up again."
+length = "1 to 2 s"
+by = ["touch"]
+volume = -4
+[[sound]]
+id = "death"
+group = "Body and suit"
+title = "Death"
+like = "The last heartbeat, and nothing after it."
+when = "They die."
+length = "2 to 5 s"
+by = ["flat"]
+
+# ---------------------------------------------------------------- Other people, bots and drones
+[[sound]]
+id = "person_hit"
+group = "People, bots and drones"
+title = "Somebody is hit"
+like = "A dull, wet thud."
+when = "Anybody nearby is hit by a round, a fragment or a blast."
+length = "0.1 to 0.4 s"
+takes = 4
+by = ["air"]
+volume = -3
+reach = 5
+gap = 0.06
+[[sound]]
+id = "person_down"
+group = "People, bots and drones"
+title = "Somebody is out of the fight"
+like = "A cry that breaks off."
+when = "Somebody else aboard dies or passes out."
+length = "0.4 to 1.2 s"
+takes = 4
+by = ["air"]
+reach = 9
+[[sound]]
+id = "bot_move"
+group = "People, bots and drones"
+title = "Repair bot flies"
+like = "A small, friendly fan or servo."
+when = "A repair bot moves about."
+length = "2 to 4 s"
+loop = true
+by = ["air"]
+volume = -13
+reach = 2.5
+[[sound]]
+id = "bot_dock"
+group = "People, bots and drones"
+title = "Repair bot leaves or gets home"
+like = "A small flap and a click."
+when = "A bot goes out of its station or comes back."
+length = "0.2 to 0.6 s"
+takes = 2
+by = ["air"]
+volume = -10
+reach = 4
+gap = 0.2
+[[sound]]
+id = "drone_dock"
+group = "People, bots and drones"
+title = "Drone is clamped or released"
+like = "A cradle closes on a machine the size of a dog, or lets go of it."
+when = "A drone docks or leaves its bay."
+length = "0.4 to 1 s"
+takes = 2
+by = ["air", "hull"]
+volume = -2
+reach = 8
+[[sound]]
+id = "radio_ring"
+group = "People, bots and drones"
+title = "A call comes in"
+like = "A ring tone from the future, once around."
+when = "Somebody calls over the radio, until it is answered."
+length = "1 to 2.5 s"
+by = ["alarm"]
+volume = -4
+gap = 3
+[[sound]]
+id = "radio_line"
+group = "People, bots and drones"
+title = "Somebody says something"
+like = "A radio opens: a click and a breath of static. Or a murmur without words."
+when = "A new line appears in a talk."
+length = "0.2 to 0.8 s"
+takes = 4
+by = ["helmet"]
+volume = -8
+[[sound]]
+id = "radio_end"
+group = "People, bots and drones"
+title = "The talk is over"
+like = "The click that closes it."
+when = "They hang up or walk away."
+length = "0.1 to 0.4 s"
+by = ["helmet"]
+volume = -10
+
+# ---------------------------------------------------------------- Consoles
+[[sound]]
+id = "seat_in"
+group = "Consoles"
+title = "Sit down at a console"
+like = "Straps, a seat, and a screen that wakes up."
+when = "They take a station."
+length = "0.4 to 1 s"
+by = ["touch"]
+volume = -7
+[[sound]]
+id = "seat_out"
+group = "Consoles"
+title = "Leave a console"
+like = "Straps come loose."
+when = "They get up."
+length = "0.3 to 0.7 s"
+by = ["touch"]
+volume = -9
+[[sound]]
+id = "switch_on"
+group = "Consoles"
+title = "Switch goes on"
+like = "A chunky toggle switch, up."
+when = "A power switch, a valve or a mode at the helm is turned on."
+length = "0.05 to 0.2 s"
+takes = 3
+by = ["air", "touch"]
+volume = -8
+reach = 3
+gap = 0.04
+[[sound]]
+id = "switch_off"
+group = "Consoles"
+title = "Switch goes off"
+like = "The same toggle, down."
+when = "One of those is turned off."
+length = "0.05 to 0.2 s"
+takes = 3
+by = ["air", "touch"]
+volume = -8
+reach = 3
+gap = 0.04
+[[sound]]
+id = "key_press"
+group = "Consoles"
+title = "Button on a console"
+like = "A clicky key."
+when = "They change the page, the camera, the weapon or the zoom of a console."
+length = "0.03 to 0.15 s"
+takes = 3
+by = ["touch"]
+volume = -11
+gap = 0.05
+[[sound]]
+id = "lock_on"
+group = "Consoles"
+title = "Target locked"
+like = "Two quick, rising blips."
+when = "The ship locks onto something."
+length = "0.15 to 0.4 s"
+by = ["helmet"]
+volume = -8
+[[sound]]
+id = "lock_off"
+group = "Consoles"
+title = "Lock lost"
+like = "The two blips, going down."
+when = "It has no lock any more."
+length = "0.15 to 0.4 s"
+by = ["helmet"]
+volume = -10
+[[sound]]
+id = "contact_new"
+group = "Consoles"
+title = "New contact"
+like = "One soft sonar ping."
+when = "Something new shows up on the sensors, for whoever sits at the helm, the guns or the sensor station."
+length = "0.4 to 1.2 s"
+by = ["helmet"]
+volume = -10
+gap = 0.5
+[[sound]]
+id = "scan_run"
+group = "Consoles"
+title = "Scanning a ship"
+like = "A slow sweep, back and forth."
+when = "The sensor station scans a ship."
+length = "2 to 4 s"
+loop = true
+by = ["helmet"]
+volume = -13
+[[sound]]
+id = "torpedo_eye"
+group = "Consoles"
+title = "Picture from a torpedo"
+like = "The hiss and crackle of a weak video link."
+when = "They steer a torpedo and see what it sees."
+length = "2 to 5 s"
+loop = true
+by = ["helmet"]
+volume = -12
+
+# ---------------------------------------------------------------- Messages and menus
+[[sound]]
+id = "note"
+group = "Messages and menus"
+title = "Line of text"
+like = "The smallest tick you can make. It comes often."
+when = "The game shows a new message at the bottom of the screen."
+length = "0.03 to 0.15 s"
+by = ["flat"]
+volume = -18
+gap = 0.25
+[[sound]]
+id = "note_paid"
+group = "Messages and menus"
+title = "Money comes in"
+like = "A short, warm till."
+when = "The crew is paid."
+length = "0.4 to 1.2 s"
+by = ["flat"]
+volume = -8
+gap = 0.5
+[[sound]]
+id = "note_spent"
+group = "Messages and menus"
+title = "Money goes out"
+like = "A card reader that says yes."
+when = "The crew pays for something."
+length = "0.2 to 0.8 s"
+by = ["flat"]
+volume = -10
+gap = 0.5
+[[sound]]
+id = "menu_click"
+group = "Messages and menus"
+title = "Click in a menu"
+like = "A light, precise click."
+when = "A button in the main menu or the shipyard."
+length = "0.03 to 0.15 s"
+takes = 2
+by = ["flat"]
+volume = -10
+gap = 0.04
+[[sound]]
+id = "yard_place"
+group = "Messages and menus"
+title = "Part is put on a ship"
+like = "A module docks: clunk."
+when = "A part is placed in the shipyard."
+length = "0.2 to 0.6 s"
+takes = 2
+by = ["flat"]
+volume = -6
+[[sound]]
+id = "yard_remove"
+group = "Messages and menus"
+title = "Part is taken off"
+like = "It comes loose again."
+when = "A part is removed in the shipyard."
+length = "0.2 to 0.6 s"
+takes = 2
+by = ["flat"]
+volume = -8

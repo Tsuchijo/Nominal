@@ -913,6 +913,7 @@ impl Sim {
             }
         }
         let last = self.newest();
+        let before: u32 = self.hull.counts.iter().map(|n| *n as u32).sum();
         self.debris.split(
             &mut self.hull,
             &self.flight,
@@ -925,6 +926,12 @@ impl Sim {
             self.slot,
             self.derelict,
         );
+        let after: u32 = self.hull.counts.iter().map(|n| *n as u32).sum();
+        if after < before {
+            let fresh = self.debris.bodies.iter().filter(|b| b.id > last);
+            let at = fresh.max_by_key(|b| b.cells).map_or(self.flight.pos, |b| b.pos);
+            self.din_at("split", at, (before - after) as f32);
+        }
         self.survey();
         self.recoil(last);
     }
@@ -1312,6 +1319,13 @@ impl Sim {
             }
         }
         if jam {
+            let near = |h: &&crate::hatch::Hatch| h.center.as_vec3();
+            let who = around.iter().copied();
+            let at = self.hatches.iter().map(|h| near(&h)).min_by(|a, b| {
+                let far = |p: &Vec3| who.clone().map(|w| w.distance(*p)).fold(f32::MAX, f32::min);
+                far(a).total_cmp(&far(b))
+            });
+            self.din("jam", at.unwrap_or(self.pos), 1.);
             self.announce("HATCH OBSTRUCTED / REVERSING")
         }
         if !crewed && self.lifeless() {

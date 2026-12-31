@@ -344,6 +344,7 @@ impl Volume {
     }
 }
 pub mod airlock;
+pub mod alarms;
 pub mod arm;
 pub mod arms;
 pub mod asteroid;
@@ -352,6 +353,7 @@ pub mod backup;
 pub mod beacon;
 pub mod carry;
 pub mod depot;
+pub mod din;
 pub mod boarding;
 pub mod body;
 pub mod bots;

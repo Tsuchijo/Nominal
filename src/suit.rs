@@ -366,6 +366,7 @@ impl Sim {
         // Conservative per-axis substeps plus sliding. The full displacement
         // never tunnels a thin wall.
         let count = (travel.length() / 0.75).ceil().max(1.);
+        let mut knock = 0f32;
         for _ in 0..count as usize {
             for axis in 0..3 {
                 if travel[axis] == 0. {
@@ -376,6 +377,7 @@ impl Sim {
                 if self.hull.solid_at(q, RADIUS) || (!caught && loose(self, q)) {
                     self.footing.coast = None;
                     let hit = self.velocity[axis].abs();
+                    knock = knock.max(hit);
                     self.velocity[axis] = 0.;
                     travel[axis] = 0.;
                     let slide = self.velocity;
@@ -384,6 +386,9 @@ impl Sim {
                     self.pos = q;
                 }
             }
+        }
+        if knock > 14. {
+            self.din("body", self.pos, knock * 0.05);
         }
     }
 }

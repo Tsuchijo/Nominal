@@ -351,6 +351,18 @@ There is no gravity anywhere, so nothing in the game should need any: no cranes,
 
 `effect-all-0.5` shows a bit of everything, and `range:CHAIN_TURRET:gun:1` a weapon on the gun range after a second of firing.
 
+### Sounds
+
+[sounds.toml](sounds.toml) lists every sound in the game, with what it should be like and what sets it off. To add recordings, run
+
+`cargo run --release --locked -- --sounds`
+
+It opens a page in your browser with the whole list. Drop a file on a sound and it is in the game, which picks it up in about a second if it runs from the same project. WAV, AIFF, FLAC, MP3, AAC and OGG Vorbis work. Several files for one sound are takes, and the game picks one at random each time. Silence, loudness and the seams of loops are taken care of. The files go to [sounds/](sounds/README.md), and builds of the game carry them inside. Until a sound has a recording, the game makes a simple placeholder for it from [placeholders.toml](placeholders.toml), which the page can also turn off.
+
+Sounds depend on what happens and not on what did it. A hole sounds as large as it is, whatever made it. Every condition of the ship and of the suit has an alarm of its own, and alarms take turns, so you can learn to tell what is wrong with your eyes shut. Nothing is heard through a vacuum. Sound comes through the air of a room and of others through open doors, dully through the metal that you touch, or as the gas of a blast or a leak that reaches your helmet. Out there, the alarms of your ship come over the radio.
+
+Set `NOMINAL_SOUND_LOG=1` to print each sound as it plays.
+
 ### Gun range
 
 GUN RANGE in the main menu, or `cargo run --release --locked -- --range`, opens a place to try out weapons and tools and to change how strong they are. In front of you is a ship that stays where it is, with a dummy in every room, every other one in a suit. Name a weapon and a ship to begin with those: `--range shotgun --target gunship`.
@@ -556,9 +568,11 @@ On a Mac keyboard you may need Fn with the function keys. The optional first com
 
 ## Prototype scope
 
-Suits carry two tools, one thing on the back and one object in hand. Wrecks have no crew, power or air. Loose pieces and collisions shove things about without hurting anybody. No audio or save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine draws at most 200 pieces of debris at once. Tiny chips are discarded.
+Suits carry two tools, one thing on the back and one object in hand. Wrecks have no crew, power or air. Loose pieces and collisions shove things about without hurting anybody. No save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine draws at most 200 pieces of debris at once. Tiny chips are discarded.
 
 ## Development
+
+On Linux, sound needs the headers of ALSA to build: `libasound2-dev` on Debian and Ubuntu, `alsa-lib-devel` on Fedora.
 
 Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, hall-up, hall-gallery, unit- and the name of one off the hall, station, station-aft, portrait- and then works, ring, front or behind, board, desk, buyer, buyer-desk, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-keys, nav-tray, nav-system, nav-gate, nav-next, nav-near, nav-view, nav-kind and nav-sky (with --part for a distance, a system, or a system and a place in it), nav-sector, nav-star, nav-tactical, nav-ship, nav-hull, nav-cut, nav-life, nav-room, nav-own, nav-call, nav-glass, nav-glass-sector, nav-glass-tactical, outlines, outlines-helm, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, bots, bots-haul, bots-foam, bots-weld, bots-metal, stores, stores-ammo, stores-tools, stores-metals, labels, labels-offer, labels-pick, labels-router, display- and the number of a small screen, paused, haul-push, haul-pull, haul-hold, haul-box, haul-mate, haul-mate-pull, grapple, grapple-mate, carry-pockets, carry-swap, carry-drop, visor, visor-off, extinguisher, shelf- and the number of a shelf, lockers-port, lockers-starboard, mate-foam, crafter-room, hold- or mate-hold- and then laser, foam, saw, weld, pistol, shotgun or extinguisher, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
 

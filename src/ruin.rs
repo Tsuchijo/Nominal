@@ -45,6 +45,9 @@ impl Sim {
             })
         };
         let n = self.hull.cut(a, b, r);
+        if n > 0 {
+            self.din("damage", (a + b) * 0.5, n as f32);
+        }
         let Some(i) = pod.filter(|_| n > 0) else {
             return n;
         };

@@ -459,6 +459,10 @@ impl Sim {
                 self.provoke_ship(f.home);
             }
         }
+        let place = self.folk().into_iter().find(|f| f.0 == who).map(|f| f.1.eye);
+        if let Some(at) = place {
+            self.din("flesh", at, amount);
+        }
         let Some(c) = self.body_of(who) else { return };
         if c.lost {
             return;

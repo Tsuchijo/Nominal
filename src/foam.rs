@@ -287,6 +287,7 @@ impl Sim {
                 let on = || g.aim.filter(|_| hit).and_then(|a| self.foothold(a.0, a.1)).filter(near);
                 if let Some(c) = self.foothold(g.pos, reach).or_else(on) {
                     self.foam.shots += 1;
+                    self.din("foam", g.pos, 1.);
                     self.foam.swells.push(Swell {
                         at: c.as_vec3() + 0.5,
                         left: FOAM_SWELL.count() as u32,
