@@ -353,7 +353,7 @@ impl Sim {
     }
     /// Whether somebody at the sensor station has the trackball in the middle of the view.
     pub fn aimed_ball(&self) -> bool {
-        let d = self.basis()[0];
+        let d = self.aim();
         self.mode == Mode::Console(Role::Nav)
             && self.balls().iter().any(|b| {
                 let to = b.plate.at + b.plate.out() * BALL.0 - self.pos;
@@ -382,7 +382,7 @@ impl Sim {
         if self.mode != Mode::Suit && !self.looking() && !nav {
             return None;
         }
-        let d = self.basis()[0];
+        let d = self.aim();
         let wall = self.hull.pick(self.pos, d);
         let far = wall.map_or(REACH, |h| self.pos.distance(h).min(REACH)) + 0.1;
         let near = self.switches().into_iter();

@@ -213,6 +213,53 @@ struct Gait {
     eyes: glam::Vec2,
     neck: glam::Vec2,
     focus: f32,
+    /// The hand on the trackball: how far that was rolled, how far the hand went along
+    /// with it, how high it is lifted, where it goes to take hold again, and for how long
+    /// the ball lay still.
+    rolled: Option<[f32; 2]>,
+    stroke: glam::Vec2,
+    raised: f32,
+    again: Option<glam::Vec2>,
+    rest: f32,
+}
+impl Gait {
+    /// Move the hand along with the ball. Once that has gone as far as a wrist does, the
+    /// hand lifts, goes back and takes hold again.
+    fn stroke_ball(&mut self, now: Option<[f32; 2]>, dt: Option<f32>) {
+        use glam::Vec2;
+        const REACH: f32 = 0.6;
+        let was = std::mem::replace(&mut self.rolled, now);
+        let Some(now) = now else {
+            (self.stroke, self.raised, self.again) = (Vec2::ZERO, 0., None);
+            return;
+        };
+        let Some(dt) = dt else {
+            self.stroke = Vec2::from(now).clamp_length_max(REACH);
+            return;
+        };
+        let was = was.unwrap_or(now);
+        let by = [0, 1].map(|k| {
+            let by = now[k] - was[k];
+            by - (by / std::f32::consts::TAU).round() * std::f32::consts::TAU
+        });
+        let by = Vec2::from(by);
+        self.rest = if by == Vec2::ZERO { self.rest + dt } else { 0. };
+        if let Some(to) = self.again {
+            self.stroke += (to - self.stroke).clamp_length_max(8. * dt);
+            if self.stroke.distance(to) < 0.01 {
+                self.again = None;
+            }
+        } else {
+            self.stroke = (self.stroke + by).clamp_length_max(REACH);
+            if self.stroke.length() > REACH - 0.01 && by != Vec2::ZERO {
+                self.again = Some(-self.stroke * 0.7);
+            } else if self.rest > 0.6 && self.stroke != Vec2::ZERO {
+                self.again = Some(Vec2::ZERO);
+            }
+        }
+        let up = self.again.is_some() as u8 as f32;
+        self.raised += (up - self.raised).clamp(-9. * dt, 9. * dt);
+    }
 }
 /// Somebody as they are drawn: their body, head, what they do, clothes and voxels.
 #[derive(Clone, Copy)]
@@ -636,6 +683,11 @@ impl Game {
                 eyes: glam::Vec2::ZERO,
                 neck: glam::Vec2::ZERO,
                 focus: 0.,
+                rolled: None,
+                stroke: glam::Vec2::ZERO,
+                raised: 0.,
+                again: None,
+                rest: 0.,
                 speed: m.velocity,
                 stride: 0.,
                 haul: 0.,
@@ -835,9 +887,20 @@ impl Game {
             }
             // Or on the trackball and the keys beside it.
             let nav = post.filter(|_| seated && !limp && radar).map(|(at, ship)| ship.pods[at].mount);
+            let balls = nav.map(|_| match link {
+                None => s.balls(),
+                Some(_) => s.vessel(m.slot).map_or(Vec::new(), |o| s.far_balls(o)),
+            });
+            let ball = balls.and_then(|b| Some(b.first()?.rolled));
+            g.stroke_ball(ball, dt.map(|_| step));
             if let Some(m) = nav {
                 let keys = m.keypad.map(|b| (b.top.at - b.top.up * (b.tall + 1.6), b.top.out(), 1.3));
-                let ball = m.ball.map(|p| (p.at - p.up * 1.4, p.out(), 2.7));
+                // The palm stays on the same spot of the ball while that rolls.
+                let ball = m.ball.map(|p| {
+                    let round = glam::Quat::from_scaled_axis(p.up * g.stroke.x - p.right * g.stroke.y);
+                    let out = round * p.out();
+                    (p.at - round * p.up * 1.4 + p.out() * 0.9 * g.raised, out, 2.7)
+                });
                 for (k, on) in [ball, keys].into_iter().enumerate() {
                     let Some((at, out, over)) = on else { continue };
                     let from = figure::shoulder(&frame, 1. - 2. * k as f32);

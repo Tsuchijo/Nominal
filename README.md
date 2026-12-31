@@ -179,7 +179,7 @@ Every new ship is built around one, two tiles wide and three long. It is meant t
 
 Five pages, picked with 1 to 5 or by clicking the tabs. T or the wheel moves to the next contact, room or part. Everyone who looks at the glass sees the same page.
 
-In front of the glass are a trackball and a keypad. The ball turns the view, and rolls along with WASD. To roll it with the mouse, hold Alt, or look at it and hold the button. The keys work from the seat and on foot:
+In front of the glass are a trackball and a keypad. The ball turns the view, and rolls along with WASD. From the seat your eyes stay on the glass, and the mouse moves a pointer across it. Hold the button on an empty part of the picture and drag to turn the view. Alt looks around as at the helm: a short press for as long as you like, or hold it. The ball and the keys are below the glass, and holding the button on the ball rolls it. The keys work from the seat and on foot:
 
 - **TAC, ROOMS, CAM, MAP, COMM** The five pages. The one that is open is lit.
 - **LAYER** What the model of another ship shows next.
@@ -489,7 +489,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | T, H | At a console: lock on or let go, keep the nose on the lock |
 | R | At the helm: free spin. On foot: put down what is in your hands, or else on your back, into the slot ahead or in the air |
 | N | At the helm, blue hoops along the way the ship drifts, with how far off they are and when it gets there. Each is as large as the ship looks along the chosen camera |
-| Alt | At the helm, a short press takes your hands off the stick, and another puts them back. In between the mouse looks around, and a click locks onto a ship on the large screen, picks a camera or throws a switch. Hold it for a quick look |
+| Alt | At the sensor station, look around, with a short press or for as long as you hold it. At the helm, a short press takes your hands off the stick, and another puts them back. In between the mouse looks around, and a click locks onto a ship on the large screen, picks a camera or throws a switch. Hold it for a quick look |
 | 1 / 2 / 3 | Empty hands / first tool on the belt / second tool |
 | 4 | Use what is on your back: set the charge, fit life support to a port, or get out the repair tool for a hull plate |
 | 5 / 6 | Put the small thing in your hands into a pocket, or take it out |

@@ -1159,13 +1159,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         range(&mut h, r);
     }
     h.grid[256] = 1;
-    if s.onlooking() {
+    if s.onlooking() || s.pointing().is_some() {
         let (eye, turn) = s.eye();
         h.grid[256] = 2;
         let at = crate::radar::project(s.lens(), turn, s.onlook_aim() - eye).map(place);
         h.aim = Some(at.map_or([-1.; 2], |p| [p.x / 100., p.y / 56.]));
     }
-    if s.design.is_some() && !s.on_station_deck() {
+    // At the sensor station nothing goes over the tabs on its glass.
+    if s.design.is_some() && !s.on_station_deck() && s.pointing().is_none() {
         let glass = on_glass(s);
         if !glass {
             h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
@@ -1788,15 +1789,15 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 53,
                 3,
                 if s.nav.page == nominal::sensors::Page::Radar && s.nav.close {
-                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT LINE    1 TO 5 PAGES    F RELEASE "
+                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT LINE    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Radar {
-                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT CONTACT    1 TO 5 PAGES    F RELEASE "
+                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT CONTACT    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Rooms {
-                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT ROOM    1 TO 5 PAGES    F RELEASE "
+                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT ROOM    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Comms && s.call().is_some() {
                     " 1 TO 4 OR CLICK   ANSWER    F RELEASE "
                 } else {
-                    " SENSORS    1 TO 5 PAGES    T NEXT    F RELEASE "
+                    " ALT LOOK AROUND    1 TO 5 PAGES    T NEXT    F RELEASE "
                 },
             );
             use nominal::sensors::Key;
@@ -2107,7 +2108,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     let bank = format!(" BANK {:.0} CR ", j.bank);
     h.line(98 - bank.len(), 8, 4, &bank);
     // A long one goes over several lines.
-    for (k, l) in s.task().iter().flat_map(|t| wrap(t, 48)).enumerate() {
+    for (k, l) in s.task().iter().filter(|_| s.pointing().is_none()).flat_map(|t| wrap(t, 48)).enumerate() {
         h.line(2, 8 + 2 * k, 3, &format!(" {l} "));
     }
     if let Some(who) = s.caller().filter(|_| s.call().is_some_and(|c| !c.open)) {

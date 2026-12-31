@@ -395,6 +395,7 @@ impl Sim {
             let look = s.look.map_or([255; 4], |l| l.bytes());
             add(&look.map(f32::from));
             add(&[s.mirror.is_some() as u8 as f32]);
+            add(&s.pointer);
         });
         let own = (
             (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),

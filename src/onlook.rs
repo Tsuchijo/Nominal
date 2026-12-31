@@ -78,7 +78,7 @@ impl Sim {
     }
     /// What they aim at themselves. That is not in the middle for a camera behind them.
     pub fn onlook_aim(&self) -> Vec3 {
-        let way = self.head * Vec3::NEG_Z;
+        let way = self.aim();
         self.pos + way * self.unblocked(self.pos, way, 400.)
     }
     /// How far it is to the first wall of any ship, or `far`.

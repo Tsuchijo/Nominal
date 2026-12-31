@@ -110,6 +110,9 @@ pub struct Sim {
     pub path: bool,
     /// How far a seated crew member has turned to look, left and up.
     pub glance: [f32; 2],
+    /// See `pointing`. And whether the button that is down has hold of the trackball.
+    pub pointer: [f32; 2],
+    pub(crate) rolling: Option<bool>,
     /// Which camera is on the large screen at the helm.
     pub camera: usize,
     /// Magnification asked for, and what the view has eased to.
@@ -384,6 +387,8 @@ impl Sim {
             follow: false,
             path: false,
             glance: [0.; 2],
+            pointer: [0.; 2],
+            rolling: None,
             camera: 0,
             zoom: 1.,
             power: 1.,
@@ -480,6 +485,16 @@ impl Sim {
             self.head * Vec3::X,
             self.head * Vec3::Y,
         ]
+    }
+    /// Where the pointer is on the view of somebody at the sensor station who does not look
+    /// around, 1 being the lower edge.
+    pub fn pointing(&self) -> Option<[f32; 2]> {
+        (self.mode == Mode::Console(Role::Nav) && !self.input.look).then_some(self.pointer)
+    }
+    /// The way that whatever they touch is in.
+    pub fn aim(&self) -> Vec3 {
+        let [x, y] = self.pointing().unwrap_or_default().map(|v| v * crate::editor::LENS);
+        (self.head * Vec3::new(x, -y, -1.)).normalize()
     }
     pub fn notify(&mut self, t: impl Into<String>) {
         self.message = t.into();
@@ -658,6 +673,7 @@ impl Sim {
                 .filter(|_| nav.is_none())
                 .map_or(nav.map_or(mount.facing, |n| n.facing), |g| g.orientation());
             self.glance = [0.; 2];
+            self.pointer = [0.; 2];
             if r == Role::Arm {
                 self.camera = 0;
             }
@@ -697,7 +713,7 @@ impl Sim {
     // Material IDs 15..18 are display glass.
     // Evaluate the exact intersection, rather than the center of the struck voxel.
     pub fn point(&self) -> Option<(u8, Vec3)> {
-        let d = self.basis()[0];
+        let d = self.aim();
         let hit = self.hull.pick(self.pos, d)?;
         if self.pos.distance(hit) > 44. {
             return None;
@@ -1236,20 +1252,32 @@ impl Sim {
     pub(crate) fn look_about(&mut self, i: Input) {
         if self.mode == Mode::Console(Role::Nav) {
             self.turn_model(i.axes);
-            // With Alt, or a hand on it, the mouse rolls the ball instead.
-            if i.look || i.trigger && self.aimed_ball() {
+            // A press on the ball, or on the picture where there is nothing to choose, has
+            // hold of it until the button is let go.
+            self.rolling = match (i.trigger, self.rolling) {
+                (false, _) => None,
+                (true, None) => Some(self.aimed_ball() || self.aimed_model()),
+                (true, held) => held,
+            };
+            if self.rolling == Some(true) {
                 let [x, y] = i.turn.map(|t| t * ROLL);
                 if x != 0. || y != 0. {
                     self.roll_ball([x, -y]);
                 }
                 return;
             }
+            if !i.look {
+                // The eyes stay on the glass, and the mouse goes across it.
+                let [x, y] = &mut self.pointer;
+                *x = (*x + i.turn[0] / crate::editor::LENS).clamp(-1.7, 1.7);
+                *y = (*y + i.turn[1] / crate::editor::LENS).clamp(-0.95, 0.95);
+            }
         }
         let (base, free) = match self.mode {
             Mode::Console(Role::Bridge) => (Quat::IDENTITY, i.look),
             Mode::Console(Role::Nav) => {
                 let nav = self.active().and_then(|p| self.ship.pods[p].mount.nav);
-                (nav.map_or(Quat::IDENTITY, |n| n.facing), true)
+                (nav.map_or(Quat::IDENTITY, |n| n.facing), i.look)
             }
             Mode::Console(Role::Passenger) => {
                 let room = self.active().map(|p| self.ship.pods[p].mount.facing);

@@ -458,7 +458,7 @@ impl Client {
         let key = |k| self.keys.contains(&k) as i32 as f32;
         let trigger = self.grab && (self.held || key(K::KeyF) > 0.);
         let button = self.grab && self.held;
-        self.loose &= s.mode == Mode::Console(Role::Bridge);
+        self.loose &= matches!(s.mode, Mode::Console(Role::Bridge | Role::Nav));
         let loose = self.loose;
         let axes = Vec3::new(
             key(K::KeyD) - key(K::KeyA),
