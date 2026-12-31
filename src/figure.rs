@@ -950,6 +950,9 @@ pub struct Act {
     pub shuffle: f32,
     /// How badly hurt the right and left arm are, and both legs, 0 to 1.
     pub hurt: [f32; 4],
+    /// What is wrong with the head, the trunk, the right and left arm and the legs, 0 to
+    /// 1. An arm or a leg with 1 is gone.
+    pub wounds: [f32; 6],
     pub limp: bool,
     pub suited: bool,
     pub hair: u8,
@@ -979,6 +982,7 @@ impl Default for Act {
             limp: false,
             suited: false,
             hair: 0,
+            wounds: [0.; 6],
         }
     }
 }
@@ -1055,6 +1059,34 @@ pub fn cargo(f: &Frame, half: f32, own: bool, haul: f32) -> (Vec3, [(Vec3, Clasp
 /// A piece in place: the middle of its voxels, its turn, its size in voxels, where its
 /// model begins, and its voxels to a cell.
 pub type Placed = (Vec3, Quat, IVec3, usize, i32);
+/// Whose wounds show on a piece of `pose`, as `Act` has them.
+pub fn wounded(k: usize) -> usize {
+    match k {
+        0 => 0,
+        1 | 2 => 1,
+        k if k > 10 => 2 + (k - 11) % 2,
+        k => 4 + (k - 3) % 2,
+    }
+}
+/// Whether a piece is gone along with an arm or a leg. What is above the elbow or the knee
+/// stays.
+pub fn missing(k: usize, act: &Act) -> bool {
+    matches!(k, 5..=10 | 13..) && act.wounds[wounded(k)] >= 1.
+}
+/// An arm or a leg by itself, with its middle at a place.
+pub fn stray(arm: bool, left: bool, at: Vec3, turn: Quat, suited: bool, grain: i32) -> Vec<Placed> {
+    let put = |piece: Piece, y: f32| -> Placed {
+        let (lo, hi) = piece.bounds(suited);
+        let (size, from) = place(piece, suited, grain);
+        let joint = at + turn * Vec3::Y * y;
+        (joint + turn * ((lo + hi).as_vec3() * 0.5), turn, size, from, piece.grain(grain))
+    };
+    match (arm, left) {
+        (true, true) => vec![put(Piece::ForeLeft(Fist::Loose), 3.)],
+        (true, false) => vec![put(Piece::Fore(Fist::Loose), 3.)],
+        _ => vec![put(Piece::Shin, 4.5), put(Piece::Hock, 4.5 - LEG.1), put(Piece::Foot, 4.5 - LEG.1 - HOCK)],
+    }
+}
 /// Every piece of somebody, the head first.
 pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
     let put = |piece: Piece, joint: Vec3, turn: Quat| -> Placed {

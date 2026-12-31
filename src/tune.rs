@@ -195,6 +195,7 @@ numbers! {
     PEOPLE_CRIPPLED = "people" "crippled",
     PEOPLE_BLEED = "people" "bleed",
     PEOPLE_CLOT = "people" "clot",
+    PEOPLE_STUMP = "people" "stump",
     PEOPLE_EXPOSURE = "people" "exposure",
     PEOPLE_FLAME = "people" "flame",
     PEOPLE_INSULATED = "people" "insulated",

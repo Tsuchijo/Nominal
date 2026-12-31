@@ -2009,7 +2009,11 @@ fn body(h: &mut Hud, s: &Sim) {
         );
     }
     // paint.rs shows how each part is.
-    if b.bleed > 0.0004 {
+    if b.open.contains(&true) {
+        if s.timer % 0.6 < 0.4 {
+            h.line(2, 14, 2, " HEAVY BLEEDING   /   USE A MEDKIT ");
+        }
+    } else if b.bleed > 0.0004 {
         h.line(2, 14, 2, " BLEEDING   /   USE A MEDKIT ");
     }
     let load = c.load;

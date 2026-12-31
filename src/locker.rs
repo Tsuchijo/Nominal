@@ -316,6 +316,7 @@ impl Sim {
         let around = self.around(self.pos, self.crew.load);
         let suited = self.crew.suited;
         self.crew.health.suffer(around, suited);
+        self.drip();
         if self.on_station_deck() {
             self.crew.health.rest();
         }

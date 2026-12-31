@@ -687,6 +687,14 @@ impl Painter {
             };
             let b = Box2 { x: at[0] + x * u, y: at[1] + y * u, w: w * u, h: h * u };
             let left = health.part(p).clamp(0., 1.);
+            if health.severed(p) {
+                // Only the outline of what was there, and what it came off of.
+                let stub = Box2 { h: b.h * 0.2, ..b };
+                let bleeds = health.gushing(p);
+                c.frame(b, r * u, 1.2 * u, fade(t.bad, 0.4));
+                c.rect(stub, 3. * u, fade(t.bad, if bleeds && !blink { 0.35 } else { 1. }));
+                continue;
+            }
             let useless = !health.works(p);
             let whole = left >= 0.995;
             let ink = match (useless, whole) {

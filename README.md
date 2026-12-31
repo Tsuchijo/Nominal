@@ -448,13 +448,14 @@ Deliveries come from the board, and are a box on the map. Chart a course to it. 
 
 ### Wounds
 
-Everything that flies through a ship can hit you, on whatever part of your body is in the way. A figure at the top left of the visor shows how each part is doing: it fills up with what is left, a cross means that the part is of no use, and it flashes when it is hit. The figure is there while anything is wrong with you and outside, and fades away a few seconds after all is well.
+Everything that flies through a ship can hit you, on whatever part of your body is in the way. A figure at the top left of the visor shows how each part is doing: it fills up with what is left, a cross means that the part is of no use, a stump that it is gone, and it flashes when it is hit. Wounds show on everybody's body too. The figure is there while anything is wrong with you and outside, and fades away a few seconds after all is well.
 
 | | |
 | --- | --- |
 | Head, torso | At nothing left, you die |
-| Arms | One gone: slower to reload, a shaky aim. Both gone: no tools |
+| Arms | One of no use: slower to reload, a shaky aim. Both: no tools |
 | Legs | Slower on your feet in spin gravity |
+| Lost arms and legs | At nothing left, a hit blows an arm or a leg off. It bleeds heavily and kills in about a minute, and only a MEDKIT stops that. The station gives you a new one |
 | Bleeding | Drains the torso until it stops or a MEDKIT stops it |
 | Open space | Kills in about 20 seconds without a suit, however much oxygen you have |
 | No oxygen | A suit has four minutes. EMERGENCY OXYGEN gives two more in thin air, but it is no suit |

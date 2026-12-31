@@ -58,6 +58,8 @@ struct Game {
     streaks: Vec<[f32; 4]>,
     /// How everybody moves along, by their number.
     gaits: std::collections::HashMap<usize, Gait>,
+    /// What everybody that was seen wears, for arms and legs that came off them.
+    coats: std::collections::HashMap<usize, (Livery, u32)>,
     /// Stand-ins for the people who are there, in test pictures.
     lineup: Vec<Posed>,
     /// The style of each piece of wreckage, by its number, from the ship it was part of.
@@ -101,6 +103,8 @@ const HANDLE_ROWS: usize = FOLK_AT + FOLK * FOLK_ROWS;
 const FOLK_ROWS: usize = 7 + 3 * figure::COUNT;
 /// How far somebody in a seat turns their head at most, in radians.
 const NECK: f32 = 1.4;
+/// Lost arms and legs that are drawn at once.
+const STRAYS: usize = 4;
 const SEEN: f32 = 220.;
 /// Seconds that a switch takes to go over.
 const THROW: f32 = 0.16;
@@ -297,6 +301,8 @@ struct Posed {
     eyes: u32,
     /// On their tag, if they have one.
     name: &'static str,
+    /// Nothing but this arm or leg, with its middle here.
+    stray: Option<(nominal::body::Part, Vec3, glam::Quat)>,
 }
 /// A tool in somebody's hand: the middle of its model, its size and where it begins, and
 /// what each hand has hold of.
@@ -415,6 +421,7 @@ impl Game {
         all.sort_by(|a, b| far(a).total_cmp(&far(b)));
         all.truncate(PEOPLE);
         if self.lineup.is_empty() {
+            all.extend(self.strays());
             let mut suits = self.hung();
             suits.sort_by(|a, b| far(a).total_cmp(&far(b)));
             suits.truncate(FOLK - all.len());
@@ -427,23 +434,38 @@ impl Game {
             // Arms are the last four. One that has nothing to do is not in view.
             let skip = if p.arms { parts.len() - 4 } else { 0 };
             let busy = |k: usize| !p.arms || p.act.sit.is_some() || p.act.grip[k % 2].is_some();
-            let parts: Vec<_> = parts[skip..].iter().enumerate().filter(|(k, _)| busy(*k)).map(|(_, p)| *p).collect();
+            let there = |k: usize| busy(k) && !figure::missing(k + skip, &p.act);
+            let hurt = |k: usize| match p.act.wounds[figure::wounded(k)] {
+                w if w >= 1. && k > 2 => 15.,
+                w if w < 0.08 => 0.,
+                w => (w * 13.).round(),
+            };
+            let whole = parts[skip..].iter().enumerate().filter(|(k, _)| there(*k)).map(|(k, p)| (*p, hurt(k + skip)));
+            let parts: Vec<_> = match p.stray {
+                Some((part, at, turn)) => {
+                    use nominal::body::Part::{LeftArm, LeftLeg, RightArm};
+                    let (arm, left) = (matches!(part, LeftArm | RightArm), matches!(part, LeftArm | LeftLeg));
+                    let all = figure::stray(arm, left, at, turn, p.act.suited, p.grain);
+                    all.into_iter().enumerate().map(|(k, p)| (p, if k == 0 { 14. } else { 3. })).collect()
+                }
+                None => whole.collect(),
+            };
             let first = figure::first(p.grain);
             let smooth = p.grain == figure::SMOOTH;
             let fine = if smooth { figure::FINE } else { p.grain } as f32;
-            let middle = p.frame.eye + p.frame.trunk * Vec3::NEG_Y * 10.;
+            let middle = p.stray.map_or(p.frame.eye + p.frame.trunk * Vec3::NEG_Y * 10., |s| s.1);
             let mut round: f32 = 0.;
-            for (k, &(at, turn, size, offset, grain)) in parts.iter().enumerate() {
+            for (k, &((at, turn, size, offset, grain), hurt)) in parts.iter().enumerate() {
                 let half = size.as_vec3().length() * 0.5 / if smooth { fine } else { grain as f32 };
                 round = round.max(at.distance(middle) + half);
                 put(7 + 3 * k, at.extend(((first + offset) / 4) as f32));
                 put(8 + 3 * k, turn.into());
                 // 1 is for smooth ones, and more for voxels of another size.
                 let kind = if smooth { 1. } else if grain != p.grain { grain as f32 } else { 0. };
-                put(9 + 3 * k, size.as_vec3().extend(kind));
+                put(9 + 3 * k, size.as_vec3().extend(kind + 100. * hurt));
             }
             // The part after the point is how far the mouth is open.
-            let suited = p.act.suited && !p.arms;
+            let suited = p.act.suited && !p.arms && p.stray.is_none();
             let visor = suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
@@ -454,13 +476,32 @@ impl Game {
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
             put(3, ahead.extend(p.act.mood));
             // No face or badge goes with arms alone, so those are put out of sight.
-            let face = p.frame.eye + Vec3::Y * if p.arms { 1e4 } else { 0. };
+            let face = p.frame.eye + Vec3::Y * if p.arms || p.stray.is_some() { 1e4 } else { 0. };
             put(4, face.extend(p.name.len().min(16) as f32));
             put(6, p.act.gaze.extend((p.act.hair == figure::EMPTY) as u8 as f32));
             for (k, b) in p.name.bytes().take(16).enumerate() {
                 a[5][k / 4] |= (b.to_ascii_uppercase() as u32) << (8 * (k % 4));
             }
         }
+    }
+    /// The nearest arms and legs that came off somebody.
+    fn strays(&self) -> Vec<Posed> {
+        let s = &self.sim;
+        let links = s.links();
+        let far = s.others().filter_map(|o| Some((links.iter().find(|l| l.0 == o.slot).map(|l| l.1)?, &o.limbs)));
+        let far = far.flat_map(|(l, all)| all.iter().map(move |b| (b, l.back(b.pos), (l.turn.inverse() * b.rotation).normalize())));
+        let mut all: Vec<_> = s.limbs.iter().map(|b| (b, b.pos, b.rotation)).chain(far).collect();
+        let eye = s.eye().0;
+        all.retain(|b| b.1.distance(eye) < 500.);
+        all.sort_by(|a, b| a.1.distance(eye).total_cmp(&b.1.distance(eye)));
+        all.truncate(STRAYS);
+        let one = |(b, at, turn): (&nominal::limbs::Limb, Vec3, glam::Quat)| {
+            let (livery, fur) = *self.coats.get(&b.who)?;
+            let act = Act { suited: b.suited, limp: true, ..Default::default() };
+            let frame = nominal::body::Frame { eye: at, trunk: turn, legs: turn };
+            Some(Posed { arms: false, frame, head: turn, act, livery, grain: figure::grain(), fur, eyes: 0, name: "", stray: Some((b.part, at, turn)) })
+        };
+        all.into_iter().filter_map(one).collect()
     }
     /// Suits that nobody wears, on their racks nearby.
     fn hung(&self) -> Vec<Posed> {
@@ -471,7 +512,7 @@ impl Game {
             let own = nominal::body::Frame { trunk: rack.turn, legs: rack.turn, ..own };
             let frame = link.map_or(own, |l| own.moved(l, true));
             let livery = Livery::Crew(suit.color);
-            Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, name: "" }
+            Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, name: "", stray: None }
         };
         let mut out = Vec::new();
         let ships = std::iter::once((None, &s.ship, &s.hull));
@@ -500,6 +541,7 @@ impl Game {
         let s = &self.sim;
         let links = s.links();
         let mut gaits = std::collections::HashMap::new();
+        let mut coats = std::mem::take(&mut self.coats);
         let mut out = Vec::new();
         // Where the picture on the sensor station is taken from.
         let watched = s.nav_view().map(|w| w.0);
@@ -703,6 +745,9 @@ impl Game {
             };
             use nominal::body::Part::{LeftArm, LeftLeg, RightArm, RightLeg};
             let hurt = [RightArm, LeftArm, RightLeg, LeftLeg].map(bad);
+            use nominal::body::Part::{Head, Torso};
+            let wounds = [Head, Torso, RightArm, LeftArm, RightLeg, LeftLeg].map(|p| 1. - m.crew.health.part(p));
+            let gone = [wounds[2] >= 1., wounds[3] >= 1.];
             for k in 0..2 {
                 let down = -((g.stride + 0.5 * k as f32) * std::f32::consts::TAU).sin();
                 dip += 1.4 * hurt[2 + k] * down.max(0.) * (pace / 3.).min(1.);
@@ -795,6 +840,8 @@ impl Game {
                 c => c,
             };
             let mut grip = [None; 2];
+            // The left hand has to do for both.
+            let hold = if gone[0] { [None, hold[0]] } else { hold };
             for (k, (at, c)) in hold.into_iter().enumerate().filter_map(|(k, h)| Some((k, h?))) {
                 (grip[k], clasp[k]) = (Some((there(at), 1.)), round(c));
             }
@@ -903,8 +950,14 @@ impl Game {
                     grip[k] = Some((at, g.grasp[k]));
                 }
             }
+            for k in 0..2 {
+                if gone[k] {
+                    grip[k] = None;
+                }
+            }
             gaits.insert(m.id, g);
             let act = Act {
+                wounds,
                 gaze: pupils.extend(g.focus),
                 grip,
                 clasp,
@@ -935,6 +988,7 @@ impl Game {
                 (_, Some(f)) => figure::fur(seed ^ f.uid.wrapping_mul(7919), id),
                 _ => figure::fur_of_player(seed, id),
             };
+            coats.insert(m.id, (livery, fur));
             let eyes = m.look.filter(|_| f.is_none()).map_or(0, |l| l.eyes as u32);
             let name = match livery {
                 Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
@@ -945,9 +999,10 @@ impl Game {
             }
             // Nor does a picture with nothing else in it have to begin again for a blink.
             let act = if arms { Act { shut: 0., open: 0., gaze: Vec3::ZERO, ..act } } else { act };
-            out.push(Posed { arms, frame, head, act, livery, grain: figure::grain(), fur, eyes, name });
+            out.push(Posed { arms, frame, head, act, livery, grain: figure::grain(), fur, eyes, name, stray: None });
         }
         self.gaits = gaits;
+        self.coats = coats;
         out
     }
     fn handles(&mut self, dt: Option<f32>) -> Vec<[u32; 4]> {
@@ -1982,6 +2037,7 @@ fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> 
         fx: Default::default(),
         streaks: Vec::new(),
         gaits: Default::default(),
+        coats: Default::default(),
         lineup: Vec::new(),
         styles: Default::default(),
         notes: Vec::new(),
@@ -2926,7 +2982,7 @@ fn figures_view(game: &mut Game, view: &str) {
         let act = Act { floor: act.sit.is_none().then_some(26.), ..act };
         let frame = Frame::new(eye, head, Posture::default());
         let name = if livery == Livery::Staff { "OYELARAN" } else { "" };
-        Posed { arms: false, frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, name }
+        Posed { arms: false, frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, name, stray: None }
     };
     let plain = Act { time: 1., ..Default::default() };
     let suited = Act { suited: true, ..plain };

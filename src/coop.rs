@@ -363,6 +363,7 @@ impl Sim {
         for f in &self.foes {
             add(&f.person.pos.to_array());
             add(&f.person.crew.health.parts);
+            add(&f.person.crew.health.open.map(|o| o as u8 as f32));
             add(&[f.person.slot as f32, f.loot.is_some() as u8 as f32]);
         }
         add(&[self.truce]);
@@ -398,6 +399,7 @@ impl Sim {
             add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);
             add(&s.crew.health.parts);
+            add(&s.crew.health.open.map(|o| o as u8 as f32));
             add(&[s.crew.sealing.map_or(-1., |w| w.t)]);
             add(&[s.crew.mask, s.arms.bottle, s.arms.pistol.all() as f32]);
             add(&[s.crew.health.strain, s.arms.shotgun.all() as f32]);

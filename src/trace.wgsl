@@ -743,6 +743,19 @@ fn gaze(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
     return 2000u+64u*(k%16u)+1024u*((k/512u)%8u);
 }
+// Blood and torn cloth on a piece, the more the worse it is hurt: 1 to 13, 14 for one that
+// came off at its upper end and 15 for what is left there. `p` is in cells from its corner.
+fn torn(m:u32,hurt:u32,j:u32,p:vec3f,tall:f32)->u32{
+    if(hurt==0u||m==0u){return m;}
+    let c=vec3u(vec3i(floor(p))+64);let b=c/2u;
+    let fine=f32(hash(c.x+131u*c.y+17161u*c.z+977u*j)&1023u)/1023.;
+    let wide=f32(hash(b.x+131u*b.y+17161u*b.z+577u*j)&1023u)/1023.;
+    let much=.55*wide+.45*fine;
+    if((hurt==15u&&p.y<2.6+fine)||(hurt==14u&&p.y>tall-3.4-fine)){return select(24u,25u,fine>.8);}
+    let most=.036*f32(min(hurt,9u));
+    if(much>most){return m;}
+    return select(25u,24u,much<.6*most);
+}
 // People, in voxels that are finer than cells. See figure.rs.
 fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
@@ -763,7 +776,8 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
             let at=handles.people[i].parts[3u*j];let q=handles.people[i].parts[3u*j+1u];
             let size=handles.people[i].parts[3u*j+2u].xyz;
             // Hands have finer voxels than the rest.
-            let own=handles.people[i].parts[3u*j+2u].w;let fine=select(info.w,own,own>1.5);
+            let sort=handles.people[i].parts[3u*j+2u].w;let own=sort%100.;let hurt=u32(sort)/100u;
+            let fine=select(info.w,own,own>1.5);
             let back=vec4f(-q.xyz,q.w);
             // The ray in voxels, with distances still in cells.
             let ray=turn(back,d)*fine;
@@ -805,6 +819,7 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                             m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
                         }
                         if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
+                        m=torn(m,hurt,j,p/fine,size.y/fine);
                         let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||(m>=12u&&m<15u)));
                         let n=turn(q,up);
                         h=Hit(o+(start+s)*d+n*.08,n,clad(i)+m+lamp,start+s,0u);
@@ -823,6 +838,7 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 var m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
                 if(m!=0u){
                     if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
+                    m=torn(m,hurt,j,(vec3f(c)+.5)/fine,size.y/fine);
                     // The helmet has a lamp for the face in it.
                     let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||(m>=12u&&m<15u)));
                     h=Hit(o+(start+t)*d,turn(q,n),clad(i)+m+lamp,start+t,0u);break;
@@ -889,6 +905,8 @@ fn coat(m:u32)->vec3f{
         case 14u:{return furs[3u*f+2u];}
         case 11u:{return vec3f(.95,.16,.36);}
         case 13u:{return vec3f(.11,.022,.024);}
+        case 24u:{return vec3f(.36,.012,.012);}
+        case 25u:{return vec3f(.07,.012,.012);}
         case 12u:{return eyes[e+1u];}
         case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
         case 17u:{return select(suit_of(c),select(vec3f(.5,.03,.02),vec3f(.03,.42,.27),who==3u),who>=2u);}

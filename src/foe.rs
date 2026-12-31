@@ -759,7 +759,7 @@ impl Sim {
         }
         let h = &crew.health;
         let hurt =
-            h.bleed > 0. || h.hands() < 2 || h.part(Part::Torso).min(h.part(Part::Head)) < 0.6;
+            h.bleed > 0. || h.open.contains(&true) || h.sore_hand() || h.part(Part::Torso).min(h.part(Part::Head)) < 0.6;
         if !hurt || f.kits == 0 {
             f.healing = 0.;
             return;

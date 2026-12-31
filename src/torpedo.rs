@@ -468,7 +468,7 @@ impl Sim {
             }
             let near = folk
                 .iter()
-                .filter_map(|(id, body)| body.meet(a, b, f.swath).map(|(p, t)| (*id, p, t)))
+                .filter_map(|(id, body)| body.meet(a, b, f.swath, |p| !self.lacks(*id, p)).map(|(p, t)| (*id, p, t)))
                 .min_by(|x, y| x.2.total_cmp(&y.2));
             if let Some((id, part, _)) = near.filter(|n| n.2 <= far) {
                 self.wound(id, part, f.harm, true, "SHRAPNEL");
