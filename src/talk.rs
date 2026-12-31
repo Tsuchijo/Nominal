@@ -12,6 +12,11 @@ const EARSHOT: f32 = 70.;
 const PARTING: f32 = 130.;
 /// Radians off the middle of the view.
 const LOOK: f32 = 0.22;
+/// Stands for the scenario of a call from a crew that wants to surrender. The talk is
+/// then the number of their ship.
+const OFFER: u32 = u32::MAX;
+const PLEA: &str = "Cease fire! Our guns are dead and we are done. Let us live and the ship is yours.";
+const TERMS: [&str; 2] = ["WE ACCEPT YOUR SURRENDER", "NO. FIGHT ON"];
 /// Somebody that a crew member is talking to.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Chat {
@@ -45,12 +50,18 @@ impl Sim {
     /// Who is on the radio.
     pub fn caller(&self) -> Option<&'static str> {
         let c = self.call()?;
+        if c.uid == OFFER {
+            return self.vessel(c.talk).map(|o| o.name).or(Some(self.name));
+        }
         let q = self.story()?.task(c.uid)?.plan();
         Some(q.speaker(&q.talks[c.talk].who))
     }
     /// What they say, once somebody has answered.
     pub fn heard(&self) -> Option<(&'static str, Answers)> {
         let c = self.call().filter(|c| c.open)?;
+        if c.uid == OFFER {
+            return Some((PLEA, TERMS.iter().map(|t| (*t, None)).collect()));
+        }
         let (t, all) = self.choices(c.uid, c.talk)?;
         Some((t.text.as_str(), all))
     }
@@ -61,6 +72,30 @@ impl Sim {
         let (t, all) = self.choices(f.uid, c.talk)?;
         let q = self.story()?.task(f.uid)?.plan();
         Some((q.speaker(&t.who), t.text.as_str(), all))
+    }
+    /// Whether the crew of a ship has asked to surrender and waits for an answer.
+    pub(crate) fn offering(&self, slot: usize) -> bool {
+        self.call().is_some_and(|c| c.uid == OFFER && c.talk == slot)
+    }
+    /// They ask, unless somebody else is on the radio. Returns for how many seconds they
+    /// have waited.
+    pub(crate) fn offer_surrender(&mut self, slot: usize) -> f32 {
+        if let Some(c) = self.call() {
+            return if self.offering(slot) { c.age } else { 0. };
+        }
+        self.tale().call = Some(Call { uid: OFFER, talk: slot, open: false, age: 0. });
+        let who = self.caller().unwrap_or("THE ENEMY");
+        self.each_crew(|s| {
+            s.notify(format!("{who} WANTS TO SURRENDER   /   ANSWER AT THE SENSOR STATION"));
+            s.remaining = 8.;
+        });
+        0.
+    }
+    /// They take it back, or it is settled.
+    pub(crate) fn end_offer(&mut self, slot: usize) {
+        if self.offering(slot) {
+            self.tale().call = None;
+        }
     }
     /// Begin to ring, or go on with a talk that is under way.
     pub(crate) fn ring(&mut self, uid: u32, talk: usize) {
@@ -104,7 +139,18 @@ impl Sim {
                 return;
             }
             self.tale().call.as_mut().unwrap().open = true;
+            if c.uid == OFFER {
+                return;
+            }
             return self.say(c.uid, c.talk);
+        }
+        if c.uid == OFFER {
+            if n < TERMS.len() {
+                let fights = self.job.iter_mut().flat_map(|j| &mut j.fights);
+                fights.filter(|f| f.slot == c.talk).for_each(|f| f.answer = Some(n == 0));
+                self.tale().call = None;
+            }
+            return;
         }
         let Some((_, all)) = self.choices(c.uid, c.talk) else {
             return;
@@ -224,7 +270,10 @@ impl Sim {
         if let Some(c) = &mut self.tale().call {
             c.age += DT;
         }
-        let gone = self.call().is_some_and(|c| self.choices(c.uid, c.talk).is_none());
+        let gone = self.call().is_some_and(|c| match c.uid {
+            OFFER => self.vessel(c.talk).is_none() && self.slot != c.talk,
+            _ => self.choices(c.uid, c.talk).is_none(),
+        });
         if gone {
             self.tale().call = None;
         }
