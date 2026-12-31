@@ -637,7 +637,7 @@ fn cat(a: Vec3, p: Vec3, suited: bool, grain: i32, style: u8) -> Option<u8> {
         return Some(PALE);
     }
     // The bridge of the nose.
-    if boxed(a, [0., -1.1, -3.6], [1., 0.6, -2.]) {
+    if boxed(a, [0., -1.1, -2.6], [1., 0.6, -2.]) {
         return Some(FUR);
     }
     let fur = if grain != SMOOTH && speck(p) > 0.82 { HAIR } else { FUR };
