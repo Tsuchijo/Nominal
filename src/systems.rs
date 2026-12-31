@@ -102,7 +102,9 @@ impl Ship {
             }
         }
         let p = &mut self.pods[i];
-        p.fuel = (p.fuel - need.max(0.)).max(0.);
+        let own = need.max(0.).min(p.fuel);
+        p.fuel -= own;
+        self.sip(i, tonnes - need.max(0.) + own);
     }
     /// Megawatts from reactors, sunlight and engines right now.
     pub fn generate(&mut self, sun: Vec3) {
