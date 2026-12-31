@@ -415,6 +415,7 @@ pub mod stress;
 pub mod style;
 pub mod lots;
 pub mod works;
+pub mod wormhole;
 pub mod burst;
 pub mod suit;
 pub mod switches;

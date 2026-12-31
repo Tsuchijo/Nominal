@@ -347,6 +347,7 @@ impl Sim {
     /// The name on the ring.
     pub fn way_out(&self) -> &'static str {
         match self.goal() {
+            _ if self.leaves_through() => "WORMHOLE",
             _ if self.at_station() => "EXIT",
             _ => "WAY ON",
         }

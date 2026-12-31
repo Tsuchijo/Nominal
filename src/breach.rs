@@ -1043,6 +1043,14 @@ impl Sim {
         marks.sort_by(|a, b| far(a).total_cmp(&far(b)));
         marks
     }
+    fn new_cabin(&self, design: &Design) -> Cabin {
+        let _t = crate::watch::time(crate::watch::Part::Rooms);
+        Cabin::new(design, &self.blueprint, self.ship.pods.len(), &self.hatches)
+    }
+    /// Work out the rooms now, and not in the first tick.
+    pub(crate) fn plan_rooms(&mut self) {
+        self.cabin = self.design.as_ref().map(|d| self.new_cabin(d));
+    }
     /// One tick of leaks, with the pull on whatever is not held down and the push
     /// on the ship.
     pub(crate) fn breathe(&mut self) {
@@ -1051,14 +1059,8 @@ impl Sim {
             return;
         };
         let (plan, hatches) = (&self.blueprint, &self.hatches);
-        let first = self.cabin.is_none();
-        let mut cabin = self
-            .cabin
-            .take()
-            .unwrap_or_else(|| {
-                let _t = crate::watch::time(crate::watch::Part::Rooms);
-                Cabin::new(design, plan, self.ship.pods.len(), hatches)
-            });
+        let mut cabin = self.cabin.take().unwrap_or_else(|| self.new_cabin(design));
+        let first = cabin.scans == 0;
         if first && self.derelict {
             // It leaked out long ago.
             for i in 0..self.ship.pods.len() {

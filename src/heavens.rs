@@ -72,6 +72,12 @@ pub struct Around {
     /// Light of the star, next to that of the most common kind.
     pub shine: Vec3,
 }
+/// The same for any place that the crew is not at, by its system and number.
+pub fn elsewhere(run: &Run, (system, stop): (usize, usize)) -> Around {
+    let chart = run.survey(system);
+    let at = chart.stops.get(stop).map_or(Vec3::X, |s| s.pos);
+    seen_from(run.systems[system].star(), &chart.planets, at, stop, system)
+}
 pub fn around(s: &Sim) -> Around {
     let spare;
     let (kind, all, at, stop, n) = match s.run() {
@@ -83,6 +89,9 @@ pub fn around(s: &Sim) -> Around {
             (&KINDS[0], &spare, at, 0, 0)
         }
     };
+    seen_from(kind, all, at, stop, n)
+}
+fn seen_from(kind: &'static Kind, all: &[Planet], at: Vec3, stop: usize, n: usize) -> Around {
     let own = all.iter().find(|p| p.by == Some(stop));
     let far = |p: &&Planet| p.pos.distance(at) - p.r;
     let near = own.or_else(|| all.iter().min_by(|a, b| far(a).total_cmp(&far(b))));
@@ -90,7 +99,7 @@ pub fn around(s: &Sim) -> Around {
     Around {
         rows: system(kind, all, drift(n), 0.),
         at,
-        turn: turned(at, near.map(|p| p.pos)),
+        turn: turned(at, near.map(|p| p.pos), stop == 0 && n > 0),
         shine: light(kind.color) / light(KINDS[0].color),
     }
 }

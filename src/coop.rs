@@ -365,6 +365,9 @@ impl Sim {
                 add(&p.walls.joined.map(|j| j as u8 as f32));
             }
         }
+        if let Some(j) = &self.job {
+            add(&[j.wormhole.open, j.wormhole.to.0 as f32, j.wormhole.to.1 as f32]);
+        }
         for u in &self.units {
             add(&[u.port as f32, u.left, u.kind as f32]);
         }

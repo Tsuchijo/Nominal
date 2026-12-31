@@ -274,7 +274,7 @@ fn pause(h: &mut Hud, s: &Sim, notes: &[(u32, String)]) {
             &[]
         } else {
             &[
-                "BOARD YOUR SHIP, PICK THE NEXT PLACE ON THE MAP, AND FLY INTO THE EXIT RING WITH EVERYONE SEATED",
+                "BOARD YOUR SHIP, PICK THE NEXT PLACE ON THE MAP, AND FLY INTO THE EXIT RING OR WORMHOLE WITH EVERYONE SEATED",
                 "CUT THE WRECK OR ROCK UP, BRING THE CHUNKS IN, AND BREAK THEM DOWN IN THE HANGAR",
                 "FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER",
                 "A BOUNTY PAYS ONCE THE CREW IS BEATEN: SHOOT THEM OUT, OR BOARD THEM",
@@ -2208,6 +2208,12 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
                 h.center(22, 3, &format!(" LEAVING FOR {to} IN {left:.0} "));
                 h.center(24, 4, " STAY IN YOUR SEATS   /   F CALLS IT OFF ");
             }
+            Leg::Burn if t.pass.is_some() => {
+                h.center(22, 3, &format!(" ENTERING THE WORMHOLE   /   {:.0} M/S ", s.trip_speed()));
+            }
+            Leg::Brake if t.pass.is_some() && s.in_wormhole().is_some() => {
+                h.center(22, 3, &format!(" COMING OUT   /   {to} "));
+            }
             Leg::Burn => {
                 let speed = s.trip_speed();
                 h.center(22, 3, &format!(" MAIN BURN   /   {speed:.0} M/S "));
@@ -2265,9 +2271,11 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     }
     if s.slot == 0 && s.bay().is_some() {
         let far = s.flight.pos.distance(j.gate);
-        if far < 45. {
+        let through = s.leaves_through();
+        if if through { s.at_wormhole() } else { far < 45. } {
             match s.departure() {
                 Err(why) => h.center(20, 2, &format!(" EXIT   /   {why} ")),
+                Ok(()) if through => h.center(20, 3, " WORMHOLE   /   HOLD ON "),
                 Ok(()) => h.center(20, 3, " EXIT   /   FLY INTO THE RING "),
             }
         } else if j.place == Place::Station && s.goal().is_none() {

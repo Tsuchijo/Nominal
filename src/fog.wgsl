@@ -245,7 +245,8 @@ fn fog(@builtin(global_invocation_id) half_:vec3u){
     // A screen with a picture of elsewhere.
     if((kept[i].w&(1u<<13u))!=0u){
         let c=kept[seldom(i)+4u];let from_=bitcast<vec3f>(c.xyz);
-        if(distance(from_,o)>.01){o=from_;d=unfold(c.w);hull=false;}
+        if(unpack2x16float(kept[seldom(i)+5u].w).y>=8.){far=1e6;}
+        else if(distance(from_,o)>.01){o=from_;d=unfold(c.w);hull=false;}
     }
     var sum=vec3f(0);var clear=1.;var bend=vec2f(0);var first=1e6;
     for(var k=0u;k<u32(airs[0].x);k++){

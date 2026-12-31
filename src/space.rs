@@ -251,9 +251,11 @@ pub fn sunward() -> Vec3 {
 }
 /// Where the planet of a place is best seen from a ship there.
 const AHEAD: Vec3 = Vec3::new(0.35, -0.27, -0.9);
+/// The same for where ships come out of a wormhole, beside the station there.
+const COMING_OUT: Vec3 = Vec3::new(0.52, 0.1, 0.85);
 /// How the sky is turned at a place, from the axes out there to those of the map. The star
 /// is where the light comes from, and the planet nearby as close to ahead as that allows.
-pub fn turned(at: Vec3, planet: Option<Vec3>) -> Quat {
+pub fn turned(at: Vec3, planet: Option<Vec3>, arrival: bool) -> Quat {
     let axes = |a: Vec3, b: Vec3| {
         let b = b.reject_from_normalized(a);
         let b = b.try_normalize().unwrap_or(a.any_orthonormal_vector());
@@ -261,5 +263,5 @@ pub fn turned(at: Vec3, planet: Option<Vec3>) -> Quat {
     };
     let sun = (-at).normalize_or(Vec3::X);
     let near = planet.map_or(Vec3::NEG_Y, |p| p - at);
-    Quat::from_mat3(&(axes(sun, near) * axes(sunward(), AHEAD).transpose())).normalize()
+    Quat::from_mat3(&(axes(sun, near) * axes(sunward(), if arrival { COMING_OUT } else { AHEAD }).transpose())).normalize()
 }

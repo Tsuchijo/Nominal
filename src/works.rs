@@ -54,6 +54,8 @@ pub fn turned(timer: f32) -> f32 {
 pub struct Works {
     pub still: Volume,
     pub ring: Option<Volume>,
+    /// The ring of a wormhole, in blocks and at a place of its own. See wormhole.rs.
+    pub hole: Option<&'static Volume>,
 }
 impl Works {
     /// A place in cells of the station, in blocks of the ring as it is turned now.
@@ -65,12 +67,23 @@ impl Works {
     }
     /// Whether there is anything within `r` cells of a place in cells of the station.
     pub fn solid_at(&self, p: Vec3, r: f32, timer: f32) -> bool {
+        if let Some(v) = self.hole {
+            let q = crate::wormhole::blocks(p);
+            let r = r / crate::wormhole::block();
+            if crate::wormhole::near(q, r) && near(v, q, r * BLOCK) {
+                return true;
+            }
+        }
         near(&self.still, block(p), r) || self.ring.as_ref().is_some_and(|v| near(v, Self::on_ring(p, timer), r))
     }
     /// Whether a place in cells of the station is in a block.
     pub fn filled(&self, p: Vec3, timer: f32) -> bool {
         let at = |v: &Volume, q: Vec3| v.get(q.floor().as_ivec3()) != 0;
-        at(&self.still, block(p)) || self.ring.as_ref().is_some_and(|v| at(v, Self::on_ring(p, timer)))
+        let hole = |v: &Volume| {
+            let q = crate::wormhole::blocks(p);
+            crate::wormhole::near(q, 1.) && at(v, q)
+        };
+        self.hole.is_some_and(hole) || at(&self.still, block(p)) || self.ring.as_ref().is_some_and(|v| at(v, Self::on_ring(p, timer)))
     }
 }
 /// The number of one by its name in files, from 1. 0 is none.
@@ -96,11 +109,89 @@ pub fn of(design: &Design) -> Option<Arc<Works>> {
         build(&mut s);
         s.finish()
     };
-    let v = Arc::new(Works { still: make(KINDS[kind].1), ring: KINDS[kind].2.map(make) });
+    let v = Arc::new(Works { still: make(KINDS[kind].1), ring: KINDS[kind].2.map(make), hole: (kind == 0).then(hole) });
     let mut all = BUILT.lock().unwrap();
     all.push_front((key, v.clone()));
     all.truncate(4);
     Some(v)
+}
+/// Whether this kind has a wormhole.
+pub fn warps(works: u8) -> bool {
+    works == 1
+}
+/// The ring of the wormhole. All of them are alike.
+fn hole() -> &'static Volume {
+    static BUILT: std::sync::OnceLock<Volume> = std::sync::OnceLock::new();
+    BUILT.get_or_init(|| {
+        let mut s = Site::new(&Design::default());
+        hole_ring(&mut s);
+        s.finish()
+    })
+}
+/// A round building with nothing in the middle but the horns that hold the wormhole open.
+/// Every size is a share of what there is room for.
+fn hole_ring(s: &mut Site) {
+    use crate::wormhole::{half, RIM};
+    let h = half();
+    let (r, w) = ((RIM.0 * h) as i32 as f32, (RIM.1 * h) as i32);
+    s.ring([0, 0, 0], r, w, 72);
+    let at = |a: f32, r: f32, z: f32| Vec3::new(a.cos() * r, a.sin() * r, z);
+    let tau = std::f32::consts::TAU;
+    let wide = w as f32;
+    // A heavy hoop on either side, tied to the other one.
+    for k in [-1, 1] {
+        let (a, b) = (k * (w + 9), k * (w + 13));
+        s.drum((a.min(b), a.max(b)), r - wide * 0.55, r + wide * 0.45, PLATE);
+        s.drum((a.min(b) + 1, a.max(b) - 1), r + wide * 0.45, r + wide * 0.62, YELLOW);
+    }
+    for k in 0..36 {
+        let a = (k as f32 + 0.5) / 36. * tau;
+        for q in [r - wide * 0.4, r + wide * 0.3] {
+            s.line(at(a, q, -wide - 9.), at(a, q, wide + 9.), 1, STEEL);
+        }
+        // Panels that give off heat, all around the outside.
+        for j in 0..3 {
+            let b = a + (j as f32 - 1.) * 0.028;
+            for z in -12i32..=12 {
+                s.line(at(b, r + wide + 1., z as f32), at(b, h - 6., z as f32), 0, if z.abs() == 12 { RED } else { GREY });
+            }
+        }
+    }
+    // The horns, from the building toward the wormhole. Every third is a large one.
+    for k in 0..36 {
+        let a = k as f32 / 36. * tau;
+        let big = k % 3 == 0;
+        let (from, tip) = (r - wide + 2., if big { r - wide - 13. } else { r - wide - 6. });
+        let thick = if big { 5 } else { 2 };
+        s.line(at(a, from + 4., 0.), at(a, from - 3., 0.), thick + 2, PLATE);
+        s.line(at(a, from - 3., 0.), at(a, tip + 3., 0.), thick, WHITE);
+        s.line(at(a, tip + 3., 0.), at(a, tip, 0.), thick - 1, BEACON);
+        for z in [-1., 1.] {
+            s.line(at(a, from, z * (wide - 2.)), at(a, tip + 5., z * thick as f32), 1, if big { YELLOW } else { STEEL });
+        }
+        if big {
+            s.line(at(a - 0.05, r, -wide - 3.), at(a + 0.05, r, -wide - 3.), 5, WHITE);
+            s.line(at(a - 0.05, r, wide + 3.), at(a + 0.05, r, wide + 3.), 5, SKIN);
+            let p = at(a, r - wide * 0.8, wide + 16.).round().as_ivec3();
+            s.lamp(p.into(), 14);
+            s.lamp([p.x, p.y, -p.z], 14);
+        }
+    }
+    // Power goes around in pipes, on the side that ships come from.
+    for (q, m) in [(r + 6., BLUE), (r + 2., BLUE), (r - 4., GREEN), (r - 7., PIPE)] {
+        for k in 0..720 {
+            let (a, b) = (k as f32 / 720. * tau, (k + 1) as f32 / 720. * tau);
+            s.line(at(a, q, wide + 3.), at(b, q, wide + 3.), 1, m);
+        }
+    }
+    // Four houses for those who run it, with a mast each.
+    for (x, y) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+        let q = (r * std::f32::consts::FRAC_1_SQRT_2) as i32;
+        let (cx, cy) = (x * q, y * q);
+        s.mass([cx - 17, cy - 17, w + 14], [cx + 17, cy + 17, w + 36], 12, 11, SKIN);
+        s.mass([cx - 13, cy - 13, -w - 34], [cx + 13, cy + 13, -w - 14], 11, 10, PLATE);
+        s.mast([cx, cy, w + 37], [cx, cy, w + 74], 6.);
+    }
 }
 /// From cells of the station to blocks.
 pub fn block(p: Vec3) -> Vec3 {

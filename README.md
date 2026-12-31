@@ -30,7 +30,7 @@ A run begins with a choice of three ships, at the bottom of the menu. Press 1, 2
 - **Fuel.** A jump burns it by its length and the weight of the ship. Docking fills the tanks and charges you for it. If you cannot pay, you get enough for the next jump on credit. Out there a tanker helps, for three times the price.
 - **Contracts** are on the board at every station, with new ones each time you arrive: deliveries and bounties. Take as many as you like. Each one puts a red ring around a place on your map, and never changes where you are going. Wrecks and asteroids need no contract: they are on the map, and every station buys what you bring back.
 - **Stations** buy your scrap and sell supplies. Charge and cooling are free. Those at the warp gates also have a shipyard for parts and repairs. It shows what your order comes to before you place it, and pays back a share for old parts.
-- **Warp gates** want a toll, which rises from system to system. Dock there, pick WARP on the board or on the map, and fly into the ring. There is no way back.
+- **Warp gates** want a toll, which rises from system to system. Dock there and pick WARP on the board or on the map. That opens a wormhole in the great ring outside, and you can see the next system through it. Fly up to it with everybody seated and it takes you through. It shuts if somebody who is not strapped in gets close. There is no way back.
 - **Dying.** With a friend, whoever dies stays dead until the ship docks at the next station, and sees through the other one's eyes until then. The run ends when nobody is left alive, or when the ship loses every bridge, engine or trunk hub for good.
 
 Press F2 twice to give up and go back to the main menu. The prices are under `[journey]` in `balance.toml`.
