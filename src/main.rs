@@ -172,9 +172,15 @@ const MARKS: usize = 8;
 fn style(d: &Option<nominal::parts::Design>) -> f32 {
     d.as_ref().map_or(0., |d| d.style as f32)
 }
-/// 1 for a station with large blocks around it.
-fn works(d: &Option<nominal::parts::Design>) -> f32 {
-    d.as_ref().map_or(0., |d| (d.works > 0) as u8 as f32)
+/// 1 for a station with large blocks around it. If it has a ring, 2 and how far that has
+/// turned.
+fn works(d: &Option<nominal::parts::Design>, timer: f32) -> f32 {
+    let has = |d: &nominal::parts::Design| match nominal::works::KINDS.get((d.works as usize).wrapping_sub(1)) {
+        None => 0.,
+        Some((_, _, None)) => 1.,
+        Some(_) => 2. + nominal::works::turned(timer),
+    };
+    d.as_ref().map_or(0., has)
 }
 /// Radiator glow. In steps of a few percent, so slow warming does not restart
 /// the image.
@@ -1333,9 +1339,9 @@ impl Game {
         let mut a = vec![[0.; 4]; FLEET_ROWS];
         let sun = s.flight.attitude.inverse() * sun();
         // There is room for those of one.
-        let mut works = Some(works(&s.design)).filter(|w| *w > 0.);
+        let mut works = Some(works(&s.design, s.timer)).filter(|w| *w > 0.);
         for (o, a) in s.others().zip(a.chunks_mut(SHIP_ROWS)) {
-            let more = if works.is_none() { self::works(&o.design) } else { 0. };
+            let more = if works.is_none() { self::works(&o.design, s.timer) } else { 0. };
             works = works.or(Some(more).filter(|w| *w > 0.));
             let link = Link::new(&s.flight, &o.flight);
             let live = |d| o.ship.live(d) as u8 as f32;
@@ -1728,7 +1734,7 @@ impl Game {
                 0.,
             ];
         }
-        a[FLEET] = [s.others().count() as f32, s.slot as f32, style(&s.design), works(&s.design)];
+        a[FLEET] = [s.others().count() as f32, s.slot as f32, style(&s.design), works(&s.design, s.timer)];
         self.sparks(&mut a[EFFECTS..]);
         for (k, m) in s.monitors().into_iter().flatten().enumerate() {
             if m.size.x < 1. {
@@ -3473,6 +3479,20 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             }
             look(s, c + Vec3::new(2., 4., 12.), c + Vec3::new(-50., -2., 0.));
         }
+        // Into a unit from its door, by its name.
+        _ if view.starts_with("unit-") => {
+            s.crew.suited = true;
+            let mut pods = s.ship.pods.iter();
+            let p = pods.find(|p| p.spec.name == &view[5..]).expect("a unit of that name");
+            let (c, hall) = (p.center + 0.5, room(s, "CONCOURSE"));
+            let d = hall - c;
+            // A door in the floor is far from the corners.
+            let (door, to) = match d.x.abs() < 100. {
+                true => (Vec3::new(76., 74., 76.), Vec3::new(-60., 20., -60.)),
+                false => (Vec3::X * d.x.signum() * 44., Vec3::new(-d.x.signum() * 30., 0., 8.)),
+            };
+            look(s, c + door, c + to);
+        }
         "desk" => {
             let c = room(s, "SHIPYARD");
             look(s, c + Vec3::new(-6., 4., 2.), c + Vec3::new(20., 0., 0.));
@@ -4014,6 +4034,7 @@ fn custom_view(
         "hall" | "hall-up" | "hall-gallery" | "station" | "station-aft" | "station-far" | "station-berth" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "parcels" | "parcels-hand" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
+        _ if view.starts_with("unit-") => station_view(s, &design, view),
         // The whole of a ship file from outside, from one of a few sides.
         _ if view.starts_with("portrait") => {
             *s = Sim::from_design(&design);
@@ -4022,6 +4043,9 @@ fn custom_view(
                 "-port" => Vec3::new(-0.6, -0.25, 0.9),
                 "-near" => Vec3::new(0.9, 0.3, -0.5),
                 "-works" => Vec3::new(0.75, 0.12, -1.),
+                "-ring" => Vec3::new(0.95, 0.4, 0.35),
+                "-front" => Vec3::new(0.35, 0.25, -1.),
+                "-behind" => Vec3::new(-0.5, 0.35, 1.),
                 _ => Vec3::new(0.95, 0.5, -0.8),
             };
             let (lo, hi) = s.design.as_ref().unwrap().core();
@@ -4029,6 +4053,7 @@ fn custom_view(
             let far = match &view[8..] {
                 "-near" => 0.55,
                 "-works" => 6.,
+                "-ring" | "-front" | "-behind" => 3.6,
                 _ => 0.95,
             };
             let to = s.flight.pivot;

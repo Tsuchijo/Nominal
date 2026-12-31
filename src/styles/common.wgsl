@@ -279,7 +279,11 @@ fn cast_at(h:Hit)->Cast{
     }
     if(whole){c.gap=mix(open(at.p,at.n),1.,c.stair*.75);}
     chunk=0u;
-    if(h.own==WORKS){grand=true;c.gap=open(blocks_at(h.p),h.n);grand=false;}
+    if(h.own>=WORKS){
+        var b=h;on_ring=h.own==RING;
+        if(on_ring){b=unturned(h);}
+        grand=true;c.gap=open(blocks_at(b.p),b.n);grand=false;on_ring=false;
+    }
     return c;
 }
 // Pixels that need rays of their own: how many groups of 64 there are, and then which.

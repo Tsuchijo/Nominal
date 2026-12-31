@@ -8,7 +8,9 @@
 //! There is no weight out here, so nothing may look as if there were: no legs, cranes,
 //! stairs or railings, and no top or bottom. Loads are held by spars, rings and clamps.
 //!
-//! To add one, write a function that builds it on a Site and give it a name in KINDS.
+//! To add one, write a function that builds it on a Site and give it a name in KINDS. It can
+//! have a ring that turns around the z axis through the middle, which is a Volume of its
+//! own. Only something round and closer to the axis can go through a ring.
 use crate::{parts::Design, Volume, DIM};
 use glam::{IVec3, Vec3};
 use std::{
@@ -38,14 +40,46 @@ pub mod m {
 }
 use m::*;
 type Build = fn(&mut Site);
-pub const KINDS: [(&str, Build); 4] = [("gate", gate), ("harbour", harbour), ("outpost", outpost), ("depot", depot)];
+/// Its name in files, what stands still, and what turns around the z axis through the
+/// middle, if anything does. Nothing that stands still may be where the other sweeps by.
+pub const KINDS: [(&str, Build, Option<Build>); 4] =
+    [("gate", gate, Some(gate_ring)), ("harbour", harbour, None), ("outpost", outpost, None), ("depot", depot, None)];
+/// How fast a ring turns, in radians a second. 80 m out that makes a third of a g.
+const TURN: f32 = 0.2;
+/// How far it has turned by now. Everybody has the same clock, so nothing is sent.
+pub fn turned(timer: f32) -> f32 {
+    timer * TURN % std::f32::consts::TAU
+}
+/// The blocks around a station.
+pub struct Works {
+    pub still: Volume,
+    pub ring: Option<Volume>,
+}
+impl Works {
+    /// A place in cells of the station, in blocks of the ring as it is turned now.
+    fn on_ring(p: Vec3, timer: f32) -> Vec3 {
+        let (s, c) = (crate::maths::sin(turned(timer)), crate::maths::cos(turned(timer)));
+        let mid = DIM.as_vec3() * 0.5;
+        let d = block(p) - mid;
+        Vec3::new(c * d.x + s * d.y, c * d.y - s * d.x, d.z) + mid
+    }
+    /// Whether there is anything within `r` cells of a place in cells of the station.
+    pub fn solid_at(&self, p: Vec3, r: f32, timer: f32) -> bool {
+        near(&self.still, block(p), r) || self.ring.as_ref().is_some_and(|v| near(v, Self::on_ring(p, timer), r))
+    }
+    /// Whether a place in cells of the station is in a block.
+    pub fn filled(&self, p: Vec3, timer: f32) -> bool {
+        let at = |v: &Volume, q: Vec3| v.get(q.floor().as_ivec3()) != 0;
+        at(&self.still, block(p)) || self.ring.as_ref().is_some_and(|v| at(v, Self::on_ring(p, timer)))
+    }
+}
 /// The number of one by its name in files, from 1. 0 is none.
 pub fn find(id: &str) -> Option<u8> {
     KINDS.iter().position(|k| k.0 == id).map(|k| k as u8 + 1)
 }
 /// The blocks around a design, if it has any. The last few are kept.
-pub fn of(design: &Design) -> Option<Arc<Volume>> {
-    static BUILT: Mutex<VecDeque<(u64, Arc<Volume>)>> = Mutex::new(VecDeque::new());
+pub fn of(design: &Design) -> Option<Arc<Works>> {
+    static BUILT: Mutex<VecDeque<(u64, Arc<Works>)>> = Mutex::new(VecDeque::new());
     let kind = (design.works as usize).checked_sub(1)?;
     // They make way for the modules, and nothing else about the design counts.
     let key = design.parts.iter().fold(kind as u64, |h, p| {
@@ -57,9 +91,12 @@ pub fn of(design: &Design) -> Option<Arc<Volume>> {
     if let Some(v) = find() {
         return Some(v);
     }
-    let mut s = Site::new(design);
-    KINDS[kind].1(&mut s);
-    let v = Arc::new(s.finish());
+    let make = |build: Build| {
+        let mut s = Site::new(design);
+        build(&mut s);
+        s.finish()
+    };
+    let v = Arc::new(Works { still: make(KINDS[kind].1), ring: KINDS[kind].2.map(make) });
     let mut all = BUILT.lock().unwrap();
     all.push_front((key, v.clone()));
     all.truncate(4);
@@ -70,9 +107,8 @@ pub fn block(p: Vec3) -> Vec3 {
     let mid = DIM.as_vec3() * 0.5;
     (p - mid) / BLOCK + mid
 }
-/// Whether there is anything within `r` cells of a place in cells of the station.
-pub fn solid_at(v: &Volume, p: Vec3, r: f32) -> bool {
-    let (q, r) = (block(p), r / BLOCK);
+fn near(v: &Volume, q: Vec3, r: f32) -> bool {
+    let r = r / BLOCK;
     v.any((q - r).floor().as_ivec3(), (q + r).floor().as_ivec3()) && v.solid_at(q, r)
 }
 type P = [i32; 3];
@@ -484,38 +520,62 @@ impl Site {
             }
         }
     }
-    /// Tall windows, round at both ends and lit from inside, along the front or the back.
-    fn slots(&mut self, lo: P, hi: P, wide: i32, out: i32) {
-        let n = (hi[0] - lo[0] + 1) / wide;
-        let start = lo[0] + (hi[0] - lo[0] + 1 - n * wide) / 2;
+    /// A glass front of square panes in a heavy frame, set into a wall that faces ahead,
+    /// with beams across it that stand off. `bay` is how far apart the posts are.
+    fn glazing(&mut self, lo: P, hi: P, bay: i32) {
         let z = lo[2];
-        for k in 0..n {
-            let (a, b) = (start + k * wide, start + (k + 1) * wide - 1);
-            let mid = (a + b) as f32 * 0.5;
-            let half = wide as f32 * 0.5;
-            for x in a..=b {
-                let off = (x as f32 - mid).abs();
-                for y in lo[1]..=hi[1] {
-                    let over = (lo[1] as f32 + half - y as f32).max(y as f32 - hi[1] as f32 + half).max(0.);
-                    let edge = half - (off * off + over * over).sqrt();
-                    if edge < 0. {
-                        continue;
-                    }
-                    for w in -1..5 {
-                        let p = IVec3::new(x, y, z - out * w);
-                        match edge {
-                            e if e < 2.5 => self.dot(p + IVec3::new(0, 0, out * 3), if e < 1.3 { STEEL } else { SKIN }),
-                            _ if w < 4 => self.v.set(p + DIM / 2, 0),
-                            _ => {
-                                let bar = (x - a) % 4 == 0 || (y - lo[1]) % 9 == 0;
-                                self.dot(p, if bar { STEEL } else { WINDOW })
-                            }
-                        }
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                let edge = (x - lo[0]).min(hi[0] - x).min(y - lo[1]).min(hi[1] - y);
+                let post = (x - lo[0]) % bay < 2;
+                for w in -3..4 {
+                    self.v.set(IVec3::new(x, y, z + w) + DIM / 2, 0);
+                }
+                match () {
+                    _ if edge < 2 => self.rect([x, y, z - 3], [x, y, z + 4], PLATE),
+                    _ if post => self.rect([x, y, z - 1], [x, y, z + 4], STEEL),
+                    _ => {
+                        let bar = (x - lo[0]) % 5 == 0 || (y - lo[1]) % 6 == 0;
+                        self.dot(IVec3::new(x, y, z + 3), if bar { STEEL } else { WINDOW });
                     }
                 }
             }
-            self.lamps.push((IVec3::new((a + b) / 2, lo[1] + 6, z + out * 7), 15));
-            self.lamps.push((IVec3::new((a + b) / 2, (lo[1] + hi[1]) / 2, z + out * 7), 17));
+        }
+        for y in (lo[1] + 12..hi[1] - 6).step_by(18) {
+            self.rect([lo[0], y, z - 5], [hi[0], y + 1, z - 4], YELLOW);
+            for x in (lo[0]..=hi[0]).step_by(bay as usize) {
+                self.rect([x, y, z - 4], [x + 1, y + 1, z], STEEL);
+            }
+        }
+        for x in (lo[0] + bay / 2..hi[0]).step_by(bay as usize) {
+            self.lamps.push((IVec3::new(x, (lo[1] + hi[1]) / 2, z - 6), 14));
+        }
+    }
+    /// A drum along z around the middle, hollow inside `r0`, with ribs along it.
+    fn drum(&mut self, z: (i32, i32), r0: f32, r: f32, m: u8) {
+        let n = r as i32 + 2;
+        for (x, y) in (-n..=n).flat_map(|x| (-n..=n).map(move |y| (x, y))) {
+            let far = ((x * x + y * y) as f32).sqrt();
+            let turn = (y as f32).atan2(x as f32) / std::f32::consts::TAU * 24.;
+            let rib = (turn - turn.round()).abs() < 0.12;
+            for z1 in z.0..=z.1 {
+                let end = (z1 - z.0).min(z.1 - z1) < 2;
+                if far >= r0 && far <= if rib || end { r + 1.3 } else { r } {
+                    self.dot(IVec3::new(x, y, z1), if end { PLATE } else if rib { STEEL } else { m });
+                }
+            }
+        }
+    }
+    /// Thin panels that give off heat, side by side along x, on both sides of a spar.
+    fn coolers(&mut self, a: P, b: P, reach: i32) {
+        self.boom(a, b, 5., 5., 1, PLATE, STEEL);
+        for x in (a[X] + 3..b[X] - 2).step_by(7) {
+            for s in [-1, 1] {
+                let (y0, y1) = (a[Y] + s * 4, a[Y] + s * reach);
+                self.rect([x, y0.min(y1), a[Z] - 12], [x, y0.max(y1), a[Z] + 12], GREY);
+                self.rect([x, y1, a[Z] - 12], [x, y1, a[Z] + 12], RED);
+                self.rect([x - 1, y0.min(y1), a[Z]], [x - 1, y0.max(y1), a[Z]], PIPE);
+            }
         }
     }
     /// A long arm with joints and a claw, like the one of a ship but for whole hulls.
@@ -647,56 +707,56 @@ fn berth(s: &mut Site) {
     s.keep_clear([28, -52, -256], [118, 44, 78]);
     s.keep_clear([-14, -44, -256], [118, 36, -30]);
 }
-/// The station at a warp gate: a cathedral of industry, a spindle as long as three ships
-/// with a ring around it, and the berth in the middle.
+/// Where the ring is along z, and half as wide as it is.
+const RIM: (i32, i32) = (150, 11);
+/// The station at a warp gate: works around an axle, with the berth and the refinery ahead
+/// of the ring and the reactors behind it. Only the axle goes through the ring.
 fn gate(s: &mut Site) {
     berth(s);
-    // The nave, the same both ways, in steps toward its ends.
-    s.mass([-96, -58, 88], [78, 58, 206], 14, 13, SKIN);
-    for (a, b, lo, hi, z0, z1, bay, m) in [
-        (59, 128, -74, 56, 98, 194, 13, SKIN),
-        (129, 172, -52, 34, 108, 184, 12, PLATE),
-        (173, 200, -30, 12, 120, 170, 10, SKIN),
-    ] {
-        s.mass([lo, a, z0], [hi, b, z1], bay, 12, m);
-        s.mass([lo, -b, z0], [hi, -a, z1], bay, 12, m);
+    // The axle, with a collar on either side of the hub that turns on it.
+    s.drum((33, 236), 0., 19., SKIN);
+    for z in [126, 166] {
+        s.drum((z, z + 8), 0., 34., PLATE);
     }
-    for k in [-1, 1] {
-        let span = |a: i32, b: i32| if k > 0 { (a, b) } else { (-b, -a) };
-        let (a, b) = span(63, 124);
-        s.slots([-70, a, 98], [52, b, 98], 24, 1);
-        let (a, b) = span(133, 168);
-        s.slots([-48, a, 108], [30, b, 108], 19, 1);
-        s.mast([-9, k * 200, 145], [-9, k * 222, 145], 8.);
-        for x in [-86, 68] {
-            let (a, b) = span(59, 104);
-            for z in [98, 194] {
-                s.mass([x - 9, a, z - 9], [x + 9, b, z + 9], 9, 11, PLATE);
-                s.mast([x, k * 104, z], [x, k * 160, z], 6.);
-            }
-        }
+    // The works ahead of the ring: blocks of several sizes, none of them the middle one.
+    s.mass([-96, -58, 84], [78, 58, 122], 14, 13, SKIN);
+    s.mass([-92, 59, 86], [-14, 142, 122], 13, 12, SKIN);
+    s.mass([-8, 59, 92], [66, 108, 120], 11, 10, PLATE);
+    s.mass([-60, 143, 94], [-22, 172, 118], 10, 10, WHITE);
+    s.mass([-58, -124, 86], [62, -59, 122], 15, 13, SKIN);
+    s.mass([10, -164, 92], [56, -125, 118], 11, 10, PLATE);
+    s.mass([-96, -98, 90], [-64, -59, 120], 10, 9, WHITE);
+    s.glazing([-86, 72, 86], [-20, 98, 86], 16);
+    s.glazing([-86, 108, 86], [-20, 134, 86], 16);
+    s.glazing([-50, -114, 86], [54, -88, 86], 17);
+    // Tanks between them, in a frame.
+    s.frame([-2, 116, 92], [62, 172, 118], 7., YELLOW);
+    for (k, m) in [(0, WHITE), (1, SKIN), (2, WHITE)] {
+        s.tank([10, 126 + k * 18, 105], X, 7, 40, m);
     }
-    // The ring, and what holds it: spars, and pipes along them.
-    let hub = [-9, 0, 150];
-    s.ring(hub, 196., 11, 48);
-    for k in 0..12 {
-        let a = (k as f32 + 0.5) / 12. * std::f32::consts::TAU;
-        let at = |r: f32| (v3(hub) + Vec3::new(a.cos(), a.sin(), 0.) * r).round().as_ivec3().into();
-        s.boom(at(80.), at(186.), 11., 8., 1, if k % 3 == 0 { YELLOW } else { PLATE }, STEEL);
-        for (r, m) in [(-4., BLUE), (0., WHITE), (4., GREEN)] {
-            let off = Vec3::new(-a.sin(), a.cos(), 0.) * r;
-            s.line(v3(at(80.)) + off, v3(at(186.)) + off, 1, m);
-        }
+    s.frame([-60, -176, 92], [2, -132, 118], 7., YELLOW);
+    s.boxes([-54, -172, 96], [6, 4, 1]);
+    s.mast([-42, 173, 106], [-42, 214, 106], 7.);
+    s.mast([34, -165, 106], [34, -212, 106], 7.);
+    // Behind the ring: reactors around the axle, and what cools them.
+    s.mass([-52, -44, 178], [52, 44, 214], 13, 11, SKIN);
+    for (x, y) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+        s.tank([x * 38, y * 62, 180], Z, 15, 44, if x == y { WHITE } else { SKIN });
+        s.bundle(&[[x * 38, y * 40, 220], [x * 38, y * 62, 220]], X, &[(2., BLUE), (2., PIPE)]);
     }
-    // From the hall of the station into the nave.
-    s.mass([-26, -30, 33], [24, 24, 87], 12, 11, SKIN);
+    for (a, b) in [(-196, -54), (54, 196)] {
+        s.coolers([a, 0, 198], [b, 0, 198], 66);
+    }
+    s.ball([0, 0, 236], 17, SKIN);
+    // From the hall of the station into the works.
+    s.mass([-26, -30, 33], [24, 24, 83], 12, 11, SKIN);
     let mixed = [(2., BLUE), (2., BLUE), (1.5, GREEN), (1.5, GREEN), (2.5, WHITE), (1., RED), (1., RED)];
-    s.bundle(&[[-24, -34, 30], [-24, -34, 88]], X, &mixed);
-    s.bundle(&[[-24, 28, 30], [-24, 28, 88]], X, &mixed);
+    s.bundle(&[[-24, -34, 30], [-24, -34, 84]], X, &mixed);
+    s.bundle(&[[-24, 28, 30], [-24, 28, 84]], X, &mixed);
     // Pipes from end to end of its front.
-    s.bundle(&[[-94, 57, 84], [-94, -57, 84]], X, &[(2.5, BLUE), (2.5, BLUE), (2., GREEN), (2., GREEN), (2., GREEN), (1.5, WHITE), (1.5, WHITE), (3., BLUE)]);
+    s.bundle(&[[-94, 57, 80], [-94, -57, 80]], X, &[(2.5, BLUE), (2.5, BLUE), (2., GREEN), (2., GREEN), (2., GREEN), (1.5, WHITE), (1.5, WHITE), (3., BLUE)]);
     s.bundle(
-        &[[34, 126, 92], [34, 62, 92], [34, 62, 84], [34, -62, 84], [34, -62, 92], [34, -126, 92]],
+        &[[30, 112, 88], [30, 62, 88], [30, 62, 80], [30, -62, 80], [30, -62, 82], [30, -84, 82]],
         X,
         &[(2., GREEN), (2., BLUE), (3., WHITE), (1.5, RED), (2., BLUE)],
     );
@@ -707,8 +767,8 @@ fn gate(s: &mut Site) {
         s.mass([-78, a, -58], [-34, b, -14], 9, 8, WHITE);
         s.rect([-79, a + 5, -59], [-33, b - 6, -13], WINDOW);
         s.dish([-56, k * 95, -36], 17, Vec3::new(0.5, 0.7 * k as f32, -0.6));
-        s.boom([-50, k * 40, -20], [-50, k * 40, 88], 10., 10., 1, YELLOW, STEEL);
-        s.tube([-62, k * 22, -20], [-62, k * 22, 88]);
+        s.boom([-50, k * 40, -20], [-50, k * 40, 84], 10., 10., 1, YELLOW, STEEL);
+        s.tube([-62, k * 22, -20], [-62, k * 22, 84]);
     }
     // The refinery to port: frames full of tanks.
     for (y0, y1) in [(-92, -14), (14, 92)] {
@@ -722,22 +782,53 @@ fn gate(s: &mut Site) {
         s.ball([-182, (y0 + y1) / 2, 40], 15, WHITE);
         s.ball([-124, (y0 + y1) / 2, 40], 15, SKIN);
         s.tube([-100, (y0 + y1) / 2, -36], [-73, (y0 + y1) / 2, -36]);
-        s.bundle(&[[-200, y0 + 8, 52], [-90, y0 + 8, 52], [-90, y0 + 8, 96]], Y, &[(2., GREEN), (2., BLUE), (1.5, WHITE), (1.5, YELLOW), (2., PIPE), (2., BLUE)]);
+        s.bundle(&[[-200, y0 + 8, 52], [-88, y0 + 8, 52], [-88, y0 + 8, 86]], Y, &[(2., GREEN), (2., BLUE), (1.5, WHITE), (1.5, YELLOW), (2., PIPE), (2., BLUE)]);
     }
     s.mass([-170, -13, -70], [-104, 13, 30], 11, 9, SKIN);
     s.bundle(&[[-104, -8, -10], [-30, -8, -10]], Z, &[(2., BLUE), (2., GREEN), (1., RED), (2., WHITE)]);
     s.tube([-104, 6, -10], [-73, 6, -10]);
     // Arms that reach around the berth.
-    s.arm(&[[64, 60, 88], [84, 112, 30], [104, 84, -60], [78, 56, -96]], 11., YELLOW);
-    s.arm(&[[64, -60, 88], [104, -110, 40], [92, -92, -50], [66, -62, -84]], 11., YELLOW);
+    s.arm(&[[64, 66, 84], [84, 112, 30], [104, 84, -60], [78, 56, -96]], 11., YELLOW);
+    s.arm(&[[64, -66, 80], [104, -110, 40], [92, -92, -50], [66, -62, -84]], 11., YELLOW);
     s.arm(&[[-150, 97, -40], [-168, 150, -90], [-120, 160, -170]], 11., RED);
+}
+/// The ring where people live, with weight in it, and the hub and spokes that hold it. All
+/// of it turns around the axle.
+fn gate_ring(s: &mut Site) {
+    let (z, w) = RIM;
+    let r = 192.;
+    s.ring([0, 0, z], r, w, 48);
+    s.drum((z - 12, z + 12), 23., 32., WHITE);
+    s.drum((z - 3, z + 3), 23., 37., YELLOW);
+    for k in 0..6 {
+        let a = k as f32 / 6. * std::f32::consts::TAU;
+        let (out, side) = (Vec3::new(a.cos(), a.sin(), 0.), Vec3::new(-a.sin(), a.cos(), 0.));
+        let at = |r: f32, b: f32, z1: i32| out * r + side * b + Vec3::Z * z1 as f32;
+        let p = |r: f32| at(r, 0., z).round().as_ivec3().into();
+        // A shaft with a lift in it inside a lattice, and pipes along that.
+        s.boom(p(30.), p(r - 10.), 13., 10., 1, if k % 3 == 0 { YELLOW } else { PLATE }, STEEL);
+        s.line(at(30., 0., z), at(r - 10., 0., z), 2, WHITE);
+        s.line(at(32., 5., z - 8), at(r - 10., 4., z - 7), 1, BLUE);
+        s.line(at(32., -5., z - 8), at(r - 10., -4., z - 7), 1, GREEN);
+        for far in [70., 110., 150.] {
+            let c = at(far, 0., z).round().as_ivec3();
+            s.rect([c.x - 5, c.y - 5, c.z - 6], [c.x + 5, c.y + 5, c.z + 6], PLATE);
+            s.lamp([c.x, c.y, c.z - 8], 12);
+        }
+        // Cables from one spoke to the rim beside the next.
+        for turn in [-0.42f32, 0.42] {
+            let b = a + turn;
+            s.line(at(60., 0., z), Vec3::new(b.cos(), b.sin(), 0.) * (r - 10.) + Vec3::Z * z as f32, 0, STEEL);
+        }
+    }
 }
 /// A station on the way: a long spar with a harbour office in the middle, wings that
 /// catch the sun, tanks and an arm.
 fn harbour(s: &mut Site) {
     berth(s);
     s.mass([-60, -46, 60], [54, 46, 124], 13, 12, SKIN);
-    s.slots([-52, -32, 60], [-2, 32, 60], 24, 1);
+    s.glazing([-54, 26, 60], [48, 42, 60], 17);
+    s.glazing([-54, -42, 60], [48, -34, 60], 17);
     s.mass([-26, -30, 33], [24, 22, 59], 12, 11, SKIN);
     for k in [-1, 1] {
         let (a, b) = if k > 0 { (47, 84) } else { (-84, -47) };

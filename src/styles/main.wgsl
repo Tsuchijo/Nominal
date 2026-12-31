@@ -115,6 +115,11 @@ fn aged(s0:Surf,at:Hit,w:vec4f)->Surf{
 // What moves is looked at in its own axes, and faces the way it is turned.
 fn surf(h:Hit)->Surf{
     if(h.own==WORKS){return built(h);}
+    if(h.own==RING){
+        on_ring=true;var s=built(unturned(h));on_ring=false;
+        s.n=reel(s.n,-1.);
+        return s;
+    }
     let at=home(h);
     let piece=is_chunk(h.own);chunk=select(0u,h.own,piece);
     adrift=h.own>0u&&!piece;style=style_here();
