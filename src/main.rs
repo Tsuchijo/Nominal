@@ -2254,7 +2254,7 @@ fn asteroid_view(s: &mut Sim, view: &str) {
         }
         "asteroid-scan" => {
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
-            (s.pos, s.head) = (nav.seat, nav.facing);
+            (s.pos, s.head) = (nav.seat, nav.view());
             s.mode = Mode::Console(Role::Nav);
             s.press(Key::Close(true));
             step(s, 2);
@@ -3647,7 +3647,7 @@ fn custom_view(
         "nav-keys" | "nav-tray" => {
             use nominal::switches::Button;
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
-            (s.pos, s.head, s.mode) = (nav.seat, nav.facing, Mode::Console(Role::Nav));
+            (s.pos, s.head, s.mode) = (nav.seat, nav.view(), Mode::Console(Role::Nav));
             for _ in 0..30 {
                 s.step(nominal::flight::Input { axes: Vec3::new(0.7, 0., 0.4), ..Default::default() });
             }
@@ -3664,7 +3664,7 @@ fn custom_view(
         "nav" => {
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             s.pos = nav.seat;
-            s.head = nav.facing;
+            s.head = nav.view();
             s.mode = Mode::Console(Role::Nav);
         }
         // At a locked door of a hostile ship.
@@ -3697,7 +3697,7 @@ fn custom_view(
             use nominal::sensors::{Key, Page};
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             s.pos = nav.seat;
-            s.head = nav.facing;
+            s.head = nav.view();
             s.mode = Mode::Console(Role::Nav);
             s.press(Key::Close(true));
             let hold = |s: &mut Sim, n: usize| {
@@ -3828,7 +3828,7 @@ fn custom_view(
             use nominal::sensors::{Key, Page};
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             s.pos = nav.seat;
-            s.head = nav.facing;
+            s.head = nav.view();
             s.mode = Mode::Console(Role::Nav);
             s.press(Key::Page(Page::Radar));
             let gate = s.job.as_ref().unwrap().gate;
@@ -3845,7 +3845,7 @@ fn custom_view(
             }
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             s.pos = nav.seat;
-            s.head = nav.facing;
+            s.head = nav.view();
             s.mode = Mode::Console(Role::Nav);
             for _ in 0..30 {
                 s.step(Default::default());
@@ -4012,7 +4012,7 @@ fn custom_view(
                 }
                 let nav = s.ship.pods[0].mount.nav.unwrap();
                 s.pos = nav.seat;
-                s.head = nav.facing;
+                s.head = nav.view();
                 s.mode = Mode::Console(Role::Nav);
             }
         }

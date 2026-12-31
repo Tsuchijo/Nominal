@@ -477,7 +477,7 @@ impl Painter {
             }
             // Only the one in the middle comes from there.
             if let Some([x, y]) = hud.aim.filter(|_| overlay && !yard) {
-                self.crosshair(&mut c, [x * w, y * h], u);
+                self.pointer(&mut c, s, [x * w, y * h], u);
             }
             if overlay && !yard {
                 self.lists(&mut c, hud, u);
@@ -583,7 +583,7 @@ impl Painter {
         }
         if aim {
             let at = hud.aim.unwrap_or([0.5; 2]);
-            self.crosshair(&mut c, [at[0] * w, at[1] * h], u);
+            self.pointer(&mut c, s, [at[0] * w, at[1] * h], u);
         }
         c
     }
@@ -689,6 +689,29 @@ impl Painter {
             if hit > 0. {
                 c.rect(b, r * u, fade([1., 0.95, 0.88, 1.], 0.85 * hit));
             }
+        }
+    }
+    /// The crosshair, or an arrow on the glass of the sensor station.
+    fn pointer(&mut self, c: &mut Canvas, s: &Sim, [x, y]: [f32; 2], u: f32) {
+        if s.pointing().is_none() {
+            return self.crosshair(c, [x, y], u);
+        }
+        // Rows of a slanted head and a tail, over the same a little larger and dark.
+        let t = theme();
+        let tall = 26. * u;
+        for (rim, ink) in [(1.8 * u, [0., 0., 0., 0.9]), (0., t.on)] {
+            let at = |a: [f32; 2]| [x + a[0] * u, y + a[1] * u];
+            let step = 0.5 * u;
+            for k in 0..(tall / step) as i32 {
+                let down = (k as f32 + 0.5) * step / u;
+                // Straight along the left, and slanted along the right.
+                let right = if down < 16.5 { down * 0.73 } else { (22. - down) * 0.95 };
+                if down < 22. && right > 0. {
+                    let b = Box2 { x: x - rim, y: y + down * u - step * 0.5 - rim, w: right * u + 2. * rim, h: step + 2. * rim };
+                    c.rect(b, 0., ink);
+                }
+            }
+            c.line(at([5.2, 16.]), at([8.8, 24.5]), 3.6 * u + 2. * rim, ink);
         }
     }
     fn crosshair(&mut self, c: &mut Canvas, [x, y]: [f32; 2], u: f32) {

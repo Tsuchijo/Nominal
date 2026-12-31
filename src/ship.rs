@@ -237,6 +237,17 @@ pub struct Nav {
     /// Box that counts as the station, chair included.
     pub area: (Vec3, Vec3),
 }
+impl Nav {
+    /// How far down the eyes look at rest, so that both the glass and the desk are in view.
+    pub const DOWN: f32 = 0.19;
+    /// What they see is from a little behind and above the head, which itself has to be
+    /// close enough for the arms to get to the desk.
+    pub const BACK: Vec3 = Vec3::new(0., 1., 5.);
+    /// Where they look at rest. The body stays upright.
+    pub fn view(&self) -> Quat {
+        self.facing * Quat::from_rotation_x(-Self::DOWN)
+    }
+}
 /// The gap at a collar. Whatever is beyond it hangs on by `cut`.
 #[derive(Clone, Copy, Debug)]
 pub struct Seam {
