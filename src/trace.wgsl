@@ -860,30 +860,31 @@ fn screen_eye(i:u32,at:vec2f,s:f32)->bool{
     // Longer than high, and pointed at the front and the back.
     return a+b<4.5&&a<3.5;
 }
-// The same on the slope in front, counted from the middle, to the right and up: a line from
-// one eye to the other.
+// The same on the slope between the eyes, counted from the middle, to the right and up: a
+// line that is only there while they speak.
 fn screen_top(i:u32,at:vec2f)->bool{
     let person=handles.people[i];
     if(fract(person.info.x)/.9>1.04){return false;}
     let open=min(1.,fract(person.info.z)/.4);let mood=person.ahead.w;
-    // It stays where it is at both ends, and swings in between while they speak. In anger
-    // it points ahead, and in pain it is jagged.
-    let middle=max(0.,1.-abs(at.x)/7.);
+    if(open<.04||abs(at.x)>2.5){return false;}
+    // It swings most in the middle. In anger it points ahead, and in pain it is jagged.
+    let middle=max(0.,1.-abs(at.x)/4.5);
     var line=min(1.,open*2.)*3.4*middle*sin(at.x*1.25+open*7.);
     if(mood>.35){line-=3.4*middle;}
     if(mood<-.35){line+=(abs(at.x)%2.*3.-1.5)*min(1.,middle*3.);}
     return abs(at.y-round(line))<.1;
 }
 // Pixels are this large, with thin gaps between them for whoever is close enough.
-const SCREEN=.32;
+const SCREEN=.305;
 fn screen_gap(p:vec2f)->bool{
     let f=abs(fract(p)-.5);
     return pixel<.07&&max(f.x,f.y)>.43;
 }
-// The face on the right side of the glass: its middle, the way it faces, and the ways to the
+// The face on the right side of the glass: where the middle of the eye is, which is on the
+// edge to the slope in front, the way it faces, and the ways to the
 // back and up along it. Those are turned by 45 degrees, as all of the screen leans back by
 // as much. figure.rs leaves room for it.
-const PANEL_AT=vec3f(3.18,1.05,-.21);
+const PANEL_AT=vec3f(2.44,1.2,-1.897);
 const PANEL_OUT=vec3f(.857,.3856,-.3428);
 const PANEL_BACK=vec3f(.5153,-.6063,.6063);
 const PANEL_UP=vec3f(-.0261,.6957,.7178);
@@ -906,15 +907,22 @@ fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     if(side==6||near>=far){return vec4f(0.,0.,0.,most);}
     let at=o+d*near;
     eye_seen=27u;
+    // Half of each eye is on the side, and the other half on the slope.
+    var left=select(1.,-1.,side==1);var p=vec2f(-9.);
     if(side<2){
-        let left=select(1.,-1.,side==1);
         let from_=at*vec3f(left,1.,1.)-PANEL_AT;
-        let p=vec2f(dot(from_,PANEL_BACK),dot(from_,PANEL_UP))/SCREEN+vec2f(5.5,3.5);
-        if(abs(p.x-5.5)<4.5&&abs(p.y-3.5)<4.5&&!screen_gap(p)){eye_seen=select(28u,26u,screen_eye(i,floor(p),left));}
+        p=vec2f(dot(from_,PANEL_BACK),dot(from_,PANEL_UP))/SCREEN+vec2f(5.5,3.5);
     }else if(side==4){
-        let p=vec2f(at.x,(at.y-1.05)/r)/SCREEN+.5;
-        if(abs(p.x-.5)<7.5&&abs(p.y-.5)<4.5&&!screen_gap(p)){eye_seen=select(28u,26u,screen_top(i,floor(p)));}
+        left=select(1.,-1.,at.x<0.);
+        p=vec2f(abs(at.x)-PANEL_AT.x,(at.y-PANEL_AT.y)/r)/SCREEN+vec2f(5.5,3.5);
+        if(p.x<1.){
+            // Between the eyes.
+            let q=vec2f(at.x/SCREEN+.5,p.y);
+            if(abs(q.y-3.5)<4.5&&!screen_gap(q)){eye_seen=select(28u,26u,screen_top(i,floor(q)-vec2f(0.,3.)));}
+            return vec4f(planes[side].xyz,near);
+        }
     }
+    if(p.x>0.&&p.x<11.&&abs(p.y-3.5)<4.5&&!screen_gap(p)){eye_seen=select(28u,26u,screen_eye(i,floor(p),left));}
     return vec4f(planes[side].xyz,near);
 }
 // Whether somebody is a cat.
