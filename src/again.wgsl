@@ -7,7 +7,8 @@
 // one face share a look at what shades them.
 struct Old {
     info:vec4f, // whether there is a last picture, the half that is written now, which pixels are due
-    eye:vec4f,forward:vec4f,right:vec4f,up:vec4f,mid:vec4f,
+    eye:vec4f, // and works_state(), for how far the ring of a station had turned
+    forward:vec4f,right:vec4f,up:vec4f,mid:vec4f,
     basis_x:vec4f,basis_y:vec4f,basis_z:vec4f,
     frame:vec4f, // its size, and how many looks it had had
     ships:array<vec4f,14>, // as in Ship: the pivot and whether it was there, and the turn
@@ -155,7 +156,9 @@ fn name_of(h:Hit,flags:u32)->u32{
     if(feed>0.&&distance(ray_o,cam.eye.xyz)>.01){return 0u;}
     let ship=select(cam.fleet.y,fleet.ships[max(deck,1u)-1u].at.w,deck>0u);
     if(h.m==0u){return 1u;}
-    return 2u+hash(fold(h.n)^hash((h.m|(h.own<<16u))+u32(ship)*77773u))%253u;
+    var n=h.n;
+    if(h.own==RING){n=unturned(h).n;}
+    return 2u+hash(fold(n)^hash((h.m|(h.own<<16u))+u32(ship)*77773u))%253u;
 }
 // Light from what moves by itself: the lamp on a helmet, and blasts.
 fn moving_light(h:Hit)->f32{
@@ -176,6 +179,12 @@ fn before(h:Hit)->vec3f{
         to=vec3f(dot(old.basis_x.xyz,way),dot(old.basis_y.xyz,way),dot(old.basis_z.xyz,way))*1e5;
     }else{
         var p=h.p;
+        if(h.own==RING){
+            // Back by as much as it has turned since.
+            let mid=vec3f(DIM)*.5;let v=reel(p-mid,1.);
+            let c=cos(old.eye.w-2.);let s=sin(old.eye.w-2.);
+            p=vec3f(c*v.x-s*v.y,c*v.y+s*v.x,v.z)+mid;
+        }
         if(deck>0u){
             let at=old.ships[2u*deck-2u];let q=old.ships[2u*deck-1u];
             if(at.w==0.){return vec3f(0.);}
@@ -188,10 +197,15 @@ fn before(h:Hit)->vec3f{
     let seen=vec2f(dot(to,old.right.xyz),-dot(to,old.up.xyz))/(deep*old.forward.w);
     // The other way through the glass of the helmet.
     var at=seen;
-    if(old.up.w!=0.){for(var k=0;k<4;k++){
-        let out=max(length(at/vec2f(1.7777778,1.))-.45,0.)/.55;
-        at=seen/(1.+old.up.w*out*out);
-    }}
+    if(old.up.w!=0.){
+        // Newton's way, since the plain one is far off at the rim.
+        let bent=length(seen/vec2f(1.7777778,1.));var r=bent;let k=old.up.w;
+        for(var j=0;j<4;j++){
+            let out=max(r-.45,0.)/.55;
+            r-=(r*(1.+k*out*out)-bent)/(1.+k*out*out+2.*k*r*out/.55);
+        }
+        at=seen*(r/max(bent,1e-5));
+    }
     return vec3f((at*old.frame.y+old.frame.xy)*.5,length(to));
 }
 const TURNS=array<u32,16>(0u,8u,2u,10u,12u,4u,14u,6u,3u,11u,1u,9u,15u,7u,13u,5u);

@@ -960,6 +960,8 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         // Where all that was in the last picture, in the order that ships have now.
         let mut now = vec![[0.; 4]; OLD_ROWS];
         now[1..5].copy_from_slice(&params[..4]);
+        // Works are around the ship of the eye or another, and turn by the same clock.
+        now[1][3] = (0..REST.min(params[FLEET][0] as usize)).map(|k| gpu.ships[k * SHIP_ROWS + 5][3]).fold(params[FLEET][3], f32::max);
         now[5] = params[BODIES + 1];
         now[6..9].copy_from_slice(&params[5..8]);
         now[9] = [width as f32, height as f32, params[FLEET][1], gpu.frame as f32];
