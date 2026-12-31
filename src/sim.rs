@@ -868,7 +868,7 @@ impl Sim {
                     return;
                 };
                 match self.grid_key(m, p) {
-                    Some(GridKey::Page) => self.ship.meter.graph = !self.ship.meter.graph,
+                    Some(GridKey::Page) => self.ship.meter.list = !self.ship.meter.list,
                     Some(GridKey::Circuit(row)) => {
                         self.mode = Mode::Console(if m == 16 { Role::Distribution } else { Role::Engine });
                         self.station = pod;
@@ -896,7 +896,7 @@ impl Sim {
             // The classic look has switches where the graph goes.
             return crate::crt::on().then_some(GridKey::Page);
         }
-        if main && self.ship.meter.graph {
+        if main && self.ship.graphed() {
             return None;
         }
         let row = ((v - 4.) / self.ship.pitch() as f32).floor();

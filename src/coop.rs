@@ -348,7 +348,7 @@ impl Sim {
         let reach = self.scanned().unwrap_or(-1.);
         add(&[reach]);
         add(&self.nav.digest());
-        add(&[self.keys as u8 as f32, self.ship.meter.graph as u8 as f32]);
+        add(&[self.keys as u8 as f32, self.ship.meter.list as u8 as f32]);
         for h in &self.hatches {
             add(&[h.locked as u8 as f32, h.closing as u8 as f32, h.idle, h.boards.len() as f32]);
         }

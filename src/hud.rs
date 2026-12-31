@@ -1089,7 +1089,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             }
             h.cells(id, row, 32 - state.len(), style, state);
         };
-        if !grid.meter.graph && TOP + i * pitch < FOOT {
+        if !grid.graphed() && TOP + i * pitch < FOOT {
             line(1, TOP + i * pitch);
         }
         if c.drive {
@@ -1577,7 +1577,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     15 => " TAKE HELM ",
                     26 => " TAKE THE SENSORS ",
                     16 | 17 => match s.point().and_then(|p| s.grid_key(p.0, p.1)) {
-                        Some(GridKey::Page) if grid.meter.graph => " SHOW CIRCUITS ",
+                        Some(GridKey::Page) if grid.graphed() => " SHOW CIRCUITS ",
                         Some(GridKey::Page) => " SHOW GRAPH ",
                         Some(GridKey::Circuit(n)) => {
                             let rows = grid.rows();
@@ -2648,7 +2648,7 @@ fn reactor(h: &mut Hud, s: &Sim) {
     let main = if grid.tripped { "MAIN OFF" } else { "MAIN ON" };
     let (style, text) = advice(s);
     h.screen(1, FOOT, style, &format!(" {text}"));
-    if grid.meter.graph {
+    if grid.graphed() {
         h.screen(1, 0, 3, &format!(" 02   POWER USE   /   {main}"));
         h.screen(1, 1, 1, &format!(" LAST {SPAN} S"));
         let now = grid.drawn();

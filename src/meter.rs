@@ -26,8 +26,8 @@ fn burner(system: System) -> usize {
 }
 #[derive(Default)]
 pub struct Meter {
-    /// The screen shows the graph instead of the circuits.
-    pub graph: bool,
+    /// The screen shows the circuits instead of the graph.
+    pub list: bool,
     /// Averages over one second each, the latest last.
     pub past: VecDeque<Draw>,
     sum: Draw,
@@ -54,6 +54,10 @@ impl Device {
     }
 }
 impl Ship {
+    /// Whether the graph is up. The classic look has switches where it goes.
+    pub fn graphed(&self) -> bool {
+        crate::crt::on() && !self.meter.list
+    }
     /// What is drawn right now, without what is switched off or gets nothing.
     pub fn drawn(&self) -> Draw {
         let mut all = Draw::default();

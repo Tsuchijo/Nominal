@@ -700,6 +700,8 @@ impl Ship {
             });
         }
         let mut ship = Self::wire(pods, circuits, seams, specs[0].console());
+        // Its switches are on the glass, where the graph would go.
+        ship.meter.list = true;
         ship.inspect(&v);
         ship.solve(0.);
         (ship, v)
