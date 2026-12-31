@@ -841,12 +841,15 @@ fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
     if p.y > 0. && p.z - p.y < -0.42 {
         return None;
     }
-    // A block with a square muzzle, only narrower to the back.
+    // The muzzle gets narrower toward the nose by less than a voxel, so trace.wgsl draws it.
+    // This is what is inside, for its shadow.
+    if p.z < -3. {
+        return boxed(a, [0., -2., -5.], [1., -1., -3.]).then_some(STEEL);
+    }
+    // A block that is only narrower to the back.
     let behind = ((p.z - 2.) / 4.).clamp(0., 1.);
-    let muzzle = p.z < -3.;
-    let wide = if p.z < -4. { 2. } else { 3.2 - 1.2 * behind };
-    let (top, low) = (if muzzle { 0. } else { 2. }, -3. + 2.4 * behind);
-    if !(-7. ..6.).contains(&p.z) || a.x > wide || p.y > top || p.y < low {
+    let (wide, low) = (3.2 - 1.2 * behind, -3. + 2.4 * behind);
+    if p.z > 6. || a.x > wide || p.y > 2. || p.y < low {
         return None;
     }
     let scale = if grain != SMOOTH && speck(p) > 0.75 { HAIR } else { FUR };
@@ -855,7 +858,6 @@ fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
         _ if p.y > -2. && p.y < 0. && a.x > 2. && (0. ..1.).contains(&p.z) => DARK,
         _ if p.z > 5. && a.x < 1. && p.y < 1. => DARK,
         _ if p.y > -2. => STEEL,
-        _ if muzzle => PALE,
         _ => scale,
     })
 }

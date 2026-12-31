@@ -605,7 +605,7 @@ fn in_head(i:u32,at:vec3f)->vec3f{
 // The skull of a synth is made of metal plates, with vents for a nose, and its lower jaw
 // drops at the front.
 fn jaws(i:u32,p:vec3f,m:u32)->u32{
-    let a=abs(p.x);let front=p.z<-6.95;
+    let a=abs(p.x);let front=p.z<-5.95;
     if(m==15u&&(p.z>-2.95||p.y>.1)){
         // Behind the muzzle: two long seams on top, one along each side and one across.
         let top=p.y>1.95;let side=!top&&p.z>-2.95;
@@ -617,22 +617,21 @@ fn jaws(i:u32,p:vec3f,m:u32)->u32{
     if(m==15u&&p.y>-1.93){
         if(front){
             // Three slits on each side.
-            let slit=abs(p.y+.95+.36*round((-.95-p.y)/.36));
-            return select(m,4u,abs(a-1.)<.42&&p.y>-1.5&&p.y<-.4&&slit<.085);
+            let slit=abs(p.y+1.1+.36*round((-1.1-p.y)/.36));
+            return select(m,4u,abs(a-1.)<.42&&p.y>-1.65&&p.y<-.55&&slit<.085);
         }
-        // Seams between the plates, and a bolt in each.
-        let along=p.z+7.;
-        if(abs(along-1.6)<.045||abs(along-3.05)<.045||(p.y<-.03&&abs(p.y+.62)<.045&&along>1.6)){return 4u;}
-        let bolt=vec2f(abs(along-2.3),select(p.y+1.3,a-1.2,p.y>-.03));
-        return select(m,4u,dot(bolt,bolt)<.028);
+        // One seam where the muzzle meets the skull, and a bolt on each side of it.
+        if(abs(p.z+3.2)<.045||(p.z>-3.2&&abs(p.y+.62)<.045)){return 4u;}
+        let bolt=vec2f(p.z+3.7,p.y+1.2);
+        return select(m,4u,p.y<-.3&&dot(bolt,bolt)<.028);
     }
     let open=min(1.,fract(handles.people[i].info.z)/.4);
-    let top=-1.98;let drop=.72*open*min(1.,-p.z/3.);
+    let top=-1.98;let drop=.62*open*min(1.,-p.z/3.);
     if(p.y>top+.05||p.y<top-.07-drop){return m;}
     if(drop<.05||p.y>top-.04){return 4u;}
     // Slim teeth of steel with gaps in between, counted from the corner in front along both
     // sides of it: a fang there, another farther back, and short ones for the rest.
-    let c=9.-(a-p.z);let n=round((c-.32)/.56);let e=abs(c-.32-.56*n);
+    let c=select((p.z+6.)*1.065,1.9-a,front);let n=round((c-.32)/.56);let e=abs(c-.32-.56*n);
     let fang=n==0.||n==4.;
     let long=select(.25,.56,fang)*(1.-e/select(.13,.19,fang));
     return select(4u,9u,c<4.4&&top-p.y<long);
@@ -686,7 +685,11 @@ fn opening(u:vec3f,shut:f32,mood:f32,focus:f32)->vec3f{
 var<private> eye_seen:u32=0u;
 fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     var best=vec4f(0.,0.,0.,most);
-    if(synthetic(i)){return screen_at(i,o,d,most);}
+    if(synthetic(i)){
+        let muzzle=muzzle_at(i,o,d,most);
+        let screen=screen_at(i,o,d,muzzle.w);
+        return select(muzzle,screen,screen.w<muzzle.w);
+    }
     let info=handles.people[i].info;
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
     let gaze=handles.people[i].gaze;
@@ -888,23 +891,41 @@ const PANEL_AT=vec3f(2.44,1.2,-1.897);
 const PANEL_OUT=vec3f(.857,.3856,-.3428);
 const PANEL_BACK=vec3f(.5153,-.6063,.6063);
 const PANEL_UP=vec3f(-.0261,.6957,.7178);
+// Where a ray goes into what is behind six planes: which of them it meets, and how far that
+// is. 6 if it misses.
+fn block(faces:array<vec4f,6>,o:vec3f,d:vec3f,most:f32)->vec2f{
+    var planes=faces;var near=0.;var far=most;var side=6;
+    for(var k=0;k<6;k++){
+        let n=planes[k].xyz;let gap=planes[k].w-dot(n,o);let way=dot(n,d);
+        if(abs(way)<1e-6){
+            if(gap<0.){return vec2f(6.,most);}
+            continue;
+        }
+        let t=gap/way;
+        if(way<0.){if(t>near){near=t;side=k;}}else{far=min(far,t);}
+    }
+    if(side==6||near>=far){return vec2f(6.,most);}
+    return vec2f(f32(side),near);
+}
+// The muzzle of a synth, which gets narrower and lower toward its flat front. figure.rs has
+// only a core for its shadow.
+fn muzzle_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
+    var planes=array<vec4f,6>(vec4f(.9389,0.,-.3443,3.8494),vec4f(-.9389,0.,-.3443,3.8494),
+        vec4f(0.,.9889,-.1483,.445),vec4f(0.,-.9968,-.0797,3.2297),vec4f(0.,0.,-1.,6.),vec4f(0.,0.,1.,-2.9));
+    let hit=block(planes,o,d,most);let side=i32(hit.x);
+    if(side==6){return vec4f(0.,0.,0.,most);}
+    let at=o+d*hit.y;
+    eye_seen=jaws(i,at,select(2u,15u,at.y>-1.98));
+    return vec4f(planes[side].xyz,hit.y);
+}
 // One block of glass around the head, from one eye over the top to the other: what is
 // behind both faces, below the top and between the front and the back.
 fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     let deep=dot(PANEL_AT,PANEL_OUT);let r=.70711;
     var planes=array<vec4f,6>(vec4f(PANEL_OUT,deep),vec4f(PANEL_OUT*vec3f(-1.,1.,1.),deep),
         vec4f(0.,1.,0.,2.2),vec4f(0.,-1.,0.,.1),vec4f(0.,r,-r,2.19),vec4f(0.,-r,r,.41));
-    var near=0.;var far=most;var side=6;
-    for(var k=0;k<6;k++){
-        let n=planes[k].xyz;let gap=planes[k].w-dot(n,o);let way=dot(n,d);
-        if(abs(way)<1e-6){
-            if(gap<0.){return vec4f(0.,0.,0.,most);}
-            continue;
-        }
-        let t=gap/way;
-        if(way<0.){if(t>near){near=t;side=k;}}else{far=min(far,t);}
-    }
-    if(side==6||near>=far){return vec4f(0.,0.,0.,most);}
+    let hit=block(planes,o,d,most);let side=i32(hit.x);let near=hit.y;
+    if(side==6){return vec4f(0.,0.,0.,most);}
     let at=o+d*near;
     eye_seen=27u;
     // Half of each eye is on the side, and the other half on the slope.
