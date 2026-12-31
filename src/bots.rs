@@ -1487,7 +1487,7 @@ impl Sim {
             (_, true) if !bay => false,
             (a, z) if a == z => !self.bot_way(from, at).is_empty(),
             // Up to the lock on this side, and on from there on the other.
-            (out, _) => self.bay_lock(from).is_some_and(|l| {
+            (out, _) => self.outing(b, at).is_some_and(|w| w.lock.is_none()) || self.bay_lock(from).is_some_and(|l| {
                 let (inside, outside) = if out { (at, from) } else { (from, at) };
                 let mid = self.ship.pods[l.pod].center;
                 let near = self.ship.tile_pod(inside) == Some(l.pod);
@@ -1522,13 +1522,17 @@ impl Sim {
         let pod = self.ship.tile_pod(at);
         pod.zip(self.cabin.as_ref()).is_some_and(|(p, c)| !c.air.holds(p))
     }
+    /// The same, unless it goes there to mend that, maybe from outside.
+    fn into_bay(&self, b: &Bot, at: Vec3) -> bool {
+        self.in_bay(at) && b.aim.is_none_or(|a| a.distance(at) >= SAME)
+    }
     /// Whether they go to a place in a room or a hangar at all.
     fn open_to(&self, at: Vec3) -> bool {
         let Some(pod) = self.ship.tile_pod(at).filter(|_| !self.bots.closed(at)) else {
             return false;
         };
         match self.in_bay(at) {
-            true => self.bots.orders.vacuum && self.bay_lock(at).is_some(),
+            true => self.bots.orders.vacuum && (self.bay_lock(at).is_some() || !self.bots.chutes.is_empty()),
             false => self.cabin.as_ref().is_none_or(|c| !c.shunned(pod)),
         }
     }
@@ -1536,6 +1540,10 @@ impl Sim {
     /// wait for anybody at the lock.
     fn may_leave(&self, k: usize, b: &Bot) -> bool {
         let out = |o: &Bot| {
+            // Those that take their flap are in nobody's way.
+            if o.walk.is_some_and(|w| w.lock.is_none()) {
+                return false;
+            }
             let lock = self.bay_lock(o.pos).map(|l| l.pod);
             let there = match o.task {
                 Task::Feed(p) => self.in_bay(self.ship.pods[p].center),
@@ -1694,10 +1702,12 @@ impl Sim {
         let bare = !self.in_bay(to) && self.ship.tile_pod(to).is_some_and(|p| self.airless(p) || c.grade(p) == Air::Critical);
         // Its own flap comes first. From there it also mends what cannot be reached inside.
         if let Some(c) = self.clear_chute(b.home, b.bay) {
-            let out = bare || b.aim.is_some_and(|a| a.distance(to) < SAME);
+            let out = bare || self.in_bay(to) || b.aim.is_some_and(|a| a.distance(to) < SAME);
             let near = if out { REACH } else { 0. };
+            let bay = self.into_bay(b, to);
             let inside = |a: Vec3, z: Vec3| a.distance(z) < 20. || !self.bot_way(a, z).is_empty();
             let there = match (away, out) {
+                _ if bay => (away || inside(from, c.front())) && !self.bay_trip(if away { from } else { c.mouth() }, to).is_empty(),
                 (true, true) => !self.outer_way(from, to, near, None).is_empty(),
                 (true, false) => !self.outer_way(from, c.mouth(), 0., None).is_empty() && inside(c.front(), to),
                 (false, true) => inside(from, c.front()) && !self.outer_way(c.mouth(), to, near, None).is_empty(),
@@ -1812,13 +1822,44 @@ impl Sim {
         }
         Vec::new()
     }
+    /// From outside in through the mouth of a hangar, and on to a place in there. It looks
+    /// for the way out from there, since that is much faster to find.
+    fn bay_trip(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
+        let mut all = self.outer_way(to, from, 0., None);
+        if !all.is_empty() {
+            all.reverse();
+            return all;
+        }
+        // Something is in the way right there, so go to the middle first.
+        let Some(mid) = self.ship.tile_pod(to).map(|p| self.ship.pods[p].center) else { return all };
+        all = self.outer_way(mid, from, 0., None);
+        all.reverse();
+        let on = self.bot_way(mid, to);
+        if on.is_empty() {
+            return on;
+        }
+        if !all.is_empty() {
+            all.extend(on);
+        }
+        all
+    }
     /// The next part of a trip.
     fn bot_trip(&self, b: &Bot, from: Vec3, to: Vec3, near: f32) -> Vec<Vec3> {
+        // Within a hangar.
+        if self.in_bay(from) && self.into_bay(b, to) {
+            let way = self.bot_way(from, to);
+            if !way.is_empty() {
+                return way;
+            }
+        }
         if let Some(w) = b.walk {
             let within = w.lock.is_some_and(|l| self.room_of(from) == Some(l.pod));
             let away = self.outdoors(from) && !(w.lock.is_none() && self.at_home(b, from));
             if if within { w.out } else { away } {
-                return self.outer_way(from, to, near, w.lock);
+                return match self.into_bay(b, to) {
+                    true => self.bay_trip(from, to),
+                    false => self.outer_way(from, to, near, w.lock),
+                };
             }
         }
         self.bot_way(from, to)
@@ -1872,15 +1913,11 @@ impl Sim {
             self.hover(k, b);
             return Trip::Going;
         }
-        // To the outside of a hangar as well.
-        if b.walk.is_none() && self.in_bay(to) && !self.in_bay(b.pos) && b.aim.is_some_and(|a| a.distance(to) < SAME) && b.goal.is_none() {
-            b.walk = self.outing(b, to).filter(|w| w.lock.is_none());
-        }
         if let Some(w) = b.walk {
             // It goes somewhere else now, or there is air again.
             let aired = self.ship.tile_pod(to).is_some_and(|p| self.cabin.as_ref().is_some_and(|c| c.grade(p) != Air::Critical));
             // Through its flap it also goes to mend what is on the outside.
-            let mends = w.lock.is_none() && b.aim.is_some_and(|a| a.distance(to) < SAME);
+            let mends = w.lock.is_none() && (self.in_bay(to) || b.aim.is_some_and(|a| a.distance(to) < SAME));
             if w.to.distance(to) > 12. || w.out && aired && !mends {
                 // One that is in the lock right now has to get out of there either way.
                 let within = match w.lock {
@@ -1890,6 +1927,12 @@ impl Sim {
                 b.walk = within.then_some(Walk { to, out: mends || !aired && !self.in_bay(to), ..w });
                 b.stop();
             }
+        }
+        // A hangar is outside too, so in and out of it they take the flap. Not halfway
+        // through the lock.
+        let locked = b.lag > 0. || self.bay_lock(b.pos).is_some_and(|l| self.ship.tile_pod(b.pos) == Some(l.pod));
+        if b.walk.is_none() && self.in_bay(to) != self.in_bay(b.pos) && b.goal.is_none() && !locked {
+            b.walk = self.outing(b, to).filter(|w| w.lock.is_none());
         }
         let trip = match self.pass_lock(k, b, to) {
             Some(t) => t,
@@ -1923,7 +1966,7 @@ impl Sim {
         let far = b.pos.distance(to);
         let clear = |s: &Sim| {
             let way = (to - b.pos).normalize_or_zero();
-            let deep = if b.walk.is_some_and(|w| w.out) { WALL } else { 7. };
+            let deep = if b.walk.is_some_and(|w| w.out) && !s.into_bay(b, to) { WALL } else { 7. };
             s.hull.pick_within(b.pos, way, (far - deep).max(0.)).is_none()
         };
         let docked = self.bot_bay(b.home, b.bay).is_some_and(|q| q.0.distance(b.pos) < 12.);
