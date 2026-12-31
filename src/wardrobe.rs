@@ -19,6 +19,8 @@ pub const KINDS: [&str; 3] = ["FOX", "CAT", "SYNTH"];
 const SYNTH: u8 = crate::figure::SYNTH / crate::figure::CAT;
 pub const EYES: [&str; 8] = ["YELLOW", "AMBER", "GREEN", "BLUE", "BROWN", "PINK", "VIOLET", "GREY"];
 pub const SUITS: [&str; 8] = ["ORANGE", "BLUE", "GREEN", "YELLOW", "RED", "PURPLE", "PINK", "WHITE"];
+/// The metal that the top of the skull of a synth is made of.
+pub const SKULLS: [&str; 8] = ["GUNMETAL", "STEEL", "WHITE", "BLACK", "BRASS", "RED", "BLUE", "GREEN"];
 /// Farthest that somebody sees themselves from, in cells, and what is close.
 const FAR: f32 = 28.;
 const CLOSE: f32 = 12.;
@@ -32,10 +34,12 @@ pub struct Look {
     pub suit: u8,
     pub hair: u8,
     pub kind: u8,
+    /// Only synths show it.
+    pub skull: u8,
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { fur: TAWNY as u8, eyes: 0, suit: 0, hair: 0, kind: 0 }
+        Self { fur: TAWNY as u8, eyes: 0, suit: 0, hair: 0, kind: 0, skull: 0 }
     }
 }
 impl Look {
@@ -48,26 +52,29 @@ impl Look {
             hair: crate::figure::hair_of(seed, 0),
             // Nobody has to look after a battery without having asked for it.
             kind: (crate::figure::fur(seed, 2) % 2) as u8,
+            skull: 0,
         }
     }
     /// The hair together with the kind of head it is on, as figure.rs has it.
     pub fn style(self) -> u8 {
         self.hair + crate::figure::CAT * self.kind
     }
+    /// The skull is in with the suit, as looks from before there were any have only that.
     pub fn bytes(self) -> [u8; 4] {
-        [self.fur, self.eyes, self.suit, self.style()]
+        [self.fur, self.eyes, self.suit + SUITS.len() as u8 * self.skull, self.style()]
     }
     /// None if there are no such colors.
     pub fn read(b: [u8; 4]) -> Option<Self> {
         let [fur, eyes, suit, style] = b;
+        let (skull, suit) = (suit / SUITS.len() as u8, suit % SUITS.len() as u8);
         let (kind, hair) = (style / crate::figure::CAT, style % crate::figure::CAT);
         let good = (fur as u32) < 3 * FURS
             && (eyes as usize) < EYES.len()
-            && (suit as usize) < SUITS.len()
+            && (skull as usize) < SKULLS.len()
             && (hair as usize) < HAIR.len()
             && (kind as usize) < KINDS.len()
             && (kind != SYNTH || (hair as usize) < CRESTS.len());
-        good.then_some(Self { fur, eyes, suit, hair, kind })
+        good.then_some(Self { fur, eyes, suit, hair, kind, skull })
     }
     pub fn synth(self) -> bool {
         self.kind == SYNTH
@@ -78,17 +85,21 @@ impl Look {
         self.fur as u32 + if more { 3 * FURS } else { 0 }
     }
     /// What there is to choose, and what is chosen.
-    pub fn rows(self) -> [(&'static str, &'static str); 6] {
+    pub fn rows(self) -> Vec<(&'static str, &'static str)> {
         let (color, hair) = (self.fur as usize / 3, self.hair as usize);
         let synth = self.synth();
-        [
+        let mut rows = vec![
             ("KIND", KINDS[self.kind as usize]),
             if synth { ("SCALES", SCALES[color]) } else { ("FUR", FUR[color]) },
             ("SHADE", SHADES[self.fur as usize % 3]),
             if synth { ("CREST", CRESTS[hair]) } else { ("HAIR", HAIR[hair]) },
             (if synth { "SCREEN" } else { "EYES" }, EYES[self.eyes as usize]),
             ("SUIT", SUITS[self.suit as usize]),
-        ]
+        ];
+        if synth {
+            rows.push(("SKULL", SKULLS[self.skull as usize]));
+        }
+        rows
     }
     fn next(&mut self, row: usize) {
         let around = |n: u8, all: usize| (n + 1) % all as u8;
@@ -105,6 +116,7 @@ impl Look {
             3 => self.hair = around(self.hair, if self.synth() { CRESTS.len() } else { HAIR.len() }),
             4 => self.eyes = around(self.eyes, EYES.len()),
             5 => self.suit = around(self.suit, SUITS.len()),
+            6 if self.synth() => self.skull = around(self.skull, SKULLS.len()),
             _ => {}
         }
     }
@@ -115,7 +127,8 @@ impl Look {
         }))
     }
     pub fn to_text(self) -> String {
-        format!("{} {} {} {}\n", self.fur, self.eyes, self.suit, self.style())
+        let [fur, eyes, suit, style] = self.bytes();
+        format!("{fur} {eyes} {suit} {style}\n")
     }
     pub fn from_text(t: &str) -> Option<Self> {
         let all: Result<Vec<u8>, _> = t.split_whitespace().map(str::parse).collect();
@@ -187,7 +200,7 @@ impl Sim {
         let mut look = self.look.unwrap_or_default();
         look.next(row);
         self.look = Some(look);
-        if let Some(m) = self.mirror.as_mut().filter(|_| row < 6) {
+        if let Some(m) = self.mirror.as_mut().filter(|_| row < 7) {
             m.suit = row == 5;
         }
     }

@@ -301,6 +301,8 @@ struct Posed {
     grain: i32,
     fur: u32,
     eyes: u32,
+    /// The metal of the skull of a synth.
+    skull: u32,
     /// On their tag, if they have one.
     name: &'static str,
     /// Nothing but this arm or leg, with its middle here.
@@ -475,7 +477,7 @@ impl Game {
             let out = p.act.limp && p.act.shut >= 1.;
             let count = parts.len() as f32 + 0.9 * p.act.shut + if out { 0.09 } else { 0. };
             let kin = p.act.hair / figure::CAT;
-            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * kin as u32) as f32, visor, fine));
+            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * kin as u32 + 16384 * p.skull) as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
@@ -504,7 +506,7 @@ impl Game {
             let (livery, fur, hair) = *self.coats.get(&b.who)?;
             let act = Act { suited: b.suited, limp: true, hair, ..Default::default() };
             let frame = nominal::body::Frame { eye: at, trunk: turn, legs: turn };
-            Some(Posed { arms: false, frame, head: turn, act, livery, grain: figure::grain(), fur, eyes: 0, name: "", stray: Some((b.part, at, turn)) })
+            Some(Posed { arms: false, frame, head: turn, act, livery, grain: figure::grain(), fur, eyes: 0, skull: 0, name: "", stray: Some((b.part, at, turn)) })
         };
         all.into_iter().filter_map(one).collect()
     }
@@ -518,7 +520,7 @@ impl Game {
             let frame = link.map_or(own, |l| own.moved(l, true));
             let livery = Livery::Crew(suit.color);
             let act = Act { hair: figure::EMPTY + if suit.synth { figure::SYNTH } else { 0 }, ..act };
-            Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, name: "", stray: None }
+            Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, skull: 0, name: "", stray: None }
         };
         let mut out = Vec::new();
         let ships = std::iter::once((None, &s.ship, &s.hull));
@@ -996,6 +998,7 @@ impl Game {
             };
             coats.insert(m.id, (livery, fur, hair));
             let eyes = m.look.filter(|_| f.is_none()).map_or(0, |l| l.eyes as u32);
+            let skull = m.look.filter(|_| f.is_none()).map_or(0, |l| l.skull as u32);
             let name = match livery {
                 Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
                 _ => "",
@@ -1005,7 +1008,7 @@ impl Game {
             }
             // Nor does a picture with nothing else in it have to begin again for a blink.
             let act = if arms { Act { shut: 0., open: 0., gaze: Vec3::ZERO, ..act } } else { act };
-            out.push(Posed { arms, frame, head, act, livery, grain: figure::grain(), fur, eyes, name, stray: None });
+            out.push(Posed { arms, frame, head, act, livery, grain: figure::grain(), fur, eyes, skull, name, stray: None });
         }
         self.gaits = gaits;
         self.coats = coats;
@@ -3021,7 +3024,7 @@ fn figures_view(game: &mut Game, view: &str) {
         let act = Act { floor: act.sit.is_none().then_some(26.), ..act };
         let frame = Frame::new(eye, head, Posture::default());
         let name = if livery == Livery::Staff { "OYELARAN" } else { "" };
-        Posed { arms: false, frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, name, stray: None }
+        Posed { arms: false, frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, skull: 0, name, stray: None }
     };
     let plain = Act { time: 1., ..Default::default() };
     let suited = Act { suited: true, ..plain };

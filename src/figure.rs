@@ -36,7 +36,7 @@ mod ink {
     pub const METAL: u8 = 9;
     /// Stripes, of the same color as brows.
     pub const MARK: u8 = 14;
-    /// Darker metal, for jaws.
+    /// The metal of a skull, which has a color of its own.
     pub const STEEL: u8 = 15;
     pub const LAMP: u8 = 11;
     pub const CLOTH: u8 = 16;
@@ -775,8 +775,8 @@ const SLANT: f32 = 0.36;
 /// The screen on the right side of that head, in its own axes: the middle of its face, how
 /// far it is turned to the front, and half its length and height. trace.wgsl has the same.
 const PANEL: (Vec3, f32, Vec2) = (Vec3::new(2.5, 0.75, -1.5), 0.62, Vec2::new(1.98, 1.26));
-/// The head of a synth: that of a lizard with a square muzzle and an upper jaw of metal, with screens
-/// for eyes on both sides that are joined over the top.
+/// The head of a synth: that of a lizard with a square muzzle. All of the skull is a
+/// machine, with a screen around it, and only the lower jaw and the neck are alive.
 fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
     // Two short horns that go on along the line of the head.
     if bar(a, [2.1, 1.1, 3.6], [2.4, 1.9, 6.6], 0.95) || bar(a, [2.4, 1.9, 6.6], [2.4, 2.9, 8.6], 0.65) {
@@ -815,17 +815,13 @@ fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
     if !(-7. ..6.).contains(&p.z) || a.x > wide || p.y > top || p.y < low {
         return None;
     }
-    // The upper jaw is a machine, back to its hinge below the screens.
-    if p.y > -2. && (muzzle || p.z < 1. && p.y < 0. && a.x > 2.) {
-        return Some(if p.z > 0. { DARK } else { STEEL });
-    }
     let scale = if grain != SMOOTH && speck(p) > 0.75 { HAIR } else { FUR };
     Some(match () {
-        // A strip of metal from the screens to the horns, and a socket at the back.
-        _ if a.x > 1.9 && (0. ..1.).contains(&p.y) && p.z > 0. => METAL,
-        _ if p.z > 4. && a.x < 1.1 && p.y < 1. => METAL,
-        _ if p.y < -1.9 => PALE,
-        _ if a.x < 1. && p.y > top - 1. && p.z > 0. => MARK,
+        // The hinge of the jaw, and a socket at the back.
+        _ if p.y > -2. && p.y < 0. && a.x > 2. && (0. ..1.).contains(&p.z) => DARK,
+        _ if p.z > 5. && a.x < 1. && p.y < 1. => DARK,
+        _ if p.y > -2. => STEEL,
+        _ if muzzle => PALE,
         _ => scale,
     })
 }

@@ -897,11 +897,12 @@ impl Painter {
     fn wardrobe(&mut self, c: &mut Canvas, s: &Sim, u: f32) {
         let t = theme();
         let (x, w, h) = (60. * u, 330. * u, 46. * u);
-        let mut y = c.h * 0.5 - 166. * u;
+        let rows = s.look.unwrap_or_default().rows();
+        let mut y = c.h * 0.5 - (10. + 26. * rows.len() as f32) * u;
         c.rect(Box2 { x, y, w, h: 38. * u }, 0., t.on);
         c.text(&mut self.fonts, Face::Bold, "YOUR LOOK", 19. * u, x + 14. * u, y + 19. * u, Align::Left, t.on_text);
         y += 44. * u;
-        for (k, (name, now)) in s.look.unwrap_or_default().rows().into_iter().enumerate() {
+        for (k, (name, now)) in rows.into_iter().enumerate() {
             c.rect(Box2 { x, y, w, h }, 0., t.plate);
             let m = y + h * 0.5;
             self.cap(c, &(k + 1).to_string(), x + 14. * u, m, 21. * u, t.on, u);

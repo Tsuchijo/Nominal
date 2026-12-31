@@ -576,11 +576,18 @@ fn in_head(i:u32,at:vec3f)->vec3f{
     let q=handles.people[i].parts[1u];
     return turn(vec4f(-q.xyz,q.w),at-handles.people[i].eyes.xyz);
 }
-// The jaws of a synth. The upper one is made of metal plates, with vents for a nose, and
-// the lower one drops at the front.
+// The skull of a synth is made of metal plates, with vents for a nose, and its lower jaw
+// drops at the front.
 fn jaws(i:u32,p:vec3f,m:u32)->u32{
-    if((m!=1u&&m!=2u&&m!=7u&&m!=15u)||p.z>-.05||p.y>.1){return m;}
     let a=abs(p.x);let front=p.z<-6.95;
+    if(m==15u&&(p.z>-2.95||p.y>.1)){
+        // Behind the muzzle: two long seams on top, one along each side and one across.
+        let top=p.y>1.95;let side=!top&&p.z>-2.95;
+        if((!side&&abs(a-1.)<.045)||(p.z>0.&&abs(p.z-2.5)<.045)||(side&&abs(p.y+.45)<.045)){return 4u;}
+        let bolt=vec2f(abs(abs(p.z-2.5)-.7),select(p.y-.4,a-1.6,top));
+        return select(m,4u,p.z>0.&&dot(bolt,bolt)<.028);
+    }
+    if((m!=1u&&m!=2u&&m!=7u&&m!=15u)||p.z>-.05||p.y>.1){return m;}
     if(m==15u&&p.y>-1.93){
         if(front){
             // Three slits on each side.
@@ -793,7 +800,10 @@ fn synthetic(i:u32)->bool{return (u32(handles.people[i].info.y)&8192u)!=0u;}
 // Whether they have a helmet on. No suit of a synth has one.
 fn helmeted(i:u32)->bool{return handles.people[i].info.z>.5&&!synthetic(i);}
 // What a piece is made of: `m` is the ink of figure.rs. What glows has the color of eyes.
-fn inked_as(i:u32,m:u32)->u32{return select(clad(i),gaze(i),m==26u||m==3u||m==12u)+m;}
+fn inked_as(i:u32,m:u32)->u32{
+    if(m==15u){return 2015u+1024u*(u32(handles.people[i].info.y)/16384u);}
+    return select(clad(i),gaze(i),m==26u||m==3u||m==12u)+m;
+}
 // Whether a pixel of a screen that a synth has for an eye is lit: 11 long from the front to
 // the back, and 7 high. `s` is the side of the head it is on.
 fn screen_eye(i:u32,at:vec2f,s:f32)->bool{
@@ -815,13 +825,19 @@ fn screen_eye(i:u32,at:vec2f,s:f32)->bool{
     // Longer than high, and pointed at the front and the back.
     return a+b<4.5&&a<3.5;
 }
-// The same for the band that joins them, 5 deep: a line, that jumps while they speak.
-fn screen_band(i:u32,at:vec2f)->bool{
-    let info=handles.people[i].info;
-    if(fract(info.x)/.9>1.04){return false;}
-    let open=min(1.,fract(info.z)/.4);
-    let level=open*(1.4+1.2*sin(at.x*2.4+open*9.));
-    return abs(at.y-2.)<=max(.1,level);
+// The same on top of the head, counted from the middle, to the right and to the back: a line
+// from one eye to the other.
+fn screen_top(i:u32,at:vec2f)->bool{
+    let person=handles.people[i];
+    if(fract(person.info.x)/.9>1.04){return false;}
+    let open=min(1.,fract(person.info.z)/.4);let mood=person.ahead.w;
+    // It stays where it is at both ends, and swings in between while they speak. In anger
+    // it points ahead, and in pain it is jagged.
+    let middle=max(0.,1.-abs(at.x)/7.);
+    var line=min(1.,open*2.)*3.4*middle*sin(at.x*1.25+open*7.);
+    if(mood>.35){line-=3.4*middle;}
+    if(mood<-.35){line+=(abs(at.x)%2.*3.-1.5)*min(1.,middle*3.);}
+    return abs(at.y-round(line))<.1;
 }
 // Pixels are this large, with thin gaps between them for whoever is close enough.
 const SCREEN=.36;
@@ -832,35 +848,35 @@ fn screen_gap(p:vec2f)->bool{
 // As PANEL in figure.rs.
 const PANEL_AT=vec3f(2.5,.75,-1.5);
 const PANEL_TURN=vec2f(.8139,.581);
+// One block of glass around the head, from one eye over the top to the other: what is
+// behind both faces, below the top and between the front and the back.
 fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
-    var best=vec4f(0.,0.,0.,most);
-    for(var k=0;k<2;k++){
-        let s=select(-1.,1.,k==1);
-        // Out of the face of the screen, and along it to the back.
-        let out=vec3f(PANEL_TURN.x*s,0.,-PANEL_TURN.y);let along=vec3f(PANEL_TURN.y*s,0.,PANEL_TURN.x);
-        let from_=o-PANEL_AT*vec3f(s,1.,1.);
-        let e=vec3f(dot(from_,along),from_.y,dot(from_,out)+.55);
-        let r=vec3f(dot(d,along),d.y,dot(d,out));
-        let hit=slab(e,1./select(r,vec3f(1e-6),abs(r)<vec3f(1e-6)),-vec3f(2.05,1.33,.75),vec3f(2.05,1.33,.75));
-        if(hit.w<=0.||hit.w>=best.w){continue;}
-        eye_seen=27u;
-        if(hit.z>.5){
-            let p=(e+r*hit.w).xy/SCREEN+vec2f(5.5,3.5);
-            if(all(p>vec2f(0.))&&all(p<vec2f(11.,7.))&&screen_eye(i,floor(p),s)&&!screen_gap(p)){eye_seen=26u;}
+    let c=PANEL_TURN.x;let s=PANEL_TURN.y;let deep=PANEL_AT.x*c-PANEL_AT.z*s+.2;
+    var planes=array<vec4f,6>(vec4f(c,0.,-s,deep),vec4f(-c,0.,-s,deep),vec4f(0.,1.,0.,2.2),
+        vec4f(0.,-1.,0.,.58),vec4f(0.,0.,-1.,2.92),vec4f(0.,0.,1.,.2));
+    var near=0.;var far=most;var side=6;
+    for(var k=0;k<6;k++){
+        let n=planes[k].xyz;let gap=planes[k].w-dot(n,o);let way=dot(n,d);
+        if(abs(way)<1e-6){
+            if(gap<0.){return vec4f(0.,0.,0.,most);}
+            continue;
         }
-        best=vec4f(along*hit.x+vec3f(0.,hit.y,0.)+out*hit.z,hit.w);
+        let t=gap/way;
+        if(way<0.){if(t>near){near=t;side=k;}}else{far=min(far,t);}
     }
-    let b0=o-vec3f(0.,1.6,-.45);
-    let hit=slab(b0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(2.8,.65,.8),vec3f(2.8,.65,.8));
-    if(hit.w>0.&&hit.w<best.w){
-        eye_seen=27u;
-        if(hit.y>.5){
-            let p=(b0+d*hit.w).xz/SCREEN+vec2f(7.5,2.5);
-            if(all(p>vec2f(0.3))&&all(p<vec2f(15.,4.7))&&screen_band(i,floor(p))&&!screen_gap(p)){eye_seen=26u;}
-        }
-        best=hit;
+    if(side==6||near>=far){return vec4f(0.,0.,0.,most);}
+    let at=o+d*near;
+    eye_seen=27u;
+    if(side<2){
+        let left=select(1.,-1.,side==1);
+        let from_=at-PANEL_AT*vec3f(left,1.,1.);
+        let p=vec2f(dot(from_,vec3f(s*left,0.,c)),from_.y)/SCREEN+vec2f(5.5,3.5);
+        if(all(p>vec2f(0.))&&all(p<vec2f(11.,7.))&&screen_eye(i,floor(p),left)&&!screen_gap(p)){eye_seen=26u;}
+    }else if(side==2){
+        let p=vec2f(at.x,at.z-PANEL_AT.z)/SCREEN+.5;
+        if(screen_top(i,floor(p))&&!screen_gap(p)){eye_seen=26u;}
     }
-    return best;
+    return vec4f(planes[side].xyz,near);
 }
 // Whether somebody is a cat.
 fn feline(i:u32)->bool{return (u32(handles.people[i].info.y)&4096u)!=0u;}
@@ -1017,6 +1033,10 @@ fn coat(m:u32)->vec3f{
         vec3f(.32,.14,.045),vec3f(.16,.06,.02),vec3f(.95,.26,.43),vec3f(.62,.1,.22),
         vec3f(.44,.19,.82),vec3f(.21,.07,.47),vec3f(.5,.56,.6),vec3f(.25,.29,.33));
     let e=2u*min(m/1024u,7u);
+    // Gunmetal, steel, white, black, brass, red, blue and green skulls.
+    var skulls=array<vec3f,8>(
+        vec3f(.15,.158,.175),vec3f(.42,.44,.47),vec3f(.82,.82,.79),vec3f(.03,.031,.035),
+        vec3f(.56,.34,.09),vec3f(.5,.04,.025),vec3f(.04,.17,.46),vec3f(.06,.27,.12));
     // Accents, suits, and bands on those, of both players, raiders and station staff.
     let trims=array<vec3f,4>(vec3f(.95,.3,.02),vec3f(.02,.5,.72),vec3f(.5,.03,.02),vec3f(.03,.42,.27));
     let suits=array<vec3f,4>(vec3f(.92,.27,.015),vec3f(.02,.4,.68),vec3f(.06,.058,.06),vec3f(.03,.45,.3));
@@ -1034,7 +1054,7 @@ fn coat(m:u32)->vec3f{
         case 14u:{return furs[3u*f+2u];}
         case 11u:{return vec3f(.95,.16,.36);}
         case 13u:{return vec3f(.11,.022,.024);}
-        case 15u:{return vec3f(.15,.158,.175);}
+        case 15u:{return skulls[min(m/1024u,7u)];}
         case 26u:{return eyes[e];}
         case 27u:{return vec3f(.01,.013,.017);}
         case 24u:{return vec3f(.36,.012,.012);}
