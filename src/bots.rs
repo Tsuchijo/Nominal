@@ -6,7 +6,8 @@
 //! through the ship. To a room without air, and to damage on the hull, they go around the
 //! outside, through the flaps behind their bays (flap.rs) or one at a time through an
 //! airlock. So no door has to open between vacuum and people. While there is nothing to
-//! mend they fill the shelves from the crafter. They never open a door between air and space, and keep
+//! mend they fill the shelves from the crafter. One of them reloads the guns meanwhile, and
+//! more do when there is nothing else. They never open a door between air and space, and keep
 //! out of airlocks that are in use. With nothing else to do they bring supplies from the
 //! storage rooms, hangars and crates to the slots that are labelled for them. They hear
 //! from their station by radio, and stay where they are without its router. One at a time goes into a hangar for metal and ice,
@@ -58,7 +59,9 @@ const PATIENCE: f32 = 40.;
 /// How close two spots are that count as one, in cells.
 const SAME: f32 = 15.;
 /// Rows of the panel with something to touch, from the top one down.
-pub const ROWS: [usize; 9] = [3, 5, 7, 9, 11, 13, 15, 17, 19];
+pub const ROWS: [usize; 10] = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
+/// Seconds that it takes to put a case into a gun.
+const LOADING: f32 = 2.;
 /// Seconds that something floats about before they put it away.
 const LEFT: f32 = 60.;
 /// What they have the crafter make for the shelves, in this order. The depot says how
@@ -82,10 +85,12 @@ pub struct Orders {
     pub stock: bool,
     /// They fill labelled slots, and put away what floats about.
     pub tidy: bool,
+    /// They bring ammunition to the guns.
+    pub arm: bool,
 }
 impl Default for Orders {
     fn default() -> Self {
-        Self { auto: true, foam: true, weld: true, wires: true, vacuum: true, keep: 0, stock: false, tidy: true }
+        Self { auto: true, foam: true, weld: true, wires: true, vacuum: true, keep: 0, stock: false, tidy: true, arm: true }
     }
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,6 +110,8 @@ pub enum Task {
     Feed(usize),
     /// Back onto a shelf.
     Stow(usize),
+    /// Into the gun with this pod.
+    Load(usize),
     Seal(Vec3),
     Weld(IVec3),
     /// Somebody else has to be done first.
@@ -130,6 +137,8 @@ pub struct Bot {
     pub arc: Option<Vec3>,
     /// The damage that it is on its way to, or fetching something for.
     aim: Option<Vec3>,
+    /// The gun that it loads, or fetches a case for.
+    gun: Option<usize>,
     /// That is a leak it sees to, or fetches foam for.
     leak: bool,
     path: Vec<Vec3>,
@@ -212,7 +221,7 @@ impl Bots {
     }
     pub(crate) fn digest(&self) -> Vec<[f32; 6]> {
         let o = self.orders;
-        let set = [o.auto, o.foam, o.weld, o.wires, o.vacuum, self.sent];
+        let set = [o.auto, o.foam, o.weld, o.wires, o.vacuum, self.sent, o.arm];
         let bits = set.iter().fold(0, |n, b| n * 2 + *b as u32);
         let head = [bits as f32, (o.keep + 8 * o.stock as usize + 16 * o.tidy as usize) as f32, self.spots.len() as f32, self.cut_off.len() as f32, 0., 0.];
         let one = |b: &Bot| {
@@ -250,6 +259,7 @@ impl Bot {
             Task::Fetch(_) | Task::Take(..) | Task::Unpack(..) | Task::Cross(_) => "FETCHING",
             Task::Feed(_) => "HAULING",
             Task::Stow(_) => "STOWING",
+            Task::Load(_) => "LOADING GUNS",
             Task::Seal(_) => "SEALING",
             Task::Weld(_) => "WELDING",
             Task::Wait => "WAITING",
@@ -347,6 +357,7 @@ impl Sim {
             }
             6 => format!("CRAFTING ORDERS OF THE DEPOT {}", flip(&mut o.stock)),
             7 => format!("STOCK SHELVES {}", flip(&mut o.tidy)),
+            8 => format!("RELOAD GUNS {}", flip(&mut o.arm)),
             _ if o.auto || self.bots.sent => {
                 (o.auto, self.bots.sent) = (false, false);
                 "CALLED BACK   /   AUTO DEPLOY OFF".into()
@@ -386,6 +397,7 @@ impl Sim {
                     chips: Vec::new(),
                     arc: None,
                     aim: None,
+                    gun: None,
                     leak: false,
                     path: Vec::new(),
                     goal: None,
@@ -688,6 +700,7 @@ impl Sim {
                     }
                 }
             }
+            Task::Load(g) => self.feed_gun(k, b, g),
             Task::Seal(at) => self.seal_leak(k, b, at),
             Task::Weld(at) => self.weld_spot(k, b, at),
         }
@@ -930,7 +943,7 @@ impl Sim {
             .filter(|(n, b)| *n != k && !matches!(b.task, Task::Stow(_) | Task::Home | Task::Docked))
             .filter_map(|(_, b)| b.aim)
             .collect();
-        (b.aim, b.leak) = (None, false);
+        (b.aim, b.leak, b.gun) = (None, false, None);
         let mut wait = false;
         if o.auto || self.bots.sent {
             // Air first.
@@ -949,6 +962,13 @@ impl Sim {
                 if let Some(t) = self.supplied(k, b, true, at) {
                     b.leak = true;
                     return if t == Task::Wait { Task::Seal(at) } else { t };
+                }
+            }
+            // One of them keeps the guns loaded while the others mend.
+            let busy = |t: &Bot| t.gun.is_some() && !matches!(t.task, Task::Home | Task::Docked);
+            if !self.bots.all.iter().enumerate().any(|(n, o)| n != k && busy(o)) {
+                if let Some(t) = self.rearm(k, b, &others) {
+                    return t;
                 }
             }
             // The others may get a plate meanwhile, but nobody welds until the air stays in.
@@ -1010,6 +1030,11 @@ impl Sim {
         }
         b.aim = None;
         if o.auto || self.bots.sent {
+            if !wait {
+                if let Some(t) = self.rearm(k, b, &others) {
+                    return t;
+                }
+            }
             // A cube is on its way to where it is of use.
             if let Some(ore) = b.cube.as_ref().and_then(|w| self.press_takes(w)) {
                 debug_assert!(ore == METAL || ore == ICE);
@@ -1043,6 +1068,88 @@ impl Sim {
             }
         }
         Task::Home
+    }
+    /// Where a gun is loaded: in front of its hatch, or else in the middle of its room.
+    pub(crate) fn breech(&self, gun: usize) -> Vec3 {
+        let p = &self.ship.pods[gun];
+        match (p.mount.port, p.host) {
+            (Some((a, b)), _) => (a + b + 1).as_vec3() * 0.5 - p.normal.as_vec3() * 6.,
+            (_, Some(room)) => self.ship.pods[room].center,
+            _ => p.center,
+        }
+    }
+    /// Whether a gun waits for somebody to bring it a case. Old ones have hoists.
+    fn hungry(&self, gun: usize) -> bool {
+        let p = &self.ship.pods[gun];
+        p.host.is_some() && !p.mount.hoist && p.terminal && !p.wrecked && crate::modules::catalog().items.iter().any(|i| self.takes(gun, i))
+    }
+    /// A case for the gun that has the least left, or the way there with one.
+    fn rearm(&mut self, k: usize, b: &mut Bot, others: &[Task]) -> Option<Task> {
+        if !self.bots.orders.arm || b.cube.is_some() {
+            return None;
+        }
+        let taken: Vec<usize> = (self.bots.all.iter().enumerate())
+            .filter(|(n, o)| *n != k && !matches!(o.task, Task::Home | Task::Docked))
+            .filter_map(|(_, o)| o.gun)
+            .collect();
+        let left = |g: usize| self.ship.pods[g].rounds / self.ship.pods[g].stats.get(crate::modules::Stat::Rounds).max(1.);
+        let mut guns: Vec<usize> = (0..self.ship.pods.len()).filter(|g| !taken.contains(g) && self.hungry(*g)).collect();
+        // Point defense before the others that are as empty.
+        guns.sort_by(|a, c| left(*a).total_cmp(&left(*c)).then_with(|| {
+            let last = |g: usize| self.ship.pods[g].system != System::PointDefense;
+            last(*a).cmp(&last(*c))
+        }));
+        let leave = self.may_leave(k, b);
+        guns.retain(|g| self.open_to(self.breech(*g)) && (leave || !self.in_bay(self.breech(*g))));
+        if let Some(l) = b.load {
+            let g = guns.into_iter().find(|g| self.takes(*g, l.spec()))?;
+            if !self.reachable(b, self.breech(g), true) {
+                return None;
+            }
+            b.gun = Some(g);
+            return Some(Task::Load(g));
+        }
+        let crates = self.in_reach_of_crates();
+        for g in guns {
+            let fits = |kind: usize| self.takes(g, &crate::modules::catalog().items[kind]);
+            let shelved = self.items.iter().filter(|i| at_rest(i) && fits(i.kind)).map(|i| (i.pos, Task::Fetch(i.id), i.kind));
+            let piled = self.piled().filter(|p| fits(p.3.kind)).map(|p| (p.2, Task::Take(p.0, p.1), p.3.kind));
+            let packed = crates.iter().filter(|c| fits(c.0)).map(|c| (c.1, c.2, c.0));
+            let all: Vec<(Vec3, Task, usize)> = shelved.chain(piled).chain(packed).collect();
+            // What only a few guns take goes first, and the rest is left to the others.
+            let uses = |kind: usize| crate::modules::catalog().items[kind].feeds.len();
+            let open = |a: &(Vec3, Task, usize)| (leave || !self.in_bay(a.0)) && !others.contains(&a.1) && self.open_to(a.0);
+            let few = all.iter().filter(|a| open(a)).map(|a| uses(a.2)).min();
+            let all: Vec<(Vec3, Task)> = all.into_iter().filter(|a| Some(uses(a.2)) == few).map(|a| (a.0, a.1)).collect();
+            if all.is_empty() || !self.reachable(b, self.breech(g), true) {
+                continue;
+            }
+            if let Some(t) = self.nearest(b, others, leave, all) {
+                b.gun = Some(g);
+                return Some(t);
+            }
+        }
+        None
+    }
+    /// Take a case to a gun and put it in.
+    fn feed_gun(&mut self, k: usize, b: &mut Bot, gun: usize) {
+        let at = self.breech(gun);
+        // Somebody else may have been quicker.
+        let Some(l) = b.load.filter(|l| self.hungry(gun) && self.takes(gun, l.spec())) else {
+            return self.done(b);
+        };
+        match self.fly_bot(k, b, at, REACH) {
+            Trip::Going => return,
+            Trip::NoWay => return self.give_up(b, at),
+            Trip::There => {}
+        }
+        self.face(b, at);
+        b.wait += DT;
+        if b.wait >= LOADING {
+            b.load = None;
+            self.load(gun, l.spec());
+            self.done(b);
+        }
     }
     /// Fill the shelves from a crafter that they can get to: order what is short, and
     /// carry off what is ready.
@@ -1432,10 +1539,12 @@ impl Sim {
             let lock = self.bay_lock(o.pos).map(|l| l.pod);
             let there = match o.task {
                 Task::Feed(p) => self.in_bay(self.ship.pods[p].center),
+                Task::Load(g) => self.in_bay(self.breech(g)),
                 Task::Take(p, i) => self.in_bay(self.piles[p].place(i).0.as_vec3() + 0.5),
                 Task::Fetch(id) => self.items.iter().any(|i| i.id == id && self.in_bay(i.pos)),
                 _ => false,
             };
+            let there = there || o.gun.is_some_and(|g| self.in_bay(self.breech(g)));
             there || o.walk.is_some_and(|w| w.lock.is_some()) || self.in_bay(o.pos) || lock.is_some() && self.ship.tile_pod(o.pos) == lock
         };
         self.in_bay(b.pos) || b.walk.is_some() || !self.bots.all.iter().enumerate().any(|(n, o)| n != k && out(o))

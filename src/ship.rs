@@ -216,6 +216,8 @@ pub struct Mount {
     pub hopper: Option<(IVec3, IVec3)>,
     /// Corner cells of the wireless router of a bot station.
     pub router: Option<(IVec3, IVec3)>,
+    /// Loads itself, on an old ship where no room is behind it.
+    pub hoist: bool,
     /// Corner cells of the hatch inside the wall that a weapon is loaded at.
     pub port: Option<(IVec3, IVec3)>,
     /// Corner cells of the armor in front of a crewed station. The guns' barrels

@@ -744,6 +744,11 @@ impl Editor {
             stock: None,
         };
         let first = gear(h.slot.ok_or("NO HARDPOINT ON THIS SIDE")?);
+        // Old ships may still have turrets elsewhere, so they only count here.
+        let loaded = !first.inside() && first.module.stats(0).get(crate::modules::Stat::Rounds) > 0.;
+        if loaded && !self.design.parts[h.part].module.walkable {
+            return Err("NEEDS A ROOM BEHIND IT TO LOAD FROM");
+        }
         let Err(why) = self.design.fits_gear(first) else {
             return Ok(first);
         };

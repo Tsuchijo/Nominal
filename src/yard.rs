@@ -693,9 +693,10 @@ pub fn assemble(design: &Design) -> Built {
             // On a side it looks straight out, and along the hull elsewhere.
             let way = if g.dir.y == 0 { g.dir } else { p.facing };
             p.mount.facing = crate::camera::level(way.as_vec3());
-            if p.rounds > 0. {
-                p.mount.port = port(pen.v, at, g.dir, &places);
-            }
+        }
+        if !g.inside() && p.rounds > 0. {
+            p.mount.port = port(pen.v, at, g.dir, &places);
+            p.mount.hoist = host.is_some_and(|h| !design.parts[h].module.walkable);
         }
         p.aim = g.dir.as_vec3();
         p.host = host;
@@ -1190,8 +1191,12 @@ fn port(
         .collect();
     // As near to straight behind the weapon as there is room.
     spots.sort_by_key(|(a, b)| (a * a + b * b, *a, *b));
+    // On a crowded wall anywhere that is left, with less room in front of it.
+    let mut more: Vec<(i32, i32)> = (-12..=12).flat_map(|a| (-12..=12).map(move |b| (a * 2, b * 2))).collect();
+    more.sort_by_key(|(a, b)| (a * a + b * b, *a, *b));
+    let spots = spots.into_iter().map(|s| (s, 14)).chain(more.into_iter().map(|s| (s, 9)));
     let patch = || (-PORT..=PORT).flat_map(|a| (-PORT..=PORT).map(move |b| (a, b)));
-    for (x, y) in spots {
+    for ((x, y), free) in spots {
         // Inward from the skin to the first open cell.
         let c = at + across(out, 0, x, y);
         let deep = (1..16).find(|n| v.get(c - out * *n) == 0);
@@ -1201,7 +1206,7 @@ fn port(
         let face = c - out * deep;
         let clear = patch().all(|(a, b)| {
             let q = face + across(out, 0, a, b);
-            v.get(q + out) != 0 && (0..14).all(|n| v.get(q - out * n) == 0)
+            v.get(q + out) != 0 && (0..free).all(|n| v.get(q - out * n) == 0)
         });
         let stored = places.iter().any(|(s, _)| {
             let half = crate::modules::slot_half(s.size) + PORT;

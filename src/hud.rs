@@ -1468,7 +1468,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             } else if let Some(i) = s.aimed_port().filter(|_| s.aimed_item().is_none()) {
                 let p = &grid.pods[i];
                 let most = p.stats.get(Stat::Rounds).floor();
-                let case = p.system.ammo().unwrap_or("SLUGS");
+                let case = p.system.ammo().unwrap_or("SHELLS");
                 let text = if p.rounds < most {
                     format!("BRING {case} HERE")
                 } else {
@@ -2555,7 +2555,11 @@ fn bots(h: &mut Hud, s: &Sim) {
         _ if !s.bots_live(b.all[0].home) => (5, " NO POWER".into()),
         _ if all == 0 => match b.lack {
             Some(why) => (1, format!(" {why}")),
-            None => (1, " NO DAMAGE".into()),
+            None => {
+                let stock = ["PLATES", "FOAM", "DOOR_SEAL"].map(|id| s.on_shelves(id));
+                let style = if stock.contains(&0) { 5 } else { 1 };
+                (style, format!(" {} PLATES  {} FOAM  {} SEALS", stock[0], stock[1], stock[2]))
+            }
         },
         _ if far == all => (5, format!(" {far} SPOTS OUT OF REACH")),
         _ => (5, format!(" DAMAGE IN {all} SPOTS")),
@@ -2571,12 +2575,13 @@ fn bots(h: &mut Hud, s: &Sim) {
         ("KEEP ON SHELVES", format!("{} OF EACH", o.keep), o.keep > 0),
         ("CRAFT FOR DEPOT", if o.stock { "ALLOWED" } else { "OFF" }.into(), o.stock),
         ("STOCK SHELVES", if o.tidy { "BY LABEL" } else { "OFF" }.into(), o.tidy),
+        ("RELOAD GUNS", on(o.arm).into(), o.arm),
     ];
     for (row, (name, text, lit)) in ROWS.into_iter().zip(rows) {
         line(row, if lit { 4 } else { 1 }, &format!(" {name:19}{text:>10}"));
     }
     let call = if o.auto || b.sent { " CALL THEM BACK" } else { " SEND THEM OUT" };
-    line(ROWS[8], 3, call);
+    line(ROWS[9], 3, call);
     for (k, bot) in b.all.iter().take(3).enumerate() {
         let load = match (bot.load, bot.percent()) {
             (Some(l), Some(n)) if l.spec().foam => format!("FOAM {n:3} %"),
@@ -2585,11 +2590,8 @@ fn bots(h: &mut Hud, s: &Sim) {
             _ => String::new(),
         };
         let style = if matches!(bot.task, Task::Docked) { 1 } else { 4 };
-        line(20 + k, style, &format!(" {}  {:13}{load:>13}", k + 1, if s.ship.pods[bot.home].deaf { "NO SIGNAL" } else { bot.doing() }));
+        line(21 + k, style, &format!(" {}  {:13}{load:>13}", k + 1, if s.ship.pods[bot.home].deaf { "NO SIGNAL" } else { bot.doing() }));
     }
-    let stock = ["PLATES", "FOAM", "DOOR_SEAL"].map(|id| s.on_shelves(id));
-    let style = if stock.contains(&0) { 5 } else { 1 };
-    line(23, style, &format!(" {} PLATES  {} FOAM  {} SEALS", stock[0], stock[1], stock[2]));
 }
 /// What is aboard, and how much of it there should be. The places to touch are in depot.rs.
 fn depot(h: &mut Hud, s: &Sim) {

@@ -1264,15 +1264,15 @@ impl Sim {
     }
     /// Load the nearest gun that is nearly empty, if there is one to get to.
     fn load_guns(&mut self, f: &mut Mind) -> Option<Input> {
-        let empty = self.ship.pods.iter().position(|p| {
-            let port = p.mount.port.map(|(a, b)| (a + b + 1).as_vec3() * 0.5);
-            let way = port.is_some_and(|at| f.cut_off.iter().all(|c| c.distance(at) >= 24.));
+        let empty = (0..self.ship.pods.len()).position(|g| {
+            let p = &self.ship.pods[g];
+            let at = self.breech(g);
+            let way = p.host.is_some() && !p.mount.hoist && f.cut_off.iter().all(|c| c.distance(at) >= 24.);
             let low = p.stats.get(Stat::Rounds).floor() * 0.34;
-            p.terminal && p.system.weapon() && way && p.rounds < low.max(1.)
+            low > 0. && p.terminal && !p.wrecked && way && p.rounds < low.max(1.)
         });
         if let Some(g) = empty {
-            let (a, b) = self.ship.pods[g].mount.port.unwrap();
-            let at = (a + b + 1).as_vec3() * 0.5;
+            let at = self.breech(g);
             if at.distance(self.pos) < 45. {
                 self.look(at);
                 f.loading += DT;

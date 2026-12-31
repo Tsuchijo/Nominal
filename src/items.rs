@@ -560,7 +560,7 @@ impl Sim {
         self.carry = Some(i);
         self.notify(self.items[i].spec().name.as_str());
     }
-    fn load(&mut self, gun: usize, case: &ItemSpec) {
+    pub(crate) fn load(&mut self, gun: usize, case: &ItemSpec) {
         let p = &mut self.ship.pods[gun];
         let most = p.stats.get(Stat::Rounds).floor();
         p.rounds = case.rounds.map_or(most, |n| (p.rounds + n).min(most));
@@ -578,23 +578,29 @@ impl Sim {
             self.ship.pods[room].connected.then_some(i)
         })
     }
-    /// Hoists bring cases from the shelves to point defense, and to guns that
-    /// have a room of their own. The rest are loaded by hand.
+    /// Whether a weapon has room for a case, without wasting much of it.
+    pub(crate) fn takes(&self, gun: usize, case: &ItemSpec) -> bool {
+        let p = &self.ship.pods[gun];
+        let most = p.stats.get(Stat::Rounds).floor();
+        case.feeds.contains(&p.system)
+            && match case.rounds {
+                Some(n) => p.rounds + n <= most,
+                // Turrets must not run dry in a fight.
+                None if p.system == crate::modules::System::PointDefense => p.rounds <= most * 0.5,
+                None => p.rounds <= most * 0.25,
+            }
+    }
+    /// Hoists bring cases from the shelves to the guns of old ships, which have a room of
+    /// their own or none at all. All others are loaded by hand.
     pub(crate) fn supply(&mut self) {
         for g in 0..self.ship.pods.len() {
             let p = &self.ship.pods[g];
             let most = p.stats.get(Stat::Rounds).floor();
-            let by_hand = p.host.is_some() && p.system.weapon();
-            if by_hand || most < 1. || p.rounds >= most || !p.connected || !p.terminal {
+            if p.host.is_some() && !p.mount.hoist || most < 1. || p.rounds >= most || !p.connected || !p.terminal {
                 continue;
             }
             // A full case tops up a gun that is nearly out.
-            let case = self
-                .reserve(g)
-                .find(|&i| match self.items[i].spec().rounds {
-                    Some(n) => p.rounds + n <= most,
-                    None => p.rounds <= most * 0.25,
-                });
+            let case = self.reserve(g).find(|&i| self.takes(g, self.items[i].spec()));
             let Some(i) = case else {
                 self.ship.pods[g].loading = 0.;
                 continue;
