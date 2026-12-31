@@ -38,6 +38,19 @@ pub(crate) const HARD: u32 = FIRST + (1 << 19);
 const POST: Vec3 = Vec3::new(60., 14., -300.);
 /// Seconds that all of them have to be down for.
 pub(crate) const QUIET: f32 = 3.;
+/// Seconds between looks at whether a ship can still shoot.
+const LOOK: f32 = 0.5;
+/// Seconds that a crew tries to get its guns back before some of them come over to
+/// board, and before those who are left offer to surrender.
+const MEND: f32 = 40.;
+const YIELD: f32 = 100.;
+/// Seconds before they offer it when there is no hope for their ship, and until they ask
+/// again after a no.
+const DESPAIR: f32 = 8.;
+const AGAIN: f32 = 90.;
+/// Seconds without an answer that they take for a yes, so that a crew whose radio is gone
+/// can still win.
+const SILENCE: f32 = 120.;
 /// A fight that is on.
 #[derive(Clone, Copy, Debug)]
 pub struct Fight {
@@ -49,6 +62,15 @@ pub struct Fight {
     pub won: bool,
     /// Seconds since anyone over there could fight.
     quiet: f32,
+    /// Whether the ship ever could shoot, and seconds since it last could, or since the
+    /// crew would not let them surrender.
+    armed: bool,
+    helpless: f32,
+    /// Whether they have tried to board since then, and whether they were told no.
+    stormed: bool,
+    refused: bool,
+    /// What the crew has just said to their offer.
+    pub(crate) answer: Option<bool>,
 }
 impl Fight {
     pub(crate) fn new(slot: usize, bounty: f32, crew: usize) -> Self {
@@ -58,6 +80,11 @@ impl Fight {
             crew,
             won: false,
             quiet: 0.,
+            armed: false,
+            helpless: 0.,
+            stormed: false,
+            refused: false,
+            answer: None,
         }
     }
 }
@@ -205,25 +232,88 @@ impl Sim {
             if fight.won {
                 continue;
             }
+            let mut yields = false;
+            if self.timer % LOOK < DT {
+                yields = self.last_resort(&mut fight);
+            }
             // Whoever is only stunned may still get up.
-            fight.quiet = if self.enemies_of(fight.slot) == 0 || self.crippled(fight.slot) {
+            fight.quiet = if self.enemies_of(fight.slot) == 0 {
                 fight.quiet + DT
             } else {
                 0.
             };
-            fight.won = fight.quiet > QUIET;
+            fight.won = yields || fight.quiet > QUIET;
             self.job.as_mut().unwrap().fights[k] = fight;
             if fight.won {
-                self.win(fight);
+                self.win(fight, yields);
             }
         }
     }
-    fn win(&mut self, fight: Fight) {
+    /// What a crew does once it cannot shoot any more: it repairs what it can, some of
+    /// them board, and they offer to surrender. True once that is settled.
+    fn last_resort(&mut self, fight: &mut Fight) -> bool {
+        let slot = fight.slot;
+        // Nobody storms out of a base in the rock.
+        if self.ship_in(slot).is_none() || self.stony(slot) {
+            return false;
+        }
+        let (armed, hopeless) = self.aboard(slot, |s| (s.armed(), s.hopeless()));
+        let hopeless = hopeless || self.crippled(slot);
+        if armed && !self.crippled(slot) {
+            let quiet = fight.quiet;
+            *fight = Fight { armed: true, quiet, ..Fight::new(slot, fight.bounty, fight.crew) };
+            self.end_offer(slot);
+            return false;
+        }
+        if !fight.armed && !hopeless {
+            // It never had any guns, so that is not why they would give up.
+            return false;
+        }
+        // Whoever has come over fights on.
+        if self.boarders(slot) || self.enemies_of(slot) == 0 {
+            self.end_offer(slot);
+            return false;
+        }
+        match fight.answer.take() {
+            Some(true) => {
+                self.alarm_party(slot);
+                return true;
+            }
+            Some(false) => (fight.refused, fight.stormed, fight.helpless) = (true, false, 0.),
+            None => {}
+        }
+        fight.helpless += LOOK;
+        if fight.refused && fight.helpless > AGAIN {
+            fight.refused = false;
+        }
+        // Once they have asked they wait, unless they can shoot again.
+        let begs = self.offering(slot) || fight.helpless > if hopeless { DESPAIR } else { YIELD };
+        if begs && !fight.refused {
+            // Those who have not left by now stay.
+            self.alarm_party(slot);
+            return self.offer_surrender(slot) > SILENCE;
+        }
+        let desperate = fight.refused || fight.helpless > MEND;
+        if desperate && !fight.stormed && self.storm(slot) {
+            fight.stormed = true;
+            let name = self.vessel(slot).map_or(self.name, |o| o.name);
+            self.each_crew(|s| {
+                s.notify(format!("{name} CANNOT SHOOT   /   HER CREW IS COMING OVER TO BOARD"));
+                s.remaining = 6.;
+            });
+        }
+        false
+    }
+    /// `yields` if those who are left have surrendered.
+    fn win(&mut self, fight: Fight, yields: bool) {
         let Fight { slot, bounty, .. } = fight;
-        // Those who are left give up.
+        self.end_offer(slot);
         let own = |f: &&mut crate::foe::Foe| !f.friend && f.home == slot;
         for f in self.foes.iter_mut().filter(own) {
-            f.person.crew.lost = true;
+            match yields && f.able() {
+                true => f.surrender(),
+                false => f.person.crew.lost = true,
+            }
         }
         // Nobody holds on to it any more, so it is free to take apart.
         let stone = self.stony(slot);
@@ -254,7 +344,7 @@ impl Sim {
                     1 => "ONE MORE TO GO".into(),
                     n => format!("{n} MORE TO GO"),
                 };
-                s.notify(format!("{name} IS BEATEN{paid}   /   {more}"));
+                s.notify(format!("{name} {}{paid}   /   {more}", if yields { "SURRENDERS" } else { "IS BEATEN" }));
                 s.remaining = 6.;
                 return;
             }
@@ -263,7 +353,7 @@ impl Sim {
                 (_, true) => "WHATEVER IS IN HERE IS YOURS".into(),
                 _ => "THE SHIP IS YOURS TO SCRAP".into(),
             };
-            s.notify(format!("THEIR CREW IS BEATEN{paid}   /   {prize}"));
+            s.notify(format!("THEIR CREW {}{paid}   /   {prize}", if yields { "SURRENDERS" } else { "IS BEATEN" }));
             s.remaining = 8.;
         });
     }

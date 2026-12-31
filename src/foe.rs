@@ -7,6 +7,7 @@ use crate::{
     body::{Frame, Part, FOE},
     encounter::Crew,
     flight::{Input, Motion},
+    locker::THIN,
     maths::{asin, atan2},
     modules::{Stat, System},
     ship::Role,
@@ -56,7 +57,8 @@ pub struct Skill {
     patience: f32,
     tubes: f32,
     engineers: usize,
-    /// In suits from the start, and marines lend a hand with repairs.
+    /// In suits from the start, but for those at a console, and marines lend a hand with
+    /// repairs.
     veteran: bool,
 }
 pub const REGULAR: Skill = Skill {
@@ -96,6 +98,11 @@ const MUSTER: f32 = 1.5;
 /// which the pilot goes around the ship for that.
 const TACK: f32 = 4.5;
 const AROUND: (i32, i32) = (24, 12);
+/// Pressure that a room needs before anyone takes their suit off to work in it. A full one
+/// has 0.2.
+const HOMELY: f32 = 0.15;
+/// Share of the rooms without air at which a ship that cannot fly stops shooting.
+const SPENT: f32 = 0.75;
 /// Radians per second that they can turn, and how close to the mark counts.
 const SWING: f32 = 2.6;
 const BEAD: f32 = 0.05;
@@ -233,6 +240,19 @@ impl Foe {
             wants: None,
         }
     }
+    /// They put their weapons down and wait in their suits, since nobody looks after the
+    /// air any more.
+    pub(crate) fn surrender(&mut self) {
+        self.friend = true;
+        self.order = Some(Order::Stay);
+        self.mind.leave_post();
+        let p = &mut self.person;
+        p.mode = Mode::Suit;
+        p.crew.changing = None;
+        p.crew.suited = true;
+        p.belt = [None, None];
+        p.tool = Tool::Hands;
+    }
     /// Still in the fight.
     pub fn able(&self) -> bool {
         let c = &self.person.crew;
@@ -298,7 +318,7 @@ impl Sim {
             person.belt = [Some(gun), None];
             person.tool = gun;
             // Marines are ready to go outside.
-            person.crew.suited = duty == Duty::Marine || skill.veteran;
+            person.crew.suited = duty == Duty::Marine || skill.veteran && post.is_none();
             let mind = Mind {
                 duty,
                 post,
@@ -575,6 +595,7 @@ impl Sim {
         }
         if home && turn % MUSTER < DT {
             self.fill_posts();
+            self.shut_leaks();
             self.reset_power();
         }
         let pilot = |f: &Foe| f.mind.duty == Duty::Pilot && f.person.slot == slot;
@@ -590,7 +611,8 @@ impl Sim {
                 continue;
             }
             let from = self.foes[i].home;
-            let peace = self.peace_of(from);
+            // They do not shoot while they wait for an answer.
+            let peace = self.peace_of(from) || self.offering(from);
             self.foes[i].mind.peace = peace;
             self.foes[i].mind.last = !peace && self.enemies_of(from) <= LAST;
             let order = self.foes[i].order.take();
@@ -704,22 +726,27 @@ impl Sim {
     /// Send somebody to every station that nobody is left to work, the helm first.
     fn fill_posts(&mut self) {
         let pods = &self.ship.pods;
-        let works = |i: usize| pods[i].terminal && !pods[i].wrecked;
+        let spent = self.spent();
+        let whole = |i: usize| pods[i].terminal && !pods[i].wrecked && !spent;
+        let works = |i: usize| whole(i) && self.airy(i, HOMELY);
         let of = |r: Role| {
             (0..pods.len())
                 .filter(move |i| pods[*i].spec.role == r)
                 .filter(|i| works(*i))
         };
-        // A station that is gone needs nobody.
+        // A station that is gone needs nobody, and nor does one without air, since
+        // nobody can work it in a suit. They see to repairs until it has some again.
         let slot = self.slot;
-        for f in self.foes.iter_mut().filter(|f| f.home == slot) {
-            if f.mind.post.is_some_and(|p| !works(p)) {
-                f.mind.post = None;
-                f.mind.duty = Duty::Engineer;
-            }
-        }
+        let kept: Vec<bool> = (0..pods.len()).map(|i| whole(i) && self.airy(i, THIN)).collect();
         let helm: Vec<usize> = of(Role::Bridge).take(1).collect();
         let guns: Vec<usize> = of(Role::Weapons).collect();
+        for f in self.foes.iter_mut().filter(|f| f.home == slot) {
+            if f.mind.post.is_some_and(|p| !kept[p]) {
+                f.mind.post = None;
+                f.mind.duty = Duty::Engineer;
+                f.person.mode = Mode::Suit;
+            }
+        }
         for (post, duty) in (helm.into_iter().map(|p| (p, Duty::Pilot)))
             .chain(guns.into_iter().map(|p| (p, Duty::Gunner)))
         {
@@ -748,6 +775,70 @@ impl Sim {
                 f.mind.goal = None;
                 f.person.mode = Mode::Suit;
             }
+        }
+    }
+    /// Whether there is this much air in a room, or around a console that stands in one.
+    fn airy(&self, pod: usize, least: f32) -> bool {
+        let p = &self.ship.pods[pod];
+        let room = p.bounds.and_then(|_| self.ship.tile_pod(p.mount.seat)).unwrap_or(pod);
+        self.cabin.as_ref().is_none_or(|c| c.air.pressure(room) >= least)
+    }
+    /// Whether so little is left of the ship in front that its crew stops shooting: it
+    /// cannot fly, and most of it has no air.
+    fn spent(&self) -> bool {
+        let pods = &self.ship.pods;
+        let helm = |i: usize| {
+            let p = &pods[i];
+            p.spec.role == Role::Bridge && p.terminal && !p.wrecked && self.airy(i, THIN)
+        };
+        if self.stone || (0..pods.len()).any(helm) && self.ship.live(crate::ship::Device::Propulsion) {
+            return false;
+        }
+        self.gutted()
+    }
+    /// Whether most rooms have no air, or are gone.
+    fn gutted(&self) -> bool {
+        let pods = &self.ship.pods;
+        let rooms = (0..pods.len()).filter(|i| pods[*i].bounds.is_none());
+        let (gone, left): (Vec<_>, Vec<_>) = rooms.partition(|i| pods[*i].wrecked || !self.airy(*i, THIN));
+        gone.len() as f32 >= (gone.len() + left.len()) as f32 * SPENT
+    }
+    /// Whether a ship that cannot shoot is past saving: hardly any air, or no power.
+    pub(crate) fn hopeless(&self) -> bool {
+        self.gutted() || !self.ship.supply
+    }
+    /// Whether anyone aboard the ship in front can still shoot with it.
+    pub(crate) fn armed(&self) -> bool {
+        let pods = &self.ship.pods;
+        let desk = |i: usize| {
+            let p = &pods[i];
+            let sits = |f: &Foe| f.mind.post == Some(i) && matches!(f.person.mode, Mode::Console(_)) && f.able();
+            let least = if self.foes.iter().any(sits) { THIN } else { HOMELY };
+            p.spec.role == Role::Weapons && p.terminal && !p.wrecked && self.airy(i, least)
+        };
+        let live = |k: usize| {
+            let g = &self.guns[k];
+            self.ship.live_at(g.device(), pods[g.pod].spec.id)
+        };
+        (0..pods.len()).any(desk) && self.armament().any(live) && !self.spent()
+    }
+    /// They shut the hatches to rooms that leak, once nobody is in the way.
+    fn shut_leaks(&mut self) {
+        let Some(c) = &self.cabin else { return };
+        let mut shut = Vec::new();
+        for h in &c.holes {
+            if self.airy(h.pod, THIN) {
+                continue;
+            }
+            for (k, past, _) in c.ways(h.pod) {
+                let at = self.hatches[k].center.as_vec3() + 0.5;
+                if past.is_some_and(|p| self.airy(p, THIN)) && self.crowd().all(|p| p.distance(at) > 40.) {
+                    shut.push(k);
+                }
+            }
+        }
+        for k in shut {
+            self.hatches[k].closing = true;
         }
     }
     /// They look after themselves: wounds, and an empty tank.
@@ -933,6 +1024,10 @@ impl Sim {
         if f.last && boarder.is_some() {
             self.mode = Mode::Suit;
         }
+        if self.crew.suited && matches!(self.mode, Mode::Console(_)) {
+            // Nobody can work a console in a suit.
+            self.mode = Mode::Suit;
+        }
         if let Mode::Console(r) = self.mode {
             if r == Role::Weapons {
                 self.work_guns(f);
@@ -949,8 +1044,17 @@ impl Sim {
         }
         if let Some(post) = f.post.filter(|p| self.ship.pods[*p].terminal) {
             let seat = self.ship.pods[post].mount.seat;
-            // Their suits are made for it, so they work their stations in them.
             if self.pos.distance(seat) < 14. {
+                if self.crew.suited {
+                    // The suit comes off first, if there is air.
+                    if air {
+                        self.crew.changing = Some((0., self.pos));
+                    }
+                    return Input {
+                        brake: true,
+                        ..Default::default()
+                    };
+                }
                 self.pos = seat;
                 self.velocity = Vec3::ZERO;
                 self.station = post;
@@ -1273,8 +1377,7 @@ impl Sim {
             .filter(|(i, h)| !h.sealed() && opens(*i))
             .map(|(_, h)| h)
             .collect();
-        let open = |c: IVec3| {
-            let p = spot(c);
+        let free = |p: Vec3| {
             if !self.ship.tile_pod(p).is_some_and(&enters) {
                 return false;
             }
@@ -1286,6 +1389,7 @@ impl Sim {
                     d[h.axis] < 9. && off < 12.
                 })
         };
+        let open = |c: IVec3| free(spot(c));
         let near = |p: Vec3| {
             // The closest free node to where somebody is.
             let c = node(p);
@@ -1307,7 +1411,8 @@ impl Sim {
             }
             for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
                 let q = c + d;
-                if !came.contains_key(&q) && open(q) {
+                // The rim of a doorway is thin enough to lie between two of them.
+                if !came.contains_key(&q) && open(q) && free((spot(c) + spot(q)) * 0.5) {
                     came.insert(q, c);
                     queue.push_back(q);
                 }

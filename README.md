@@ -379,7 +379,9 @@ To make encounters of your own, see [scenarios/README.md](scenarios/README.md). 
 
 A bounty from the board, marked with a red ring on the map, is a hostile ship with a crew aboard, a RAIDER or a GUNSHIP. From the third system on it can be a HEAVY RAIDER, which is much harder. Unknown signals can turn out to be hostile too. The MILITARY SHIP is made for this. The SALVAGER only has a railgun, so think twice or buy more guns first. The other ship starts 300 m off and holds its fire for a few seconds. Then it closes in, circles you and shoots.
 
-You win once everyone over there is dead or out of the fight, whichever way you do it. The top right shows how many are left. They also give up when their ship can neither fly nor shoot any more. After that the ship is yours to scrap.
+You win once everyone over there is dead or out of the fight, whichever way you do it, or once you accept their surrender. The top right shows how many are left. After that the ship is yours to scrap.
+
+A crew that cannot shoot any more, and has hardly any air or no power left, calls to surrender. Answer at the sensor station. If you accept, they put down their weapons and you get the bounty. If you refuse, up to four of them come over in their suits to board you, and those who are left may ask again later. They hold their fire while they wait, but they also go on with repairs, and take the offer back if they get their guns working. No answer for two minutes counts as a yes.
 
 Both raiders keep cubes of gold: the HEAVY RAIDER in a storeroom marked MEDIUM STORAGE, and the RAIDER on its shelves and magazine. Carry them over to your ship and sell them like any metal. Whatever is blown up takes its gold with it, so it pays to board.
 
@@ -389,7 +391,7 @@ Both raiders keep cubes of gold: the HEAVY RAIDER in a storeroom marked MEDIUM S
 
 None of them has railguns or torpedoes. The RAIDER has a chain gun and a frag cannon, and one gunner who uses them in turn. The GUNSHIP is larger, with two chain guns, a frag cannon and an autocannon, two of them manned at once. The HEAVY RAIDER has two of each, four manned at once, a crew of eleven and sixteen point defense turrets that cover every side. Torpedoes do not get through to her at first, even two at once. One hit puts a turret out, so clear a side with the railgun or the chain gun, keep that side toward you and then send torpedoes in. Stay inside while they shoot, frag cannons kill anybody on the hull. Turrets on one ship track together: the more of them work, the faster each one locks on. That goes for your own ship too.
 
-The enemy crew are people like you. A pilot and gunners sit at their consoles, engineers put out fires, patch holes, mend what is broken and load guns, and marines come after boarders. The pilot turns the side with the most guns toward you. If a pilot or gunner dies somebody else takes the seat, and they fight on in suits when their air is gone, so waiting does not beat them. The last two leave their seats to hunt down whoever boards.
+The enemy crew are people like you. A pilot and gunners sit at their consoles, engineers put out fires, patch holes, mend what is broken and load guns, and marines come after boarders. The pilot turns the side with the most guns toward you. If a pilot or gunner dies somebody else takes the seat. Like you, they cannot work a console in a suit. When a room loses its air, whoever is in there puts one on, leaves the console and helps with repairs, and somebody goes back once the hole is closed and there is air again. So a hole in the room with the WEAPONS STATION silences the guns for as long as it stays open. If they cannot get them back, some of them try to board you as a last resort. The last two leave their seats to hunt down whoever boards.
 
 If your own ship loses every bridge, engine or trunk hub for good, the run is over.
 
