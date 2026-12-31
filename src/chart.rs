@@ -6,12 +6,14 @@
 use crate::{
     heavens::{self, Ghost, Scene, SMALL},
     paint::{rgb, Align, Face, Painter},
+    portrait,
     quads::{Box2, Canvas, Rgba},
 };
 use glam::{Quat, Vec3};
 use nominal::{
     coop::Action,
     encounter::Vessel,
+    figure,
     journey::{Chart, Kind, Stop},
     life::Supply,
     scan::Pick,
@@ -20,6 +22,7 @@ use nominal::{
     sim::{Mode, Sim, SCOPE as LENS},
     space::{Dice, Planet},
     track::{Blip, Target},
+    wardrobe::Look,
 };
 use std::{f32::consts::TAU, time::Instant};
 const TEXT: Rgba = rgb(0xFFC062, 1.);
@@ -876,6 +879,8 @@ impl Painter {
         if !own {
             let name = PAGES[page as usize].1;
             c.text(&mut self.fonts, Face::Head, name, 13. * u, c.w - left, 30. * u, Align::Right, DIM);
+            // Smaller, as letters are large there.
+            self.radio(c, nav, s, [left, y], u * 0.66, None);
             return;
         }
         // Pages.
@@ -896,7 +901,7 @@ impl Painter {
             nav.buttons.push((b, "", Do::Press(Key::Page(*p))));
             x += w + 2. * u;
         }
-        self.radio(c, nav, s, [left, y], u, own);
+        self.radio(c, nav, s, [left, y], u, own.then_some(a.time));
         let back = nav.close.is_some() || page == Page::System && nav.system.is_some();
         let mut all = vec![("CLICK", "Select"), ("DRAG", "Orbit"), ("WHEEL", "Zoom")];
         all.extend(nav.close.is_some().then_some(("V", "Cutaway")));
@@ -912,8 +917,11 @@ impl Painter {
         }
     }
     /// Only there while there is a call. The answers are for whoever sits here.
-    fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32, own: bool) {
+    fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32, time: Option<f32>) {
+        let call = s.call().filter(|c| c.open).map(|c| (c.uid, c.talk));
+        let heard = self.line.hear(call, s.timer);
         let Some(who) = s.caller() else { return };
+        let own = time.is_some();
         let (text, acts): (String, Vec<(&'static str, String)>) = match s.heard() {
             Some((text, all)) => {
                 let keys = ["1", "2", "3", "4", "5", "6"];
@@ -921,21 +929,39 @@ impl Painter {
             }
             None => (String::new(), vec![("C", "Answer".into())]),
         };
-        let (px, w) = (16. * u, 400. * u);
-        let lines = wrap(&text, 48);
+        let (px, w) = (16. * u, 490. * u);
+        let [wide, high] = portrait::SIZE.map(|n| n * u);
+        let (side, lines) = (x + 14. * u + wide + 16. * u, wrap(&text, 30));
         let acts: Vec<_> = acts.into_iter().filter(|_| own).map(|(k, a)| (k, wrap(&a, 42))).collect();
         let tall: f32 = acts.iter().map(|a| 12. + 21. * a.1.len() as f32 + 4.).sum();
-        let h = (46. + lines.len() as f32 * 22. + if lines.is_empty() { 0. } else { 8. } + tall + 8.) * u;
+        let top = ((46. + lines.len() as f32 * 22.) * u).max(high + 24. * u);
+        let h = top + (tall + 8.) * u;
         c.rect(Box2 { x, y, w, h }, 0., PLATE);
         c.rect(Box2 { x, y, w: 4. * u, h }, 0., ON);
+        // Whoever it is, with their mouth moving for as long as they speak. On the glass, which
+        // costs more to draw again, they only move meanwhile.
+        let long = (text.len() as f32 / 17.).max(1.5);
+        let said = heard.map_or(0., |h| h.0);
+        let face = portrait::Face {
+            look: Look::npc(Some(who), 0, 0),
+            time: time.unwrap_or(said.min(long)),
+            open: if said > 0. && said < long { figure::speak(said) } else { 0. },
+            mood: if s.pleading() { -0.6 } else { 0. },
+            shown: heard.map(|h| h.1 / 0.7),
+        };
+        let at = [x + 14. * u, y + 12. * u];
+        let b = Box2 { x: at[0], y: at[1], w: wide, h: high };
+        c.rect(b, 0., faint(PICK, 0.045));
+        c.rect(Box2 { y: b.y + b.h - 2. * u, h: 2. * u, ..b }, 0., faint(PICK, 0.8));
+        face.draw(c, at, u, PICK);
         let mut row = y + 24. * u;
-        c.text(&mut self.fonts, Face::Head, who, 13. * u, x + 18. * u, row, Align::Left, ON);
+        c.text(&mut self.fonts, Face::Head, who, 13. * u, side, row, Align::Left, ON);
         row += 28. * u;
         for l in &lines {
-            c.text(&mut self.fonts, Face::Clean, l, px, x + 18. * u, row, Align::Left, TEXT);
+            c.text(&mut self.fonts, Face::Clean, l, px, side, row, Align::Left, TEXT);
             row += 22. * u;
         }
-        row += if lines.is_empty() { -8. } else { 0. } * u;
+        row = y + top + 6. * u;
         let mouse = nav.at();
         for (n, (k, lines)) in acts.iter().enumerate() {
             let b = Box2 { x: x + 14. * u, y: row - 6. * u, w: w - 26. * u, h: (12. + 21. * lines.len() as f32) * u };

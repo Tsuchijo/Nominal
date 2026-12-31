@@ -77,6 +77,10 @@ impl Sim {
     pub(crate) fn offering(&self, slot: usize) -> bool {
         self.call().is_some_and(|c| c.uid == OFFER && c.talk == slot)
     }
+    /// Whether it is a crew that wants to surrender.
+    pub fn pleading(&self) -> bool {
+        self.call().is_some_and(|c| c.uid == OFFER)
+    }
     /// They ask, unless somebody else is on the radio. Returns for how many seconds they
     /// have waited.
     pub(crate) fn offer_surrender(&mut self, slot: usize) -> f32 {

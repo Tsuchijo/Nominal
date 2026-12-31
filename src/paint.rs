@@ -243,6 +243,8 @@ pub struct Painter {
     /// What each console showed last.
     old: Vec<Vec<u32>>,
     vitals: Vitals,
+    /// What is being said on the radio.
+    pub(crate) line: crate::portrait::Line,
 }
 /// The figure of the crew member at the top left. It only comes up when it matters.
 #[derive(Default)]
@@ -297,7 +299,8 @@ impl Vitals {
 }
 impl Painter {
     pub fn new() -> Self {
-        Self { fonts: Type::new(), old: vec![vec![]; PAGES], vitals: Vitals::default() }
+        crate::portrait::models();
+        Self { fonts: Type::new(), old: vec![vec![]; PAGES], vitals: Vitals::default(), line: Default::default() }
     }
     /// Letters for the names on the screens at the helm, LETTER dots a side.
     pub fn shapes(&self) -> Vec<u32> {

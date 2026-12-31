@@ -22,6 +22,7 @@ mod heavens;
 mod hud;
 mod mixer;
 mod placeholder;
+mod portrait;
 mod outline;
 mod pace;
 mod paint;
@@ -3760,9 +3761,10 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
     if s.slot != 0 {
         s.board();
     }
-    if view == "nav-call" {
+    let call = matches!(view, "nav-call" | "nav-talk");
+    if call {
         workshop::work();
-        *s = Sim::scenario(design, 7, "real_distress", None, false).expect("a scenario");
+        *s = Sim::scenario(design, 7, part.unwrap_or("real_distress"), None, false).expect("a scenario");
     }
     let hold = |s: &mut Sim, n: usize| {
         for _ in 0..n {
@@ -3797,7 +3799,11 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
             run.systems[run.here].seen = true;
         }
     }
-    hold(s, if view == "nav-call" { 700 } else { 5 });
+    hold(s, if call { 700 } else { 5 });
+    if view == "nav-talk" {
+        s.answer_call(0);
+        hold(s, 80);
+    }
     let page = match view {
         "nav-sector" | "nav-star" | "nav-glass-sector" => Page::Sector,
         "nav-life" | "nav-room" => Page::Life,

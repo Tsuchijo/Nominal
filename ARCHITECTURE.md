@@ -132,7 +132,7 @@ A Goal says where a trip leads. Sim::goal works it out from the course on the ma
 
 People who are not players are all Foe, with numbers from FOE up. Sim::peace keeps the crew of a ship from fighting, Foe::friend keeps one of them from it for good, and Sim::provoke ends the peace on the next tick. Foe::order comes before whatever they would do by themselves. boarding.rs takes a Party from its ship to that of the crew: into the airlock, out, along Sim::flight_path around the hulls, and in. Each ship can send one, and they take turns in a lock. Each step has a time limit, after which whoever is stuck is put where they were going. What a boarder carries off is an item named by Foe::loot. Passengers have Foe::rides and stay with the crew's ship when places are traded.
 
-talk.rs has dialogue. Story::call is the one over the radio and Sim::talk the one each player has face to face. Both lead through the same talks, and answers are Actions.
+talk.rs has dialogue. portrait.rs draws whoever is on the radio into the card of chart.rs: it traces the head and shoulders of figure.rs on the processor, does what trace.wgsl adds to faces in a simpler way, and turns every row into shapes. Story::call is the one over the radio and Sim::talk the one each player has face to face. Both lead through the same talks, and answers are Actions.
 
 seal.rs boards up doorways. Hatch::boards has the cells of the seal, and a hatch that has any neither moves nor lets air through, whatever became of its leaf.
 
