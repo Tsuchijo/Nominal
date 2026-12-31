@@ -839,6 +839,7 @@ pub fn assemble(design: &Design) -> Built {
     ship.eyes = eyes;
     for p in &mut ship.pods {
         p.router = p.router_left(&v);
+        p.glass = p.harm(&v).is_some_and(|h| h.share == 0.);
         if matches!(
             p.system,
             System::PointDefense

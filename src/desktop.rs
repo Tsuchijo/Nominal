@@ -1289,6 +1289,7 @@ impl ApplicationHandler for Client {
                                     K::KeyV => Action::Reload,
                                     K::KeyN => Action::Path,
                                     K::KeyJ => Action::Exit,
+                                    K::F8 => Action::Prick,
                                     K::F9 => Action::Refill,
                                     K::Digit1 => Action::Draw(1),
                                     K::Digit2 => Action::Draw(2),

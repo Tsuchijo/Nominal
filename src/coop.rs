@@ -38,6 +38,8 @@ pub enum Action {
     /// Zoom, or the width of the cut.
     Wheel(f32),
     Refill,
+    /// F8: a small hole in whatever is ahead.
+    Prick,
     /// J: lock onto the ring that leads away from here.
     Exit,
     /// Four bytes of a design for the shipyard, and the end of it.
@@ -112,6 +114,7 @@ impl Frame {
                 Action::Path => (18, 0.),
                 Action::Drop => (20, 0.),
                 Action::Trade(n) => (21, n as f32),
+                Action::Prick => (22, 0.),
                 Action::Paper(_) | Action::Wear(_) | Action::Sense(_) => unreachable!(),
             };
             out.push(tag);
@@ -189,6 +192,7 @@ impl Frame {
                 18 => Action::Path,
                 20 => Action::Drop,
                 21 => Action::Trade(v as u8),
+                22 => Action::Prick,
                 _ => return None,
             })
         });
@@ -306,6 +310,7 @@ impl Sim {
             // A debug shortcut, with no place on the job.
             Action::Refill if self.job.is_none() => self.refill(),
             Action::Refill => {}
+            Action::Prick => self.prick(),
             Action::Exit if self.job.is_some() && !on_foot => self.set_lock(Some(Target::Gate)),
             Action::Exit => {}
             Action::Paper(bytes) => self.order_part(bytes),

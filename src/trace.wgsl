@@ -1282,7 +1282,9 @@ fn panel(h:Hit)->vec3f{
         if(u32(c.w)!=h.m){continue;}
         let d=h.p-c.xyz;let v=vec2f(dot(d,across),dot(d,down));
         let deep=abs(dot(d,cross(across,down)));
-        if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;page=u32(cam.panels[3u*i+1u].w);remark(1.+f32(i),h.p,c.xyz,across,down);break;}
+        if(deep<1.6&&all(v>vec2f(-1))&&v.x<33.&&v.y<25.){uv=v;page=u32(cam.panels[3u*i+1u].w);
+            if(dead(c.w)){remark(50.+f32(i),h.p,c.xyz,across,down);return vec3f(.003);}
+            remark(1.+f32(i),h.p,c.xyz,across,down);break;}
     }
     if(page>0u){return glass(uv,page);}
     return glass(uv,5856u+select(h.m-15u,h.m-22u,h.m>=26u)*768u);
@@ -1607,6 +1609,11 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
         // The state of a screen that is seen from afar is four more, and its
         // letters are twice as large.
         let state=cam.monitors[5u*i].w;
+        let size=vec2f(cam.monitors[5u*i+1u].w,cam.monitors[5u*i+2u].w);
+        if(dead(state)){
+            remark(40.+at.z,h.p,cam.monitors[5u*i].xyz,cam.monitors[5u*i+1u].xyz,cam.monitors[5u*i+2u].xyz);
+            return settled(out,vec3f(.003));
+        }
         let q=at.xy*select(1.,.5,state%8.>4.);
         if(q.y<1.&&q.x<40.){
             // One line of text, a cell to the letter.
@@ -1622,7 +1629,7 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
                 return settled(out,mix(back,front,ink));
             }
         }
-        let way=through(at);
+        let way=through(vec3f(askew(at.xy,size,harm_of(state),0.),at.z));
         if(state>8.){
             // A page of the sensor station, below the label and in the middle.
             let page=u32(state)/8u-1u;
@@ -1634,8 +1641,9 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
             let start=10744u+page*768u;
             return settled(out,glass(p,start));
         }
-        if(state%4.>1.5){
+        if(state%4.>=2.){
             // Carry on from the camera instead.
+            if(harm_of(state).x>0.){remark(40.+at.z,h.p,cam.monitors[5u*i].xyz,cam.monitors[5u*i+1u].xyz,cam.monitors[5u*i+2u].xyz);}
             feed=raster(h,d);
             d=way;o=cam.monitors[5u*i+3u].xyz;
             ray_o=o;ray_d=d;
@@ -1647,7 +1655,8 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
         if(at.z<0.){return settled(out,vec3f(.004));}
         remark(27.,h.p,cam.monitors[35].xyz,cam.monitors[36].xyz,cam.monitors[37].xyz);
         feed=raster(h,d);
-        d=through(at);o=cam.monitors[38].xyz;
+        let size=vec2f(cam.monitors[36].w,cam.monitors[37].w);
+        d=through(vec3f(askew(at.xy,size,harm_of(cam.monitors[35].w),0.),at.z));o=cam.monitors[38].xyz;
         // Nothing nearer than this is there.
         cut=cam.place.w>0.;
         if(cut){o+=d*cam.place.w/max(dot(d,turn(cam.monitors[39],vec3f(0.,0.,-1.))),.05);}
@@ -1969,6 +1978,9 @@ fn on_screen(c:vec3f)->vec3f{
 }
 // The glass of the sensor station, where a page lies over a picture of outside.
 fn scoped(m:f32)->bool{return m>=27.&&m<28.;}
+// A tube with a hole in it and nothing written there: from 40 one at the desk, and from 50
+// a panel. The last pass draws what is wrong with it.
+fn holed(m:f32)->bool{return m>=40.&&m<100.;}
 fn light_one(id:vec2u){
     let i=index(id);
     aim(id,i);seed=hash(seed);
@@ -1987,7 +1999,7 @@ fn light_one(id:vec2u){
     if(feed>0.){
         c=on_screen(c);
         // Only the page over it is left.
-        mark=select(0.,over_,scoped(over_));
+        mark=select(0.,over_,scoped(over_)||holed(over_));
     }
     c=behind_pane(c,i);
     let still=mark>0.&&!more&&is_airy(a);

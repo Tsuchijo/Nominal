@@ -12,6 +12,29 @@ struct Handle{at:vec4f,right:vec4f,up:vec4f,size:vec4f,label:vec4u,words:vec4u}
 // its middle and model, turn, and size in voxels.
 struct Person{ball:vec4f,info:vec4f,visor:vec4f,ahead:vec4f,eyes:vec4f,name:vec4u,gaze:vec4f,parts:array<vec4f,45>}
 struct Handles{info:vec4f,list:array<Handle,48>,people:array<Person,14>}
+// The state of a screen, from the fraction in one of its numbers: how bad it is, from 0 to
+// 1 where it is dead, and where the glass broke, from 0 to 1 each way. See src/crt.rs.
+fn harm_of(w:f32)->vec3f{
+    let k=u32(fract(w)*262144.+.5);
+    return vec3f(f32(k>>12u),f32((k>>6u)&63u),f32(k&63u))/63.;
+}
+fn dead(w:f32)->bool{return harm_of(w).x>.995;}
+fn roll(n:f32)->f32{return fract(sin(n*12.9898+4.1)*43758.547);}
+// Where a tube that is broken takes its picture from, in cells: torn sideways in rows near
+// the break, and drawn toward it. Now and then all of it slips. Time 0 holds still.
+fn askew(at:vec2f,size:vec2f,harm:vec3f,time:f32)->vec2f{
+    if(harm.x<=0.){return at;}
+    let hole=harm.yz*size;let to=hole-at;
+    let near=exp(-abs(to.y)/(size.y*(.05+.35*harm.x)));
+    let row=floor(at.y*2.);let beat=floor(time*11.);
+    let tear=(roll(row*1.7+beat*7.)-.5)*step(roll(row+beat*3.),.25+.6*harm.x);
+    var p=at+to*exp(-length(to)/(1.+5.*harm.x))*.35*harm.x;
+    p.x+=tear*near*harm.x*7.+(roll(row*5.3)-.5)*near*harm.x*2.;
+    let slip=roll(floor(time*1.7));
+    if(time>0.&&slip<harm.x*.3){p.x+=sin(at.y*.7+time*23.)*harm.x*1.6;}
+    if(time>0.&&slip<harm.x*.1){p.y+=fract(time*1.7)*size.y;}
+    return p-size*floor(p/size);
+}
 // How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
 // distances to the outlines, after all of the text. `soft` is a pixel, in cells.
 const FONT=16888u;

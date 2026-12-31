@@ -623,7 +623,7 @@ impl Sim {
         let p = &self.ship.pods[pod];
         match p.mount.nav {
             _ if role == Role::Passenger => self.strapped(),
-            Some(n) if role == Role::Nav => !matches!(self.hull.get(n.console), 0 | 14),
+            Some(n) if role == Role::Nav => !n.panel.harm(&self.hull).dead(),
             _ => p.terminal,
         }
     }

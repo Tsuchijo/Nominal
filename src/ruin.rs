@@ -72,6 +72,21 @@ impl Sim {
         }
         n
     }
+    /// A debug shortcut: a small hole in whatever part of this ship is ahead, within 10 m.
+    /// Again in the same place goes deeper.
+    pub fn prick(&mut self) {
+        if self.on_station_deck() {
+            return self.notify("DEBUG   /   NOT ON THE STATION");
+        }
+        let d = self.basis()[0];
+        match self.hull.pick_within(self.pos, d, 200.) {
+            Some(p) => {
+                self.gouge(p, p + d * 1.5, 1.6);
+                self.notify("DEBUG   /   HOLE");
+            }
+            None => self.notify("DEBUG   /   NOTHING WITHIN 10 M"),
+        }
+    }
     /// Whether a place is inside a room, rather than in a wall or in space.
     pub(crate) fn indoors(&self, p: Vec3) -> bool {
         self.hull.get(p.floor().as_ivec3()) == 0

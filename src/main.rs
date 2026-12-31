@@ -1569,7 +1569,7 @@ impl Game {
             a[11] = hi.extend(0.).into();
         }
         for (i, (p, page)) in panels.iter().take(PANELS).enumerate() {
-            a[FIXED + 3 * i] = p.corner.extend(p.material as f32).into();
+            a[FIXED + 3 * i] = p.corner.extend(p.material as f32 + p.harm(&s.hull).packed()).into();
             a[FIXED + 1 + 3 * i] = p.across.extend(*page as f32).into();
             a[FIXED + 2 + 3 * i] = p.down.extend(p.tall + 100. * (32. - p.wide)).into();
         }
@@ -1858,11 +1858,12 @@ impl Game {
                 row[3] = eye.extend(nominal::editor::LENS / zoom).into();
                 row[4] = turn.into();
             }
+            row[0][3] += nominal::crt::Harm::of(&s.hull, &m, nominal::camera::MATERIAL).packed();
         }
         let desk = s.ship.pods.get(s.station).and_then(|p| p.mount.nav);
         if let (Some(((eye, turn), _)), Some(nav)) = (self.scope, desk) {
             let (row, p) = (&mut a[MONITORS + 5 * SCOPE..], nav.panel);
-            row[0] = p.corner.extend(2.).into();
+            row[0] = p.corner.extend(2. + p.harm(&s.hull).packed()).into();
             row[1] = p.across.extend(p.size().x).into();
             row[2] = p.down.extend(p.size().y).into();
             row[3] = eye.extend(nominal::sim::SCOPE).into();

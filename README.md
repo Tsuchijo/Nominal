@@ -521,7 +521,7 @@ Guns are loaded by hand. Look for the orange hatch on the inside of the wall the
 
 Point defense reloads by itself from any MAGAZINE on the same copper trunk, one case every 4 seconds. A magazine is also the best place to keep cases for the guns, so put it close to them. In the yard, point at a magazine, or pick one from the list, and press 1, 2, 3 or 4 to add a case of slugs, shells, torpedoes or heavy shells. It holds four, so a new case replaces one of whatever there is most of. Without a magazine, carry a case to the room under the turret and click. Ammo boxes also refill it. Point defense holds 120 rounds, and every console shows how many are left.
 
-The helm and the weapons station have no windows. Their screens work as long as the room has power and its console is whole. A gun stops working, and its screen goes dark, once about a third of it is shot away. The repair tool can rebuild one. Ships saved with the older gun rooms still load, and those reload from a magazine as before. Cupolas, galleries and hatches still have glass.
+The helm and the weapons station have no windows. Their screens work as long as the room has power and most of the glass is whole. Every screen can take some holes: its picture tears, snows and loses its colors around the break, and it goes dark once 40 % of the glass is gone. A reactor runs without its screen, and its switches still work, so only the core, the wiring or the end of the whole reactor stop it. The repair tool and the repair bots bring screens back. A gun stops working, and its screen goes dark, once about a third of it is shot away. The repair tool can rebuild one. Ships saved with the older gun rooms still load, and those reload from a magazine as before. Cupolas, galleries and hatches still have glass.
 
 Hatches start shut and have windows. A hole then empties one room rather than the ship.
 
@@ -562,6 +562,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | F2 twice | Go back to the main menu, or end the shift with a friend |
 | J | At the helm: lock onto the ring that leads away from here |
 | F5 | Start over at the station |
+| F8 | Debug: a small hole in whatever part of the ship is in front of you, up to 10 m away. Press it again to go deeper. Not on the station |
 | F9 | Debug: refill the foam sprayer and get a new hull plate, except on a job |
 | F10 | Quit |
 

@@ -309,6 +309,8 @@ pub struct Pod {
     pub whole: u32,
     /// Cells of its router when new, and whether too many of them are gone.
     pub router: u32,
+    /// Whether it has screens, and then those tell if its console still works.
+    pub glass: bool,
     pub deaf: bool,
     /// Cells of any module when built, and those that shots have torn out or
     /// cracked since.
@@ -525,6 +527,7 @@ impl Pod {
             bounds: None,
             whole: 0,
             router: 0,
+            glass: false,
             deaf: false,
             built: 0,
             scars: 0.,
@@ -539,9 +542,9 @@ impl Pod {
             hold: None,
         }
     }
-    /// Intact and not shut down.
+    /// Intact and not shut down. A reactor does not need its screen.
     pub fn running(&self) -> bool {
-        self.terminal && self.online && self.fault.is_none()
+        (self.terminal || self.system == System::Reactor) && self.online && self.fault.is_none()
     }
     pub fn faces(&self, p: Vec3) -> bool {
         (self.mount.panel.is_some() || self.mount.monitors.is_some())
@@ -918,6 +921,10 @@ impl Ship {
             } else {
                 KNOCKED_OUT
             };
+            // It takes a good part of the glass, and not a single cell of the console.
+            if pod.glass {
+                pod.terminal = !pod.harm(v).is_some_and(|h| h.dead());
+            }
             // It does not take much.
             pod.deaf = pod.router_left(v) + 8 < pod.router;
             if pod.whole > 0 && pod.lost(v) > most {

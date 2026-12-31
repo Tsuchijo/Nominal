@@ -426,7 +426,8 @@ impl Sim {
             return self.press_button(button);
         }
         match w.work {
-            Work::Circuit(_) if !self.ship.pods[w.pod].terminal => {
+            // On a board of their own they do without the screen.
+            Work::Circuit(_) if !w.board && !self.ship.pods[w.pod].terminal => {
                 return self.notify("PANEL DESTROYED");
             }
             Work::Circuit(row) => self.ship.switch(row),

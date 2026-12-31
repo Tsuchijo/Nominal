@@ -46,6 +46,69 @@ pub fn shown(part: Vec2, size: Vec2) -> (Vec2, f32) {
     }
     (half + half * q, sag(q, size))
 }
+/// How much of the glass of a screen can go before the rest is dark.
+const SHATTERED: f32 = 0.4;
+/// What is wrong with the glass of a screen: the share that is gone, and a place in the
+/// middle of that, from 0 to 1 each way.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Harm {
+    pub share: f32,
+    pub at: Vec2,
+}
+impl Harm {
+    pub fn of(v: &Volume, m: &Monitor, material: u8) -> Self {
+        let out = m.down.cross(m.across);
+        let (wide, tall) = (m.size.x.round() as i32, m.size.y.round() as i32);
+        let spots = (0..tall).flat_map(|y| (0..wide).map(move |x| Vec2::new(x as f32 + 0.5, y as f32 + 0.5)));
+        let gone = |s: &Vec2| {
+            let p = m.corner + m.across * s.x + m.down * s.y - out * 0.5;
+            v.get(p.floor().as_ivec3()) != material
+        };
+        let gone: Vec<Vec2> = spots.filter(gone).collect();
+        if gone.is_empty() {
+            return Self::default();
+        }
+        let mid = gone.iter().sum::<Vec2>() / gone.len() as f32;
+        // With two holes there may be sound glass between them.
+        let at = gone.iter().copied().min_by(|a, b| a.distance_squared(mid).total_cmp(&b.distance_squared(mid)));
+        Self { share: gone.len() as f32 / (wide * tall) as f32, at: at.unwrap_or(mid) / m.size }
+    }
+    pub fn dead(&self) -> bool {
+        self.share > SHATTERED
+    }
+    /// For the shader, as a fraction next to a whole number. harm_of() in letters.wgsl
+    /// takes it apart. Even a single hole shows.
+    pub fn packed(&self) -> f32 {
+        if self.share <= 0. {
+            return 0.;
+        }
+        let much = match self.dead() {
+            true => 63.,
+            false => ((self.share / SHATTERED).sqrt() * 63.).round().clamp(4., 62.),
+        };
+        let place = (self.at * 63.).round().clamp(Vec2::ZERO, Vec2::splat(63.));
+        (much * 4096. + place.x * 64. + place.y) / 262144.
+    }
+}
+impl Panel {
+    pub fn harm(&self, v: &Volume) -> Harm {
+        let m = Monitor { corner: self.corner, across: self.across, down: self.down, size: self.size() };
+        Harm::of(v, &m, self.material)
+    }
+}
+impl Pod {
+    /// The state of its screens taken together, if it has any that are more than a display.
+    pub fn harm(&self, v: &Volume) -> Option<Harm> {
+        if let Some(p) = &self.mount.panel {
+            return Some(p.harm(v));
+        }
+        let all: Vec<&Monitor> = self.mount.monitors.iter().flatten().filter(|m| m.size.x >= 1.).collect();
+        let area = |m: &Monitor| m.size.x * m.size.y;
+        let whole: f32 = all.iter().map(|m| area(m)).sum();
+        let gone: f32 = all.iter().map(|m| Harm::of(v, m, crate::camera::MATERIAL).share * area(m)).sum();
+        (whole > 0.).then(|| Harm { share: gone / whole, at: Vec2::ZERO })
+    }
+}
 impl Monitor {
     /// Where a part of its picture is.
     pub fn place(&self, part: Vec2) -> Vec3 {
