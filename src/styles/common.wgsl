@@ -198,7 +198,7 @@ fn source(k:u32,p:vec3f)->vec4f{
 }
 // How bright one is at p, for a face that looks right at it.
 fn glow_of(k:u32,p:vec3f,l:vec4f)->vec3f{
-    if(k==0u){return SUN;}
+    if(k==0u){return sunshine();}
     if(k<3u){
         let lamp=p+l.xyz*l.w;
         return (cabin_lamp()*zone(lamp).y+vec3f(1.3,.05,.03)*alert(lamp))*330./(230.+l.w*l.w);
@@ -286,65 +286,35 @@ fn cast_at(h:Hit)->Cast{
     }
     return c;
 }
-// Pixels that need rays of their own: how many groups of 64 there are, and then which.
-struct Todo {groups:atomic<u32>,y:u32,z:u32,n:atomic<u32>,list:array<u32>}
+// Set on pixels that take what shades them from the first of their block of four, and on
+// that one.
+const SHARES=1u<<15u;
+// Set on the first where it only asks for the others, and has its light already.
+const ONLY_ASKS=1u<<18u;
+// Lists of pixels with work left: how many groups of 64 there are, and how many pixels.
+struct Row {groups:atomic<u32>,y:u32,z:u32,n:atomic<u32>}
+struct Todo {rows:array<Row,4>,list:array<u32>}
 @group(0) @binding(15) var<storage,read_write> todo:Todo;
 fn cast_one(i:u32){
-    let a=kept[i*KEPT];
-    if((a.w&(1u<<12u))!=0u||a.z==0u){return;}
+    let a=kept[i];
+    let m=a.z&65535u;
+    // Screens have a light of their own, and nothing shades them.
+    if((a.w&(1u<<12u))!=0u||a.z==0u||(m>=15u&&m<=18u)||(m>=26u&&m<30u)){return;}
     let w=u32(cam.frame.x);
     aim(vec2u(i%w,i/w),i);seed=hash(seed+3u);
     let h=take_hit(i,a);
     let c=pack_cast(cast_at(h));
-    let far=kept[i*KEPT+1u].z;
-    kept[i*KEPT+1u]=vec4u(c.xy,far,c.z);
-}
-// One pixel in four.
-@compute @workgroup_size(8,8)
-fn cast_first(@builtin(global_invocation_id) half_:vec3u){
-    let id=half_.xy*2u;
-    if(all(id<vec2u(cam.frame.xy))){cast_one(index(id));}
-}
-// The others are the same where all four around them are, on one flat place. The rest go
-// on a list, so that the next pass has nothing but work.
-@compute @workgroup_size(8,8)
-fn cast_between(@builtin(global_invocation_id) id:vec3u){
-    let sub=id.xy&vec2u(1u);
-    if(any(id.xy>=vec2u(cam.frame.xy))||all(sub==vec2u(0u))){return;}
-    let i=index(id.xy);let a=kept[i*KEPT];
-    if((a.w&(1u<<12u))!=0u||a.z==0u){return;}
-    let from_=id.xy-sub;
-    if(cam.frame.z==0.&&all(from_+2u<vec2u(cam.frame.xy))){
-        let w=u32(cam.frame.x);let k0=index(from_);
-        var same=true;var far=vec4f(0.);var gap=vec4f(0.);
-        let first=kept[k0*KEPT+1u];
-        for(var k=0u;k<4u&&same;k++){
-            let n=k0+2u*(k&1u)+2u*w*(k>>1u);
-            let b=kept[n*KEPT];let c=kept[n*KEPT+1u];
-            // The way it faces, what it is on, which ship, and every light.
-            same=b.y==a.y&&(b.z>>16u)==(a.z>>16u)&&((b.w^a.w)&0x1807u)==0u&&all(c.xy==first.xy)&&((c.w^first.w)&0xff00ffffu)==0u;
-            far[k]=1./bitcast<f32>(b.x);gap[k]=f32((c.w>>16u)&255u);
-        }
-        if(same){
-            let f=vec2f(sub)*.5;
-            let share=vec4f((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y);
-            // On one plane 1/t is even across the picture.
-            let mid=1./bitcast<f32>(a.x);
-            let apart=max(max(gap.x,gap.y),max(gap.z,gap.w))-min(min(gap.x,gap.y),min(gap.z,gap.w));
-            if(abs(dot(far,share)-mid)<mid*.001&&apart<40.){
-                kept[i*KEPT+1u].x=first.x;kept[i*KEPT+1u].y=first.y;
-                kept[i*KEPT+1u].w=(first.w&0xff00ffffu)|(u32(dot(gap,share)+.5)<<16u);
-                return;
-            }
-        }
+    let far=kept[next_row(i)].z;
+    if((a.w&ONLY_ASKS)==0u){kept[next_row(i)]=vec4u(c.xy,far,c.z);}
+    if((a.w&SHARES)==0u){return;}
+    for(var k=1u;k<4u;k++){
+        let j=i+(k&1u)+(k>>1u)*w;
+        if((kept[j].w&SHARES)!=0u){kept[next_row(j)]=vec4u(c.xy,far,c.z);}
     }
-    let n=atomicAdd(&todo.n,1u);
-    if(n%64u==0u){atomicAdd(&todo.groups,1u);}
-    todo.list[n]=i;
 }
 @compute @workgroup_size(64)
 fn cast_rest(@builtin(global_invocation_id) id:vec3u){
-    if(id.x<atomicLoad(&todo.n)){cast_one(todo.list[id.x]);}
+    if(id.x<atomicLoad(&todo.rows[3].n)){cast_one(listed(3u,id.x));}
 }
 var<private> thrown:Cast;
 fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
@@ -366,11 +336,14 @@ fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
 fn glimpse(o:vec3f,d:vec3f)->vec3f{
     if(!FULL){return sheen(d);}
     let h=trace(o,d,500.);
-    if(h.m==0u){return select(sky(d)*.5,sheen(d),fit().x>0.&&indoor(o)>0.);}
+    if(h.m==0u){
+        if(fit().x>0.&&indoor(o)>0.){return sheen(d);}
+        return rough_sky(d)*.5;
+    }
     if((h.m>=15u&&h.m<=18u)||h.m==26u||h.m==27u||h.m==28u||h.m==29u){return vec3f(.03);}
     let s=surf(h);
     let l=sunlight();var c=FILL;
-    if(dot(h.n,l)>0.&&!blocked(h.p+h.n*.03,l,900.)){c+=SUN*dot(h.n,l);}
+    if(dot(h.n,l)>0.&&!blocked(h.p+h.n*.03,l,900.)){c+=sunshine()*dot(h.n,l);}
     c+=cabin_lamp()*.45*zone(h.p+h.n).y;
     return s.a*c+s.e;
 }
@@ -537,31 +510,14 @@ fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
     return c;
 }
 // A page of a console, set in type by paint.rs.
-fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
-    // The repair bots, the depot and machines have the last pages, without pictures.
-    let far=select(6u+(text-66040u)/56064u,10u+(text-290296u)/768u,text>=290296u);
-    let k=select((text-5856u)/768u,far,text>=66040u);
+fn glass(uv:vec2f,text:u32)->vec3f{
+    // The pages of the sensor station that hang on walls, the repair bots, the depot and
+    // machines have the last ones.
+    let k=select((text-5856u)/768u,6u+(text-10744u)/768u,text>=10744u);
     return glowing(textureSampleLevel(sheets,even,uv/vec2f(32.,24.),i32(k),0.).rgb);
 }
 // Names on the screens at the helm.
 fn label(q:vec2f,word:u32)->vec3f{
     let g=vec2u(shape_at(fract(q)));
     return named(f32(shapes[((word&127u)-32u)*LETTER*LETTER+g.y*LETTER+g.x])/255.,word/256u);
-}
-fn planet(d:vec3f,center:vec3f,size:f32)->vec4f{
-    let o=cam.ship.xyz+world((cam.eye.xyz-cam.mid.xyz)*.05);
-    let to=center-o;let along=dot(to,d);let sep=length(to-along*d);
-    if(along<0.||sep>size){return vec4f(0,0,0,select(1e3,sep/size,along>0.));}
-    return vec4f(normalize(d*(along-sqrt(size*size-sep*sep))-to),sep/size);
-}
-// Stars that keep their size: their brightness, and a number of their own.
-fn stars(d:vec3f,grid:f32,odds:f32,size:f32)->vec2f{
-    let a=abs(d);var uv=d.xy/d.z;var side=5.;
-    if(a.x>=a.y&&a.x>=a.z){uv=d.yz/d.x;side=1.;}else if(a.y>=a.z){uv=d.xz/d.y;side=3.;}
-    side+=select(0.,1.,d.x+d.y+d.z>0.);
-    let p=uv*grid;let c=vec2i(floor(p));let k=h3(vec3i(c,i32(side)));
-    if(k>odds){return vec2f(0);}
-    let at=vec2f(h3(vec3i(c,i32(side)+20)),h3(vec3i(c,i32(side)+40)))*.7+.15;
-    let r=length(fract(p)-at);let n=k/odds;
-    return vec2f(1.-smoothstep(size*(.3+.7*n*n)*.6,size*(.3+.7*n*n),r),n);
 }

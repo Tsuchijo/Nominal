@@ -44,7 +44,7 @@ fn puff(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
         // Bright on the side of the sun, and dark on the other.
         let side=.35+.65*clamp(.5+.8*dot(p,cam.sun.xyz)+(n-.5),0.,1.);
         let hot=heat*clamp(.12+2.3*(n-.22),0.,1.35)*(.5+.65*deep);
-        let light=c[3].rgb*(lamps+SUN*.5*max(sun,0.)*c[3].w*side*ahead(d))+blaze(hot)*.62*(.25+1.1*smoothstep(.36,.62,n));
+        let light=c[3].rgb*(lamps+sunshine()*.5*max(sun,0.)*c[3].w*side*ahead(d))+blaze(hot)*.62*(.25+1.1*smoothstep(.36,.62,n));
         sum+=clear*thick*light;clear*=1.-thick;
         if(clear<.03){break;}
     }
@@ -96,7 +96,7 @@ fn plume(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
     // Mist of ice. In the sun it is as bright as anything, and next to nothing without.
     let at=c[0].xyz+axis*(r0+2.);
     let sun=.5*in_sun(at)+.5*in_sun(at+axis*long*.35);
-    let light=vec3f(.12,.14,.17)+SUN*vec3f(.95,1.05,1.3)*sun*ahead(d)*1.5;
+    let light=vec3f(.12,.14,.17)+sunshine()*vec3f(.95,1.05,1.3)*sun*ahead(d)*1.5;
     return vec4f(light*thick,thick*.85);
 }
 // A shell of gas that has just begun to spread, and what it does to the light behind.
@@ -127,15 +127,18 @@ fn fog(@builtin(global_invocation_id) half_:vec3u){
     let id=min(half_.xy*2u,vec2u(cam.frame.xy)-1u);
     if(half_.x>=wide||half_.y*2u>=u32(cam.frame.y)+1u){return;}
     let i=index(id);let out=2u*(half_.x+half_.y*wide);
+    // The last one of all says whether there is anything.
+    if(all(half_.xy==vec2u(0u))){fogs[arrayLength(&fogs)-1u]=vec4f(airs[0].x);}
+    if(airs[0].x==0.){fogs[out]=vec4f(0.,0.,0.,1.);fogs[out+1u]=vec4f(0.,0.,1e6,1e6);return;}
     seed=hash(half_.x*1973u+half_.y*9277u);
     uv=(2.*(vec2f(id)+1.)-cam.frame.xy)/cam.frame.y;
     let seen=helmet(uv);
     var o=cam.eye.xyz;
     var d=normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
-    var far=bitcast<f32>(kept[i*KEPT+1u].z);
+    var far=how_far(kept[i]);
     // A screen with a picture of elsewhere.
-    if((kept[i*KEPT].w&(1u<<13u))!=0u){
-        let c=kept[i*KEPT+4u];let from_=bitcast<vec3f>(c.xyz);
+    if((kept[i].w&(1u<<13u))!=0u){
+        let c=kept[seldom(i)+4u];let from_=bitcast<vec3f>(c.xyz);
         if(distance(from_,o)>.01){o=from_;d=unfold(c.w);}
     }
     var sum=vec3f(0);var clear=1.;var bend=vec2f(0);var first=1e6;

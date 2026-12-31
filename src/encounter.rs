@@ -160,9 +160,6 @@ crew! {
     beam: f32,
     burn: Option<crate::sim::Burn>,
     glance: [f32; 2],
-    pointer: [f32; 2],
-    /// Whether the button that is down has hold of the trackball.
-    rolling: Option<bool>,
     /// Which camera is on the large screen at the helm.
     camera: usize,
     zoom: f32,
@@ -186,8 +183,6 @@ crew! {
 pub struct Present {
     crew: Crew,
     item: Option<(usize, Vec3, Quat)>,
-    /// The sensor station, if they turn its model.
-    nav: Option<crate::sensors::Station>,
 }
 /// Ticks that are looked ahead in full. After that only the head turns.
 const AHEAD: usize = 90;
@@ -200,7 +195,6 @@ impl Sim {
         let now = Present {
             crew: Crew::from(&*self),
             item: item.map(|(i, item)| (i, item.pos, item.rotation)),
-            nav: (self.mode == Mode::Console(Role::Nav)).then(|| self.nav.clone()),
         };
         if self.senseless() {
             return now;
@@ -213,13 +207,14 @@ impl Sim {
             if still || n >= AHEAD {
                 self.input = Input {
                     turn: i.turn,
-                    look: i.look || self.mode != Mode::Console(Role::Nav),
-                    trigger: i.trigger && self.mode == Mode::Console(Role::Nav),
+                    look: true,
                     ..Default::default()
                 };
             }
             self.focus_view();
-            self.look_about(self.input);
+            if self.mode != Mode::Console(Role::Nav) {
+                self.look_about(self.input);
+            }
             if self.mode != Mode::Suit {
                 continue;
             }
@@ -240,11 +235,8 @@ impl Sim {
         now
     }
     pub fn recall(&mut self, now: Present) {
-        let Present { mut crew, item, nav } = now;
+        let Present { mut crew, item } = now;
         self.relieve(&mut crew);
-        if let Some(nav) = nav {
-            self.nav = nav;
-        }
         if let Some((i, pos, rotation)) = item {
             (self.items[i].pos, self.items[i].rotation) = (pos, rotation);
         }

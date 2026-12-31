@@ -6,7 +6,7 @@ use std::sync::{
     Arc,
 };
 use wgpu as w;
-pub const PASSES: [&str; 8] = ["see", "cast", "between", "rest", "fog", "light", "air", "finish"];
+pub const PASSES: [&str; 9] = ["see", "quads", "edges", "again", "cast", "light", "fog", "air", "finish"];
 const MARKS: u32 = 2 * PASSES.len() as u32;
 /// Milliseconds the GPU may take. The rest of a frame is for the interface and other
 /// programs, at 60 pictures a second.
@@ -65,7 +65,7 @@ impl Pace {
         // Without a clock nobody knows, so it stays at what most can draw in time.
         let fixed = fixed || most[0] * 9 != most[1] * 16;
         let k = most[0] / 16;
-        let k = if fixed { k } else { k.min(if clock.is_some() { 60 } else { 50 }) };
+        let k = if fixed { k } else { k.min(if clock.is_some() { 120 } else { 60 }) };
         let size = if fixed { most } else { [k * 16, k * 9] };
         Self { clock, most, size, fixed, spent: [0.; PASSES.len()], wait: 0 }
     }
@@ -92,8 +92,13 @@ impl Pace {
         r.buffer.slice(..).map_async(w::MapMode::Read, move |ok| state.store(if ok.is_ok() { 2 } else { 0 }, Relaxed));
     }
     /// Look at what has come back, and change the size if it has to. `moving` is whether
-    /// the picture starts afresh anyway.
-    pub fn step(&mut self, moving: bool) {
+    /// the picture starts afresh anyway, and `wide` how many pixels the window has for it.
+    pub fn step(&mut self, moving: bool, wide: u32) {
+        // More than the window shows would be for nothing.
+        let most = wide.div_ceil(16).clamp(LEAST, (self.most[0] / 16).max(LEAST));
+        if !self.fixed && moving && self.size[0] > most * 16 {
+            self.size = [most * 16, most * 9];
+        }
         let Some(c) = &self.clock else { return };
         for r in &c.reads {
             if r.state.load(Relaxed) != 2 {
@@ -119,10 +124,10 @@ impl Pace {
             return;
         }
         // Time goes with the number of pixels. Down at once, but up a little at a time.
-        let ratio = (BUDGET * 0.9 / ms).sqrt().clamp(0.7, 1.06);
+        let ratio = (BUDGET * 0.9 / ms).sqrt().clamp(0.7, 1.1);
         let k = self.size[0] / 16;
-        let want = ((k as f32 * ratio).round() as u32).clamp(LEAST, self.most[0] / 16);
-        let want = if want == k && ratio > 1. { (k + 1).min(self.most[0] / 16) } else { want };
+        let want = ((k as f32 * ratio).round() as u32).clamp(LEAST, most);
+        let want = if want == k && ratio > 1. { (k + 1).min(most) } else { want };
         if want != k {
             self.size = [want * 16, want * 9];
             self.spent = self.spent.map(|t| t * (want * want) as f32 / (k * k) as f32);

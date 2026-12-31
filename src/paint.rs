@@ -4,7 +4,7 @@
 //! done the same way, a row to a row, so a touch still lands where it should.
 use crate::{
     hud::{Graph, Hud, Kind, Menu, Pause, Tag, BAR, DIM, KEYS, KIND, MIDDLE},
-    quads::{chart, Box2, Canvas, Page, Rgba, Sheet, CHART},
+    quads::{Box2, Canvas, Page, Rgba, Sheet},
     styles::{LETTER, PAGES, PAGE_H, PAGE_W},
 };
 use fontdue::{Font, FontSettings, Metrics};
@@ -14,7 +14,7 @@ use nominal::{
     sim::{Mode, Sim, Tool},
 };
 use std::collections::HashMap;
-const fn rgb(c: u32, a: f32) -> Rgba {
+pub(crate) const fn rgb(c: u32, a: f32) -> Rgba {
     [
         (c >> 16 & 255) as f32 / 255.,
         (c >> 8 & 255) as f32 / 255.,
@@ -23,7 +23,7 @@ const fn rgb(c: u32, a: f32) -> Rgba {
     ]
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Face {
+pub(crate) enum Face {
     /// For consoles, which are old tubes.
     Text,
     Head,
@@ -32,12 +32,12 @@ enum Face {
     Bold,
 }
 #[derive(Clone, Copy, PartialEq)]
-enum Align {
+pub(crate) enum Align {
     Left,
     Middle,
     Right,
 }
-struct Type {
+pub(crate) struct Type {
     fonts: [Font; 4],
     /// What each font is scaled by, and how far its letters are apart.
     size: [f32; 4],
@@ -95,7 +95,7 @@ impl Type {
         let wide = self.glyph(f, '0', px).0.advance_width;
         (wide, (wide - own) * 0.5)
     }
-    fn width(&mut self, f: Face, text: &str, px: f32) -> f32 {
+    pub(crate) fn width(&mut self, f: Face, text: &str, px: f32) -> f32 {
         let (px, gap) = (px * self.size[f as usize], px * self.space[f as usize]);
         let sum: f32 = text.chars().map(|c| self.advance(f, c, px).0 + gap).sum();
         (sum - gap).max(0.)
@@ -103,7 +103,7 @@ impl Type {
 }
 impl Canvas {
     #[allow(clippy::too_many_arguments)]
-    fn text(&mut self, t: &mut Type, f: Face, s: &str, px: f32, x: f32, mid: f32, al: Align, c: Rgba) -> f32 {
+    pub(crate) fn text(&mut self, t: &mut Type, f: Face, s: &str, px: f32, x: f32, mid: f32, al: Align, c: Rgba) -> f32 {
         let wide = t.width(f, s, px);
         let mut x = match al {
             Align::Left => x,
@@ -239,7 +239,7 @@ fn key(s: &str) -> bool {
     )
 }
 pub struct Painter {
-    fonts: Type,
+    pub(crate) fonts: Type,
     /// What each console showed last.
     old: Vec<Vec<u32>>,
     vitals: Vitals,
@@ -332,41 +332,26 @@ impl Painter {
     /// Consoles that have changed.
     pub fn consoles(&mut self, hud: &[u32], graph: Option<&Graph>) -> Vec<Page> {
         let mut changed = Vec::new();
-        for k in 0..PAGES {
-            let (text, picture) = if k < 6 {
-                let at = 5856 + k * 768;
-                let p = if k == 4 { hud.get(10744..10744 + 55296) } else { None };
-                (hud.get(at..at + 768), p)
-            } else if k >= 10 {
-                let at = 290296 + (k - 10) * 768;
-                (hud.get(at..at + 768), None)
-            } else {
-                let at = 66040 + (k - 6) * 56064;
-                (hud.get(at..at + 768), hud.get(at + 768..at + 56064))
-            };
-            let Some(text) = text else { continue };
+        // Those between are pages of the sensor station. See chart.rs.
+        for k in (0..PAGES).filter(|k| *k != 4 && !(6..10).contains(k)) {
+            let at = if k < 6 { 5856 + k * 768 } else { 13816 + (k - 10) * 768 };
+            let Some(text) = hud.get(at..at + 768) else { continue };
             let graph = graph.filter(|_| k == 1);
-            let mut now = [text, picture.unwrap_or(&[])].concat();
+            let mut now = text.to_vec();
             if let Some(g) = graph {
                 now.push(g.most.to_bits());
                 now.extend(g.past.iter().flatten().map(|v| v.to_bits()));
             }
-            if now == self.old[k] {
+            if self.old[k] == now {
                 continue;
             }
-            // Most of the time only the text is new.
-            let same = self.old[k].get(768..) == now.get(768..);
-            let picture = picture.filter(|_| !same).map(|p| {
-                let dots = p.iter().flat_map(|w| (0..8).map(move |n| (w >> (4 * n) & 15) as u8));
-                dots.take(CHART[0] * CHART[1]).collect()
-            });
-            let quads = self.console(text, chart(k), graph).quads;
+            let quads = self.console(text, graph).quads;
             self.old[k] = now;
-            changed.push(Page { k, quads, picture });
+            changed.push(Page { k, quads, scene: None });
         }
         changed
     }
-    fn console(&mut self, text: &[u32], picture: Option<usize>, graph: Option<&Graph>) -> Canvas {
+    fn console(&mut self, text: &[u32], graph: Option<&Graph>) -> Canvas {
         let t = theme();
         let (w, h) = (PAGE_W as f32, PAGE_H as f32);
         let mut c = Canvas::new(w, h);
@@ -377,9 +362,6 @@ impl Painter {
         c.rect(all, 0., t.glass);
         // Faint lines of the tube.
         c.stripes(all, 3. * u, 1. / 3., [0., 0., 0., 0.35]);
-        if let Some(k) = picture {
-            c.chart(k, t.on, t.bad);
-        }
         let all = runs(text, 32);
         for (k, r) in all.iter().enumerate() {
             if r.text.trim().is_empty() && r.style < 3 {
@@ -568,7 +550,7 @@ impl Painter {
             }
             // Only the one in the middle comes from there.
             if let Some([x, y]) = hud.aim.filter(|_| overlay && !yard) {
-                self.pointer(&mut c, s, [x * w, y * h], u);
+                self.crosshair(&mut c, [x * w, y * h], u);
             }
             if overlay && !yard {
                 self.lists(&mut c, hud, u);
@@ -678,7 +660,7 @@ impl Painter {
         if aim {
             self.bars(&mut c, hud, u);
             let at = hud.aim.unwrap_or([0.5; 2]);
-            self.pointer(&mut c, s, [at[0] * w, at[1] * h], u);
+            self.crosshair(&mut c, [at[0] * w, at[1] * h], u);
         }
         c
     }
@@ -826,29 +808,6 @@ impl Painter {
             }
         }
     }
-    /// The crosshair, or an arrow on the glass of the sensor station.
-    fn pointer(&mut self, c: &mut Canvas, s: &Sim, [x, y]: [f32; 2], u: f32) {
-        if s.pointing().is_none() {
-            return self.crosshair(c, [x, y], u);
-        }
-        // Rows of a slanted head and a tail, over the same a little larger and dark.
-        let t = theme();
-        let tall = 26. * u;
-        for (rim, ink) in [(1.8 * u, [0., 0., 0., 0.9]), (0., t.on)] {
-            let at = |a: [f32; 2]| [x + a[0] * u, y + a[1] * u];
-            let step = 0.5 * u;
-            for k in 0..(tall / step) as i32 {
-                let down = (k as f32 + 0.5) * step / u;
-                // Straight along the left, and slanted along the right.
-                let right = if down < 16.5 { down * 0.73 } else { (22. - down) * 0.95 };
-                if down < 22. && right > 0. {
-                    let b = Box2 { x: x - rim, y: y + down * u - step * 0.5 - rim, w: right * u + 2. * rim, h: step + 2. * rim };
-                    c.rect(b, 0., ink);
-                }
-            }
-            c.line(at([5.2, 16.]), at([8.8, 24.5]), 3.6 * u + 2. * rim, ink);
-        }
-    }
     fn crosshair(&mut self, c: &mut Canvas, [x, y]: [f32; 2], u: f32) {
         let t = theme();
         for sx in [-1., 1.] {
@@ -875,7 +834,7 @@ impl Painter {
         ink
     }
     /// Cap of a key, `x` being its left side. Gives how wide it is.
-    fn cap(&mut self, c: &mut Canvas, s: &str, x: f32, mid: f32, px: f32, ink: Rgba, u: f32) -> f32 {
+    pub(crate) fn cap(&mut self, c: &mut Canvas, s: &str, x: f32, mid: f32, px: f32, ink: Rgba, u: f32) -> f32 {
         let wide = self.fonts.width(Face::Bold, s, px * 0.78);
         let b = Box2 { x, y: mid - 10. * u, w: (wide + 11. * u).max(20. * u), h: 20. * u };
         c.frame(b, 0., 1.5 * u, ink);

@@ -1,15 +1,12 @@
 // Grading of the main look.
-@group(0) @binding(3) var<storage,read> aux:array<vec4f>;
-fn raw(p:vec2i)->vec4f{
-    let q=clamp(p,vec2i(0),vec2i(cam.frame.xy)-1);
-    return aux[u32(q.x)+u32(q.y)*u32(cam.frame.x)];
-}
+// Above 0 on a surface, and not on glass or in the sky.
+fn raw(p:vec2i)->f32{return unpack2x16float(history[u32(p.x)+u32(p.y)*u32(cam.frame.x)].y).y;}
 // Evened out, so that a bright side of an edge does not win.
 fn tame(c:vec3f)->vec3f{return c/(1.+max(c.r,max(c.g,c.b)));}
 fn between(p:vec2f)->vec3f{
     let q=clamp(p-.5,vec2f(0),cam.frame.xy-2.);let i=vec2u(q);let f=fract(q);
     let w=u32(cam.frame.x);let k=i.x+i.y*w;let e=cam.sun.w;
-    return mix(mix(tame(history[k].rgb*e),tame(history[k+1u].rgb*e),f.x),mix(tame(history[k+w].rgb*e),tame(history[k+w+1u].rgb*e),f.x),f.y);
+    return mix(mix(tame(seen_at(k).rgb*e),tame(seen_at(k+1u).rgb*e),f.x),mix(tame(seen_at(k+w).rgb*e),tame(seen_at(k+w+1u).rgb*e),f.x),f.y);
 }
 fn bright(c:vec3f)->f32{return sqrt(dot(c,vec3f(.3,.6,.1)));}
 // Takes the teeth off edges while the view moves. Once it is still, many looks at
@@ -18,9 +15,15 @@ fn smoother(p:vec2u,x:vec3f)->vec3f{
     let much=1./(1.+.4*cam.frame.z);
     if(much<.06||any(p<vec2u(2))||any(p>=vec2u(cam.frame.xy)-3)){return x;}
     // Not on glass, where the letters are.
-    let i=vec2i(p);
-    if(max(raw(i).x,max(max(raw(i+vec2i(1,0)).x,raw(i-vec2i(1,0)).x),max(raw(i+vec2i(0,1)).x,raw(i-vec2i(0,1)).x)))<=0.){return x;}
-    let c=vec2f(p)+.5;let mid=tame(x);
+    let k=p.x+p.y*u32(cam.frame.x);let w=u32(cam.frame.x);
+    let e=seen_at(k+1u);let o=seen_at(k-1u);let s=seen_at(k+w);let n=seen_at(k-w);
+    if(max(raw(vec2i(p)),max(max(e.a,o.a),max(s.a,n.a)))<=0.){return x;}
+    // Most places are even, and one look at each side tells.
+    let mid=tame(x);
+    let b4=vec4f(bright(tame(e.rgb*cam.sun.w)),bright(tame(o.rgb*cam.sun.w)),bright(tame(s.rgb*cam.sun.w)),bright(tame(n.rgb*cam.sun.w)));
+    let low=min(min(b4.x,b4.y),min(b4.z,b4.w));let high=max(max(b4.x,b4.y),max(b4.z,b4.w));
+    if(high-low<max(.035,high*.1)){return x;}
+    let c=vec2f(p)+.5;
     let nw=bright(between(c+vec2f(-1.,-1.)));let ne=bright(between(c+vec2f(1.,-1.)));
     let sw=bright(between(c+vec2f(-1.,1.)));let se=bright(between(c+vec2f(1.,1.)));
     let m=bright(mid);

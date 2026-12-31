@@ -47,13 +47,10 @@ pub fn trace(shader: String, compact: bool) -> String {
     // The light of a camera's picture is worked out by now.
     s = swap(s, "c=behind_pane(c,i);", "c=behind_glass(c,ray_d);");
     // What the last pass on the picture and the window need to know.
-    s = swap(
-        s,
-        "    note(i);",
-        "    if(cam.frame.z<.5){aux[i]=select(vec4f(seen_m*16.,dot(seen_n,vec3f(1.,.3,.1)),dot(seen_n,vec3f(.1,1.,.4)),depth),vec4f(-mark,extra),mark>0.);}",
-    );
+    s = swap(s, "    note(i);", "    if(mark>0.&&cam.frame.z<.5){aux[i]=vec4f(-mark,extra);}");
+    s = swap(s, "c=render(h,d);", "c=keep_light(render(h,d),i,h,a.w);");
     s = swap(s, "take_cast(b);", "thrown=cast_from(b.xyw);");
-    s = swap(s, "{remarked(i);}", "{if(cam.frame.z<.5){aux[i]=select(vec4f(0.,0.,0.,depth),vec4f(-mark,extra),mark>0.);}}");
+    s = swap(s, "{remarked(i);}", "{if(mark>0.&&cam.frame.z<.5){aux[i]=vec4f(-mark,extra);}}");
     // Names for the rows of a style.
     let rows = nominal::style::PAINTS.iter().chain(&["wear"]).enumerate();
     let names: String = rows
@@ -61,11 +58,12 @@ pub fn trace(shader: String, compact: bool) -> String {
         .collect();
     let s = format!("{s}\n{names}const STYLE_ROWS={}u;", nominal::style::ROWS);
     format!(
-        "{s}\nconst FULL:bool={};\nfn albedo(h:Hit)->vec3f{{return surf(h).a;}}\n{}\n{}\n{}",
+        "{s}\nconst FULL:bool={};\nfn albedo(h:Hit)->vec3f{{return surf(h).a;}}\n{}\n{}\n{}\n{}",
         !compact,
         shared(),
         file("common.wgsl", include_str!("styles/common.wgsl")),
         file("main.wgsl", include_str!("styles/main.wgsl")),
+        file("again.wgsl", include_str!("again.wgsl")),
     )
 }
 pub fn resolve(shader: String) -> String {

@@ -30,7 +30,7 @@ fn shown(id:u32,at:vec2f)->vec4f{
     if(id<20u){
         let m=u32(cam.panels[3u*(id-1u)].w);
         let own=cam.panels[3u*(id-1u)+1u].w;
-        return page(select(select(m-15u,m-22u,m>=26u),10u+u32((own-290296.)/768.+.01),own>0.),at);
+        return page(select(select(m-15u,m-22u,m>=26u),10u+u32((own-13816.)/768.+.01),own>0.),at);
     }
     let i=5u*(id-20u);
     let state=cam.monitors[i].w;
@@ -61,6 +61,7 @@ fn sharpen(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
 }
 fn sharper(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
     let k=i.x+i.y*u32(cam.frame.x);
+    if((pixels[k]&(1u<<24u))==0u){return rgb;}
     let note=aux[k];
     if(note.x>=0.){return rgb;}
     let id=u32(-note.x);
@@ -113,7 +114,7 @@ fn sharper(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
         if(one.a==0.){return rgb;}
         sum+=one.rgb;
     }}
-    let glow=unpack4x8unorm(pixels[k]).a;
+    let glow=f32(pixels[k]>>25u)/127.;
     let light=sum/f32(n*n)*shadowed(q)+note.yzw+glow*glow*.1*vec3f(1.5,.85,.2);
     return grade(i,light);
 }

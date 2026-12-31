@@ -12,12 +12,12 @@ use nominal::{
 };
 use std::sync::Arc;
 use winit::window::Window;
+mod chart;
 mod desktop;
 mod fx;
 mod diagnostics;
-mod glass;
 mod graffiti;
-mod holo;
+mod heavens;
 mod hud;
 mod outline;
 mod pace;
@@ -70,6 +70,9 @@ struct Game {
     notes: Vec<(u32, String)>,
     /// What the key that is held down will do, and how far that is.
     held: Option<(nominal::coop::Action, f32)>,
+    /// The sensor station, for the one who sits there, and how far off its picture begins.
+    nav: chart::Nav,
+    cut: f32,
 }
 /// Rows of the View uniform: the other ships, the frame, the gun, the sight, then
 /// everything that moves by itself.
@@ -145,12 +148,14 @@ const JETS: usize = 8;
 const HAZE: usize = 8;
 const SPARKS: usize = 64;
 /// Rows of the View uniform in trace.wgsl.
-const ROWS: usize = BEACONS + 7;
+const ROWS: usize = SPACE + heavens::ROWS + 2;
+/// What the system looks like, where in it this is, and the light of its star.
+const SPACE: usize = BEACONS + 7;
 /// The same wherever the eye is. The sun and the lamps are balanced in the shader, so
 /// nothing changes on the way through a hatch or out of a hangar.
 const EXPOSURE: f32 = 1.;
 /// Emergency lights that are lit.
-const BEACONS: usize = MONITORS + 5 * (nominal::camera::SCREENS + 1);
+const BEACONS: usize = MONITORS + 5 * nominal::camera::SCREENS;
 /// Screens at the helm: corner and state, two sides, camera, and its turn. The
 /// last is the picture on the sensor station.
 const MONITORS: usize = FEEDS + 7;
@@ -406,17 +411,6 @@ impl Game {
         }
         a[0][0] = n as f32;
     }
-    /// Every wreck drifts somewhere else, under other stars.
-    fn sky(&self) -> glam::Quat {
-        use nominal::station::Place;
-        let job = self.sim.job.as_ref();
-        let Some(j) = job.filter(|j| j.place == Place::Wreck) else {
-            return glam::Quat::IDENTITY;
-        };
-        let roll = |k: u32| nominal::torpedo::noise(j.seed ^ (j.number * 97 + k));
-        let turn = 0.8 + 4.6 * roll(1);
-        glam::Quat::from_rotation_y(turn) * glam::Quat::from_rotation_z(0.8 * roll(2) - 0.4)
-    }
     /// The nearest switches for trace.wgsl. Each eases over to where it was thrown in
     /// `dt` seconds, or is there at once without.
     /// Everybody but the one looking, as rows after the switches.
@@ -557,8 +551,6 @@ impl Game {
         let mut gaits = std::collections::HashMap::new();
         let mut coats = std::mem::take(&mut self.coats);
         let mut out = Vec::new();
-        // Where the picture on the sensor station is taken from.
-        let watched = s.nav_view().map(|w| w.0);
         // Whoever looks at themselves.
         let own = s.posing().map(|head| {
             let mut m = nominal::encounter::Crew::from(s);
@@ -567,7 +559,7 @@ impl Game {
             m
         });
         // Or sees themselves from behind.
-        let own = own.or_else(|| (s.onlooking() && self.yard.is_none()).then(|| nominal::encounter::Crew::from(s)));
+        let own = own.or_else(|| ((s.onlooking() || s.scope.is_some()) && self.yard.is_none()).then(|| nominal::encounter::Crew::from(s)));
         let shy = own.is_some() && s.onlook_close();
         let (eye, turn) = s.eye();
         // One sees the own hands at a desk, and with something in them.
@@ -638,7 +630,7 @@ impl Game {
             let back = link.map_or(glam::Quat::IDENTITY, |l| l.turn.inverse());
             let mut head = (back * gazes).normalize();
             let near = |p: Vec3| frame.eye.distance(p) < NEAR;
-            if !near(eye) && !watched.is_some_and(|w| near(w)) {
+            if !near(eye) {
                 continue;
             }
             let mood = match livery {
@@ -1797,21 +1789,25 @@ impl Game {
     fn params(&self, width: u32, height: u32) -> ([[f32; 4]; ROWS], Vec<[f32; 4]>) {
         let s = &self.sim;
         let (eye, head) = s.eye();
-        let eye = eye + self.shake();
+        let eye = if s.scope.is_some() { eye } else { eye + self.shake() };
         let [d, r, u] = [Vec3::NEG_Z, Vec3::X, Vec3::Y].map(|v| head * v);
         let q = s.flight.attitude;
         let mut a = [[0.; 4]; ROWS];
         a[0] = eye.extend(0.).into();
         a[1] = d.extend(s.lens()).into();
         a[2] = r.extend(0.).into();
-        a[3] = u.extend(if self.yard.is_some() { 0. } else { s.visor() }).into();
+        a[3] = u.extend(if self.yard.is_some() || s.scope.is_some() { 0. } else { s.visor() }).into();
         a[4] = (q.inverse() * sun()).extend(EXPOSURE).into();
-        // These are only used for the stars.
-        let sky = self.sky();
-        a[5] = (sky * q * Vec3::X).extend(0.).into();
-        a[6] = (sky * q * Vec3::Y).extend(0.).into();
-        a[7] = (sky * q * Vec3::Z).extend(0.).into();
-        a[8] = (sky * s.flight.pos).extend(0.).into();
+        // To the axes that the stars and planets are in.
+        let sky = heavens::around(s);
+        for (row, axis) in a[5..].iter_mut().zip([Vec3::X, Vec3::Y, Vec3::Z]) {
+            *row = (sky.turn * q * axis).extend(0.).into();
+        }
+        a[8] = s.flight.pos.extend(0.).into();
+        a[SPACE..SPACE + heavens::ROWS].copy_from_slice(&sky.rows);
+        a[SPACE + heavens::ROWS] = sky.at.extend(self.cut).into();
+        let shine = if styles::styled() { sky.shine } else { Vec3::ONE };
+        a[SPACE + heavens::ROWS + 1] = shine.extend(0.).into();
         // Only the stock ship is lit by zones. It may be any of them.
         let stock = match s.design.is_none() {
             true => Some(&s.ship),
@@ -1858,17 +1854,6 @@ impl Game {
                 row[4] = turn.into();
             }
         }
-        let glass = s.ship.pods.iter().find_map(|p| p.mount.nav);
-        let watched = s.nav_view().filter(|_| self.yard.is_none());
-        if let (Some(n), Some((eye, turn))) = (glass, watched) {
-            let row = &mut a[MONITORS + 5 * nominal::camera::SCREENS..];
-            let (top, size) = nominal::sensors::VIDEO;
-            row[0] = (n.panel.corner + n.panel.down * top).extend(2.).into();
-            row[1] = n.panel.across.extend(size.x).into();
-            row[2] = n.panel.down.extend(size.y).into();
-            row[3] = eye.extend(nominal::editor::LENS).into();
-            row[4] = turn.into();
-        }
         if s.design.is_some() {
             mark(&s.ship, &mut a[FEEDS..], |pod| s.ship.picture(pod as usize));
         } else {
@@ -1883,7 +1868,7 @@ impl Game {
                 a[BEACONS + i / 64][i / 16 % 4] += (1 << (i % 16)) as f32;
             }
         }
-        let (behind, view) = (s.onlooking(), s.eye().0);
+        let (behind, view) = (s.onlooking() || s.scope.is_some(), s.eye().0);
         if s.flash {
             // The lamp is on the head, wherever the picture is taken from.
             let (at, way) = match behind {
@@ -2063,10 +2048,14 @@ impl Game {
     }
 }
 /// `width` is that of the world, and `sheet` that of the picture if there is no window.
-/// `width` is how wide the picture may be. A window without one gets what is smooth.
+/// A window without a width gets what is smooth, up to every pixel of its screen.
 fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> App {
     let fixed = width.is_some();
-    let width = width.unwrap_or(1600);
+    let width = width.unwrap_or_else(|| {
+        let screen = win.as_ref().and_then(|w| w.current_monitor()).map(|m| m.size());
+        let wide = screen.map_or(1600, |s| s.width.min(s.height * 16 / 9));
+        wide.next_multiple_of(16).clamp(1280, 3840)
+    });
     let gpu = pollster::block_on(Gpu::new(win, width, width * 9 / 16, sheet, fixed));
     diagnostics::note("Starting simulation");
     let mut app = App::new();
@@ -2090,6 +2079,8 @@ fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> 
         styles: Default::default(),
         notes: Vec::new(),
         held: None,
+        nav: Default::default(),
+        cut: 0.,
     })
     .insert_resource(gpu)
     .add_systems(Update, renderer::draw);
@@ -2125,8 +2116,8 @@ fn viewing_view(s: &mut Sim, view: &str) {
             let list = s.feeds(nominal::camera::Desk::Viewing);
             let find = |p| list.iter().position(|f| *f == Feed::Page(p));
             let pair = match view {
-                "viewing-radar" => [Page::Radar, Page::Rooms],
-                _ => [Page::Rooms, Page::Camera],
+                "viewing-radar" => [Page::Tactical, Page::Life],
+                _ => [Page::System, Page::Life],
             };
             let walls = &mut s.ship.pods[room].walls;
             walls.joined[0] = view == "viewing-radar";
@@ -2336,7 +2327,8 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             (s.pos, s.head) = (nav.seat, nav.view());
             s.mode = Mode::Console(Role::Nav);
-            s.press(Key::Close(true));
+            let o = s.other.as_ref().unwrap().slot;
+            s.press(Key::Scan(Some(o)));
             step(s, 2);
             step(s, 500);
         }
@@ -3362,8 +3354,8 @@ fn scenario_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.step(Default::default());
         }
         // The glass of the sensor station.
-        "tasks" | "comms" | "ring" => {
-            s.nav.page = if what == "tasks" { Page::Tasks } else { Page::Comms };
+        "glass" | "ring" => {
+            s.nav.page = Page::Tactical;
             let i = pod(s).expect("a bridge");
             let p = s.ship.pods[i].mount.nav.expect("a sensor station").panel;
             let to = p.corner + p.across * 16. + p.down * 12.;
@@ -3546,29 +3538,17 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.crew.suited = view.starts_with("station");
             look(s, c + at, c + to);
         }
-        "map" | "map-galaxy" | "map-board" | "map-end" => {
+        "map-board" | "map-end" => {
             *s = Sim::station(&nominal::parts::starter(0), 5, false);
             s.choose(1);
             if view == "map-board" {
                 let c = room(s, "CONTRACTS");
                 look(s, c + Vec3::new(14., 3., 4.), c + Vec3::new(-20., 1., 0.));
-            } else if view == "map-end" {
+            } else {
                 s.crew.lost = true;
                 for _ in 0..300 {
                     s.step(Default::default());
                 }
-            } else {
-                s.board();
-                s.nav.page = nominal::sensors::Page::Tasks;
-                let run = s.run().unwrap();
-                let gate = |t: &nominal::journey::Stop| t.on.is_some();
-                let to = run.stops.iter().position(gate).unwrap();
-                s.chart(to);
-                s.nav.galaxy = view == "map-galaxy";
-                let nav = s.ship.pods.iter().find_map(|p| p.mount.nav);
-                let p = nav.expect("a sensor station").panel;
-                let to = p.corner + p.across * 16. + p.down * 12.;
-                look(s, to + p.normal() * 21., to);
             }
         }
         "board" => {
@@ -3705,6 +3685,106 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     step(s, 2);
 }
 /// Offscreen poses for ships built in the yard.
+/// The pages of the sensor station. --part takes the number of a place or of a system.
+fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: Option<&str>) {
+    use nominal::sensors::{Key, Page};
+    let n: Option<usize> = part.and_then(|n| n.parse().ok());
+    let s = &mut game.sim;
+    let fight = matches!(view, "nav-tactical" | "nav-ship" | "nav-hull" | "nav-cut" | "nav-life" | "nav-room" | "nav-own" | "nav-glass-tactical");
+    *s = match fight {
+        true => Sim::hunt(design, 7, 0, false),
+        false => Sim::station(design, 5, false),
+    };
+    s.truce = 1e9;
+    if s.slot != 0 {
+        s.board();
+    }
+    if view == "nav-call" {
+        workshop::work();
+        *s = Sim::scenario(design, 7, "real_distress", None, false).expect("a scenario");
+    }
+    let hold = |s: &mut Sim, n: usize| {
+        for _ in 0..n {
+            if let Some(o) = s.other.as_mut().filter(|_| fight) {
+                o.flight.pos = s.flight.pos + s.flight.attitude * Vec3::new(-20., 25., -110.);
+                o.flight.velocity = Vec3::ZERO;
+            }
+            s.step(Default::default());
+        }
+    };
+    if view == "nav-own" {
+        s.board();
+        s.slot = 1;
+    }
+    let desk = s.ship.pods.iter().position(|p| p.mount.nav.is_some());
+    let nav = desk.and_then(|i| s.ship.pods[i].mount.nav).expect("a sensor station");
+    s.station = desk.unwrap();
+    (s.pos, s.head, s.mode) = (nav.seat, nav.view(), Mode::Console(Role::Nav));
+    // Any system, and any place in it.
+    if let Some(n) = n.filter(|_| matches!(view, "nav-kind" | "nav-sky")) {
+        let run = &mut s.job.as_mut().unwrap().run;
+        run.here = n / 10;
+        let chart = run.survey(n / 10);
+        (run.stops, run.planets) = (chart.stops, chart.planets);
+        run.at = n % 10 % run.stops.len();
+    }
+    hold(s, if view == "nav-call" { 700 } else { 5 });
+    let page = match view {
+        "nav-sector" | "nav-star" | "nav-glass-sector" => Page::Sector,
+        "nav-life" | "nav-room" => Page::Life,
+        _ if fight => Page::Tactical,
+        _ => Page::System,
+    };
+    s.press(Key::Page(page));
+    if matches!(view, "nav-next" | "nav-glass" | "nav-sector" | "nav-glass-sector") {
+        let to = (0..s.run().unwrap().stops.len()).find(|k| s.reaches(*k) && *k != s.run().unwrap().at);
+        to.into_iter().for_each(|k| s.press(Key::Next(k)));
+        let next = s.run().map(|r| r.systems[r.here].next[0]);
+        next.into_iter().for_each(|n| s.press(Key::Bound(n)));
+    }
+    if matches!(view, "nav-hull" | "nav-cut") {
+        let o = s.other.as_ref().unwrap().slot;
+        s.press(Key::Scan(Some(o)));
+        hold(s, 700);
+    }
+    if matches!(view, "nav-life" | "nav-room") {
+        let c = s.ship.pods[*s.rooms().last().unwrap()].center + Vec3::new(0.5, -4., 0.5);
+        if let Some(at) = s.hull.pick_within(c, Vec3::new(0.4, -1., 0.3), 60.) {
+            s.ignite(at - Vec3::new(0.4, -1., 0.3), Vec3::NEG_Y);
+        }
+        hold(s, 200);
+    }
+    if view == "nav-sky" {
+        // Outside, with the planets ahead.
+        let sky = heavens::around(s);
+        let balls = s.run().unwrap().planets.iter().filter(|p| !p.moon);
+        let to = balls.map(|p| p.pos - sky.at).min_by(|a, b| a.length().total_cmp(&b.length()));
+        let way = sky.turn.inverse() * to.unwrap_or(Vec3::X).normalize();
+        s.crew.suited = true;
+        let way = s.flight.attitude.inverse() * way;
+        s.pos = s.flight.pivot + way * 700. + Vec3::Y * 40.;
+        s.head = nominal::camera::level(way);
+        s.mode = Mode::Suit;
+        return;
+    }
+    if view.starts_with("nav-glass") {
+        let to = nav.panel.corner + nav.panel.across * 16. + nav.panel.down * 12.;
+        s.pos = to + nav.panel.normal() * 24.;
+        s.head = nominal::camera::level((to - s.pos).normalize());
+        s.mode = Mode::Suit;
+        return;
+    }
+    let Game { nav, sim, .. } = game;
+    let what = view.trim_start_matches("nav-");
+    nav.pose(sim, what);
+    if what == "cut" {
+        nav.pose(sim, "part");
+    }
+    if let Some(n) = part.filter(|_| view == "nav-view" || view == "nav-near") {
+        nav.pose(sim, &format!("{what}{n}"));
+    }
+    nav.mouse = [0.62, 0.7];
+}
 fn custom_view(
     game: &mut Game,
     design: nominal::parts::Design,
@@ -3712,6 +3792,9 @@ fn custom_view(
     part: Option<&str>,
     near: &dyn Fn(&mut Sim, Role),
 ) {
+    if view.starts_with("nav-") && !matches!(view, "nav-keys" | "nav-tray") {
+        return nav_view(game, &design, view, part);
+    }
     let s = &mut game.sim;
     match view {
         // The ship with names on it, and a close look into one of the rooms.
@@ -3876,18 +3959,16 @@ fn custom_view(
         // A gunner looking at a hostile ship with a life sensor aboard, and what the
         // scan itself shows with every sensor.
         "cover" | "cover-inside" | "cover-firing" | "outlines" | "outlines-helm"
-        | "outlines-room" | "nav-scan" | "nav-scan-part" | "nav-scan-crew" | "nav-scan-doors"
-        | "nav-scan-value" | "nav-scan-zoom" | "nav-scan-hit" => {
+        => {
             let text = nominal::parts::HULLS.iter().find(|p| p.0 == "GUNSHIP");
             let design = nominal::parts::Design::from_text(text.unwrap().1).expect("a ship");
             *s = Sim::hunt(&design, 7, 0, false);
             s.truce = 1e9;
-            use nominal::sensors::{Key, Page};
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             s.pos = nav.seat;
             s.head = nav.view();
             s.mode = Mode::Console(Role::Nav);
-            s.press(Key::Close(true));
+            s.press(nominal::sensors::Key::Scan(Some(s.other.as_ref().unwrap().slot)));
             let hold = |s: &mut Sim, n: usize| {
                 for _ in 0..n {
                     let far = match view {
@@ -3907,33 +3988,7 @@ fn custom_view(
                     s.step(Default::default());
                 }
             };
-            hold(s, if view == "nav-scan-part" { 160 } else { 600 });
-            use nominal::scan::Layer;
-            if view == "nav-scan-hit" {
-                let o = s.other.as_mut().unwrap();
-                let c = o.ship.pods[0].center;
-                for k in 0..3 {
-                    let at = c + Vec3::new(20., 0., 60. * k as f32 - 30.);
-                    o.hull.cut(at, at + Vec3::Y * 90., 14.);
-                }
-            }
-            match view {
-                "nav-scan-crew" => s.press(Key::Layer(Layer::Crew)),
-                "nav-scan-doors" => s.press(Key::Layer(Layer::Doors)),
-                "nav-scan-value" => s.press(Key::Layer(Layer::Value)),
-                _ => {}
-            }
-            if view != "nav-scan" && view.starts_with("nav-scan-") && view != "nav-scan-part" {
-                s.leaf(1);
-            }
-            if view == "nav-scan-hit" {
-                s.press(Key::Layer(Layer::Crew));
-            }
-            if view == "nav-scan-zoom" {
-                for _ in 0..50 {
-                    s.step(nominal::flight::Input { axes: Vec3::Y, ..Default::default() });
-                }
-            }
+            hold(s, 600);
             let desk = |s: &mut Sim, role| {
                 let pod = s.ship.pods.iter().position(|p| p.spec.role == role);
                 s.station = pod.expect("a desk");
@@ -3989,101 +4044,6 @@ fn custom_view(
             } else if view == "outlines-helm" {
                 desk(s, Role::Bridge);
                 hold(s, 30);
-            } else if view == "outlines-room" {
-                // One of them got aboard, and is in the next room.
-                let rooms = s.rooms();
-                s.press(Key::Page(Page::Camera));
-                s.press(Key::Room(rooms[1]));
-                s.press(Key::Page(Page::Camera));
-                hold(s, 2);
-                let (eye, turn) = s.nav_view().expect("a camera");
-                let ahead = |r: &&usize| {
-                    let to = s.ship.pods[**r].center - eye;
-                    to.normalize().dot(turn * Vec3::NEG_Z)
-                };
-                let others = rooms.iter().filter(|r| **r != rooms[1]);
-                let best = others.max_by(|a, b| ahead(a).total_cmp(&ahead(b)));
-                let at = s.ship.pods[*best.unwrap()].center;
-                let slot = s.slot;
-                let p = &mut s.foes[0].person;
-                (p.slot, p.pos) = (slot, at);
-            }
-        }
-        // The ring far out of range.
-        "nav-gate" => {
-            *s = Sim::hunt(&design, 7, 0, false);
-            s.truce = 1e9;
-            use nominal::sensors::{Key, Page};
-            let nav = s.ship.pods[0].mount.nav.expect("a radar");
-            s.pos = nav.seat;
-            s.head = nav.view();
-            s.mode = Mode::Console(Role::Nav);
-            s.press(Key::Page(Page::Radar));
-            let gate = s.job.as_ref().unwrap().gate;
-            s.flight.pos = gate + Vec3::new(-0.8, -0.3, 0.6) * 5000.;
-            let at = s.flight.pos + Vec3::new(60., 40., -130.);
-            s.other.as_mut().unwrap().flight.pos = at;
-            s.step(Default::default());
-        }
-        // The pages of the sensor station, with a raider near and a room on fire.
-        "nav-rooms" | "nav-camera" | "nav-life" | "nav-locks" | "nav-vent" | "nav-ship"
-        | "nav-radar" => {
-            if matches!(view, "nav-life" | "nav-radar") {
-                *s = Sim::hunt(&design, 7, 0, false);
-            }
-            let nav = s.ship.pods[0].mount.nav.expect("a radar");
-            s.pos = nav.seat;
-            s.head = nav.view();
-            s.mode = Mode::Console(Role::Nav);
-            for _ in 0..30 {
-                s.step(Default::default());
-            }
-            use nominal::sensors::{Key, Page};
-            let rooms = s.rooms();
-            let room = rooms
-                .iter()
-                .copied()
-                .find(|r| !matches!(s.ship.pods[*r].system, System::Helm));
-            let room = room.unwrap_or(0);
-            if view == "nav-radar" {
-                s.press(Key::Page(Page::Radar));
-                s.press(Key::Turn);
-                if let Some(o) = &mut s.other {
-                    o.flight.pos = s.flight.pos + Vec3::new(60., 120., -130.);
-                }
-            } else if view == "nav-life" {
-                s.press(Key::Page(Page::Radar));
-            } else {
-                let c = s.ship.pods[room].center + Vec3::new(0.5, -4., 0.5);
-                if let Some(at) = s.hull.pick_within(c, Vec3::new(0.4, -1., 0.3), 60.) {
-                    s.ignite(at - Vec3::new(0.4, -1., 0.3), Vec3::NEG_Y);
-                }
-                s.press(Key::Page(Page::Rooms));
-                s.press(Key::Room(room));
-                if view == "nav-locks" {
-                    for w in s.ways(room).iter().take(2) {
-                        s.press(Key::Lock(w.hatch));
-                    }
-                }
-                if view == "nav-ship" {
-                    s.press(Key::Zoom);
-                }
-                if view == "nav-vent" {
-                    s.press(Key::ShutAll);
-                    s.press(Key::Vent);
-                    s.press(Key::Vent);
-                }
-                if view == "nav-camera" {
-                    s.press(Key::View);
-                }
-            }
-            let wait = match view {
-                "nav-life" => 100,
-                "nav-vent" => 150,
-                _ => 300,
-            };
-            for _ in 0..wait {
-                s.step(Default::default());
             }
         }
         // The deck from behind the chairs, the bunks, and the way in from aft.
@@ -4156,7 +4116,7 @@ fn custom_view(
             station_view(s, &design, "hall");
             figures_view(game, view);
         }
-        "hall" | "hall-up" | "hall-gallery" | "station" | "station-aft" | "station-far" | "station-berth" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "parcels" | "parcels-hand" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
+        "hall" | "hall-up" | "hall-gallery" | "station" | "station-aft" | "station-far" | "station-berth" | "map-board" | "map-end" | "board" | "shop" | "parcels" | "parcels-hand" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         _ if view.starts_with("unit-") => station_view(s, &design, view),
@@ -5297,11 +5257,13 @@ fn main() {
             }
             s.ship.solve(0.);
         }
+        let timed = a.iter().any(|x| x == "--time");
+        app.world_mut().resource_mut::<Gpu>().reuse = timed;
         for _ in 0..arg(4, 12).clamp(1, 512) {
             app.update();
         }
         // How long the GPU takes for a picture while the view moves.
-        if a.iter().any(|x| x == "--time") {
+        if timed {
             let mut all: Vec<f32> = (0..40)
                 .map(|k| {
                     let turn = glam::Quat::from_rotation_y(if k % 2 == 0 { 0.001 } else { -0.001 });
