@@ -58,6 +58,8 @@ struct Game {
     streaks: Vec<[f32; 4]>,
     /// How everybody moves along, by their number.
     gaits: std::collections::HashMap<usize, Gait>,
+    /// Where the tools of the surgeons are.
+    tools: std::collections::HashMap<(usize, usize), Vec3>,
     /// What everybody that was seen wears, for arms and legs that came off them.
     coats: std::collections::HashMap<usize, (Livery, u32)>,
     /// Stand-ins for the people who are there, in test pictures.
@@ -1056,7 +1058,10 @@ impl Game {
         }
         balls.retain(|(_, b)| b.plate.at.distance(eye) < SEEN);
         balls.truncate(2);
-        let fixed = sticks.len() + balls.len();
+        let mut arms = s.surgeon_arms();
+        arms.retain(|a| a.root.at.distance(eye) < SEEN);
+        arms.truncate(4);
+        let fixed = sticks.len() + balls.len() + arms.len();
         let mut tags = s.tags();
         // What is in view has the first places, and then whatever is nearest. Things out of
         // view still show in pictures of cameras.
@@ -1099,6 +1104,35 @@ impl Game {
             a[3] = turn.to_array().map(f32::to_bits);
         }
         self.balls = lie;
+        let mut tools = std::collections::HashMap::new();
+        for (i, a) in arms.iter().enumerate() {
+            let was = self.tools.get(&(a.pod, a.side)).copied().unwrap_or(a.tip);
+            let share = dt.map_or(1., |dt| 1. - (-5. * dt).exp());
+            let mut tip = was + (a.tip - was) * share;
+            if tip.distance(a.tip) < 0.02 {
+                tip = a.tip;
+            }
+            tools.insert((a.pod, a.side), tip);
+            // The tool points at what it is for, and hangs down at rest.
+            let (out, up) = (a.root.out(), a.root.up);
+            let way = if a.busy { out } else { (out * 0.3 - up).normalize() };
+            let wrist = tip - way * 3.2;
+            let reach = nominal::medbay::REACH;
+            let to = wrist - a.root.at;
+            let wrist = a.root.at + to.clamp_length_max(2. * reach - 0.5);
+            let to = wrist - a.root.at;
+            let half = to.length() * 0.5;
+            // Elbows go up and to the sides.
+            let bend = up + a.root.right * (a.side as f32 * 2. - 1.) * 0.8 + out * 0.5;
+            let bend = bend.reject_from(to.normalize_or(out)).normalize_or(up);
+            let elbow = a.root.at + to * 0.5 + bend * (reach * reach - half * half).max(0.).sqrt();
+            let row = &mut rows[1 + 6 * (near.len() + sticks.len() + balls.len() + i)..];
+            row[0] = a.root.at.extend(7.).to_array().map(f32::to_bits);
+            row[1] = elbow.extend(a.busy as u8 as f32).to_array().map(f32::to_bits);
+            row[2] = wrist.extend(0.).to_array().map(f32::to_bits);
+            row[3] = (wrist + way * 3.2).extend(0.).to_array().map(f32::to_bits);
+        }
+        self.tools = tools;
         let mut leaning = std::collections::HashMap::new();
         for (i, (slot, w)) in sticks.iter().enumerate() {
             let key = (*slot, w.pod, w.turns);
@@ -2038,6 +2072,7 @@ fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> 
         streaks: Vec::new(),
         gaits: Default::default(),
         coats: Default::default(),
+        tools: Default::default(),
         lineup: Vec::new(),
         styles: Default::default(),
         notes: Vec::new(),

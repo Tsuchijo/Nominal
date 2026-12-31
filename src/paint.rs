@@ -703,6 +703,8 @@ impl Painter {
                 _ => t.on,
             };
             c.rect(b, r * u, fade(t.glass, 0.7));
+            let mending = health.mending == Some(p);
+            let ink = if mending { rgb(0x4FE08A, 1.) } else { ink };
             let gap = 3.5 * u;
             let (tall, wide) = (b.h - 2. * gap, b.w - 2. * gap);
             let level = Box2 { x: b.x + gap, y: b.y + gap + tall * (1. - left), w: wide, h: tall * left };
@@ -710,7 +712,15 @@ impl Painter {
                 let strong = if whole { 0.5 } else { 0.9 };
                 c.rect(level, (r - 3.) * u, fade(ink, strong));
             }
-            if useless {
+            if mending {
+                // Lines that go up over it.
+                for k in 0..3 {
+                    let up = (s.timer * 0.7 + k as f32 / 3.).fract();
+                    let line = Box2 { y: b.y + b.h - gap - tall * up - 1.5 * u, h: 3. * u, x: b.x + gap, w: wide };
+                    c.rect(line, 0., fade([0.8, 1., 0.88, 1.], 0.9 * (1. - up)));
+                }
+            }
+            if useless && !mending {
                 // Out of action, whatever is left.
                 let (m, n) = ([b.x + b.w * 0.5, b.y + b.h * 0.5], b.w.min(b.h) * 0.28);
                 for k in [-1., 1.] {

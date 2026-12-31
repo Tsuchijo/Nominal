@@ -224,6 +224,7 @@ crippled = 0.35         # A limb with less than this left is of no use
 bleed = 0.03            # Torso lost each second for each unit of harm
 clot = 0.0006           # How much bleeding lets up each second
 stump = 0.014            # The same for each lost limb, until a medkit stops it
+surgeon = 0.07           # Of one part healed each second in a medbay
 exposure = 0.05         # Lost each second in space without a suit
 flame = 0.16            # Lost each second in a fire
 insulated = 0.3         # Share of heat that a suit lets by

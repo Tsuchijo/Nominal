@@ -62,7 +62,7 @@ Equipment that goes inside rooms, in `interior.toml`, also has:
 | --- | --- |
 | `interior` | `true` to stand anywhere inside a plain room and nowhere else. Give it `mount = "large"`, and keep within 23 cells either way |
 | `upright` | `true` if it only stands against walls, with -z at the top |
-| `fixtures` | Consoles: `reactor unit`, `life unit`, `repair station`, `depot`, `weapons station`, `drone station`, `arm station`, `suit lockers` |
+| `fixtures` | Consoles: `reactor unit`, `life unit`, `repair station`, `medbay`, `depot`, `weapons station`, `drone station`, `arm station`, `suit lockers` |
 | `bulk` | Boxes that those take up, `[x, y, z, x, y, z]`, with y away from the wall. Drawn shapes and stores count by themselves |
 | `keep` | Boxes that must stay free in front, for whoever works there |
 
@@ -97,6 +97,7 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `floodlight` | `draw` |
 | `camera` | Feeds a screen at the helm. It looks out along its normal if it is a `CAMERA_DOME`, or else along the hull |
 | `repairstation` | `draw`, `heat`. Three repair bots |
+| `medbay` | `draw`, `heat`. Heals whoever stands in front of it |
 | `lifesupport` | `draw`, `heat`, `fuel`, `rooms` (how many it keeps in air). A `helm` with `rooms` does the same |
 | `lifesensor` | Shows where people are after a scan |
 | `dronebay` | Keeps and charges a drone, with `draw`. Give it a `cargo door` and a `drone cradle` |

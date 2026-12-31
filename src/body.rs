@@ -98,6 +98,8 @@ pub struct Health {
     /// What hurts now, for the visor.
     pub bare: bool,
     pub burning: bool,
+    /// The part that a surgeon is at work on.
+    pub mending: Option<Part>,
     /// What did it, in the end.
     pub cause: &'static str,
 }
@@ -113,6 +115,7 @@ impl Default for Health {
             pain: 0.,
             bare: false,
             burning: false,
+            mending: None,
             cause: "",
         }
     }
@@ -215,6 +218,17 @@ impl Health {
             *left = (*left + 0.5).min(1.);
         }
     }
+    /// Heal the first part that needs it, after closing every wound, and tell which it was.
+    pub(crate) fn mend(&mut self, amount: f32) -> Option<Part> {
+        let sore = |p: &Part| self.part(*p) < 1. && !self.severed(*p);
+        let part = PARTS.into_iter().find(sore).or(self.treatable().then_some(Part::Torso))?;
+        self.bleed = 0.;
+        self.open = [false; 6];
+        let left = &mut self.parts[part as usize];
+        *left = (*left + amount).min(1.);
+        self.mending = Some(part);
+        Some(part)
+    }
     /// Somebody looks after them, on the station. They have new arms and legs there too.
     pub(crate) fn rest(&mut self) {
         self.bleed = 0.;
@@ -237,6 +251,7 @@ impl Health {
     }
     /// One tick of everything that is not a hit.
     pub fn suffer(&mut self, a: Around, suited: bool) {
+        self.mending = None;
         self.pain = (self.pain - DT / ACHE).max(0.);
         self.daze = (self.daze - self.daze.clamp(0.2, 1.) * CLEAR * DT).max(0.);
         let stumps = self.open.iter().filter(|o| **o).count() as f32;

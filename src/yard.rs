@@ -280,6 +280,10 @@ pub fn assemble(design: &Design) -> Built {
                 add(Device::Bots, "BOTS", 9, draw, true);
                 circuits.last_mut().unwrap().row += 3;
             }
+            System::Medbay => {
+                add(Device::Medbay, "MEDBAY", 9, draw, true);
+                circuits.last_mut().unwrap().row += 4;
+            }
             System::Rcs => add(Device::Rcs, "THRUSTERS", 5, draw, true),
             System::Radiator => add(Device::Radiator, "RADIATORS", 6, draw, true),
             System::Evaporator => add(Device::Evaporator, "EVAPORATOR", 7, draw, false),
@@ -2548,6 +2552,33 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             }
             let (a, b) = (p.cell(IVec3::new(7, 21, -16)), p.cell(IVec3::new(16, 23, -7)));
             m.router = Some((a.min(b), a.max(b)));
+        }
+        "medbay" => {
+            // A white alcove with a lamp overhead, and cabinets on both sides.
+            p.rect([-18, -23, -23], [18, 23, -22], 1);
+            p.rect([-18, 18, -21], [18, 23, -14], 1);
+            p.rect([-18, 18, -13], [18, 23, -13], 5);
+            p.rect([-10, 17, -20], [10, 17, -15], 7);
+            for (l, r) in [(-18, -15), (15, 18)] {
+                p.rect([l, -23, -21], [r, 17, -17], 1);
+                p.rect([l, -23, -16], [r, 17, -16], 2);
+                for y in [-14, -4, 6] {
+                    p.rect([l, y, -16], [r, y, -16], 4);
+                }
+            }
+            p.rect([-14, -23, -21], [14, -20, -12], 3);
+            p.rect([-14, -20, -12], [14, -20, -12], 5);
+            // The rail that the arms hang from.
+            p.rect([-14, 9, -21], [14, 13, -20], 4);
+            p.rect([-14, 11, -19], [14, 11, -19], 2);
+            // A cross, and the lamps that show that it has power.
+            p.rect([-2, -13, -21], [2, 3, -21], 5);
+            p.rect([-8, -7, -21], [8, -3, -21], 5);
+            for x in [-12, 12] {
+                p.rect([x, -16, -21], [x, 4, -21], 11);
+            }
+            m.console = Some(p.cell(IVec3::new(0, 10, -21)));
+            m.surgeon = Some(plate(p, [0.5, 11.5, -18.], Vec3::Z));
         }
         "crafter arm" => {
             // From the top of the machine, over its rollers.

@@ -2009,7 +2009,9 @@ fn body(h: &mut Hud, s: &Sim) {
         );
     }
     // paint.rs shows how each part is.
-    if b.open.contains(&true) {
+    if let Some(p) = b.mending {
+        h.line(2, 14, 3, &format!(" HEALING   /   {} ", p.name()));
+    } else if b.open.contains(&true) {
         if s.timer % 0.6 < 0.4 {
             h.line(2, 14, 2, " HEAVY BLEEDING   /   USE A MEDKIT ");
         }

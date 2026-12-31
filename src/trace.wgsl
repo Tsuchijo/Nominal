@@ -454,9 +454,37 @@ fn trackball(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
     return Hit(o+d*t,basis*n,select(93u,92u,line),t,0u);
 }
 const BALL=vec2f(.55,1.9);
+// A bar with square sides from one place to another.
+fn strut(h:Hit,o:vec3f,d:vec3f,a:vec3f,b:vec3f,half:f32,m:u32)->Hit{
+    let long=length(b-a);let z=(b-a)/max(long,1e-3);
+    let x=normalize(cross(select(vec3f(0.,1.,0.),vec3f(1.,0.,0.),abs(z.y)>.9),z));
+    let basis=mat3x3f(x,cross(z,x),z);
+    let ray=transpose(basis)*d;let eye=transpose(basis)*(o-a);
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    let hit=slab(eye,inv,vec3f(-half,-half,0.),vec3f(half,half,long));
+    if(hit.w>=h.t){return h;}
+    return Hit(o+d*hit.w,basis*hit.xyz,m,hit.w,0u);
+}
+// An arm of the surgeon in a medbay: its shoulder, elbow, wrist and the end of its tool.
+fn surgeon(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
+    var h=nearest;
+    let a=w.at.xyz;let b=w.right.xyz;let c=w.up.xyz;let e=w.size.xyz;
+    let to=.5*(a+c)-o;let along=dot(to,d);
+    if(dot(to,to)-along*along>900.||along<-30.){return h;}
+    let z=vec3f(0.,1.6,0.);
+    h=strut(h,o,d,a-z,a+z,1.7,93u);
+    h=strut(h,o,d,a,b,1.05,99u);
+    h=strut(h,o,d,b-z*.9,b+z*.9,1.45,92u);
+    h=strut(h,o,d,b,c,.8,99u);
+    let way=normalize(e-c);
+    h=strut(h,o,d,c-way*.9,c+way*.9,1.15,93u);
+    h=strut(h,o,d,c,e-way*.7,.3,94u);
+    return strut(h,o,d,e-way*.7,e,.36,select(94u,96u,w.right.w>.5));
+}
 fn handle_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
         let w=handles.list[i];
+        if(w.at.w>6.5){return surgeon(h,o,d,w);}
         if(w.at.w>5.5){return button(h,o,d,w,i);}
         if(w.at.w>4.5){return trackball(h,o,d,w);}
         if(w.at.w>3.5){return paper(h,o,d,w,i);}

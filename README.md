@@ -466,6 +466,8 @@ Everything that flies through a ship can hit you, on whatever part of your body 
 
 Click with a MEDKIT in hand to patch yourself up, or look at your friend to patch them up. The station's deck heals you for free.
 
+A MEDBAY is a surgeon built into the wall of a room. Stand in front of it: it stops all bleeding at once, then heals one part of the body at a time, the head and the torso first. The figure on your visor shows which. It needs power, and it cannot bring back a lost arm or leg.
+
 ### Fire
 
 A hit on wiring or machinery can start a fire. It uses up the room's oxygen, heats everything in it, burns through wiring and consoles, and spreads. Hold an EXTINGUISHER on it: the spray goes out in a wide cone and gets around bunks and other furniture, but not through the walls between rooms. It pushes you back quite a bit. Or take its air away: shut the valve, or open the room to space.

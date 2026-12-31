@@ -329,3 +329,19 @@ draw = [
   { box = [-21, 0, -14, 20, 0, -14], m = "orange" },
   { box = [-21, 0, 13, 20, 0, 13], m = "orange" },
 ]
+
+# Heals whoever stands in front of it. See src/medbay.rs.
+[[module]]
+id = "MEDBAY"
+name = "MEDBAY"
+group = "INSIDE"
+note = "A SURGEON IN THE WALL THAT STOPS BLEEDING AND HEALS WHOEVER STANDS IN FRONT, ONE PART OF THE BODY AT A TIME"
+system = "medbay"
+mount = "large"
+interior = true
+upright = true
+fixtures = ["medbay"]
+bulk = [[-18, 0, -23, 18, 10, 23]]
+keep = [[-12, 11, -16, 12, 24, 16]]
+price = 6000
+stats = { mass = 1.5, draw = 0.5, heat = 0.1 }
