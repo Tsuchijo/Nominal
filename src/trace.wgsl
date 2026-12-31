@@ -1111,7 +1111,7 @@ fn at_visor(o:vec3f,d:vec3f,most:f32)->bool{
     for(var i=0u;i<u32(handles.info.y);i++){
         let ball=handles.people[i].visor;let to=o-ball.xyz;let b=dot(to,d);
         let inside=b*b-dot(to,to)+ball.w*ball.w;
-        if(handles.people[i].info.z>=.5&&inside>0.&&b<0.&&-b-sqrt(inside)<most){return true;}
+        if(helmeted(i)&&inside>0.&&b<0.&&-b-sqrt(inside)<most){return true;}
     }
     return false;
 }
