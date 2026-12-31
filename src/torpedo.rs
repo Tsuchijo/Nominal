@@ -177,7 +177,7 @@ impl Sim {
         }
         // With screens the television picture is on one of those.
         let nose = self.nose().filter(|_| !self.on_screens());
-        nose.or_else(|| self.onlook_view()).unwrap_or((self.pos, self.head))
+        nose.or_else(|| self.onlook_view()).unwrap_or((self.viewpoint(), self.head))
     }
     /// The view from the torpedo being steered.
     pub fn nose(&self) -> Option<(Vec3, Quat)> {

@@ -38,8 +38,11 @@ pub struct Item {
 impl Item {
     /// At rest and unsecured.
     pub fn new(kind: usize, pos: Vec3) -> Self {
+        Self::numbered(crate::track::serial(), kind, pos)
+    }
+    fn numbered(id: u32, kind: usize, pos: Vec3) -> Self {
         Self {
-            id: crate::track::serial(),
+            id,
             kind,
             pos,
             velocity: Vec3::ZERO,
@@ -101,6 +104,17 @@ impl Item {
         let half = (self.rotation.inverse() * up).abs().dot(size.as_vec3()) * 0.5 / fine;
         self.pos - up * (self.half() - half)
     }
+    /// The corners of the space that what is drawn takes up, whichever way it is turned.
+    pub fn space(&self, slots: &[Slot]) -> (Vec3, Vec3) {
+        let half = match crate::arms::model(self.spec(), self.boxed(slots)) {
+            Some((size, _, fine)) => size.as_vec3() * 0.5 / fine,
+            None => Vec3::splat(self.half()),
+        };
+        let turn = glam::Mat3::from_quat(self.rotation);
+        let far = turn.x_axis.abs() * half.x + turn.y_axis.abs() * half.y + turn.z_axis.abs() * half.z + 0.3;
+        let at = self.seen(slots);
+        (at - far, at + far)
+    }
     pub fn spec(&self) -> &'static ItemSpec {
         &catalog().items[self.kind]
     }
@@ -136,6 +150,13 @@ impl Slot {
         let size = catalog().items[kind].size;
         self.only.map_or(self.size >= size, |o| o.0 == kind)
     }
+}
+/// Where something would be secured.
+pub enum Place {
+    /// As it would lie in a slot.
+    Slot(Item),
+    /// The corners of the space it would fill.
+    Space(Vec3, Vec3),
 }
 /// What a click would do with the item in hand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -199,15 +220,55 @@ impl Sim {
             let (lo, hi) = self.piles[pile].place(i);
             return Some((lo.as_vec3(), (hi + 1).as_vec3(), None));
         };
-        let half = match crate::arms::model(item.spec(), item.boxed(&self.slots)) {
-            Some((size, _, fine)) => size.as_vec3() * 0.5 / fine,
-            None => Vec3::splat(item.half()),
+        let (lo, hi) = item.space(&self.slots);
+        Some((lo, hi, Some(i)))
+    }
+    /// Where what they hold would be secured: in the slot or on the stack in view, or on a
+    /// power port. What is on the back counts with empty hands.
+    pub fn place_ahead(&self) -> Option<Place> {
+        if self.mode != Mode::Suit || self.grab.is_some() {
+            return None;
+        }
+        let socket = |p: usize| self.unit_space(p).map(|(lo, hi)| Place::Space(lo, hi));
+        let stack = |pile: usize, at: usize| {
+            let (lo, hi) = self.piles[pile].place(at);
+            Place::Space(lo.as_vec3(), (hi + 1).as_vec3())
         };
-        // As far as it reaches, whichever way it is turned.
-        let turn = glam::Mat3::from_quat(item.rotation);
-        let far = turn.x_axis.abs() * half.x + turn.y_axis.abs() * half.y + turn.z_axis.abs() * half.z + 0.3;
-        let at = item.seen(&self.slots);
-        Some((at - far, at + far, Some(i)))
+        let hands = self.tool == Tool::Hands;
+        if let Some(c) = self.carry.filter(|_| hands) {
+            let kind = self.items.get(c)?.kind;
+            return match self.offer()? {
+                Offer::Stow(s) => Some(Place::Slot(self.ghost(kind, s))),
+                Offer::Stack(pile, at) => Some(stack(pile, at)),
+                Offer::Fit(p) => socket(p),
+                _ => None,
+            };
+        }
+        let kind = match self.tool {
+            Tool::Hands => self.back?.kind,
+            t => catalog().items.iter().position(|i| i.tool == Some(t))?,
+        };
+        if let Some(p) = self.free_socket().filter(|_| hands && catalog().items[kind].breather) {
+            return socket(p);
+        }
+        // Those come first.
+        if self.aimed_item().is_some() || self.crate_for(kind).is_some() || hands && self.aimed_stored().is_some() {
+            return None;
+        }
+        let slot = self.free_slot(kind);
+        if slot.is_none_or(|s| !self.through(s)) && catalog().items[kind].width <= crate::press::CUBE {
+            if let Some((pile, at)) = self.stack_ahead().filter(|(p, at)| self.vacant(self.piles[*p].place(*at))) {
+                return Some(stack(pile, at));
+            }
+        }
+        slot.map(|s| Place::Slot(self.ghost(kind, s)))
+    }
+    /// One of a kind as it would lie in a slot, only to look at. It takes no number, since
+    /// those have to stay the same on both computers.
+    fn ghost(&self, kind: usize, slot: usize) -> Item {
+        let mut item = Item::numbered(0, kind, Vec3::ZERO);
+        item.secure(slot, &self.slots[slot]);
+        item
     }
     /// The same, except for one of them.
     pub(crate) fn aimed_past(&self, not: Option<usize>) -> Option<usize> {

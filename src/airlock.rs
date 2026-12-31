@@ -3,8 +3,8 @@
 //! pressure, and then the air simply rushes out.
 use crate::{
     breach::Cabin,
-    hatch::{AIR, VACUUM},
-    life::LOW,
+    hatch::LAMP,
+    life::{Air, LOW},
     sim::{Sim, DT},
     switches::Work,
 };
@@ -41,6 +41,13 @@ impl Default for Lock {
     }
 }
 impl Cabin {
+    /// How the air in a pod is. With most of a wall gone it is as good as lost.
+    pub(crate) fn grade(&self, pod: usize) -> Air {
+        match self.open(pod) {
+            true => Air::Critical,
+            false => Air::of(self.air.pressure(pod)),
+        }
+    }
     /// Whether there is enough air in a pod for its lamps to say so.
     pub(crate) fn airy(&self, pod: usize) -> bool {
         self.air.pressure(pod) > self.air.settings.full * TELLS
@@ -85,16 +92,21 @@ impl Sim {
         let c = self.cabin.as_ref();
         !self.hatches[hatch].closing && c.is_some_and(|c| c.loaded(hatch))
     }
-    /// The lamps on the doors of every lock.
+    /// The light on every door, which shows on each side how the air is on the other.
     pub(crate) fn step_lamps(&mut self, cabin: &Cabin) {
-        for pod in 0..cabin.locks.len() {
-            if cabin.locks[pod].is_none() {
-                continue;
-            }
-            let color = if cabin.airy(pod) { AIR } else { VACUUM };
-            for (h, ..) in cabin.ways(pod) {
-                self.hatches[h].signal(color, &mut self.hull, &mut self.blueprint);
-            }
+        for h in 0..self.hatches.len() {
+            let grade = |k: f32| {
+                let d = &self.hatches[h];
+                let at = d.center.as_vec3() + 0.5 + glam::IVec3::AXES[d.axis].as_vec3() * k;
+                let air = match self.ship.tile_pod(at) {
+                    Some(p) => cabin.grade(p),
+                    // An airbridge is as good as a room.
+                    None => Air::of(cabin.bridge.filter(|b| b.0 == h).map_or(0., |b| b.1)),
+                };
+                air as u8
+            };
+            let color = LAMP + grade(-16.) + 3 * grade(16.);
+            self.hatches[h].signal(color, &mut self.hull, &mut self.blueprint);
         }
     }
     fn pump_power(&self) -> bool {
@@ -161,10 +173,12 @@ impl Sim {
         let pod = aimed.filter(|w| w.work == Work::Airlock)?.pod;
         self.cabin.as_ref()?.locks[pod].map(|_| pod)
     }
-    /// What the pressure switch in a pod is doing, and the seconds it has left.
-    pub fn airlock(&self, pod: usize) -> Option<(Phase, f32)> {
+    /// What the pressure switch in a pod is doing, the seconds it has left, and how much of
+    /// that is done.
+    pub fn airlock(&self, pod: usize) -> Option<(Phase, f32, f32)> {
         let c = self.cabin.as_ref()?;
-        Some((c.phase(pod)?, c.wait(pod)))
+        let (phase, air) = (c.phase(pod)?, c.air.pressure(pod) / c.air.settings.full);
+        Some((phase, c.wait(pod), if phase == Phase::Emptying { 1. - air } else { air }))
     }
     /// Whether the switch would let air in rather than pump it out.
     pub fn switch_fills(&self, pod: usize) -> bool {

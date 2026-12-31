@@ -686,7 +686,7 @@ impl Sim {
                 .iter()
                 .find(|g| g.pod == i)
                 .filter(|_| nav.is_none())
-                .map_or(nav.map_or(mount.facing, |n| n.facing), |g| g.orientation());
+                .map_or(nav.map_or(mount.facing, |n| n.view()), |g| g.orientation());
             self.glance = [0.; 2];
             self.pointer = [0.; 2];
             if r == Role::Arm {
@@ -725,12 +725,23 @@ impl Sim {
         }
         self.ship.solve(0.);
     }
+    /// Where the own view is from, and so what one aims from.
+    pub fn viewpoint(&self) -> Vec3 {
+        let nav = match self.mode {
+            Mode::Console(Role::Nav) => self.ship.pods.get(self.station).and_then(|p| p.mount.nav),
+            _ => None,
+        };
+        // Whoever looks around does so from the head, or they would see where their arms end.
+        let [x, y] = self.glance;
+        let back = (1. - x.hypot(y) / 0.4).clamp(0., 1.);
+        self.pos + nav.map_or(Vec3::ZERO, |n| n.facing * crate::ship::Nav::BACK * back)
+    }
     // Material IDs 15..18 are display glass.
     // Evaluate the exact intersection, rather than the center of the struck voxel.
     pub fn point(&self) -> Option<(u8, Vec3)> {
-        let d = self.aim();
-        let hit = self.hull.pick(self.pos, d)?;
-        if self.pos.distance(hit) > 44. {
+        let (d, eye) = (self.aim(), self.viewpoint());
+        let hit = self.hull.pick(eye, d)?;
+        if eye.distance(hit) > 44. {
             return None;
         }
         let m = self.hull.get(hit.floor().as_ivec3());
@@ -739,8 +750,8 @@ impl Sim {
         }
         let panel = self.panel_at(m, hit)?;
         let n = panel.normal();
-        let t = (panel.corner - self.pos).dot(n) / d.dot(n);
-        let p = self.pos + d * t;
+        let t = (panel.corner - eye).dot(n) / d.dot(n);
+        let p = eye + d * t;
         if t < 0. || !p.is_finite() || (p - hit).abs().max_element() > 0.501 {
             return None;
         }
@@ -1297,6 +1308,11 @@ impl Sim {
             }
             _ => return,
         };
+        // The eyes rest lower at the sensor station, with the body still upright.
+        let rest = match self.mode {
+            Mode::Console(Role::Nav) => -crate::ship::Nav::DOWN,
+            _ => 0.,
+        };
         let [x, y] = &mut self.glance;
         if free {
             *x = (*x - i.turn[0]).clamp(-1.9, 1.9);
@@ -1311,7 +1327,7 @@ impl Sim {
         } else {
             return;
         }
-        self.head = (base * Quat::from_rotation_y(*x) * Quat::from_rotation_x(*y)).normalize();
+        self.head = (base * Quat::from_rotation_y(*x) * Quat::from_rotation_x(*y + rest)).normalize();
     }
     /// One tick of the ship itself and of everything aboard but the crew.
     /// One tick of the ship in front. `crewed` says whether a player is on it.

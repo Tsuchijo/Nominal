@@ -135,10 +135,22 @@ impl Sim {
     }
     /// The item that R would change what is in hand for.
     pub fn trade_ahead(&self) -> Option<usize> {
+        self.trade_at(1)
+    }
+    /// The one that would go to a place on them.
+    pub fn trade_at(&self, place: usize) -> Option<usize> {
         if self.mode != Mode::Suit || self.grab.is_some() {
             return None;
         }
-        self.trade_for(1).ok().map(|t| t.0)
+        self.trade_for(place).ok().map(|t| t.0)
+    }
+    /// Name of what they would let go of.
+    pub fn in_hand(&self) -> Option<&'static str> {
+        let kind = match self.tool {
+            Tool::Hands => self.carry.map(|i| self.items[i].kind).or(self.back.map(|p| p.kind)),
+            t => catalog().items.iter().position(|i| i.tool == Some(t)),
+        };
+        kind.map(|k| catalog().items[k].name.as_str())
     }
     /// Take off or out what is in one of the places.
     fn take_from(&mut self, place: usize) -> Option<Item> {

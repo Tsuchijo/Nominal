@@ -477,10 +477,13 @@ impl Painter {
             }
             // Only the one in the middle comes from there.
             if let Some([x, y]) = hud.aim.filter(|_| overlay && !yard) {
-                self.crosshair(&mut c, [x * w, y * h], u);
+                self.pointer(&mut c, s, [x * w, y * h], u);
             }
             if overlay && !yard {
                 self.lists(&mut c, hud, u);
+                if words[256] != 0 && s.mirror.is_none() {
+                    self.bars(&mut c, hud, u);
+                }
             }
             return c;
         }
@@ -582,10 +585,33 @@ impl Painter {
             self.figure(&mut c, s, [30. * u, 28. * u], u);
         }
         if aim {
+            self.bars(&mut c, hud, u);
             let at = hud.aim.unwrap_or([0.5; 2]);
-            self.crosshair(&mut c, [at[0] * w, at[1] * h], u);
+            self.pointer(&mut c, s, [at[0] * w, at[1] * h], u);
         }
         c
+    }
+    /// Work that takes time, below the middle and above the line of messages: what it is,
+    /// and a bar under that.
+    fn bars(&mut self, c: &mut Canvas, hud: &Hud, u: f32) {
+        const TALL: f32 = 50.;
+        let t = theme();
+        for (k, bar) in hud.bars.iter().enumerate() {
+            let text = match bar.left {
+                Some(left) => format!("{}   {:.0} S", bar.name, left.max(0.).ceil()),
+                None => bar.name.clone(),
+            };
+            let wide = self.fonts.width(Face::Bold, &text, 19. * u);
+            let w = (wide + 32. * u).max(264. * u);
+            let y = 610. - k as f32 * (TALL + 5.);
+            let b = Box2 { x: c.snap((c.w - w) * 0.5), y: c.snap(y * u), w: w.round(), h: (TALL * u).round() };
+            c.rect(b, 0., t.plate);
+            // As much room above the letters as below the bar.
+            c.text(&mut self.fonts, Face::Bold, &text, 19. * u, b.x + b.w * 0.5, b.y + 18. * u, Align::Middle, t.text);
+            let slot = Box2 { x: b.x + 16. * u, y: b.y + 31. * u, w: b.w - 32. * u, h: 8. * u };
+            c.rect(slot, 0., [t.dim[0], t.dim[1], t.dim[2], t.dim[3] * 0.35]);
+            c.rect(Box2 { w: slot.w * bar.done, ..slot }, 0., t.on);
+        }
     }
     /// Small print at both sides, a name and a value on every line.
     fn lists(&mut self, c: &mut Canvas, hud: &Hud, u: f32) {
@@ -689,6 +715,29 @@ impl Painter {
             if hit > 0. {
                 c.rect(b, r * u, fade([1., 0.95, 0.88, 1.], 0.85 * hit));
             }
+        }
+    }
+    /// The crosshair, or an arrow on the glass of the sensor station.
+    fn pointer(&mut self, c: &mut Canvas, s: &Sim, [x, y]: [f32; 2], u: f32) {
+        if s.pointing().is_none() {
+            return self.crosshair(c, [x, y], u);
+        }
+        // Rows of a slanted head and a tail, over the same a little larger and dark.
+        let t = theme();
+        let tall = 26. * u;
+        for (rim, ink) in [(1.8 * u, [0., 0., 0., 0.9]), (0., t.on)] {
+            let at = |a: [f32; 2]| [x + a[0] * u, y + a[1] * u];
+            let step = 0.5 * u;
+            for k in 0..(tall / step) as i32 {
+                let down = (k as f32 + 0.5) * step / u;
+                // Straight along the left, and slanted along the right.
+                let right = if down < 16.5 { down * 0.73 } else { (22. - down) * 0.95 };
+                if down < 22. && right > 0. {
+                    let b = Box2 { x: x - rim, y: y + down * u - step * 0.5 - rim, w: right * u + 2. * rim, h: step + 2. * rim };
+                    c.rect(b, 0., ink);
+                }
+            }
+            c.line(at([5.2, 16.]), at([8.8, 24.5]), 3.6 * u + 2. * rim, ink);
         }
     }
     fn crosshair(&mut self, c: &mut Canvas, [x, y]: [f32; 2], u: f32) {

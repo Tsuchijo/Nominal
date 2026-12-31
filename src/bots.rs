@@ -3,7 +3,8 @@
 //! missing back in, with the same globs and cells as the sprayer and the repair tool.
 //! What they use comes off the shelves: a bot takes one canister or one hull plate at
 //! a time, and puts back what is left. They get everywhere that there is a way to
-//! through the ship, and never go outside. While there is nothing to mend they fill
+//! through the ship. To a room without air one at a time goes through an airlock and around
+//! the outside, so that no door has to open between it and people. While there is nothing to mend they fill
 //! the shelves from the crafter. They never open a door between air and space, and keep
 //! out of airlocks that are in use. With nothing else to do they bring supplies from the
 //! storage rooms, hangars and crates to the slots that are labelled for them. They hear
@@ -14,7 +15,7 @@ use crate::{
     asteroid::{ICE, METAL},
     index,
     items::Item,
-    life::LOW,
+    life::Air,
     modules::{System, Size},
     pack::{self, Pack},
     press::Tray,
@@ -36,6 +37,9 @@ const GIRTH: f32 = 2.6;
 /// From how far they work, and how far around the spot, in cells.
 const REACH: f32 = 27.;
 const WORK: i32 = 13;
+/// How far into a wall they work from outside. What is left of a hole there is on the
+/// cabin side, behind the foam that they have put in.
+const WALL: f32 = 20.;
 /// Seconds between passes, and cells of hull and of copper in each. Together they are
 /// a little faster than a person with the repair tool.
 const PASS: f32 = 0.1;
@@ -136,6 +140,17 @@ pub struct Bot {
     cleared: bool,
     /// The doors that it opened, to shut again.
     doors: Vec<usize>,
+    /// A way around the outside of the ship, if that is how it gets there.
+    walk: Option<Walk>,
+    /// Seconds until it looks for a way again.
+    pause: f32,
+}
+/// A trip through an airlock to a room that is open to space, or back in from there.
+#[derive(Clone, Copy)]
+struct Walk {
+    to: Vec3,
+    lock: BayLock,
+    out: bool,
 }
 /// Something that is missing.
 #[derive(Clone, Copy, Debug)]
@@ -246,7 +261,7 @@ fn full(spec: &crate::modules::ItemSpec) -> u32 {
         false => pack::FULL,
     }
 }
-/// A lock with a door to a hangar, and which hatch that is.
+/// A lock with a door to a hangar or straight outside, and which hatch that is.
 #[derive(Clone, Copy)]
 struct BayLock {
     pod: usize,
@@ -355,6 +370,8 @@ impl Sim {
                     worked: false,
                     cleared: false,
                     doors: Vec::new(),
+                    walk: None,
+                    pause: 0.,
                 });
             }
         }
@@ -470,6 +487,13 @@ impl Sim {
             }
         }
         self.shut_behind(b);
+        // Back in, so the next one may go.
+        if let Some(w) = b.walk {
+            let idle = !w.out || matches!(b.task, Task::Docked | Task::Wait);
+            if idle && !self.outdoors(b.pos) && self.room_of(b.pos) != Some(w.lock.pod) {
+                b.walk = None;
+            }
+        }
         if !self.bots_live(b.home) {
             // Without word from the station they stay where they are.
             b.velocity = Vec3::ZERO;
@@ -486,6 +510,10 @@ impl Sim {
                 }
                 if free {
                     b.task = self.next_task(k, b);
+                    // Not outside, where only one of them can be at a time.
+                    if b.task == Task::Wait && self.outdoors(b.pos) && !self.in_bay(b.pos) {
+                        b.task = Task::Home;
+                    }
                 }
             }
             Task::Home => {
@@ -507,9 +535,9 @@ impl Sim {
                     match self.fly_bot(k, b, front, 0.) {
                         Trip::Going => {}
                         // Close enough for the rest, in a straight line.
-                        Trip::There => b.pos += (front - b.pos).clamp_length_max(18. * DT),
+                        Trip::There if b.pos.distance(front) < 20. => b.pos += (front - b.pos).clamp_length_max(18. * DT),
                         // Shut in somewhere. It looks for a way again now and then.
-                        Trip::NoWay => {
+                        _ => {
                             self.hover(k, b);
                             (b.goal, b.stuck) = (Some(front), 0.);
                             b.wait += DT;
@@ -913,8 +941,6 @@ impl Sim {
                 return None;
             }
         }
-        // What is on its way to a shelf counts.
-        let moving: Vec<usize> = self.bots.all.iter().filter_map(|o| Some(o.load?.kind)).collect();
         let kinds = GOODS.map(|id| crate::modules::item(id).expect("in the catalog"));
         let goal = kinds.map(|k| self.depot.keep[k]);
         let made = |k: usize| {
@@ -922,7 +948,7 @@ impl Sim {
             trays.flat_map(|p| p.cubes.iter().flatten()).filter(|c| c.item.kind == k).count()
         };
         // On the tray of a crafter it is not put away yet.
-        let have = kinds.map(|k| self.in_stock(k) - made(k) + moving.iter().filter(|m| **m == k).count());
+        let have = kinds.map(|k| self.in_stock(k) - made(k));
         if (0..GOODS.len()).all(|g| have[g] >= goal[g]) {
             self.press.want = None;
             return None;
@@ -1062,6 +1088,17 @@ impl Sim {
         let mut coming: Vec<usize> = others.iter().filter_map(kind_of).collect();
         let loads = self.bots.all.iter().enumerate().filter(|(n, _)| *n != k);
         coming.extend(loads.filter_map(|(_, o)| Some(o.load?.kind)));
+        // So is what the crew uses or has just let go of: a slot stays free for that until
+        // it is used up.
+        let hands = self.hands();
+        let new = self.items.iter().enumerate().filter(|(n, i)| {
+            !at_rest(i) && (hands.contains(&Some(*n)) || self.ship.tile_pod(i.pos).is_some())
+        });
+        coming.extend(new.map(|(_, i)| i.kind));
+        if self.slot == 0 {
+            let all = (0..crate::modules::catalog().items.len()).filter(|k| crate::labels::supply(*k));
+            coming.extend(all.flat_map(|k| std::iter::repeat_n(k, self.worn(k))));
+        }
         // Rooms that people use come before the storage rooms.
         let mut gaps: Vec<(bool, f32, usize)> = (0..self.slots.len())
             .filter_map(|s| Some((s, self.label(s).filter(|k| crate::labels::supply(*k))?)))
@@ -1235,6 +1272,8 @@ impl Sim {
                 (near || !self.lock_way(inside, mid, l).is_empty()) && !self.bay_way(mid, outside, l, true).is_empty()
             }),
         };
+        // Damage in a room without air can be got at from outside.
+        let there = there || !bay && self.outing(b, at).is_some();
         if !there {
             self.bots.cut_off.push((at, RETRY));
         }
@@ -1272,9 +1311,9 @@ impl Sim {
                 Task::Fetch(id) => self.items.iter().any(|i| i.id == id && self.in_bay(i.pos)),
                 _ => false,
             };
-            there || self.in_bay(o.pos) || lock.is_some() && self.ship.tile_pod(o.pos) == lock
+            there || o.walk.is_some() || self.in_bay(o.pos) || lock.is_some() && self.ship.tile_pod(o.pos) == lock
         };
-        self.in_bay(b.pos) || !self.bots.all.iter().enumerate().any(|(n, o)| n != k && out(o))
+        self.in_bay(b.pos) || b.walk.is_some() || !self.bots.all.iter().enumerate().any(|(n, o)| n != k && out(o))
     }
     /// The nearest lock between the rooms and a hangar that is whole.
     fn bay_lock(&self, from: Vec3) -> Option<BayLock> {
@@ -1334,9 +1373,13 @@ impl Sim {
     /// The part of a trip between the rooms and a hangar that has to do with the lock:
     /// None if there is nothing of the kind to do now.
     fn pass_lock(&mut self, k: usize, b: &mut Bot, to: Vec3) -> Option<Trip> {
-        let here = self.ship.tile_pod(b.pos);
-        let l = self.bay_lock(b.pos)?;
-        let (within, out, bay) = (here == Some(l.pod), self.in_bay(b.pos), self.in_bay(to));
+        let (l, within, out, bay) = match b.walk {
+            Some(w) => (w.lock, self.room_of(b.pos) == Some(w.lock.pod), self.outdoors(b.pos), w.out),
+            None => {
+                let l = self.bay_lock(b.pos)?;
+                (l, self.ship.tile_pod(b.pos) == Some(l.pod), self.in_bay(b.pos), self.in_bay(to))
+            }
+        };
         if within {
             let ready = if bay { self.lock_dry(l) } else { self.lock_wet(l) };
             // In a lock that has lost its air for good there is nothing to wait for.
@@ -1374,7 +1417,149 @@ impl Sim {
         b.goal = None;
         Some(Trip::Going)
     }
+    /// The room that a place is in, if it is not outside of the hull.
+    fn room_of(&self, at: Vec3) -> Option<usize> {
+        self.cabin.as_ref()?.at(at)
+    }
+    /// Whether the air of a room gets out into space, or it never has any.
+    fn airless(&self, pod: usize) -> bool {
+        let c = self.cabin.as_ref();
+        c.is_some_and(|c| !c.air.holds(pod) || c.grade(pod) == Air::Critical && c.holes.iter().any(|h| h.pod == pod))
+    }
+    /// Whether a place is outside, or in a room that is open to space.
+    fn outdoors(&self, at: Vec3) -> bool {
+        self.cabin.is_some() && self.room_of(at).is_none_or(|p| self.airless(p))
+    }
+    /// Airlocks that lead out, the nearest first.
+    fn hull_locks(&self, from: Vec3) -> Vec<BayLock> {
+        let Some(c) = &self.cabin else { return Vec::new() };
+        let works = |i: usize| !self.hatches[i].dead && !self.hatches[i].sealed() && c.bridge.is_none_or(|b| b.0 != i);
+        let all = (0..c.locks.len()).filter(|p| c.locks[*p].is_some() && c.air.holds(*p) && !c.dump[*p]);
+        let all = all.filter(|p| self.ship.pods[*p].mount.cradle.is_none() && c.holes.iter().all(|h| h.pod != *p || h.radius <= 0.));
+        let mut all: Vec<BayLock> = all
+            .filter_map(|pod| {
+                let ways = c.ways(pod);
+                let outer = ways.iter().find(|w| w.1.is_none() && works(w.0))?.0;
+                ways.iter().any(|w| w.1.is_some() && works(w.0)).then_some(BayLock { pod, outer })
+            })
+            .collect();
+        let far = |l: &BayLock| self.ship.pods[l.pod].center.distance(from);
+        all.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        all
+    }
+    /// How to get around the outside to a place that there is no way to through the rooms,
+    /// or back in from there.
+    fn outing(&self, b: &Bot, to: Vec3) -> Option<Walk> {
+        if !self.bots.orders.vacuum || self.in_bay(to) {
+            return None;
+        }
+        let c = self.cabin.as_ref()?;
+        let from = self.start(b);
+        let out = self.ship.tile_pod(to).is_some_and(|p| self.airless(p) || c.grade(p) == Air::Critical);
+        let away = self.outdoors(from);
+        if !away && !out {
+            return None;
+        }
+        let near = if out { REACH } else { 0. };
+        let mid = |l: &BayLock| self.ship.pods[l.pod].center;
+        // The way back may be a long one, but there has to be one.
+        self.hull_locks(if away { from } else { to }).into_iter().take(3).find_map(|lock| {
+            let there = match (away, out) {
+                (true, true) => !self.outer_way(from, to, near, lock).is_empty(),
+                (true, false) => !self.outer_way(from, mid(&lock), 0., lock).is_empty() && !self.lock_way(to, mid(&lock), lock).is_empty(),
+                _ => !self.lock_way(from, mid(&lock), lock).is_empty() && !self.outer_way(mid(&lock), to, near, lock).is_empty(),
+            };
+            there.then_some(Walk { to, lock, out })
+        })
+    }
+    /// A way from an airlock over the hull and through holes in it, up to where there is a
+    /// clear view of `to` from `near` cells away, or right there with 0.
+    fn outer_way(&self, from: Vec3, to: Vec3, near: f32, l: BayLock) -> Vec<Vec3> {
+        const STEP: i32 = 8;
+        let _t = crate::watch::time(crate::watch::Part::Routes);
+        let spot = |c: IVec3| (c * STEP + STEP / 2).as_vec3();
+        let door = self.hatches[l.outer].center.as_vec3() + 0.5;
+        let axis = self.hatches[l.outer].axis;
+        // No farther from the ship than it takes to get around it.
+        let ends = self.bots.bricks.iter().map(|b| crate::brick_origin(*b as usize));
+        let (lo, hi) = ends.fold((IVec3::MAX, IVec3::MIN), |(lo, hi), b| (lo.min(b), hi.max(b)));
+        let (lo, hi) = (lo / STEP - 3, hi / STEP + 4);
+        let open = |c: IVec3| {
+            let p = spot(c);
+            let d = (p - door).abs();
+            let gate = d[axis] < 9. && d.max_element() < 12.;
+            // A bot in the middle of a brick stays within it.
+            c.cmpge(lo).all() && c.cmple(hi).all()
+                && (gate || !crate::inside(c * STEP) || self.hull.counts[index(c * STEP) / CELLS] == 0 || !self.hull.solid_at(p, GIRTH + 1.))
+                && self.room_of(p).is_none_or(|r| r == l.pod || self.airless(r))
+        };
+        let there = |p: Vec3| {
+            let (off, far) = (to - p, p.distance(to));
+            match near > 0. {
+                true => far < near - 3. && self.hull.pick_within(p, off, (far - WALL).max(0.)).is_none() && self.room_of(p) != Some(l.pod),
+                false => far < 9.,
+            }
+        };
+        let left = |c: IVec3| (((spot(c) - to).abs().element_sum() - near * 1.8).max(0.) / STEP as f32) as i32;
+        let n = (from / STEP as f32).floor().as_ivec3();
+        let around = (-2..=2).flat_map(|z| (-2..=2).flat_map(move |y| (-2..=2).map(move |x| n + IVec3::new(x, y, z))));
+        let start = around
+            .filter(|c| open(*c) && self.hull.pick_within(from, spot(*c) - from, spot(*c).distance(from)).is_none())
+            .min_by(|a, b| spot(*a).distance(from).total_cmp(&spot(*b).distance(from)));
+        let Some(start) = start else { return Vec::new() };
+        // Where each was reached from, and in how many steps.
+        let wide = hi - lo + 1;
+        let place = |c: IVec3| {
+            let c = c - lo;
+            (c.x + wide.x * (c.y + wide.y * c.z)) as usize
+        };
+        let mut came = vec![(IVec3::ZERO, i32::MAX); wide.element_product() as usize];
+        came[place(start)] = (start, 0);
+        // The most promising first. Numbers break ties, the same on every computer.
+        let mut queue = std::collections::BinaryHeap::from([std::cmp::Reverse((left(start), 0, start.to_array()))]);
+        while let Some(std::cmp::Reverse((_, gone, c))) = queue.pop() {
+            let c = IVec3::from(c);
+            if came[place(c)].1 < gone {
+                continue;
+            }
+            if there(spot(c)) {
+                let mut all = vec![c];
+                let mut c = c;
+                while c != start {
+                    c = came[place(c)].0;
+                    all.push(c);
+                }
+                all.reverse();
+                // Only the turns matter.
+                let turn = |k: usize| k == 0 || k + 1 == all.len() || all[k + 1] - all[k] != all[k] - all[k - 1] || k % 6 == 0;
+                return (0..all.len()).filter(|k| turn(*k)).map(|k| spot(all[k])).collect();
+            }
+            for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
+                let q = c + d;
+                let within = q.cmpge(lo).all() && q.cmple(hi).all();
+                if within && came[place(q)].1 > gone + 1 && open(q) {
+                    came[place(q)] = (c, gone + 1);
+                    queue.push(std::cmp::Reverse((gone + 1 + left(q), gone + 1, q.to_array())));
+                }
+            }
+        }
+        Vec::new()
+    }
+    /// The next part of a trip.
+    fn bot_trip(&self, b: &Bot, from: Vec3, to: Vec3, near: f32) -> Vec<Vec3> {
+        if let Some(w) = b.walk {
+            let within = self.room_of(from) == Some(w.lock.pod);
+            if if within { w.out } else { self.outdoors(from) } {
+                return self.outer_way(from, to, near, w.lock);
+            }
+        }
+        self.bot_way(from, to)
+    }
     fn bot_way(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
+        // Not through the wall from outside.
+        if self.cabin.is_some() && self.room_of(from).is_none() && !self.in_bay(from) {
+            return Vec::new();
+        }
         let lock = self.bay_lock(from);
         if let Some(l) = lock.filter(|_| self.in_bay(from) || self.in_bay(to)) {
             return self.bay_way(from, to, l, false);
@@ -1383,49 +1568,103 @@ impl Sim {
         let enters = |p: usize| here == Some(p) || self.cabin.as_ref().is_none_or(|c| !c.shunned(p));
         self.way(from, to, (GIRTH + 1., 3), |i| self.bot_door(i), enters)
     }
-    /// Whether they may go through a door. Never from air into a room that is open to
-    /// space, and into others without air only if they are told to.
+    /// Whether they may go through a door. Low air behind it is all right, if they are
+    /// told to. A room where it is critical would take the air out of the next one, so
+    /// they go around the outside. Only without an airlock to do that they use the door,
+    /// if nobody is there and most of the walls still stand.
     fn bot_door(&self, i: usize) -> bool {
         if self.hatches[i].outer {
             return false;
         }
         let Some(c) = &self.cabin else { return true };
         let sides = self.beside(i);
-        let airy = |p: &usize| c.air.pressure(*p) >= LOW;
-        let lets = !sides.iter().any(|p| c.shunned(*p));
-        let safe = !sides.iter().any(|p| c.open(*p)) || !sides.iter().any(airy);
-        lets && safe && (self.bots.orders.vacuum || sides.iter().all(airy))
+        if sides.iter().any(|p| c.shunned(*p)) {
+            return false;
+        }
+        let bad = |p: &&usize| c.grade(**p) == Air::Critical;
+        let safe = || match sides.iter().any(|p| c.open(*p)) || !self.hull_locks(Vec3::ZERO).is_empty() {
+            true => false,
+            false => {
+                let shares: Vec<usize> = sides.iter().filter(|p| !bad(p)).flat_map(|p| [vec![*p], c.reach(*p)].concat()).collect();
+                self.crowd().all(|p| self.ship.tile_pod(p).is_none_or(|p| !shares.contains(&p)))
+            }
+        };
+        match sides.iter().filter(bad).count() {
+            0 => self.bots.orders.vacuum || sides.iter().all(|p| c.grade(*p) == Air::Good),
+            n => self.bots.orders.vacuum && (n == sides.len() || safe()),
+        }
     }
     /// Fly on toward a place, until there is a clear view of it from `near` cells away.
     /// With 0 for that it goes as close as it can. Between the rooms and a hangar that
     /// takes a lock.
     fn fly_bot(&mut self, k: usize, b: &mut Bot, to: Vec3, near: f32) -> Trip {
-        match self.pass_lock(k, b, to) {
+        if b.pause > 0. {
+            b.pause -= DT;
+            self.hover(k, b);
+            return Trip::Going;
+        }
+        if let Some(w) = b.walk {
+            // It goes somewhere else now, or there is air again.
+            let aired = self.ship.tile_pod(to).is_some_and(|p| self.cabin.as_ref().is_some_and(|c| c.grade(p) != Air::Critical));
+            if w.to.distance(to) > 12. || w.out && aired {
+                // One that is in the lock right now has to get out of there either way.
+                let within = self.room_of(b.pos) == Some(w.lock.pod);
+                b.walk = within.then_some(Walk { to, out: !aired && !self.in_bay(to), ..w });
+                b.stop();
+            }
+        }
+        let trip = match self.pass_lock(k, b, to) {
             Some(t) => t,
             None => self.fly_to(k, b, to, near),
+        };
+        if trip != Trip::NoWay {
+            return trip;
         }
+        if b.walk.take().is_some() {
+            return trip;
+        }
+        // Not through the rooms, but maybe around the outside. One at a time, as for hangars.
+        let Some(walk) = self.outing(b, to) else { return trip };
+        b.stop();
+        match self.may_leave(k, b) {
+            true => b.walk = Some(walk),
+            false => b.pause = 1.,
+        }
+        Trip::Going
+    }
+    /// Whether something at `at` keeps a door from shutting.
+    fn in_doorway(&self, at: Vec3) -> bool {
+        (0..self.hatches.len()).any(|i| !self.hatches[i].dead && self.within_door(i, at))
+    }
+    fn within_door(&self, i: usize, at: Vec3) -> bool {
+        let h = &self.hatches[i];
+        let d = (at - h.center.as_vec3() - 0.5).abs();
+        d[h.axis] < 12. && d.max_element() < 26.
     }
     fn fly_to(&mut self, k: usize, b: &mut Bot, to: Vec3, near: f32) -> Trip {
         let far = b.pos.distance(to);
         let clear = |s: &Sim| {
             let way = (to - b.pos).normalize_or_zero();
-            s.hull.pick_within(b.pos, way, (far - 7.).max(0.)).is_none()
+            let deep = if b.walk.is_some_and(|w| w.out) { WALL } else { 7. };
+            s.hull.pick_within(b.pos, way, (far - deep).max(0.)).is_none()
         };
         let docked = self.bot_bay(b.home, b.bay).is_some_and(|q| q.0.distance(b.pos) < 12.);
-        if near > 0. && far < near && !docked && clear(self) {
+        // Not from a doorway, where it would keep the door open.
+        let ready = near > 0. && far < near && !docked && clear(self);
+        if ready && !self.in_doorway(b.pos) {
             self.hover(k, b);
             return Trip::There;
         }
         if b.goal.is_none_or(|g| g.distance(to) > 12.) || b.stuck > 1.2 {
             let from = self.start(b);
-            b.path = self.bot_way(from, to);
+            b.path = self.bot_trip(b, from, to, near);
             if from != b.pos && !b.path.is_empty() {
                 b.path.insert(0, from);
             }
             b.goal = Some(to);
             b.stuck = 0.;
             if b.path.is_empty() {
-                return Trip::NoWay;
+                return if ready { Trip::There } else { Trip::NoWay };
             }
         }
         while b.path.first().is_some_and(|p| p.distance(b.pos) < 3.5) {
@@ -1515,9 +1754,9 @@ impl Sim {
     }
     /// Whether a door is that of a lock without air to a hangar, on its way through there.
     fn lets_out(&self, b: &Bot, i: usize) -> bool {
-        let l = self.bay_lock(b.pos).filter(|l| l.outer == i);
+        let l = b.walk.map(|w| w.lock).or_else(|| self.bay_lock(b.pos)).filter(|l| l.outer == i);
         let here = self.ship.tile_pod(b.pos);
-        l.is_some_and(|l| self.lock_dry(l) && (here == Some(l.pod) || self.in_bay(b.pos)))
+        l.is_some_and(|l| self.lock_dry(l) && (here == Some(l.pod) || self.in_bay(b.pos) || b.walk.is_some() && self.outdoors(b.pos)))
     }
     /// Whether a cell belongs to the leaf of a door.
     fn in_leaf(&self, i: usize, at: IVec3) -> bool {
@@ -1534,7 +1773,9 @@ impl Sim {
         doors.retain(|&i| {
             let c = self.hatches[i].center.as_vec3() + 0.5;
             let bots = self.bots.places().into_iter();
-            let near = bots.chain(self.crowd()).any(|p| p.distance(c) < 32.);
+            // Next to a leak it only stays open for whoever is right in it.
+            let leaks = self.cabin.as_ref().is_some_and(|c| self.beside(i).iter().any(|p| c.grade(*p) != Air::Good || c.holes.iter().any(|h| h.pod == *p)));
+            let near = bots.chain(self.crowd()).any(|p| if leaks { self.within_door(i, p) } else { p.distance(c) < 32. });
             let on = b.path.iter().take(3).any(|p| p.distance(c) < 32.);
             if near || on {
                 return true;

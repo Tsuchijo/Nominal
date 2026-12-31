@@ -15,6 +15,23 @@ use crate::{
 };
 /// Below this a pod gives a warning, in atmospheres.
 pub const LOW: f32 = 0.15;
+/// How the air is somewhere, as the lights on doors tell it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Air {
+    Good,
+    /// Low, but one can still breathe.
+    Bad,
+    Critical,
+}
+impl Air {
+    pub fn of(pressure: f32) -> Self {
+        match pressure {
+            p if p >= LOW => Air::Good,
+            p if p >= crate::locker::THIN => Air::Bad,
+            _ => Air::Critical,
+        }
+    }
+}
 /// Valves on one page of the panel, and the row they start on.
 pub const PAGE: usize = 17;
 pub const TOP: usize = 5;
@@ -53,8 +70,8 @@ impl Supply {
             Supply::Short => "SHORT",
             Supply::Open => "OPEN",
             Supply::Backup => "SPARE",
-            Supply::Pumped => "PUMPED",
-            Supply::Vented => "VENTED",
+            Supply::Pumped => "PUMP",
+            Supply::Vented => "VENT",
         }
     }
 }
@@ -116,6 +133,11 @@ fn trouble(ship: &Ship, plant: usize) -> Option<&'static str> {
     (fuel <= 1e-6).then_some("NO FUEL")
 }
 impl Sim {
+    /// A pressure as a share of what is usual aboard, in percent.
+    pub fn air_share(&self, pressure: f32) -> u32 {
+        let full = self.cabin.as_ref().map_or(0.2, |c| c.air.settings.full);
+        (pressure / full * 100.).round() as u32
+    }
     /// One tick of every plant aboard.
     pub(crate) fn replenish(&mut self, cabin: &mut Cabin) {
         let plants: Vec<usize> = (0..self.ship.pods.len())

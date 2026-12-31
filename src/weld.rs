@@ -91,6 +91,8 @@ pub struct Weld {
     /// Damaged cells left within reach of the aim, and those of them that are copper.
     pub todo: u32,
     pub cut: u32,
+    /// The most there was to do since the torch was lit.
+    most: u32,
     wait: f32,
     /// Work done since the last full check of the ship, and whether foam that may
     /// have been holding something came off.
@@ -110,6 +112,7 @@ impl Default for Weld {
             arc: None,
             todo: 0,
             cut: 0,
+            most: 0,
             wait: 0.,
             worked: false,
             cleared: false,
@@ -120,6 +123,10 @@ impl Weld {
     /// Percent of the wire left, if copper takes any.
     pub fn spool(&self) -> Option<u32> {
         (self.wire_use > 0).then(|| (self.wire * 100).div_ceil(SPOOL))
+    }
+    /// How much of that is done, from 0 to 1.
+    pub fn done(&self) -> f32 {
+        1. - self.todo as f32 / self.most.max(1) as f32
     }
     /// Seconds to finish what is in reach. Both kinds of work go on at once.
     pub fn time(&self) -> u32 {
@@ -266,6 +273,7 @@ impl Sim {
         if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Weld {
             w.arc = None;
             w.wait = 0.;
+            w.most = 0;
             if w.chips.is_empty() {
                 self.inspect_work(w);
             }
@@ -285,6 +293,7 @@ impl Sim {
         let taken = |c: IVec3| w.chips.iter().any(|p| p.to == c);
         let Found { plate, copper, mut foam, todo, cut, blocked } = self.damage_near(at, WORK, taken);
         (w.todo, w.cut) = (todo, cut);
+        w.most = w.most.max(todo);
         if !plate.is_empty() || !copper.is_empty() {
             // Running out of one does not hold up the other.
             let wire = w.wire.checked_div(w.wire_use).unwrap_or(u32::MAX);

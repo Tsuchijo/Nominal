@@ -356,7 +356,7 @@ impl Sim {
         let d = self.aim();
         self.mode == Mode::Console(Role::Nav)
             && self.balls().iter().any(|b| {
-                let to = b.plate.at + b.plate.out() * BALL.0 - self.pos;
+                let to = b.plate.at + b.plate.out() * BALL.0 - self.viewpoint();
                 let along = to.dot(d);
                 along > 0. && along < REACH && to.distance(d * along) < BALL.1 * 1.3
             })
@@ -382,12 +382,12 @@ impl Sim {
         if self.mode != Mode::Suit && !self.looking() && !nav {
             return None;
         }
-        let d = self.aim();
-        let wall = self.hull.pick(self.pos, d);
-        let far = wall.map_or(REACH, |h| self.pos.distance(h).min(REACH)) + 0.1;
+        let (d, eye) = (self.aim(), self.viewpoint());
+        let wall = self.hull.pick(eye, d);
+        let far = wall.map_or(REACH, |h| eye.distance(h).min(REACH)) + 0.1;
         let near = self.switches().into_iter();
         let near = near.filter(|w| !nav || matches!(w.work, Work::Sensor(_)));
-        let near = near.filter_map(|w| Some((w.meet(self.pos, d).filter(|t| *t < far)?, w)));
+        let near = near.filter_map(|w| Some((w.meet(eye, d).filter(|t| *t < far)?, w)));
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
     }
     /// The desk whose hand controller somebody on foot looks at, which is a way to take a

@@ -2291,18 +2291,18 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             p.rect([74, -14, 0], [84, -14, 39], 4);
             // A tray over the lap, with a keypad for the left hand and a trackball for
             // the right one. It stays below the view of the glass.
-            p.rect([75, -13, 9], [77, -11, 32], 3);
-            p.rect([67, -10, 8], [76, -10, 33], 3);
-            p.rect([67, -11, 8], [68, -11, 33], 4);
+            p.rect([75, -13, 9], [80, -12, 32], 3);
+            p.rect([71, -11, 8], [80, -11, 33], 3);
+            p.rect([71, -12, 8], [72, -12, 33], 4);
             let turn = |v: Vec3| p.basis.vector(v).normalize();
             let lean = |x: f32, z: f32| {
                 let (out, up) = (Vec3::new(-0.2, 0.98, 0.), Vec3::new(0.98, 0.2, 0.));
-                Plate::new(p.point(Vec3::new(x, -8.3, z)), turn(out), turn(up))
+                Plate::new(p.point(Vec3::new(x, -9.3, z)), turn(out), turn(up))
             };
-            let keys = lean(71.5, 14.5);
+            let keys = lean(75.2, 14.5);
             let top = Plate { at: keys.at + keys.up * 3.6, ..keys };
             m.keypad = Some(Board { top, wide: 9.6, tall: 7.2, columns: 3 });
-            m.ball = Some(lean(71.5, 26.5));
+            m.ball = Some(lean(75.2, 26.5));
             p.rect([59, -23, 17], [63, -15, 22], 4);
             p.rect([54, -14, 13], [67, -13, 27], 3);
             p.rect([55, -12, 14], [66, -12, 26], 11);
@@ -2312,7 +2312,7 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             m.nav = display(p, 26, [82., 14., 4.], Vec3::Z).map(|panel| Nav {
                 panel,
                 console: p.cell(IVec3::new(86, 0, 20)),
-                seat: p.point(Vec3::new(61.5, 2.5, 20.5)),
+                seat: p.point(Vec3::new(62.5, 2.5, 20.5)),
                 facing: (p.basis.quat() * Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2))
                     .normalize(),
                 area: (ends[0].min(ends[1]), ends[0].max(ends[1])),
