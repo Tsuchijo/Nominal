@@ -166,8 +166,7 @@ fn pages(h: &mut Hud, s: &Sim, page: nominal::sensors::Page, at: usize) {
             if let Some(r) = s.run() {
                 all.push((1, r.systems[r.here].name.into()));
                 let next = r.dest.filter(|_| page == Page::System).map(|k| r.title(k));
-                let bound = r.bound.filter(|_| page == Page::Sector).map(|k| r.systems[k].name.into());
-                all.extend(next.or(bound).map(|n: String| (4, format!("NEXT  {n}"))));
+                all.extend(next.map(|n| (4, format!("NEXT  {n}"))));
             }
         }
         Page::Tactical => {
@@ -329,7 +328,7 @@ fn start(h: &mut Hud, s: &Sim, e: &Editor, chosen: usize, notes: &[(u32, String)
         parts::STARTERS,
     };
     // What sets her apart, and how much of it.
-    let known = ["ROBOT_ARM", "HANGAR", "CARGO_BAY", "DRONE_BAY", "POINT_DEFENSE"];
+    let known = ["ROBOT_ARM", "HANGAR", "COMPACTOR", "DRONE_BAY", "POINT_DEFENSE"];
     let mut all: Vec<(&str, u32)> = Vec::new();
     for m in e.design.modules() {
         if !m.system.weapon() && !known.contains(&m.id) {
@@ -393,11 +392,12 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     };
     // Names on the rooms, as many as there is space for.
     let mut used: Vec<(usize, usize, usize)> = Vec::new();
-    for ([x, y], name, marked) in e.tags() {
+    let tags = if e.leaving { Vec::new() } else { e.tags() };
+    for ([x, y], name, marked) in tags {
         let text = format!(" {name} ");
         let at = glam::Vec2::new((x * 9. / 16. + 1.) * 50., (y + 1.) * 28.);
         let (x, y) = ((at.x - text.len() as f32 * 0.5).round(), at.y.floor());
-        if x < 27. || x + text.len() as f32 > 72. || !(4. ..49.).contains(&y) {
+        if x < 34. || x + text.len() as f32 > 72. || !(4. ..49.).contains(&y) {
             continue;
         }
         let (x, y, end) = (x as usize, y as usize, x as usize + text.len());
@@ -417,7 +417,8 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     let find = match (e.typing, e.search.is_empty()) {
         (true, _) => format!(" / {}_", e.search),
         (_, false) => format!(" / {}", e.search),
-        _ => " /  SEARCH PARTS".into(),
+        _ if e.shelf().is_some() => " STOCK THIS SHELF         CR".into(),
+        _ => " /  SEARCH PARTS          CR".into(),
     };
     let style = if e.typing { 3 } else { 4 };
     h.line(PALETTE_X, editor::SEARCH_Y, style, &format!("{find:w$}"));
@@ -430,7 +431,7 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
                 let n = (0..all.len()).filter(|&i| all[i].group == name && e.offers(i)).count();
                 let open = e.search.is_empty() && g == e.open;
                 let mark = if open { '-' } else { '+' };
-                (1, format!(" {mark} {name:15}{n:>4} "))
+                (1, format!(" {mark} {name:22}{n:>4} "))
             }
             Line::Module(i) => {
                 let m = nominal::modules::all().nth(i).unwrap();
@@ -442,8 +443,16 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
                 let mark = if held { '>' } else { ' ' };
                 (
                     if held { 3 } else { 4 },
-                    format!("  {mark} {:16.16}{n:>3} ", m.name),
+                    format!("  {mark} {:16.16}{n:>3}{:>7} ", m.name, if e.free(m) { "FREE".into() } else { format!("{:.0}", m.cost) }),
                 )
+            }
+            Line::Back => (1, " <  BACK TO THE PARTS".into()),
+            Line::Item(k) => {
+                let n = e.shelf().map_or(0, |s| s.1.iter().filter(|i| **i as usize == k + 1).count());
+                let count = if n > 0 { format!("X{n}") } else { String::new() };
+                let cost = nominal::depot::cost(k).unwrap_or(0.);
+                let name = &catalog().items[k].name;
+                (if n > 0 { 3 } else { 4 }, format!("    {name:16.16}{count:>3}{cost:>7.0} "))
             }
         };
         h.line(PALETTE_X, PALETTE_Y + row, style, &format!("{text:w$.w$}"));
@@ -477,6 +486,7 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     side(h, 1, " THIS SHIP".into());
     let count = e.draft().modules().count();
     side(h, 4, format!(" {count:3} PARTS   {:6.0} T", s.mass));
+    side(h, 3, format!(" PRICE NEW  {:9.0} CR", e.draft().worth()));
     side(
         h,
         bad(short),
@@ -595,6 +605,10 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
             _ => m.name,
         };
         side(h, 1, format!(" {name}"));
+        side(h, 3, match e.free(m) {
+            true => " FREE    YOU HAVE ONE".into(),
+            false => format!(" COSTS      {:9.0} CR", m.cost),
+        });
     }
     if shown.is_some() {
         side(
@@ -647,11 +661,11 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
             side(h, 4, format!("   {}", e.design.title(other)));
         }
     }
-    if let Some(p) = e.magazine() {
-        side(h, 1, " KEYS CHANGE STOCK".into());
-        for (k, (n, name)) in p.iter().zip(["SLUG", "SHELL", "TORPEDO", "HEAVY"]).enumerate() {
-            side(h, 3, format!(" {}  {name:8} CASES {n:3}", k + 1));
-        }
+    if let Some((m, stock)) = e.shelf() {
+        let full: Vec<usize> = stock.iter().filter_map(|n| (*n as usize).checked_sub(1)).collect();
+        let cost: f32 = full.iter().filter_map(|k| nominal::depot::cost(*k)).sum();
+        side(h, 1, format!(" ON IT      {:4} OF {}", full.len(), nominal::parts::shelves(m).len()));
+        side(h, 3, format!(" STOCK      {cost:9.0} CR"));
     }
     // What the part under the mouse adds, placed or not.
     let draft = e.draft();
@@ -703,6 +717,13 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     }
     let ready = ready.is_ok();
     let more = editor::LOOKS.into_iter().filter(|_| e.workshop);
+    if e.leaving {
+        h.center(24, 2, " LEAVE THE SHIPYARD? ");
+        h.center(26, 4, " WHAT YOU CHANGED HERE WILL BE LOST ");
+        for (_, y, label, _) in editor::LEAVING {
+            h.center(y, 3, label);
+        }
+    }
     for (x, y, label, act) in editor::BUTTONS.into_iter().chain(more) {
         let style = match act {
             editor::Act::Launch if ready => 3,
@@ -724,12 +745,13 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
     if let Some(first) = broken.first() {
         h.center(51, 2, &format!(" {:.90} ", first.replace('\n', " ")));
     } else if !e.message.is_empty() {
-        h.center(51, 4, &format!(" {} ", e.message));
+        h.center(48, 4, &format!(" {} ", e.message));
     }
     h.center(
         53,
         4,
         match (e.inspect, e.close_up()) {
+            (true, true) if e.shelf().is_some() => " IN THE LIST:  CLICK ADD ONE    RIGHT CLICK TAKE ONE OFF        ON THE SHIP:  CLICK STEP BACK ",
             (true, true) => " CLICK STEP BACK    RIGHT CLICK REMOVE    DRAG ORBIT    WHEEL ZOOM    PICK A PART TO ADD ",
             (true, _) => " CLICK LOOK INSIDE    RIGHT CLICK REMOVE    DRAG ORBIT    WHEEL ZOOM    PICK A PART TO ADD ",
             _ => " CLICK PLACE    RIGHT CLICK REMOVE    DRAG ORBIT    UP / DOWN PICK PART    I INSPECT ",
@@ -809,7 +831,17 @@ fn drone(h: &mut Hud, s: &Sim) {
     };
     h.center(50, 3, &text);
     let far = s.drone_range(k);
-    h.center(48, 4, &format!(" {far:.0} M FROM THE SHIP   /   G   DOCK "));
+    let way = s.cradle_ahead();
+    let act = if way.is_some_and(|w| w.3) { "   /   G   DOCK " } else { " " };
+    h.center(48, 4, &format!(" {far:.0} M FROM THE SHIP{act}"));
+    if let Some((at, _, far, near)) = way {
+        if let Some((p, _)) = crate::radar::spot(s, at) {
+            let p = place(p);
+            if (1. ..99.).contains(&p.x) && (5. ..44.).contains(&p.y) {
+                h.point(p, if near { 3 } else { 4 }, format!("DOCK {far:.0} M"));
+            }
+        }
+    }
 }
 /// What can be done with the screen on the wall in the middle of the view.
 fn screen_keys(h: &mut Hud, s: &Sim, seated: bool) {
@@ -1159,7 +1191,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             None => yard(&mut h, s, e),
         }
         for (i, (style, text)) in notes.iter().enumerate() {
-            h.center(4 + 2 * i, *style, &format!(" {text} "));
+            // Over the lists at the sides, which are in the way further down.
+            let top = if e.first.is_some() { 4 } else { 1 };
+            h.center(top + 2 * i, *style, &format!(" {text} "));
         }
         return h;
     }
@@ -1369,7 +1403,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         h.center(51, 3, &format!(" HOLD TO FREE {name} "));
                     }
                 } else {
-                    h.center(51, 4, " AIM AT EQUIPMENT ON THE OUTSIDE OF A WRECK ");
+                    h.center(51, 4, " AIM AT EQUIPMENT OF A WRECK, INSIDE OR OUT ");
                 }
             } else if let Some(g) = s.grab {
                 let text = match (s.hopper_ahead(), s.hopper_takes(g.id)) {
@@ -1984,11 +2018,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.center(47, 4, " SPACE   PUSH OFF THE WAY YOU LOOK ");
     }
     people(&mut h, s);
+    let called = radio(&mut h, s);
     track(&mut h, s);
     body(&mut h, s);
     if s.remaining > 0. {
         // Out of the way of what somebody says.
-        let row = if s.talk.is_some() { 24 } else { 42 };
+        let row = if s.talk.is_some() || called { 24 } else { 42 };
         h.center(row, 2, &format!(" {} ", s.message))
     }
     h
@@ -2110,6 +2145,28 @@ fn people(h: &mut Hud, s: &Sim) {
         h.center(top + 2 * k, *style, &format!(" {text} "));
     }
     h.center(53, 4, " 1 TO 4   ANSWER       F   WALK AWAY ");
+}
+/// What is said on the radio once somebody has answered. Everyone hears it, but only
+/// whoever sits at the sensors has the answers, on the screen there. True if it is shown.
+fn radio(h: &mut Hud, s: &Sim) -> bool {
+    if s.help || s.paused || s.trip().is_some() || s.mode == Mode::Console(Role::Nav) {
+        return false;
+    }
+    let Some((who, (text, _))) = s.caller().zip(s.heard()) else { return false };
+    let mut all = vec![(3, format!("RADIO   /   {who}"))];
+    all.extend(wrap(text, 48).into_iter().map(|l| (1, l)));
+    // Above whatever is said face to face, and otherwise above the keys.
+    let end = match s.chatting() {
+        Some((_, text, answers)) => 48usize.saturating_sub(2 * (1 + wrap(text, 60).len() + answers.len())),
+        // The screens of a desk have more along their lower edge.
+        None if s.on_screens() => 40,
+        None => 46,
+    };
+    let top = end.saturating_sub(2 * all.len());
+    for (k, (style, text)) in all.iter().enumerate() {
+        h.center(top + 2 * k, *style, &format!(" {text} "));
+    }
+    true
 }
 /// What the job has brought in so far, and the way to and from it. True on the
 /// way, when there is nothing else to do.
@@ -2258,7 +2315,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         let o = &nominal::asteroid::ORES[k];
         h.center(row, 3, &format!(" {}   {:.0} CR A TONNE ", o.name, o.pay));
     }
-    if s.mode == Mode::Console(Role::Bridge) {
+    if s.mode == Mode::Console(Role::Bridge) && s.goal().is_some() {
         h.line(2, 6, 4, " J   LOCK ONTO THE EXIT ");
     }
     false
@@ -2376,9 +2433,18 @@ fn station(h: &mut Hud, s: &Sim) {
     }
     if let Some(d) = s.home().0 {
         h.screen(0, 7, 1, " REPAIRS, FUEL AND SUPPLIES");
-        h.screen(0, 8, 1, &format!(" FOR HER AS SHE IS {:.0} CR", s.quote(d)));
+        h.screen(0, 8, 1, &format!(" FOR HER AS SHE IS {:.0} CR", s.quote(d).total()));
         h.screen(0, 10, 1, " NEW PARTS COST THEIR PRICE.");
         h.screen(0, 11, 1, " OLD ONES PAY A SHARE OF IT.");
+        let spares = s.spares();
+        h.screen(0, 13, 1, " PARTS YOU SALVAGED ARE FREE.");
+        if spares.is_empty() {
+            h.screen(0, 14, 1, " LEAVE THEM IN THE BAY UPSTAIRS");
+        }
+        for (row, (id, n)) in spares.iter().take(6).enumerate() {
+            let name = nominal::modules::find(id).map_or("", |m| m.name);
+            h.screen(0, 14 + row, 3, &format!(" {n} X {name:.24}"));
+        }
     }
     h.screen(3, 0, 3, " SCRAP BUYER");
     let (tonnes, value) = s.on_offer();

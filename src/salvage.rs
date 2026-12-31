@@ -38,6 +38,8 @@ pub(crate) const WRECKS: [&str; 4] = [
 /// A part of the wreck worth more than its weight.
 #[derive(Clone, Debug)]
 pub struct Find {
+    /// The module.
+    pub id: &'static str,
     pub name: &'static str,
     pub price: f32,
     lo: IVec3,
@@ -48,7 +50,7 @@ pub struct Find {
     /// here, or from LOTS on one that is not.
     pub(crate) lot: usize,
 }
-/// Something bolted to the outside of the wreck, in its cells, and the way off.
+/// Something bolted to the wreck, inside or out, in its cells, and the way off.
 #[derive(Clone, Debug)]
 pub struct Fitting {
     /// Number of the ship.
@@ -60,8 +62,7 @@ pub struct Fitting {
 }
 /// All that is mounted on a ship.
 pub(crate) fn fittings(b: &Sim) -> Vec<Fitting> {
-    let gear = b.ship.pods.iter().filter(|p| !p.inside);
-    let gear = gear.filter_map(|p| {
+    let gear = b.ship.pods.iter().filter_map(|p| {
         let (lo, hi) = p.bounds?;
         Some(Fitting {
             lot: b.slot,
@@ -124,6 +125,8 @@ pub struct Report {
     pub total: f32,
 }
 pub struct Job {
+    /// Working parts that the shipyard keeps for the crew, by module.
+    pub spares: std::collections::BTreeMap<&'static str, u32>,
     /// The wreck, or the last one. Different numbers are different wrecks.
     pub number: u32,
     pub seed: u32,
@@ -131,7 +134,7 @@ pub struct Job {
     pub name: &'static str,
     /// Of every wreck so far, since pieces of old ones may still be aboard.
     pub finds: Vec<Find>,
-    /// Equipment on the outside of the ships here.
+    /// Equipment on the ships here.
     pub mounts: Vec<Fitting>,
     /// What the wreck weighed when it was found.
     pub tonnes: f32,
@@ -153,6 +156,8 @@ pub struct Job {
     pub bridge: crate::bridge::Bridge,
     /// Where the ship lies at the station.
     pub berth: (Vec3, Quat),
+    /// Centers of mass of the station and the ship that this is for, in their cells.
+    pub(crate) middles: (Vec3, Vec3),
     /// Middle of the ring that leads away from here.
     pub gate: Vec3,
     pub(crate) trip: Option<Trip>,
@@ -196,6 +201,7 @@ impl Job {
             dock: Dock::Away,
             bridge: Default::default(),
             berth: (Vec3::ZERO, Quat::IDENTITY),
+            middles: (Vec3::ZERO, Vec3::ZERO),
             gate: Vec3::ZERO,
             trip: None,
             hush: 0.,
@@ -208,6 +214,7 @@ impl Job {
             page: 0,
             story: Default::default(),
             run,
+            spares: Default::default(),
         }
     }
 }
@@ -234,6 +241,7 @@ fn finds(ship: &Ship, hull: &Volume, lot: usize) -> Vec<Find> {
         let (lo, hi) = p.core?;
         let whole = count(lo, hi, |c| hull.get(c) != 0);
         Some(Find {
+            id: p.kind,
             name: p.spec.name,
             price: p.price,
             lo,

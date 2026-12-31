@@ -79,6 +79,11 @@ pub struct Pile {
     pub tray: Tray,
 }
 impl Pile {
+    /// The middle of one of its places.
+    pub fn middle(&self, i: usize) -> Vec3 {
+        let (a, b) = self.place(i);
+        (a + b + 1).as_vec3() * 0.5
+    }
     /// Fills by itself, and takes nothing from anyone.
     pub fn outlet(&self) -> bool {
         self.tray != Tray::Pen

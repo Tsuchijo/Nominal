@@ -38,6 +38,7 @@ task = "Answer the mayday at the sensor station"
 id = "go"
 task = "Fly to the Marigold. It is marked on your map"
 go = "marigold"
+mark = "Ines Marlow's distress call"
 
 [[stage]]
 id = "wait"

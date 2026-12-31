@@ -1,6 +1,7 @@
 # Passages. Tubes open an arm to every port.
 [[module]]
 id = "HALLWAY"
+cost = 300
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "HALLWAY"
 group = "CONNECTORS"
@@ -10,6 +11,7 @@ ports = ["aft", "fore"]
 
 [[module]]
 id = "GALLERY"
+cost = 500
 name = "GALLERY"
 group = "CONNECTORS"
 note = "TWO TILE HALL WITH WINDOWS"
@@ -21,6 +23,7 @@ fixtures = ["windows"]
 
 [[module]]
 id = "CORNER"
+cost = 300
 inside = ["small port 0 -4"]
 name = "CORNER"
 group = "CONNECTORS"
@@ -30,6 +33,7 @@ ports = ["fore", "starboard"]
 
 [[module]]
 id = "TEE"
+cost = 350
 inside = ["small port 0 -4"]
 name = "TEE"
 group = "CONNECTORS"
@@ -39,6 +43,7 @@ ports = ["fore", "aft", "starboard"]
 
 [[module]]
 id = "CROSS"
+cost = 400
 name = "CROSS"
 group = "CONNECTORS"
 note = "FOUR WAY CONNECTOR"
@@ -47,6 +52,7 @@ ports = ["fore", "aft", "starboard", "port"]
 
 [[module]]
 id = "SHAFT"
+cost = 400
 inside = ["small port -4 -4", "small starboard -4 -4"]
 name = "SHAFT"
 group = "CONNECTORS"
@@ -56,6 +62,7 @@ ports = ["up", "down"]
 
 [[module]]
 id = "LIFT"
+cost = 400
 retired = true
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "LIFT"
@@ -67,6 +74,7 @@ ports = ["fore", "aft", "up", "down"]
 # Plain rooms. What they are for depends on what is put in them: see interior.toml.
 [[module]]
 id = "HUB"
+cost = 500
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "ROOM"
 group = "ROOMS"
@@ -76,6 +84,7 @@ ports = ["fore", "aft", "starboard", "port", "up", "down"]
 
 [[module]]
 id = "ROOM_LONG"
+cost = 900
 name = "LONG ROOM"
 group = "ROOMS"
 note = "1 X 2 TILES, EMPTY. FIT IT OUT FROM THE INSIDE LIST"
@@ -88,6 +97,7 @@ ports = [
 
 [[module]]
 id = "ROOM_LARGE"
+cost = 1600
 name = "LARGE ROOM"
 group = "ROOMS"
 note = "2 X 2 TILES, EMPTY. FIT IT OUT FROM THE INSIDE LIST"
@@ -101,6 +111,7 @@ ports = [
 
 [[module]]
 id = "ROOM_CARGO"
+cost = 800
 name = "CARGO ROOM"
 group = "ROOMS"
 note = "EMPTY, WITH WIDE DOORS FORE AND AFT THAT FREIGHT FITS THROUGH"
@@ -145,6 +156,7 @@ draw = [
 
 [[module]]
 id = "TRUSS"
+cost = 150
 name = "TRUSS"
 group = "CONNECTORS"
 note = "OPEN FRAME THAT CARRIES EQUIPMENT ON EVERY SIDE. NO CREW"
@@ -154,6 +166,7 @@ ports = ["aft", "fore"]
 
 [[module]]
 id = "CUPOLA"
+cost = 1000
 inside = ["small port 11 -4", "small starboard 11 -4"]
 name = "CUPOLA"
 group = "ROOMS"
@@ -165,6 +178,7 @@ fixtures = ["cupola"]
 
 [[module]]
 id = "AIRLOCK"
+cost = 1500
 inside = ["small port -11 -4", "small starboard -11 -4"]
 name = "AIRLOCK"
 group = "ROOMS"
@@ -183,6 +197,7 @@ holds = ["FOAM"]
 
 [[module]]
 id = "LOCKER_ROOM"
+cost = 1200
 retired = true
 name = "LOCKER ROOM"
 group = "ROOMS"

@@ -8,7 +8,7 @@ use crate::{
     hatch::{opening, Hatch},
     items::{Item, Slot},
     life::{BAND, PIPE},
-    modules::{item, Class, Module, Shape, Size, Stat, System, CASES, KINDS},
+    modules::{Class, Module, Shape, Size, Stat, System},
     parts::{across, middle, slots, tray, Basis, Design, Joint, Part, GRID, TILE},
     press::{Pile, Tray},
     ship::{Circuit, Device, Mount, Nav, Panel, Pod, PodSpec, Role, Seam, Ship},
@@ -290,7 +290,6 @@ pub fn assemble(design: &Design) -> Built {
             System::PointDefense => add(Device::PointDefense, "POINT DEF", 8, draw, true),
             System::Floodlight => add(Device::Floodlight, "FLOODS", 9, draw, true),
             System::None
-            | System::Magazine
             | System::Reactor
             | System::Battery
             | System::Tank
@@ -355,6 +354,7 @@ pub fn assemble(design: &Design) -> Built {
         p.fuel = stats.get(Stat::Fuel);
         p.rounds = stats.get(Stat::Rounds).floor();
         p.price = module.price;
+        p.kind = module.id;
         p
     };
     for (i, part) in design.parts.iter().enumerate() {
@@ -375,17 +375,10 @@ pub fn assemble(design: &Design) -> Built {
         let mut mount = fit(&mut pen, part.module);
         pen.drawing(part.module);
         let mut shelves = pen.shelves(part.module);
-        if part.stock.is_some() {
-            stock_up(&mut shelves, part.cases());
-        }
+        stock_up(&mut shelves, part.stock);
         places.extend(shelves);
         for &(at, n) in &part.module.piles {
             stacks.push((pen.cell(at), pen.basis.0, n, Tray::Pen));
-        }
-        if part.module.shape == Shape::Hangar && presses(part.module) {
-            let z = (part.module.size.z - 1) * TILE;
-            let at = pen.cell(IVec3::new(-21, 9, z + 10));
-            stacks.push((at, pen.basis.0, IVec3::new(3, 2, 1), Tray::Cubes));
         }
         let tall = own[..part.module.enclosed().len()]
             .iter()
@@ -394,8 +387,7 @@ pub fn assemble(design: &Design) -> Built {
         let hall = part.module.shape == Shape::Room && part.module.size.y > 1;
         let tall = tall && !hall;
         let hub = if part.module.shape == Shape::Hangar {
-            let deck = own.iter().map(|t| t.y).min().unwrap_or(0);
-            trunk_hub(part.at.with_y(deck), false)
+            middle(part.at) + Basis::of(part.rot).apply(IVec3::NEG_Y) * 22
         } else {
             trunk_hub(part.at, tall || vertical(part.at, &joints))
         };
@@ -481,7 +473,7 @@ pub fn assemble(design: &Design) -> Built {
                     (j.parts.1 == i).then_some((j.tile + j.dir, -j.dir))
                 }
             });
-            bay_copper(&mut v, own, ways.clone());
+            bay_copper(&mut v, own, ways.clone(), Basis::of(part.rot).apply(IVec3::NEG_Y));
             let m = &mut pods[i].mount;
             bay_pipes(&mut v, own, ways, m, Basis::of(part.rot).apply(IVec3::Z));
             continue;
@@ -650,13 +642,12 @@ pub fn assemble(design: &Design) -> Built {
         for (c, m) in lines {
             pen.v.set(c, m);
         }
-        if g.stock.is_some() {
-            stock_up(&mut shelves, crate::parts::cases(g.module, g.stock));
-        }
+        stock_up(&mut shelves, g.stock);
         places.extend(shelves);
         for &(p, n) in &g.module.piles {
             let tray = match g.module.system {
                 System::Crafter => Tray::Made,
+                _ if g.module.fixtures.iter().any(|f| f == "compactor") => Tray::Cubes,
                 _ => Tray::Pen,
             };
             stacks.push((pen.cell(p), pen.basis.0, n, tray));
@@ -873,12 +864,11 @@ fn christen(design: &Design, pods: &mut [Pod]) {
         }
     }
 }
-/// Fill the places of a magazine with so many cases of each kind.
-fn stock_up(shelves: &mut [(Slot, Option<usize>)], cases: [u8; KINDS]) {
-    let kinds = cases.into_iter().zip(CASES);
-    let mut cases = kinds.flat_map(|(n, id)| (0..n).map(move |_| item(id)));
-    for (_, held) in shelves {
-        *held = cases.next().flatten();
+/// Put on the shelves what the design says.
+fn stock_up(shelves: &mut [(Slot, Option<usize>)], stock: Option<crate::parts::Stock>) {
+    let Some(stock) = stock else { return };
+    for ((_, held), n) in shelves.iter_mut().filter(|s| s.0.only.is_none()).zip(stock) {
+        *held = (n as usize).checked_sub(1);
     }
 }
 /// Fills the empty cells in front of every switch on a wall and every camera, and
@@ -1330,36 +1320,49 @@ fn hall_ways(v: &mut Volume, own: &[IVec3], door: IVec3, d: IVec3) {
     }
 }
 /// Wiring under the floor of a hangar, and up the walls to its doors.
-fn bay_copper(v: &mut Volume, own: &[IVec3], ways: impl Iterator<Item = (IVec3, IVec3)>) {
-    let deck = own.iter().map(|t| t.y).min().unwrap_or(0);
+fn bay_copper(v: &mut Volume, own: &[IVec3], ways: impl Iterator<Item = (IVec3, IVec3)>, floor: IVec3) {
     let mut run = |a: IVec3, b: IVec3| {
         let (lo, hi) = (a.min(b), a.max(b));
         v.rect((lo - 1).into(), (hi + 1).into(), 9);
         v.rect(lo.into(), hi.into(), 13);
     };
-    let low = IVec3::NEG_Y * 22;
-    for &t in own.iter().filter(|t| t.y == deck) {
-        for d in [IVec3::X, IVec3::Z] {
-            if own.contains(&(t + d)) {
+    // Along its own floor, whichever way that faces, and never across its mouth.
+    let low = floor * 22;
+    let on_floor = |t: IVec3| !own.contains(&(t + floor));
+    for &t in own.iter().filter(|t| on_floor(**t)) {
+        for d in [IVec3::X, IVec3::Y, IVec3::Z] {
+            if own.contains(&(t + d)) && on_floor(t + d) {
                 run(middle(t) + low, middle(t + d) + low);
             }
         }
     }
     for (t, d) in ways {
-        if d.y != 0 {
-            // Where every riser is, straight up from the deck.
-            let corner = middle(t.with_y(deck)) + low;
-            let side = corner + IVec3::X * 20;
-            let foot = side + IVec3::Z * 20;
-            run(corner, side);
-            run(side, foot);
-            run(foot, middle(t) + IVec3::new(20, d.y * 32, 20));
-            continue;
+        // Where the trunk goes through a door is the same for every room.
+        let exit = if d.y != 0 { IVec3::new(20, 0, 20) } else { IVec3::NEG_Y * 22 };
+        let mut under = t;
+        while own.contains(&(under + floor)) {
+            under += floor;
         }
-        let (foot, top) = (middle(t.with_y(deck)) + low, middle(t) + low);
-        run(foot, foot + d * 22);
-        run(foot + d * 22, top + d * 22);
-        run(top + d * 22, top + d * 31);
+        // Over to the wall with the door, along the edge of that, and then across it.
+        let foot = middle(under) + low;
+        let end = middle(t) + d * 22 + exit;
+        // From above it goes down beside the door, not across it.
+        let side = if floor.y > 0 && d.y == 0 { sideways(d) * -20 } else { IVec3::ZERO };
+        let edge = foot + d * 22;
+        let across = floor.abs() * (end - edge);
+        run(foot, edge);
+        run(edge, edge + side);
+        let edge = edge + side;
+        let mut at = edge;
+        for axis in [IVec3::X, IVec3::Y, IVec3::Z] {
+            let step = axis * (end + side - across - edge);
+            run(at, at + step);
+            at += step;
+        }
+        // What is left leads to the way out, at the foot of the door.
+        run(at, at + across);
+        run(at + across, end);
+        run(end, end + d * 9);
     }
 }
 /// Height of the air pipes above the middle of a tile, half sunk into the ceiling
@@ -1523,9 +1526,11 @@ fn bay_pipes(
         let t = c.div_euclid(IVec3::splat(TILE));
         // Out of its side and up the wall, or straight up if it lies on its back.
         let (start, foot) = if aft.y == 0 {
+            // Away from the doors, whichever side of them it is on.
             let s = sideways(aft);
+            let s = if (c - middle(t)).dot(s) < 0 { -s } else { s };
             let wall = c * (IVec3::ONE - aft.abs()) + (middle(t) + aft * 22) * aft.abs();
-            let start = wall + s * ((q - p).dot(s) / 2 + 2);
+            let start = wall + s * ((q - p).dot(s).abs() / 2 + 2);
             let foot = wall * (IVec3::ONE - s) + (middle(t) + s * 24) * s;
             (start, foot)
         } else {
@@ -2307,11 +2312,6 @@ fn pack(p: &mut Pen, x: i32, z: i32) -> Option<IVec3> {
     p.rect([x - 2, -10, z - 2], [x + 2, 10, z + 2], 5);
     Some(p.cell(IVec3::new(x, 0, z)))
 }
-/// Hangars have a compactor, but not the scrap buyer's bay or one for freight.
-fn presses(module: Module) -> bool {
-    let bare = |f: &String| matches!(f.as_str(), "buyer" | "cargo bay");
-    !module.fixtures.iter().any(bare)
-}
 fn fit(p: &mut Pen, module: Module) -> Mount {
     let mut m = Mount {
         facing: p.basis.quat(),
@@ -2319,43 +2319,6 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     };
     for f in &module.fixtures {
         fixture(p, module, f, &mut m);
-    }
-    if module.shape == Shape::Hangar && presses(module) {
-        // The compactor against the back wall, for whatever has been cut small.
-        // Its cubes come out on top.
-        let z = (module.size.z - 1) * TILE;
-        p.rect([-22, -23, z + 2], [22, 6, z + 24], 5);
-        p.rect([-20, -20, z + 1], [20, 4, z + 22], 0);
-        p.rect([-20, -20, z + 21], [20, 4, z + 22], 4);
-        for x in [-8, 7] {
-            p.rect([x, -20, z + 2], [x + 1, 4, z + 22], 4);
-        }
-        p.rect([-22, 7, z + 2], [22, 8, z + 24], 3);
-        p.rect([-22, 7, z + 2], [22, 8, z + 3], 11);
-        let (a, b) = (
-            p.cell(IVec3::new(-22, -23, z + 1)),
-            p.cell(IVec3::new(22, 8, z + 24)),
-        );
-        m.hopper = Some((a.min(b), a.max(b)));
-        // Its screen, on an arm from the lintel over the opening.
-        p.rect([17, 5, z - 1], [20, 8, z + 1], 3);
-        p.rect([18, 6, z - 4], [19, 7, z - 2], 5);
-        p.rect([13, 2, z - 4], [19, 5, z - 4], 5);
-        m.display = arm_display(p, [21, -1, z - 5], false);
-        if module.size.y > 1 && module.size.x > 1 {
-            // An oxygen station under the door on the upper deck.
-            let x = TILE;
-            p.rect([x - 15, 27, z + 23], [x + 15, 36, z + 27], 1);
-            p.rect([x - 15, 27, z + 23], [x + 15, 27, z + 27], 4);
-            p.rect([x - 13, 29, z + 22], [x - 5, 34, z + 22], 11);
-            p.rect([x - 3, 29, z + 22], [x + 3, 34, z + 22], 8);
-            p.rect([x + 5, 29, z + 22], [x + 13, 34, z + 22], 11);
-            let (a, b) = (
-                p.cell(IVec3::new(x - 15, 27, z + 22)),
-                p.cell(IVec3::new(x + 15, 36, z + 27)),
-            );
-            m.oxygen = Some((a.min(b), a.max(b)));
-        }
     }
     let has = |f: &str| module.fixtures.iter().any(|g| g == f);
     if has("bay lock") {
@@ -2900,6 +2863,39 @@ fn fixture(p: &mut Pen, module: Module, name: &str, m: &mut Mount) {
             p.rect([-22, -9, -23], [22, -9, -14], 11);
             m.panel = display(p, 15, [-16., -8., -11.], Vec3::X);
             m.console = Some(p.cell(IVec3::new(0, -13, -18)));
+        }
+        "compactor" => {
+            // Its mouth is open to the front, and its screen hangs on an arm at one side.
+            // Cubes come out over it.
+            p.rect([18, 5, 5], [21, 8, 6], 3);
+            p.rect([19, 6, 7], [20, 7, 8], 5);
+            m.display = arm_display(p, [4, 0, 9], true);
+            let (a, b) = (p.cell(IVec3::new(-22, -22, -23)), p.cell(IVec3::new(22, 8, 4)));
+            m.hopper = Some((a.min(b), a.max(b)));
+        }
+        "oxygen station" => {
+            // Under the door on the upper deck.
+            let (x, z) = (TILE, (module.size.z - 1) * TILE);
+            p.rect([x - 15, 27, z + 23], [x + 15, 36, z + 27], 1);
+            p.rect([x - 15, 27, z + 23], [x + 15, 27, z + 27], 4);
+            p.rect([x - 13, 29, z + 22], [x - 5, 34, z + 22], 11);
+            p.rect([x - 3, 29, z + 22], [x + 3, 34, z + 22], 8);
+            p.rect([x + 5, 29, z + 22], [x + 13, 34, z + 22], 11);
+            let (a, b) = (
+                p.cell(IVec3::new(x - 15, 27, z + 22)),
+                p.cell(IVec3::new(x + 15, 36, z + 27)),
+            );
+            m.oxygen = Some((a.min(b), a.max(b)));
+        }
+        "yard bay" => {
+            // The plans, on the back wall beside the door.
+            let x = 2 * TILE;
+            p.rect([x - 21, -20, 80], [x + 21, 18, 90], 3);
+            p.rect([x - 19, -13, 79], [x + 19, 16, 79], 4);
+            p.rect([x - 16, -10, 78], [x + 15, 13, 78], 15);
+            p.rect([x - 21, 19, 80], [x + 21, 19, 90], 11);
+            m.panel = display(p, 15, [x as f32 + 16., 14., 78.], Vec3::NEG_X);
+            m.console = Some(p.cell(IVec3::new(x, 0, 82)));
         }
         "buyer" => {
             // The buyer's terminal, under the door to the station.

@@ -38,8 +38,6 @@ const GAP: f32 = 34.;
 const SHARE: f32 = 0.76;
 /// How many parts of another ship are marked, besides its weapons.
 const MOST: usize = 7;
-/// Seconds without scrolling before it counts again on another page.
-const QUIET: f32 = 0.22;
 fn faint(c: Rgba, a: f32) -> Rgba {
     [c[0], c[1], c[2], c[3] * a]
 }
@@ -120,7 +118,6 @@ pub struct Nav {
     size: [f32; 2],
     marks: Vec<(Item, [f32; 2], Option<Box2>)>,
     buttons: Vec<(Box2, &'static str, Do)>,
-    quiet: Option<Instant>,
     clicked: Option<(Instant, Item)>,
     /// What the ship has to be told.
     pub wants: Vec<Action>,
@@ -144,7 +141,11 @@ fn middle(s: &Sim) -> Vec3 {
 fn base(s: &Sim, page: Page) -> Cam {
     match page {
         Page::System => Cam { yaw: -0.62, pitch: -0.5, dist: 38., focus: Vec3::new(0., -0.8, 0.) },
-        Page::Sector => Cam { yaw: -0.3, pitch: -0.36, dist: 92., focus: Vec3::NEG_Y },
+        Page::Sector => {
+            let all: Vec<Vec3> = s.run().map_or(Vec::new(), |r| r.systems.iter().filter(|y| y.seen).map(|y| y.pos).collect());
+            let mid = all.iter().sum::<Vec3>() / all.len().max(1) as f32;
+            Cam { yaw: -0.3, pitch: -0.36, dist: 92., focus: mid + Vec3::NEG_Y }
+        }
         Page::Tactical => {
             // Everything of interest, with the planet of this place behind it.
             let near = s.contacts().into_iter().filter(|b| matches!(b.target, Target::Ship(_) | Target::Gate));
@@ -237,7 +238,6 @@ impl Nav {
                 *g = None;
             }
         }
-        self.quiet = self.quiet.filter(|t| t.elapsed().as_secs_f32() < QUIET);
     }
     fn look_at_own(&mut self, s: &Sim) {
         self.pick = Some(Item::Own);
@@ -318,28 +318,13 @@ impl Nav {
         }
         turn
     }
-    /// Closer for more than 0. It goes on from one map to the other.
+    /// Closer for more than 0. It never leaves the page.
     pub fn zoom(&mut self, s: &Sim, n: f32) {
-        if self.quiet.is_some() {
-            self.quiet = Some(Instant::now());
-            return;
-        }
         let by = (-n * 0.2).clamp(-0.26, 0.26);
         let k = self.page as usize;
         let [least, most] = range(self.page);
         let mut to = self.goals[k].unwrap_or(self.cams[k]);
         let far = to.dist * by.exp();
-        if self.page == Page::System && far > most && by > 0. {
-            self.quiet = Some(Instant::now());
-            return self.press(Key::Page(Page::Sector));
-        }
-        let run = s.run();
-        if let Some(r) = run.filter(|_| self.page == Page::Sector && far < least && by < 0.) {
-            let near = |n: &usize| r.systems[*n].pos.distance(to.focus);
-            let all = (0..r.systems.len()).min_by(|a, b| near(a).total_cmp(&near(b)));
-            self.quiet = Some(Instant::now());
-            return self.go(s, Do::View(all.unwrap_or(r.here)));
-        }
         let own = self.close.is_some();
         // Closing in leads to what is picked, or else to what is under the mouse.
         let at = self.pick.or(self.hover).and_then(|i| self.place(s, i));
@@ -429,7 +414,7 @@ impl Nav {
         match what {
             "gate" => self.pick = s.run().and_then(|r| r.stops.iter().position(|t| t.on.is_some())).map(Item::Stop),
             "next" => self.pick = s.run().and_then(|r| r.dest).map(Item::Stop),
-            "star" => self.pick = s.run().map(|r| Item::Star(r.systems[r.here].next[0])),
+            "star" => self.pick = s.run().map(|r| Item::Star(r.here)),
             "ship" => self.pick = s.others().next().map(|o| Item::Blip(Target::Ship(o.slot))),
             "room" => self.pick = s.rooms().get(1).map(|r| Item::Room(*r)),
             "cut" => self.cut = true,
@@ -591,10 +576,9 @@ struct Card {
     facts: Vec<(String, Rgba)>,
     acts: Vec<(&'static str, String, Do)>,
 }
-fn stop_look(s: &Sim, k: usize, p: &Stop, bound: Option<usize>) -> (Glyph, Rgba) {
+fn stop_look(s: &Sim, k: usize, p: &Stop) -> (Glyph, Rgba) {
     match p.kind {
         _ if p.task.is_some() => (Glyph::Goal, BAD),
-        Kind::Gate if p.on.is_some() && p.on == bound => (Glyph::Gate, PICK),
         Kind::Gate if p.name == "WARP GATE" => (Glyph::Gate, GATE),
         Kind::Station | Kind::Gate => (Glyph::Station, if s.wanted(k) { BAD } else { ON }),
         Kind::Wreck => (Glyph::Wreck, ON),
@@ -692,6 +676,9 @@ impl Painter {
         let at = self.pins(&mut c, nav, &a, &cam, page, own);
         nav.buttons.clear();
         self.head(&mut c, nav, &a, page, own);
+        if own && page == Page::System && s.run().is_some() {
+            self.legend(&mut c, u);
+        }
         if let (Some(at), Some(card), true) = (at, &a.card, own) {
             self.card(&mut c, nav, card, at, u);
         }
@@ -743,10 +730,7 @@ impl Painter {
             }
             if far > p.near || p.item == Item::Own {
                 let r = if matches!(p.glyph, Glyph::Station | Glyph::Gate) { 7. } else { 6. };
-                glyph(c, p.glyph, at, r * u, u, ink);
-                if p.glyph == Glyph::Signal {
-                    c.text(&mut self.fonts, Face::Bold, "?", 17. * u, at[0], at[1], Align::Middle, ink);
-                }
+                self.symbol(c, p.glyph, at, r, u, ink);
             }
             if p.locked {
                 bracket(c, at, 22. * u, u, BAD);
@@ -778,6 +762,30 @@ impl Painter {
             self.label(c, "YOU", [x - wide * 0.5, y - 32. * u], px, PICK, true);
         }
         card
+    }
+    fn symbol(&mut self, c: &mut Canvas, g: Glyph, at: [f32; 2], r: f32, u: f32, ink: Rgba) {
+        glyph(c, g, at, r * u, u, ink);
+        if g == Glyph::Signal {
+            c.text(&mut self.fonts, Face::Bold, "?", 17. * u, at[0], at[1], Align::Middle, ink);
+        }
+    }
+    /// What the symbols on the map of a system stand for, in the lower left corner.
+    fn legend(&mut self, c: &mut Canvas, u: f32) {
+        let all = [
+            (Glyph::Station, ON, "Station"),
+            (Glyph::Gate, GATE, "Warp gate"),
+            (Glyph::Wreck, ON, "Wreck"),
+            (Glyph::Rock, ON, "Asteroid"),
+            (Glyph::Signal, ON, "Unknown signal"),
+            (Glyph::Goal, BAD, "Call or contract"),
+        ];
+        let (px, step) = (15. * u, 23. * u);
+        let top = c.h - 64. * u - step * (all.len() - 1) as f32;
+        for (k, (g, ink, name)) in all.into_iter().enumerate() {
+            let y = top + step * k as f32;
+            self.symbol(c, g, [35. * u, y], 6., u, ink);
+            c.text(&mut self.fonts, Face::Clean, name, px, 52. * u, y, Align::Left, DIM);
+        }
     }
     /// Keys and what they do, along the lower edge.
     fn hints(&mut self, c: &mut Canvas, all: &[(&str, &str)], u: f32) {
@@ -888,7 +896,7 @@ impl Painter {
             nav.buttons.push((b, "", Do::Press(Key::Page(*p))));
             x += w + 2. * u;
         }
-        self.radio(c, nav, s, [left, y], u);
+        self.radio(c, nav, s, [left, y], u, own);
         let back = nav.close.is_some() || page == Page::System && nav.system.is_some();
         let mut all = vec![("CLICK", "Select"), ("DRAG", "Orbit"), ("WHEEL", "Zoom")];
         all.extend(nav.close.is_some().then_some(("V", "Cutaway")));
@@ -903,8 +911,8 @@ impl Painter {
             c.text(&mut self.fonts, Face::Bold, &s.message, px, c.w * 0.5, b.y + b.h * 0.5, Align::Middle, TEXT);
         }
     }
-    /// Only there while there is a call.
-    fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32) {
+    /// Only there while there is a call. The answers are for whoever sits here.
+    fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32, own: bool) {
         let Some(who) = s.caller() else { return };
         let (text, acts): (String, Vec<(&'static str, String)>) = match s.heard() {
             Some((text, all)) => {
@@ -915,7 +923,7 @@ impl Painter {
         };
         let (px, w) = (16. * u, 400. * u);
         let lines = wrap(&text, 48);
-        let acts: Vec<_> = acts.into_iter().map(|(k, a)| (k, wrap(&a, 42))).collect();
+        let acts: Vec<_> = acts.into_iter().filter(|_| own).map(|(k, a)| (k, wrap(&a, 42))).collect();
         let tall: f32 = acts.iter().map(|a| 12. + 21. * a.1.len() as f32 + 4.).sum();
         let h = (46. + lines.len() as f32 * 22. + if lines.is_empty() { 0. } else { 8. } + tall + 8.) * u;
         c.rect(Box2 { x, y, w, h }, 0., PLATE);
@@ -1009,7 +1017,7 @@ impl Sheet<'_> {
                 continue;
             }
             let ok = !home || here || p.kind == Kind::Gate || s.reaches(k);
-            let (glyph, ink) = stop_look(s, k, p, run.bound.filter(|_| home));
+            let (glyph, ink) = stop_look(s, k, p);
             v.stem(c, p.pos, 0.14, faint(ink, 0.3), u);
             let gate = matches!(glyph, Glyph::Gate | Glyph::Goal) || home && s.wanted(k);
             let strong = gate || next == Some(k) || home && p.kind == Kind::Station && s.reaches(k);
@@ -1061,11 +1069,16 @@ impl Sheet<'_> {
         }
         if let Some((uid, _)) = p.task.filter(|_| home) {
             let sure = s.unsure(Key::Drop(uid));
-            card.acts.push(("X", if sure { "Press again" } else { "Give up" }.into(), Do::Press(Key::Drop(uid))));
+            card.acts.push(("X", match s.story().and_then(|t| t.task(uid)) {
+                _ if sure => "Press again",
+                Some(t) if t.under_way() => "Give up",
+                _ => "Take off the map",
+            }.into(), Do::Press(Key::Drop(uid))));
         }
         self.card = Some(card);
     }
-    /// All systems of the run, and the ways between them.
+    /// The systems that the crew has been to, and the ways between them. What is ahead of them
+    /// is not known.
     fn sector(&mut self, c: &mut Canvas, nav: &mut Nav, scene: &mut Scene) {
         let s = self.s;
         let Some(run) = s.run() else {
@@ -1078,37 +1091,25 @@ impl Sheet<'_> {
         for r in [20., 40.] {
             v.ring(c, Vec3::ZERO, [Vec3::X * r, Vec3::Z * r], 96, 1.1 * u, |_, _| faint(LINE, 0.25));
         }
-        for (n, y) in run.systems.iter().enumerate() {
+        let known = || run.systems.iter().enumerate().filter(|y| y.1.seen);
+        for (n, y) in known() {
             v.stem(c, y.pos, 0.5, faint(LINE, 0.4), u);
-            for to in &y.next {
+            for to in y.next.iter().filter(|n| run.systems[**n].seen) {
                 let (a, b) = (y.pos, run.systems[*to].pos);
                 let way = (b - a).normalize();
                 let edge = |n: usize| run.systems[n].star().r * SMALL * 1.8 + 0.4;
                 let (a, b) = (a + way * edge(n), b - way * edge(*to));
-                let now = n == run.here;
-                let chosen = now && run.bound == Some(*to);
-                let (wide, ink) = match (chosen, now) {
-                    (true, _) => (3.4, ON),
-                    (_, true) => (2.2, faint(GATE, 0.8)),
-                    _ => (1.3, faint(DIM, 0.42)),
-                };
                 let (long, step) = (a.distance(b), 1.1);
-                let mut t = if chosen { (self.time * 1.4).rem_euclid(1.) * step - step } else { 0. };
+                let mut t = 0.;
                 while t < long {
-                    let (from, to) = (t.max(0.), (t + step * 0.6).min(long));
-                    if to > from {
-                        v.line(c, a.lerp(b, from / long), a.lerp(b, to / long), wide * u, ink);
-                    }
+                    let to = (t + step * 0.6).min(long);
+                    v.line(c, a.lerp(b, t / long), a.lerp(b, to / long), 1.8 * u, faint(DIM, 0.7));
                     t += step;
                 }
             }
         }
-        for (n, y) in run.systems.iter().enumerate() {
-            let ink = match n {
-                _ if run.bound == Some(n) => PICK,
-                _ if n == run.goal_system() => BAD,
-                _ => TEXT,
-            };
+        for (n, y) in known() {
+            let ink = if n == run.goal_system() { BAD } else { TEXT };
             self.pins.push(Pin { item: Item::Star(n), at: y.pos, glyph: Glyph::None, ink, name: y.name.into(), strong: true, ok: true, near: 0., locked: false });
         }
         self.home = Some(run.systems[run.here].pos);
@@ -1116,11 +1117,6 @@ impl Sheet<'_> {
         let mut card = Card { title: run.systems[n].name.into(), ..Default::default() };
         if n == run.here {
             card.facts.push(("You are here".into(), PICK));
-        } else if run.systems[run.here].next.contains(&n) {
-            let toll = run.toll();
-            let short = s.job.as_ref().is_some_and(|j| j.bank < toll);
-            card.facts.push((format!("{} toll", money(toll)), if short { BAD } else { TEXT }));
-            card.acts.push(("ENTER", if run.bound == Some(n) { "Cancel" } else { "Go here next" }.into(), Do::Press(Key::Bound(n))));
         }
         card.acts.push(("O", "View system".into(), Do::View(n)));
         self.card = Some(card);
@@ -1353,7 +1349,7 @@ fn rocks(star: &nominal::space::Kind, planets: &[Planet], n: usize) -> Vec<(Vec3
             out.push((d.turn() * r + Vec3::Y * y, size));
         }
     }
-    let whole = |p: &&Planet| !p.moon && !p.ring && p.r > 0.3;
+    let whole = |p: &&Planet| !p.moon && !p.ring && p.r > 0.15;
     if let Some(p) = planets.iter().find(whole).filter(|_| star.shards) {
         let way = Vec3::new(-p.pos.z, 0., p.pos.x).normalize_or(Vec3::X);
         for _ in 0..260 {

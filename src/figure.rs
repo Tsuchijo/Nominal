@@ -1254,7 +1254,7 @@ pub struct Act {
     /// How badly hurt the right and left arm are, and both legs, 0 to 1.
     pub hurt: [f32; 4],
     /// What is wrong with the head, the trunk, the right and left arm and the legs, 0 to
-    /// 1. An arm or a leg with 1 is gone.
+    /// 1. An arm or a leg with 1 is gone, and a head with more than that.
     pub wounds: [f32; 6],
     pub limp: bool,
     pub suited: bool,
@@ -1374,7 +1374,7 @@ pub fn wounded(k: usize) -> usize {
 /// Whether a piece is gone along with an arm or a leg. What is above the elbow or the knee
 /// stays.
 pub fn missing(k: usize, act: &Act) -> bool {
-    matches!(k, 5..=10 | 13..) && act.wounds[wounded(k)] >= 1.
+    k == 0 && act.wounds[0] > 1. || matches!(k, 5..=10 | 13..) && act.wounds[wounded(k)] >= 1.
 }
 /// An arm or a leg by itself, with its middle at a place.
 pub fn stray(arm: bool, left: bool, at: Vec3, turn: Quat, suited: bool, grain: i32, kin: u8) -> Vec<Placed> {

@@ -2,14 +2,14 @@
 //! anything unsecured drifting the other way.
 use crate::{
     flight::Motion,
-    modules::{catalog, slot_half, ItemSpec, Size, Stat, System},
+    modules::{catalog, slot_half, ItemSpec, Size, Stat},
     sim::{Mode, Sim, Tool, DT},
     Volume,
 };
 use glam::{IVec3, Quat, Vec3};
 /// Arm's length, in cells.
 const REACH: f32 = 50.;
-/// Seconds for a case to get from a magazine to a gun.
+/// Seconds for a case to get from a shelf to a gun.
 pub const HOIST: f32 = 4.;
 #[derive(Clone)]
 pub struct Item {
@@ -122,6 +122,11 @@ impl Item {
         let worth = self.worth.as_ref();
         let inside: f32 = self.pack.iter().map(Item::mass).sum();
         worth.map_or(self.spec().mass, |w| w.tonnes) + inside
+    }
+    /// Whether it goes up when something goes through it: cases for guns, and charges.
+    pub(crate) fn volatile(&self) -> bool {
+        let s = self.spec();
+        !s.feeds.is_empty() || s.charge
     }
     pub fn half(&self) -> f32 {
         self.spec().width as f32 * 0.5
@@ -563,28 +568,17 @@ impl Sim {
         let name = p.spec.name;
         self.notify(format!("{name} LOADED"));
     }
-    /// Cases that fit a weapon, in magazines on the same trunk.
+    /// Cases that fit a weapon, on any shelf on the same trunk.
     pub fn reserve(&self, gun: usize) -> impl Iterator<Item = usize> + '_ {
         let system = self.ship.pods[gun].system;
         self.items.iter().enumerate().filter_map(move |(i, item)| {
             let place = self.slots[item.slot?].pos;
-            if !item.spec().feeds.contains(&system) {
-                return None;
-            }
-            // Either a room of its own, or racks in any other.
-            let room = self.ship.tile_pod(place);
-            let held = |(k, p): (usize, &crate::ship::Pod)| {
-                let around = p.bounds.map_or(Some(k) == room, |(a, b)| {
-                    let c = place.floor().as_ivec3();
-                    c.cmpge(a).all() && c.cmple(b).all()
-                });
-                p.system == System::Magazine && p.connected && around
-            };
-            let mut pods = self.ship.pods.iter().enumerate();
-            pods.any(held).then_some(i)
+            let fits = item.spec().feeds.contains(&system);
+            let room = self.ship.tile_pod(place).filter(|_| fits)?;
+            self.ship.pods[room].connected.then_some(i)
         })
     }
-    /// Hoists bring cases from the magazines to point defense, and to guns that
+    /// Hoists bring cases from the shelves to point defense, and to guns that
     /// have a room of their own. The rest are loaded by hand.
     pub(crate) fn supply(&mut self) {
         for g in 0..self.ship.pods.len() {

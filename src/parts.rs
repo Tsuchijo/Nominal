@@ -2,8 +2,8 @@
 //! hardpoints. Knows where things may go, but nothing about voxels.
 pub use crate::modules::{across, TILE};
 use crate::modules::{
-    at_spot, find, slot_half, Class, Hardpoint, Module, Port, Shape, Size, Stat, Store, System,
-    CASES, KINDS, WALL,
+    at_spot, find, slot_half, Class, Hardpoint, Module, Port, Shape, Size, Stat, System,
+    WALL,
 };
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::collections::HashMap;
@@ -77,8 +77,8 @@ pub struct Part {
     pub rot: u8,
     /// Which run it was built in, deciding its stats. 0 is factory spec.
     pub run: u32,
-    /// Cases of each kind in `CASES`. None is what the module comes with.
-    pub stock: Option<[u8; KINDS]>,
+    /// What is on its shelves. None is what the module comes with.
+    pub stock: Option<Stock>,
 }
 impl Part {
     pub fn new(id: &str, at: [i32; 3], rot: u8) -> Self {
@@ -89,14 +89,6 @@ impl Part {
             run: 0,
             stock: None,
         }
-    }
-    /// How many cases of each kind a magazine carries.
-    pub fn cases(&self) -> [u8; KINDS] {
-        cases(self.module, self.stock)
-    }
-    /// One more case of kind `k`, in place of whatever there is most of.
-    pub fn restock(&mut self, k: usize) {
-        self.stock = restocked(self.module, self.stock, k);
     }
     /// The inside of its enclosed tiles, wall to wall.
     pub fn interior(self) -> Bounds {
@@ -187,58 +179,92 @@ pub struct Gear {
     pub slot: u16,
     pub turn: u8,
     pub run: u32,
-    /// Cases of each kind, for a magazine.
-    pub stock: Option<[u8; KINDS]>,
+    /// What is on it, if it is a shelf.
+    pub stock: Option<Stock>,
 }
-/// How many cases of each kind a magazine carries.
-pub fn cases(module: Module, stock: Option<[u8; KINDS]>) -> [u8; KINDS] {
+/// What is on the shelves of a module: for each of its open places the number of an item and
+/// one more, or 0 for nothing.
+pub type Stock = [u8; PLACES];
+pub const PLACES: usize = 24;
+/// Its open places, which take anything that is small enough, and what they come with.
+pub fn shelves(m: Module) -> Vec<(crate::modules::Size, Option<usize>)> {
+    let open = slots(m).into_iter().filter(|p| p.3.is_none());
+    open.map(|p| (p.1, p.2)).take(PLACES).collect()
+}
+/// What a module holds, given what a design says about it.
+pub fn held(m: Module, stock: Option<Stock>) -> Stock {
     stock.unwrap_or_else(|| {
-        let held = |id: &str| {
-            let holds = module.store.iter().flat_map(|s| &s.holds);
-            holds.filter(|h| *h == id).count() as u8
-        };
-        CASES.map(held)
+        let mut out = [0; PLACES];
+        for (n, (_, item)) in out.iter_mut().zip(shelves(m)) {
+            *n = item.map_or(0, |i| i as u8 + 1);
+        }
+        out
     })
 }
-fn restocked(module: Module, stock: Option<[u8; KINDS]>, k: usize) -> Option<[u8; KINDS]> {
-    let mut n = cases(module, stock);
-    let room: i32 = module.store.iter().map(Store::places).sum();
-    if n.iter().map(|n| *n as i32).sum::<i32>() >= room {
-        let most = (0..KINDS).filter(|i| *i != k).max_by_key(|&i| n[i]).unwrap();
-        if n[most] == 0 {
-            return stock;
-        }
-        n[most] -= 1;
-    }
-    n[k] += 1;
-    Some(n)
+/// One more of something on a shelf, or one less. None if there is no room, or none left.
+pub fn restocked(m: Module, stock: Option<Stock>, kind: usize, more: bool) -> Option<Stock> {
+    let mut out = held(m, stock);
+    let places = shelves(m);
+    let size = crate::modules::catalog().items[kind].size;
+    let this = kind as u8 + 1;
+    let at = match more {
+        // The smallest that it fits in.
+        true => (0..places.len()).filter(|i| out[*i] == 0 && places[*i].0 >= size).min_by_key(|i| places[*i].0)?,
+        false => (0..places.len()).rev().find(|i| out[*i] == this)?,
+    };
+    out[at] = if more { this } else { 0 };
+    Some(out)
 }
-/// Whether a magazine can carry what is written down for it.
-pub fn sound_stock(module: Module, stock: Option<[u8; KINDS]>) -> bool {
-    let room: i32 = module.store.iter().map(Store::places).sum();
-    let held: i32 = cases(module, stock).iter().map(|n| *n as i32).sum();
-    stock.is_none() || module.system == System::Magazine && held <= room
+/// Whether there is room for what is written down.
+fn sound_stock(m: Module, stock: Option<Stock>) -> bool {
+    let places = shelves(m);
+    let fits = |(i, n): (usize, &u8)| {
+        let item = (*n as usize).checked_sub(1);
+        item.is_none_or(|k| places.get(i).is_some_and(|p| p.0 >= crate::modules::catalog().items[k].size))
+    };
+    stock.is_none_or(|s| s.iter().enumerate().all(fits))
 }
-/// "slugs,shells,torpedoes,heavy shells", if there is any.
-fn read_stock(text: Option<&&str>) -> Option<Option<[u8; KINDS]>> {
+/// Older files have numbers of slug, shell, torpedo and heavy shell cases.
+const CASES: [&str; 4] = ["SLUGS", "SHELLS", "TORPEDO", "HEAVY_SHELL"];
+/// Items by id with commas between them, in order of the places, and - for an empty one.
+fn read_stock(text: Option<&&str>) -> Option<Option<Stock>> {
     let Some(text) = text else {
         return Some(None);
     };
-    let n: Option<Vec<u8>> = text.split(',').map(|n| n.parse().ok()).collect();
-    let mut n = n?;
-    // Older files have no heavy shells.
-    if n.len() == KINDS - 1 {
-        n.push(0);
+    let mut ids: Vec<&str> = Vec::new();
+    if text.starts_with(|c: char| c.is_ascii_digit()) {
+        for (n, id) in text.split(',').zip(CASES) {
+            ids.extend(std::iter::repeat_n(id, n.parse::<u8>().ok()? as usize));
+        }
+    } else {
+        ids.extend(text.split(','));
     }
-    Some(Some(<[u8; KINDS]>::try_from(n).ok()?))
+    let mut out = [0; PLACES];
+    for (i, id) in ids.into_iter().enumerate() {
+        *out.get_mut(i)? = if id == "-" { 0 } else { crate::modules::item(id)? as u8 + 1 };
+    }
+    Some(Some(out))
 }
-/// The same back again, after a space. Heavy shells are left out if there are none.
-fn write_stock(stock: Option<[u8; KINDS]>) -> String {
-    match stock {
-        None => String::new(),
-        Some([a, b, c, 0]) => format!(" {a},{b},{c}"),
-        Some([a, b, c, d]) => format!(" {a},{b},{c},{d}"),
-    }
+/// The same back again, after a space.
+fn write_stock(stock: Option<Stock>) -> String {
+    let Some(stock) = stock else { return String::new() };
+    let last = stock.iter().rposition(|n| *n > 0).unwrap_or(0);
+    let id = |n: &u8| match n {
+        0 => "-",
+        n => crate::modules::catalog().items[*n as usize - 1].id.as_str(),
+    };
+    format!(" {}", stock[..=last].iter().map(id).collect::<Vec<_>>().join(","))
+}
+/// What used to be a magazine is a shelf like any other, and comes with these.
+fn renamed<'a>(id: &'a str, text: Option<&&'a str>) -> (&'a str, Option<&'a str>) {
+    let (now, stock) = match id {
+        "MAGAZINE_RACK" => ("SHELF_DEEP", "2,1,1"),
+        "MAGAZINE" => ("STORAGE_MEDIUM", "4,3,3"),
+        // Both kinds of hangar are the same now.
+        "CARGO_BAY" => return ("HANGAR", text.copied()),
+        _ => return (id, text.copied()),
+    };
+    (now, Some(text.copied().unwrap_or(stock)))
 }
 /// Quarter turns that put the top of something on a wall towards the ceiling.
 pub fn upright(dir: IVec3) -> u8 {
@@ -246,10 +272,6 @@ pub fn upright(dir: IVec3) -> u8 {
     (0..4).find(up).unwrap_or(0)
 }
 impl Gear {
-    /// One more case of kind `k`, in place of whatever there is most of.
-    pub fn restock(&mut self, k: usize) {
-        self.stock = restocked(self.module, self.stock, k);
-    }
     /// Anywhere on the inside of a room, rather than at a place made for it.
     pub fn loose(&self) -> bool {
         at_spot(self.slot).is_some()
@@ -669,7 +691,6 @@ impl Design {
             System::LifeSupport => 1,
             System::WeaponsStation | System::ArmStation | System::DroneStation | System::RepairStation | System::Medbay => 2,
             System::Depot => 6,
-            System::Magazine => 3,
             System::Battery => 4,
             System::Tank => 5,
             _ if g.module.fixtures.iter().any(|f| f == "suit lockers") => 6,
@@ -884,8 +905,30 @@ impl Design {
         }
         Ok(())
     }
-    /// One line per module: id, tile, orientation, run, and for a magazine its
-    /// cases as in `read_stock`. Equipment follows as
+    /// How many there are of each item aboard as it leaves the yard.
+    pub fn goods(&self) -> Vec<usize> {
+        let mut out = vec![0; crate::modules::catalog().items.len()];
+        let own = self.parts.iter().map(|p| (p.module, p.stock));
+        let gear = self.gear.iter().copied().chain(self.built().map(|g| g.0));
+        for (m, stock) in own.chain(gear.map(|g| (g.module, g.stock))) {
+            // Hooks and brackets that are made for one thing, and then the rest.
+            slots(m).iter().filter(|p| p.3.is_some()).filter_map(|p| p.2).for_each(|k| out[k] += 1);
+            held(m, stock).iter().filter(|n| **n > 0).for_each(|n| out[*n as usize - 1] += 1);
+        }
+        // See Sim::outfit.
+        for (n, spec) in out.iter_mut().zip(&crate::modules::catalog().items) {
+            *n = (*n).max(spec.issue).max(spec.tool.is_some() as usize);
+        }
+        out
+    }
+    /// What the yard asks for all of it, new and stocked.
+    pub fn worth(&self) -> f32 {
+        let goods = self.goods();
+        let goods = goods.iter().enumerate().map(|(k, n)| *n as f32 * crate::depot::cost(k).unwrap_or(0.));
+        self.modules().map(|m| m.cost).sum::<f32>() + goods.sum::<f32>()
+    }
+    /// One line per module: id, tile, orientation, run, and what is on its shelves if
+    /// that is not what it comes with, as in `read_stock`. Equipment follows as
     /// @id, tile, side, slot, quarter turns, run.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
@@ -951,6 +994,7 @@ impl Design {
             } else if w[0] == "!WORKS" {
                 out.works = crate::works::find(w.get(1)?)?;
             } else if let Some(id) = w[0].strip_prefix('@') {
+                let (id, stock) = renamed(id, w.get(8));
                 let g = Gear {
                     module: find(id)?,
                     tile: tile(1)?,
@@ -958,7 +1002,7 @@ impl Design {
                     slot: w.get(5)?.parse().ok()?,
                     turn: turns(6, 4)?,
                     run: run(7)?,
-                    stock: read_stock(w.get(8))?,
+                    stock: read_stock(stock.as_ref())?,
                 };
                 if !sound_stock(g.module, g.stock) {
                     return None;
@@ -973,12 +1017,13 @@ impl Design {
                 out.fits_gear(g).ok()?;
                 out.gear.push(g);
             } else {
+                let (id, stock) = renamed(w[0], w.get(6));
                 let part = Part {
-                    module: find(w[0])?,
+                    module: find(id)?,
                     at: tile(1)?,
                     rot: turns(4, TURNS)?,
                     run: run(5)?,
-                    stock: read_stock(w.get(6))?,
+                    stock: read_stock(stock.as_ref())?,
                 };
                 if !sound_stock(part.module, part.stock) {
                     return None;

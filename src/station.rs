@@ -103,7 +103,7 @@ const ARRIVAL: Vec3 = Vec3::new(0., 0., -80.);
 const GAP: f32 = 2.5;
 /// Metres from the berth at which a ship has left, and the size of the area
 /// beside it from which the clamps bring it in.
-const LEFT: f32 = 45.;
+const LEFT: f32 = 60.;
 const NEAR: f32 = 30.;
 pub(crate) const ASIDE: Vec3 = Vec3::new(14., 0., 0.);
 const SLOW: f32 = 12.;
@@ -193,6 +193,9 @@ pub(crate) fn wreck_offer(round: u32, k: u32) -> Contract {
         metals: Default::default(),
     }
 }
+/// Bays of the station, by module.
+pub const BUYER: &str = "TRADE_BAY";
+const YARD: &str = "SHIPYARD_BAY";
 impl Sim {
     /// The beginning of a run: a crew in the hall of a station, with their ship
     /// outside.
@@ -385,9 +388,10 @@ impl Sim {
         let Some((port, own)) = self.sides() else {
             return;
         };
+        let middles = (port.pivot, own.pivot);
         let place = berth(port, own);
         let job = self.job.as_mut().expect("a job");
-        job.berth = place;
+        (job.berth, job.middles) = (place, middles);
         job.gate = place.0 + EXIT;
     }
     /// Charge and cooling from the station.
@@ -456,12 +460,20 @@ impl Sim {
         let own = (!self.crew.lost).then_some((self.slot, self.mode, self.pos));
         own.into_iter().chain(mate)
     }
+    /// Fuel and cargo move the middle of a ship, but its airlock has to stay where it is.
+    fn keep_berth(&mut self) {
+        let Some((port, own)) = self.sides() else { return };
+        let now = (port.pivot, own.pivot);
+        let job = self.job.as_mut().unwrap();
+        let (port, own) = (now.0 - job.middles.0, now.1 - job.middles.1);
+        job.berth.0 += (job.berth.1 * own - port) * 0.05;
+        job.middles = now;
+    }
     fn step_dock(&mut self) {
+        self.keep_berth();
         let mut pushed = false;
-        let mut manned = false;
         self.each_crew(|s| {
             if s.slot == 0 && s.mode == Mode::Console(Role::Bridge) {
-                manned = true;
                 pushed |= s.input.axes != Vec3::ZERO;
             }
         });
@@ -481,8 +493,6 @@ impl Sim {
         let Some(f) = self.own_flight() else { return };
         let (pos, attitude, speed) = (f.pos, f.attitude, f.velocity.length());
         let off = berth.0 + ASIDE - pos;
-        // On the way back in, for whatever reason.
-        let returns = off.length() > 4. && f.velocity.dot(off.normalize_or_zero()) > 0.3;
         if dock == Dock::Away && off.length() < NEAR && speed >= SLOW {
             self.each_crew(|s| {
                 if s.remaining <= 0. {
@@ -499,13 +509,9 @@ impl Sim {
                 self.place_ship(berth.0, berth.1);
                 Dock::Held
             }
+            // They only take hold again once it has really been away.
             Dock::Free if pos.distance(berth.0) > LEFT => Dock::Away,
-            // Somebody thought better of it.
-            Dock::Free if speed < SLOW && (!manned || returns && off.length() < NEAR) => {
-                self.aboard(0, |s| s.shut_out());
-                Dock::Pull(0., pos, attitude)
-            }
-            Dock::Away if pos.distance(berth.0 + ASIDE) < NEAR && speed < SLOW => {
+            Dock::Away if off.length() < NEAR && speed < SLOW => {
                 // Another airlock may be the best one by now.
                 self.find_berth();
                 self.aboard(0, |s| s.shut_out());
@@ -708,6 +714,7 @@ impl Sim {
     }
     /// The crew is away from the station, and what lies about there waits.
     pub(crate) fn quit_station(&mut self) {
+        self.keep_spares();
         self.forward_crates();
         // Whatever else was left lying about there stays.
         let items = self.other.as_mut().map(|o| std::mem::take(&mut o.items));
@@ -846,26 +853,78 @@ impl Sim {
     }
     /// Everything of worth that lies in the buyer's bay, on the station.
     fn offered(&self) -> Vec<Worth> {
+        self.lying(BUYER)
+    }
+    /// The same in one of its bays, by the id of the module.
+    fn lying(&self, bay: &str) -> Vec<Worth> {
         let (piles, items, ship, flight) = match &self.other {
             Some(o) if self.slot == 0 => (&o.piles, &o.items, &o.ship, &o.flight),
             _ => (&self.piles, &self.items, &self.ship, &self.flight),
         };
-        let bay: Vec<_> = ship.pods.iter().filter_map(|p| p.hold).collect();
-        let within = |c: Vec3| {
-            bay.iter()
-                .any(|(a, z)| c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all())
-        };
-        let piled = piles.iter().flat_map(|p| p.cubes.iter().flatten());
-        let piled = piled.filter_map(|s| s.item.worth.clone());
+        let within = |c: Vec3| ship.in_hold(bay, c);
+        let piled = piles.iter().filter(|p| within(p.middle(0)));
+        let piled = piled.flat_map(|p| p.cubes.iter().flatten()).filter_map(|s| s.item.worth.clone());
         let loose = items.iter().filter(|i| within(i.pos));
         let loose = loose.filter_map(|i| i.worth.clone());
-        let bodies = self.debris.bodies.iter().filter(|b| match b.rest {
-            Some((slot, ..)) => slot == 1,
-            None => within(b.relative(flight).0),
-        });
+        let bodies = self.debris.bodies.iter().filter(|b| b.rest.is_none_or(|r| r.0 == 1) && within(b.relative(flight).0));
         let bodies = bodies.filter_map(|b| b.worth.clone().filter(|w| w.tonnes > 0.));
-        let carted = self.carted(1).iter().filter_map(|i| i.worth.clone());
+        let carted = self.carted_in(bay).iter().filter_map(|i| i.worth.clone());
         piled.chain(loose).chain(bodies).chain(carted).collect()
+    }
+    /// Take away what lies in a bay of the station that somebody is on, if it is wanted.
+    fn clear_bay(&mut self, bay: &str, wanted: impl Fn(&Worth) -> bool) {
+        let take = |i: &Item| i.worth.as_ref().is_some_and(&wanted);
+        if !self.carted_in(bay).is_empty() {
+            self.clear_cart(take);
+        }
+        for pile in 0..self.piles.len() {
+            if !self.ship.in_hold(bay, self.piles[pile].middle(0)) {
+                continue;
+            }
+            for i in 0..self.piles[pile].cubes.len() {
+                if self.piles[pile].cubes[i].as_ref().is_some_and(|c| take(&c.item)) {
+                    self.take_stored(pile, i);
+                }
+            }
+        }
+        self.survey();
+        while let Some(i) = self.items.iter().position(|i| take(i) && self.ship.in_hold(bay, i.pos)) {
+            self.remove_item(i);
+        }
+        let (flight, ship) = (&self.flight, &self.ship);
+        self.debris.bodies.retain(|b| {
+            let here = b.rest.is_none_or(|r| r.0 == 1) && ship.in_hold(bay, b.relative(flight).0);
+            !here || b.worth.as_ref().is_none_or(|w| w.tonnes <= 0. || !wanted(w))
+        });
+    }
+    /// Modules that are in working order in something, cut free and of use to the yard.
+    fn usable(&self, w: &Worth) -> Vec<&'static str> {
+        let Some(job) = &self.job else { return Vec::new() };
+        let free = w.parts.iter().filter(|p| p.1).map(|p| job.finds[p.0].id);
+        free.filter(|id| crate::modules::find(id).is_some_and(|m| !m.retired)).collect()
+    }
+    /// Parts that the yard can put into the crew's ship for nothing, by module: those that
+    /// it keeps for them, and those in its bay.
+    pub fn spares(&self) -> std::collections::BTreeMap<&'static str, u32> {
+        let Some(job) = &self.job else { return Default::default() };
+        let mut out = job.spares.clone();
+        if job.place == Place::Station {
+            for id in self.lying(YARD).iter().flat_map(|w| self.usable(w)) {
+                *out.entry(id).or_default() += 1;
+            }
+        }
+        out
+    }
+    /// The yard puts away the parts in its bay.
+    fn keep_spares(&mut self) {
+        let all = self.spares();
+        self.try_aboard(1, |s| {
+            let job = s.job.as_ref().expect("a job");
+            // Told by number, since the bay is cleared by what is in things.
+            let good: Vec<bool> = job.finds.iter().map(|f| crate::modules::find(f.id).is_some_and(|m| !m.retired)).collect();
+            s.clear_bay(YARD, |w| w.parts.iter().any(|p| p.1 && good[p.0]));
+        });
+        self.job.as_mut().expect("a job").spares = all;
     }
     /// What the buyer would pay for now, in tonnes and credits.
     pub fn on_offer(&self) -> (f32, f32) {
@@ -884,35 +943,7 @@ impl Sim {
             return;
         }
         let Some(r) = self.tally(&all) else { return };
-        if !self.carted(1).is_empty() {
-            self.clear_cart(|i| i.worth.is_some());
-        }
-        for pile in 0..self.piles.len() {
-            for i in 0..self.piles[pile].cubes.len() {
-                let cube = self.piles[pile].cubes[i].as_ref();
-                if cube.is_some_and(|c| c.item.worth.is_some()) {
-                    self.take_stored(pile, i);
-                }
-            }
-        }
-        self.survey();
-        let bay: Vec<_> = self.ship.pods.iter().filter_map(|p| p.hold).collect();
-        let within = |c: Vec3| {
-            bay.iter()
-                .any(|(a, z)| c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all())
-        };
-        let sold = |i: &Item| i.worth.is_some() && within(i.pos);
-        while let Some(i) = self.items.iter().position(sold) {
-            self.remove_item(i);
-        }
-        let flight = &self.flight;
-        self.debris.bodies.retain(|b| {
-            let here = match b.rest {
-                Some((slot, ..)) => slot == 1,
-                None => within(b.relative(flight).0),
-            };
-            !here || b.worth.as_ref().is_none_or(|w| w.tonnes <= 0.)
-        });
+        self.clear_bay(BUYER, |_| true);
         let total = r.total;
         let job = self.job.as_mut().unwrap();
         job.bank += total;
@@ -952,10 +983,17 @@ impl Sim {
         if self.other.is_none() {
             return Err("ONLY AT THE STATION");
         }
-        let bill = self.quote(design);
+        let bill = self.quote(design).total();
         if bill > self.job.as_ref().map_or(0., |j| j.bank) {
             return Err("YOU CANNOT PAY FOR THAT");
         }
+        self.keep_spares();
+        let changes = self.changes(design);
+        for (id, n) in &mut self.job.as_mut().unwrap().spares {
+            let used = changes.get(id).map_or(0, |c| c.0.max(0) as u32);
+            *n -= used.min(*n);
+        }
+        self.job.as_mut().unwrap().spares.retain(|_, n| *n > 0);
         self.drop_bridge();
         self.save_cart();
         self.aboard(0, |s| s.replace_ship(design));
@@ -983,7 +1021,12 @@ impl Sim {
         let mut next = Vessel::from(Self::from_design(design));
         next.autopilot = true;
         next.hull.succeed(&self.hull);
+        // What the crew asked for at the depot, and what the new plans change about that.
+        let old = self.design.as_ref().map(Design::goods).unwrap_or_default();
         next.depot.keep.clone_from(&self.depot.keep);
+        for ((keep, new), old) in next.depot.keep.iter_mut().zip(design.goods()).zip(old) {
+            *keep = (*keep + new).saturating_sub(old);
+        }
         if let Some(home) = next.ship.pods.iter().find(|p| p.system == crate::modules::System::Helm).map(|p| p.center) {
             self.hand_down(&next.slots, home, &mut next.depot.labels);
         }
@@ -1015,7 +1058,7 @@ impl Sim {
         if job.trip.is_some() {
             return None;
         }
-        if let Some((_, task)) = self.current_task() {
+        if let Some(task) = self.current_task() {
             return Some(task);
         }
         if job.place == Place::Wreck {
@@ -1058,7 +1101,7 @@ impl Sim {
         let here = self.bay();
         let pods = self.ship.pods.iter().enumerate();
         let named = pods.filter(|(i, p)| {
-            let doors = ["SCRAP BUYER", "AIRLOCK"];
+            let doors = ["SCRAP BUYER", "SHIPYARD BAY", "AIRLOCK"];
             let offices = ["CONTRACTS", "SHIPYARD", crate::shop::ROOM];
             // A tenant that has something in it to use.
             let shop = |p: &crate::ship::Pod| p.mount.console.is_some() && crate::lots::tenant(p.spec.name);

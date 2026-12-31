@@ -344,7 +344,9 @@ impl Sim {
         let kill = "A BREACHING CHARGE";
         self.concuss(c.at - c.dir * 4., CHARGE_SHOCK_REACH.get(), CHARGE_SHOCK.get(), kill);
         self.concuss(c.at + c.dir * (CHARGE_DEPTH.get() + 6.), 30., CHARGE_SHOCK_INSIDE.get(), kill);
-        self.spall(c.at + c.dir * CHARGE_DEPTH.get(), c.dir, CHARGE_SPLINTERS.count());
+        if let Some(p) = self.broke_through(c.at, c.dir, CHARGE_DEPTH.get() + 2.) {
+            self.spall(p, c.dir, CHARGE_SPLINTERS.count());
+        }
     }
     /// Patch up whoever is in view, or else oneself. False if nobody needs it.
     pub(crate) fn patch_up(&mut self) -> bool {
@@ -363,7 +365,7 @@ impl Sim {
     }
     pub fn patient(&self) -> Option<usize> {
         let d = self.basis()[0];
-        let mate = self.mate.as_ref().filter(|m| m.crew.health.treatable());
+        let mate = self.mate.as_ref().filter(|m| !m.crew.lost && m.crew.health.treatable());
         let near = mate.and_then(|m| {
             let (_, f) = self.folk().into_iter().find(|f| f.0 == m.id)?;
             f.meet(self.pos, self.pos + d * 60., 4., |_| true)?;

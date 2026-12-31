@@ -268,7 +268,8 @@ impl Sim {
         let mut taken = false;
         self.each_crew(|s| {
             let near = s.tube().is_some_and(|t| t.within(s.pos, 12.));
-            taken |= near && s.mode == Mode::Suit;
+            // It does not wait for the dead.
+            taken |= near && s.mode == Mode::Suit && !s.crew.lost;
         });
         taken
     }

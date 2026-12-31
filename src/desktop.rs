@@ -194,7 +194,7 @@ fn act(e: &mut Editor, a: Act, work: bool) -> After {
             Ok(()) => return After::Fly,
             Err(why) => e.message = why.into(),
         },
-        Act::Leave => return After::Stock,
+        Act::Gone => return After::Stock,
         Act::Host => return After::Host,
         Act::Join => return After::Join,
         Act::Range => return After::Range,
@@ -252,7 +252,12 @@ impl Client {
         };
         let game = app.world().resource::<Game>();
         let design = game.sim.home().0.cloned().unwrap_or_else(|| starter(0));
+        let mut owned = game.sim.spares();
+        for m in game.sim.home().0.iter().flat_map(|d| d.modules()) {
+            *owned.entry(m.id).or_default() += 1;
+        }
         let mut e = Editor::new(design);
+        e.owned = owned;
         if let Open::Yard(path) = &self.open {
             let text = std::fs::read_to_string(path).unwrap_or_default();
             if let Some(d) = nominal::parts::Design::read(&text) {
@@ -428,11 +433,19 @@ impl Client {
             // It all has a price.
             if let Some(s) = self.shelf.as_ref().filter(|s| s.job.is_some()) {
                 let bank = s.job.as_ref().map_or(0., |j| j.bank);
-                let bill = game.yard.as_ref().map_or(0., |e| s.quote(&e.design));
+                let Some(b) = game.yard.as_ref().map(|e| s.quote(&e.design)) else { return };
+                let bill = b.total();
                 let style = if bill > bank { 5 } else { 3 };
                 let text = format!("ENTER ORDERS THIS FOR {bill:.0} CR   /   YOU HAVE {bank:.0}");
-                game.notes.retain(|n| !n.1.starts_with("ENTER ORDERS"));
-                game.notes.push((style, text));
+                let ours = ["BILL ", "ENTER ORDERS", "FREE "];
+                game.notes.retain(|n| !ours.iter().any(|o| n.1.starts_with(o)));
+                game.notes.extend([(4, b.items()), (style, text)]);
+                let name = |id: &&str| nominal::modules::find(id).map_or("", |m| m.name);
+                let spares: Vec<_> = s.spares().iter().map(|(id, n)| format!("{n} {}", name(id))).collect();
+                if !spares.is_empty() {
+                    let text = format!("FREE   {}", spares.join("   "));
+                    game.notes.push((3, text.chars().take(40).collect()));
+                }
             }
             drop(game);
             // The other player does not wait.
@@ -632,6 +645,9 @@ impl Client {
                         _ if moved > 8. => {}
                         (MouseButton::Left, Some(Hit::Line(Line::Module(i)))) => e.select(i),
                         (MouseButton::Left, Some(Hit::Line(Line::Group(g)))) => e.unfold(g),
+                        (MouseButton::Left, Some(Hit::Line(Line::Back))) => e.leave_shelf(),
+                        (MouseButton::Left, Some(Hit::Line(Line::Item(k)))) => e.stock(k, true),
+                        (MouseButton::Right, Some(Hit::Line(Line::Item(k)))) => e.stock(k, false),
                         (MouseButton::Left, Some(Hit::Search)) => e.typing = true,
                         (MouseButton::Left, Some(Hit::Act(a))) => after = act(e, a, work),
                         _ if e.first.is_some() => {}
@@ -729,6 +745,12 @@ impl Client {
                         }
                         _ => {}
                     },
+                    _ if e.leaving => match k {
+                        _ if event.repeat => {}
+                        K::KeyY => after = act(e, Act::Gone, work),
+                        K::KeyN | K::Escape => e.act(Act::Stay),
+                        _ => {}
+                    },
                     K::ArrowDown => e.walk(1),
                     K::ArrowUp => e.walk(-1),
                     // Typing a filter takes every other key.
@@ -754,10 +776,6 @@ impl Client {
                     K::KeyO => e.act(Act::Works),
                     K::KeyG => e.act(Act::Run),
                     K::KeyF => e.act(Act::Factory),
-                    K::Digit1 => e.stock(0),
-                    K::Digit2 => e.stock(1),
-                    K::Digit3 => e.stock(2),
-                    K::Digit4 => e.stock(3),
                     K::Backspace => e.act(Act::Clear),
                     K::Delete | K::KeyX => e.remove(),
                     K::Enter | K::NumpadEnter | K::F2 => after = act(e, Act::Launch, work),

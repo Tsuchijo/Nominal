@@ -356,7 +356,7 @@ impl Sim {
             };
             if next != p.fault {
                 // Storage and hallways have nothing to shut down.
-                if !matches!(p.system, System::None | System::Tank | System::Magazine) {
+                if !matches!(p.system, System::None | System::Tank) {
                     news = Some(match next {
                         Some(Fault::Hot) => format!("{} TOO HOT / SHUT DOWN", p.spec.name),
                         Some(Fault::Dry) => format!("{} OUT OF FUEL", p.spec.name),

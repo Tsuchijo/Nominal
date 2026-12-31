@@ -40,15 +40,16 @@ fn stump(f: &Frame, part: Part) -> (Vec3, Vec3) {
     (from, turn * Vec3::NEG_Y)
 }
 impl Sim {
-    /// Whether somebody no longer has that arm or leg.
+    /// Whether somebody no longer has that part.
     pub fn lacks(&self, who: usize, part: Part) -> bool {
         let mut all = self.mate.as_deref().into_iter().chain(self.foes.iter().map(|f| &f.person));
         match who == self.id {
-            true => self.crew.health.severed(part),
-            false => all.find(|m| m.id == who).is_some_and(|m| m.crew.health.severed(part)),
+            true => self.crew.health.gone(part),
+            false => all.find(|m| m.id == who).is_some_and(|m| m.crew.health.gone(part)),
         }
     }
-    /// An arm or a leg of somebody comes off and flies away.
+    /// An arm or a leg of somebody comes off and flies away. Of a head or torso only blood is
+    /// left.
     pub(crate) fn sever(&mut self, who: usize, part: Part) {
         let mut all = self.mate.as_deref().into_iter().chain(self.foes.iter().map(|f| &f.person));
         let (slot, frame, velocity, suited) = match who == self.id {
@@ -62,6 +63,14 @@ impl Sim {
             }
         };
         drop(all);
+        if !part.limb() {
+            let (at, up) = (frame.middle(part), frame.trunk * Vec3::Y);
+            let bleed = |s: &mut Self| s.burst_here("wound", "LIMB", at, up, 1.);
+            return match slot == self.slot {
+                true => bleed(self),
+                false => self.aboard(slot, bleed),
+            };
+        }
         let (at, way) = stump(&frame, part);
         // Not the same way for everybody, but the same on both computers.
         let roll = |k: u32| crate::torpedo::noise(self.timer.to_bits() ^ (who as u32 * 31 + part as u32 * 7 + k)) * 2. - 1.;

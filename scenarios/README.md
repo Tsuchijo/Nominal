@@ -53,6 +53,7 @@ at = [40, 8, -200]   # metres right, up and back from the crew. -200 is ahead
 id = "hail"
 task = "Answer the call at the sensor station"
 go = "ship"          # where it goes on. The map marks it
+mark = "Toll Keeper's demand" # what the map calls it. The title if it is left out
 
 [[talk]]
 id = "pay_up"
@@ -111,7 +112,13 @@ with F; the first one whose `if` holds is used. `stages` limits when somebody is
 
 **stage**: `task` is what the crew reads, up to 84 letters. `go` is a site or
 `"station"`, which means any station. The map marks it, but the crew charts its own
-course. A stage without `go` ends the task when the crew leaves the site.
+course. `mark` is what the map calls that site, up to 32 letters, and later stages with
+the same `go` keep it. Name it after what the crew knows, such as "Captain Oda's distress
+call". A stage without `go` ends the task when the crew leaves the site.
+
+A place on the map is only somewhere to go. The crew reads `task` while they are there, and
+elsewhere only once they have something in hand to finish: after they have been to one
+site and `go` is another one, or a station.
 
 **talk**: `text` has up to 270 letters, and up to 4 options of 56 letters. `do` happens
 as soon as it is said. An option can have `to` (the next talk), `if` and `do`. Without

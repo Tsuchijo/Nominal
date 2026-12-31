@@ -366,6 +366,7 @@ pub mod cannons;
 pub mod cart;
 mod cladding;
 mod plumbing;
+mod cookoff;
 pub mod coop;
 pub mod craft;
 pub mod crt;
@@ -429,3 +430,4 @@ pub mod watch;
 pub mod weld;
 mod wire;
 pub mod yard;
+

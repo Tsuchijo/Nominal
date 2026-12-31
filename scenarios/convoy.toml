@@ -82,6 +82,7 @@ task = "Answer the call at the sensor station"
 id = "go"
 task = "Help the convoy. It is marked on your map"
 go = "lead"
+mark = "Captain Oda's distress call"
 
 [[stage]]
 id = "fight"

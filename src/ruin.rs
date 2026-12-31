@@ -44,6 +44,7 @@ impl Sim {
                     .any(|d| matches!(self.hull.get(p + d), 9 | 13))
             })
         };
+        self.set_off(a, b, r);
         let n = self.hull.cut(a, b, r);
         if n > 0 {
             self.din("damage", (a + b) * 0.5, n as f32);
@@ -80,10 +81,17 @@ impl Sim {
                 None => crate::sim::bay(&self.ship, self.design.is_some(), p).is_some(),
             }
     }
+    /// Where something that went into a wall came out on the inside, if there is a hole all the
+    /// way through now. `deep` is how many cells ahead that may be.
+    pub(crate) fn broke_through(&self, at: Vec3, dir: Vec3, deep: f32) -> Option<Vec3> {
+        let way = (0..=(deep * 2.) as usize).map(|n| at + dir * (n as f32 * 0.5));
+        way.take_while(|p| self.hull.get(p.floor().as_ivec3()) == 0).find(|p| self.indoors(*p))
+    }
     /// Splinters fly off the inside of a wall where something came through.
     pub(crate) fn spall(&mut self, at: Vec3, dir: Vec3, n: usize) {
         let (pos, way) = (self.global(at), self.flight.attitude * dir);
         let own = self.drift(pos);
+        let pos = if self.ordnance.moved { self.soon(pos) } else { pos };
         for _ in 0..n {
             let d = self.scatter(way, 0.7);
             let fast = 0.6 + 0.8 * noise(self.ordnance.roll());
@@ -151,7 +159,7 @@ impl Sim {
         p.charge = 0.;
         let (center, gear, normal) = (p.center, p.bounds, p.normal);
         let bang = match p.system {
-            System::Reactor | System::Tank | System::Torpedo | System::Artillery | System::Magazine => 1.6,
+            System::Reactor | System::Tank | System::Torpedo | System::Artillery => 1.6,
             _ if gear.is_some() => 0.4,
             _ => 1.,
         };

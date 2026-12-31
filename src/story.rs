@@ -47,6 +47,8 @@ pub struct Task {
     /// crew came here.
     beaten: BTreeSet<usize>,
     gone: BTreeSet<usize>,
+    /// The site that the crew was at last.
+    been: Option<usize>,
 }
 impl Task {
     pub fn plan(&self) -> &'static Quest {
@@ -269,6 +271,7 @@ impl Sim {
             fired: vec![false; q.rules.len()],
             beaten: BTreeSet::new(),
             gone: BTreeSet::new(),
+            been: None,
         });
         Some(uid)
     }
@@ -324,7 +327,7 @@ impl Sim {
             Goal::Stop(k) => job.run.title(k),
             Goal::Site(uid, _) => {
                 let t = job.story.task(uid);
-                t.map_or("SOMEWHERE".into(), |t| t.plan().title.clone())
+                t.map_or("SOMEWHERE".into(), |t| t.mark().into())
             }
         }
     }
@@ -345,7 +348,6 @@ impl Sim {
     pub fn way_out(&self) -> &'static str {
         match self.goal() {
             _ if self.at_station() => "EXIT",
-            Some(Goal::Site(..)) => "WAY TO YOUR TASK",
             _ => "WAY ON",
         }
     }
@@ -454,6 +456,7 @@ impl Sim {
         story.here = Some(Here { uid, quest, site });
         if let Some(t) = story.task_mut(uid) {
             t.time = 0.;
+            t.been = Some(site);
             t.beaten.clear();
             t.gone.clear();
             t.unfire();
@@ -867,9 +870,11 @@ impl Sim {
                 t.stage = n;
                 t.time = 0.;
                 t.unfire();
-                if t.listed() {
-                    let task = q.stages[n].task.as_str();
-                    self.inform(&format!("{}   /   {task}", q.title));
+                let (listed, on) = (t.listed(), t.under_way());
+                if listed && (on || here.is_some()) {
+                    self.inform(&q.stages[n].task);
+                } else if listed {
+                    self.tell_mark(uid);
                 }
             }
             Act::Flag(f) => {
@@ -932,9 +937,8 @@ impl Sim {
             Act::Take(id) => self.hand_over(crate::modules::item(id).expect("checked")),
             Act::Start(id) => {
                 if let Some(n) = crate::quest::find(id) {
-                    if self.begin(n).is_some() && quests()[n].start.kind != Kind::Always {
-                        let title = &quests()[n].title;
-                        self.inform(&format!("NEW TASK   /   {title}   /   SEE THE MAP"));
+                    if let Some(new) = self.begin(n) {
+                        self.tell_mark(new);
                     }
                 }
             }
@@ -951,20 +955,27 @@ impl Sim {
             s.remaining = READ;
         });
     }
+    /// Somewhere to go, if they like.
+    fn tell_mark(&mut self, uid: u32) {
+        let t = self.story().and_then(|s| s.task(uid)).filter(|t| t.listed());
+        if let Some(t) = t.filter(|t| t.step().go.is_some()) {
+            self.inform(&format!("MARKED ON YOUR MAP   /   {}", t.mark()));
+        }
+    }
     fn end_task(&mut self, uid: u32) {
         self.foes.retain(|f| !(f.rides && f.uid == uid));
         let story = self.tale();
         story.tasks.retain(|t| t.uid != uid);
         story.call = story.call.filter(|c| c.uid != uid);
     }
-    /// Give a task up from the board.
+    /// Give a task up, or forget about a place on the map.
     pub fn drop_task(&mut self, uid: u32) {
         let Some(t) = self.story().and_then(|s| s.task(uid)) else {
             return;
         };
-        let title = &t.plan().title;
+        let (mark, on) = (t.mark(), t.under_way());
         self.end_task(uid);
-        self.inform(&format!("GIVEN UP   /   {title}"));
+        self.inform(&format!("{}   /   {mark}", if on { "GIVEN UP" } else { "TAKEN OFF YOUR MAP" }));
     }
     /// Take an item out of somebody's hands, or else off the crew's ship.
     fn hand_over(&mut self, kind: usize) {
@@ -1071,8 +1082,10 @@ impl Sim {
             };
             let begun = self.story().and_then(|s| s.begun.get(n).copied());
             let again = q.start.repeat || begun.unwrap_or(0) == 0;
-            if again && self.holding(kind) && self.begin(n).is_some() {
-                self.inform(&format!("NEW TASK   /   {}   /   SEE THE MAP", q.title));
+            if again && self.holding(kind) {
+                if let Some(new) = self.begin(n) {
+                    self.tell_mark(new);
+                }
             }
         }
     }
@@ -1133,24 +1146,15 @@ impl Sim {
             }
         });
     }
-    /// The task that they go to next, or else the newest one that is not only about
-    /// what is right here.
-    pub fn chosen_task(&self) -> Option<u32> {
-        let (run, story) = self.run().zip(self.story())?;
-        let ahead = run.dest.and_then(|k| run.stops[k].task);
-        let newest = || story.listed().filter(|t| t.plan().start.kind != Kind::Ambush).last();
-        ahead.map(|t| t.0).or_else(|| newest().map(|t| t.uid))
-    }
-    /// What to do about a task, and its title.
-    pub fn current_task(&self) -> Option<(&'static str, &'static str)> {
-        let (run, story) = self.run().zip(self.story())?;
-        // Whatever goes on right here comes before what is somewhere else. At a station
-        // there is enough else to do.
+    /// What to do about whatever goes on right here, or else about what the crew has in hand
+    /// and has to finish somewhere else. A place that is only marked on the map is no task.
+    pub fn current_task(&self) -> Option<&'static str> {
+        let story = self.story()?;
         let own = story.here.and_then(|h| story.task(h.uid));
-        let ahead = run.dest.is_some_and(|k| run.stops[k].task.is_some());
-        let other = self.chosen_task().filter(|_| ahead || !self.at_station());
-        let t = own.or(other.and_then(|u| story.task(u)))?;
-        t.listed().then(|| (t.plan().title.as_str(), t.step().task.as_str()))
+        // At a station there is enough else to do.
+        let other = || story.listed().filter(|t| t.under_way() && !self.at_station()).last();
+        let t = own.or_else(other).filter(|t| t.listed())?;
+        Some(t.step().task.as_str())
     }
     /// The first thing to say after a trip.
     pub(crate) fn arrival(&self) -> Option<&'static str> {
@@ -1163,7 +1167,7 @@ impl Sim {
         add(&[s.listen.unwrap_or(-1.)]);
         for t in &s.tasks {
             add(&[t.quest as f32, t.stage as f32, t.time, t.flags.len() as f32]);
-            add(&[t.beaten.len() as f32, t.gone.len() as f32]);
+            add(&[t.beaten.len() as f32, t.gone.len() as f32, t.been.map_or(-1., |b| b as f32)]);
         }
         if let Some(c) = &s.call {
             add(&[c.talk as f32, c.age, c.open as u8 as f32]);
@@ -1177,6 +1181,15 @@ impl Sim {
     }
 }
 impl Task {
+    /// What the map calls the place where it goes on.
+    pub fn mark(&self) -> &'static str {
+        self.plan().mark(self.stage)
+    }
+    /// Whether the crew has begun with it, and it goes on somewhere else.
+    pub fn under_way(&self) -> bool {
+        let next = self.step().go.as_ref().and_then(|g| self.plan().site(g));
+        self.to_port() || self.been.is_some() && next.is_some() && next != self.been
+    }
     /// Whether it goes on at a station, and any of them will do.
     pub fn to_port(&self) -> bool {
         self.step().go.as_deref() == Some(crate::quest::STATION)

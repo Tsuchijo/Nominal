@@ -3,7 +3,7 @@
 use crate::{
     modules::{across, all, at_spot, catalog, spot, Hardpoint, Module, Size, System, WALL},
     parts::{
-        cases, middle, rotate, sound_stock, starter, upright, Bounds, Design, Gear, Part, STARTERS,
+        held, middle, restocked, rotate, shelves, starter, upright, Bounds, Design, Gear, Part, Stock, STARTERS,
         TILE, TURNS,
     },
     sim::Sim,
@@ -31,7 +31,10 @@ pub enum Act {
     /// in the workshop.
     Style,
     Works,
+    /// Ask whether to go without the changes, and the two answers.
     Leave,
+    Gone,
+    Stay,
     /// Play with a friend on the same network.
     Host,
     Join,
@@ -92,13 +95,18 @@ pub const BUTTONS: [(usize, usize, &str, Act); 11] = [
     (73, 48, " ESC     KEEP THE OLD ONE", Act::Leave),
     (73, 49, " I       INSPECT ROOMS   ", Act::Inspect),
 ];
+/// The answers to whether to leave.
+pub const LEAVING: [(usize, usize, &str, Act); 2] = [
+    (43, 29, " Y   LEAVE    ", Act::Gone),
+    (43, 31, " ESC STAY HERE", Act::Stay),
+];
 /// More of them for the workshop.
 pub const LOOKS: [(usize, usize, &str, Act); 2] = [
     (73, 1, " P       NEXT STYLE      ", Act::Style),
     (73, 3, " O       BUILT AROUND IT ", Act::Works),
 ];
 pub const PALETTE_X: usize = 2;
-pub const PALETTE_WIDTH: usize = 24;
+pub const PALETTE_WIDTH: usize = 31;
 pub const SEARCH_Y: usize = 4;
 pub const PALETTE_Y: usize = 6;
 pub const PALETTE_ROWS: usize = 42;
@@ -107,6 +115,10 @@ pub const PALETTE_ROWS: usize = 42;
 pub enum Line {
     Group(usize),
     Module(usize),
+    /// Something for the shelf that is looked at.
+    Item(usize),
+    /// Away from that, to the parts.
+    Back,
 }
 /// What a click would add.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -147,6 +159,11 @@ const STEEP: f32 = -0.95;
 pub struct Editor {
     /// Whether this is for a file in ships/, which can be a station or a raider.
     pub workshop: bool,
+    /// Whether it asks if somebody really wants to go.
+    pub leaving: bool,
+    /// How many of each module the crew does not have to pay for: those in their ship, and
+    /// those they salvaged.
+    pub owned: std::collections::BTreeMap<&'static str, u32>,
     /// Which of the ships to begin with is shown, before a run. None in the yard.
     pub first: Option<usize>,
     /// Line of the main menu that Enter picks, and what the mouse is on there.
@@ -171,8 +188,6 @@ pub struct Editor {
     pub cut: i32,
     /// Whether that is only for the sake of what is being placed.
     peek: bool,
-    /// What the next magazine will be stocked with.
-    pub cases: Option<[u8; crate::modules::KINDS]>,
     pub message: String,
     /// The preview no longer matches the design.
     pub stale: bool,
@@ -224,6 +239,8 @@ impl Editor {
     pub fn new(design: Design) -> Self {
         let mut e = Self {
             workshop: false,
+            leaving: false,
+            owned: Default::default(),
             first: None,
             marked: 0,
             over: None,
@@ -240,7 +257,6 @@ impl Editor {
             ghost: None,
             cut: 0,
             peek: false,
-            cases: None,
             message: "PARTS DOCK AT MINT RINGS. EQUIPMENT GOES ON MARKED HARDPOINTS".into(),
             stale: true,
             shown: None,
@@ -286,6 +302,14 @@ impl Editor {
     pub fn lines(&self) -> Vec<Line> {
         let c = catalog();
         let mut out = Vec::new();
+        if let Some((m, stock)) = self.shelf() {
+            let most = shelves(m).iter().map(|p| p.0).max();
+            let sold = |k: &usize| Some(c.items[*k].size) <= most && crate::depot::cost(*k).is_some();
+            let all = (0..c.items.len()).filter(|k| sold(k) || stock.contains(&(*k as u8 + 1)));
+            out.push(Line::Back);
+            out.extend(all.map(Line::Item));
+            return out;
+        }
         for (g, name) in c.groups.iter().enumerate() {
             let found: Vec<_> = (0..c.specs.len())
                 .filter(|&i| c.specs[i].group == *name && self.offers(i))
@@ -299,6 +323,11 @@ impl Editor {
             }
         }
         out
+    }
+    /// Whether one more of a part costs nothing.
+    pub fn free(&self, m: Module) -> bool {
+        let own = self.owned.get(m.id).copied().unwrap_or(0) as usize;
+        own > 0 && self.design.modules().filter(|o| o.id == m.id).count() < own
     }
     /// Whether a part can be picked. Those of stations only in the workshop.
     pub fn offers(&self, i: usize) -> bool {
@@ -609,6 +638,9 @@ impl Editor {
             let line = (0..START.len()).find(|n| line_place(*n).holds(x, y));
             return line.map(|n| Hit::Act(START[n].act));
         }
+        if self.leaving {
+            return Some(LEAVING.iter().find(on).map_or(Hit::Nothing, |b| Hit::Act(b.3)));
+        }
         if (PALETTE_X..PALETTE_X + PALETTE_WIDTH).contains(&x) {
             if y == SEARCH_Y {
                 return Some(Hit::Search);
@@ -709,7 +741,7 @@ impl Editor {
             // Sideways a plate would stick out over the edge of the hull.
             turn: if self.module().id == "ARMOR_HALF" { 0 } else { (self.turn % 4) as u8 },
             run: self.run,
-            stock: self.stocked(self.module()),
+            stock: None,
         };
         let first = gear(h.slot.ok_or("NO HARDPOINT ON THIS SIDE")?);
         let Err(why) = self.design.fits_gear(first) else {
@@ -722,11 +754,6 @@ impl Editor {
         near.sort_by_key(|p| (p.cell - from.cell).length_squared());
         let mut near = near.into_iter().map(|p| gear(p.slot));
         near.find(|g| self.design.fits_gear(*g).is_ok()).ok_or(why)
-    }
-    /// What goes into a new magazine, if this is one.
-    fn stocked(&self, module: Module) -> Option<[u8; crate::modules::KINDS]> {
-        let fits = |c: &[u8; crate::modules::KINDS]| module.system == System::Magazine && sound_stock(module, Some(*c));
-        self.cases.filter(fits)
     }
     /// Equipment on the inside of a room, as close to the mouse as it fits.
     fn furnish(&self, h: Hover, a: i32, b: i32) -> Result<Gear, &'static str> {
@@ -766,7 +793,7 @@ impl Editor {
             },
             turn,
             run: self.run,
-            stock: self.stocked(module),
+            stock: None,
         };
         let none = gear(IVec3::ZERO);
         let base = self
@@ -825,7 +852,7 @@ impl Editor {
                     at: h.tile + h.dir - rotate(p.tile, rot),
                     rot,
                     run: self.run,
-                    stock: self.stocked(module),
+                    stock: None,
                 };
                 let mut shape: Vec<_> = part
                     .ports()
@@ -1050,54 +1077,37 @@ impl Editor {
         self.message = format!("{name} REMOVED");
         self.change(d);
     }
-    /// The magazine under the mouse, or else the one about to be placed.
-    pub fn magazine(&self) -> Option<[u8; crate::modules::KINDS]> {
-        let is = |m: Module| m.system == System::Magazine;
-        let over = self.hover.map(|h| match h.gear {
-            Some(g) => (self.design.gear[g].module, self.design.gear[g].stock),
-            None => (
-                self.design.parts[h.part].module,
-                self.design.parts[h.part].stock,
-            ),
-        });
-        let next = (!self.inspect).then(|| (self.module(), self.stocked(self.module())));
-        let found = over.into_iter().chain(next).find(|m| is(m.0));
-        found.map(|(m, stock)| cases(m, stock))
-    }
-    /// Trade one case in a magazine for one of kind `k`.
-    pub fn stock(&mut self, k: usize) {
-        let is = |m: Module| m.system == System::Magazine;
-        let mut d = self.design.clone();
-        let held = match self.hover {
-            Some(Hover { gear: Some(g), .. }) if is(d.gear[g].module) => {
-                d.gear[g].restock(k);
-                cases(d.gear[g].module, d.gear[g].stock)
-            }
-            Some(Hover {
-                gear: None, part, ..
-            }) if is(d.parts[part].module) => {
-                d.parts[part].restock(k);
-                d.parts[part].cases()
-            }
-            _ if is(self.module()) => {
-                let mut p = Part::new(self.module().id, [0; 3], 0);
-                p.stock = self.stocked(self.module());
-                p.restock(k);
-                self.cases = p.stock;
-                p.cases()
-            }
-            _ => {
-                self.message = "POINT AT A MAGAZINE TO STOCK IT".into();
-                return;
-            }
+    /// The shelf that is looked at from up close, and what is on it.
+    pub fn shelf(&self) -> Option<(Module, Stock)> {
+        let c = self.close.filter(|_| self.inspect)?;
+        let (m, stock) = match c.gear {
+            Some(g) => self.design.gear.get(g).map(|g| (g.module, g.stock))?,
+            None => self.design.parts.get(c.part).map(|p| (p.module, p.stock))?,
         };
-        let [a, b, c, heavy] = held;
-        if d != self.design {
-            self.change(d);
-        } else {
-            self.refresh();
+        (!shelves(m).is_empty()).then(|| (m, held(m, stock)))
+    }
+    pub fn leave_shelf(&mut self) {
+        self.step_away();
+        self.scroll = 0;
+    }
+    /// Put one more of something on that shelf, or take one off.
+    pub fn stock(&mut self, kind: usize, more: bool) {
+        let Some((c, (m, now))) = self.close.zip(self.shelf()) else { return };
+        let name = catalog().items[kind].name.as_str();
+        let Some(next) = restocked(m, Some(now), kind, more) else {
+            self.message = if more { format!("NO ROOM ON IT FOR {name}") } else { format!("NO {name} ON IT") };
+            return;
+        };
+        let mut d = self.design.clone();
+        let stock = Some(next).filter(|n| *n != held(m, None));
+        match c.gear {
+            Some(g) => d.gear[g].stock = stock,
+            None => d.parts[c.part].stock = stock,
         }
-        self.message = format!("SLUGS {a}   SHELLS {b}   TORPEDOES {c}   HEAVY {heavy}");
+        self.message = format!("{name}   /   {}", if more { "ONE MORE" } else { "ONE LESS" });
+        // Nothing moved, so the close look goes on.
+        self.undo.push(std::mem::replace(&mut self.design, d));
+        self.stale = true;
     }
     pub fn select(&mut self, i: usize) {
         let c = catalog();
@@ -1217,7 +1227,9 @@ impl Editor {
                 self.design = starter(n);
                 self.stale = true;
             }
-            Act::Launch | Act::Leave | Act::Host | Act::Join | Act::Range | Act::Quit => {}
+            Act::Leave => self.leaving = true,
+            Act::Stay => self.leaving = false,
+            Act::Launch | Act::Gone | Act::Host | Act::Join | Act::Range | Act::Quit => {}
         }
     }
 }

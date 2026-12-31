@@ -98,7 +98,9 @@ impl Sim {
             use crate::station::{Dock, Place, RING};
             let name = self.way_out();
             let away = j.place == Place::Station && j.dock != Dock::Held;
-            add(Target::Gate, name, j.gate, Vec3::ZERO, RING);
+            if self.goal().is_some() {
+                add(Target::Gate, name, j.gate, Vec3::ZERO, RING);
+            }
             if away {
                 add(Target::Berth, "BERTH", j.berth.0, Vec3::ZERO, 11.);
             }

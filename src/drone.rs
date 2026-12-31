@@ -53,8 +53,8 @@ pub(crate) const HAUL: f32 = 40.;
 /// How much farther its laser cutter reaches than one in the hand, and how much
 /// deeper that burns.
 pub(crate) const FOCUS: f32 = 2.;
-const TURN: f32 = 1.6;
-const TWIST: f32 = 6.;
+const TURN: f32 = 12.;
+const TWIST: f32 = 250.;
 /// From this near a ship it moves along with that as it turns, in metres.
 const WITH: f32 = 35.;
 /// How near the cradle has to be to dock, in metres, for a pilot and for a drone
@@ -128,6 +128,8 @@ pub struct Drone {
     aim: Quat,
     /// Seconds left to reach the cradle.
     docking: Option<f32>,
+    /// Goes through the walls of its ship for now.
+    pub(crate) slips: bool,
 }
 /// A bay being opened to space, or closed and filled again.
 #[derive(Clone, Copy, Debug)]
@@ -292,6 +294,7 @@ impl Drone {
             seen: 0,
             aim: Quat::IDENTITY,
             docking: None,
+            slips: false,
         }
     }
     pub fn percent(&self) -> u32 {
@@ -746,6 +749,7 @@ impl Sim {
                     (d.home, d.docking) = (home, Some(DOCKING));
                 }
             }
+            self.slip_in(k, &cradles);
             if self.fleet.all[k].docking.is_some() {
                 self.pull_in(k, cradles.get(self.fleet.all[k].home).copied());
             } else if self.drone_linked(k) {
@@ -775,6 +779,32 @@ impl Sim {
         let mate = self.mate.as_ref().and_then(|m| m.grab);
         [self.grab, mate].iter().flatten().any(|g| g.id == id)
             || arm.is_some_and(|h| h.what == crate::arm::Held::Piece(id))
+    }
+    /// There is hardly room to turn around in a bay, so the walls let a drone through that
+    /// its cradle draws in, and until it is clear of them if that is called off. Not one
+    /// that is on the other side of a wall.
+    fn slip_in(&mut self, k: usize, cradles: &[(usize, Vec3, Quat)]) {
+        let d = &self.fleet.all[k];
+        let slips = match d.docking {
+            Some(_) => {
+                let ends = self.drone_middle(k).zip(cradles.get(d.home).map(|c| c.1));
+                let clear = |(a, b): (Vec3, Vec3)| {
+                    self.hull.pick_within(a, (b - a).normalize_or(Vec3::Y), a.distance(b)).is_none()
+                };
+                d.slips || ends.is_some_and(clear)
+            }
+            None => d.slips && self.drone_body(k).is_some_and(|b| self.in_hull(b)),
+        };
+        self.fleet.all[k].slips = slips;
+    }
+    /// The free cradle nearest to the drone on the screen: the middle of a drone in it, how
+    /// that is turned, metres to it, and whether it is near enough to dock.
+    pub fn cradle_ahead(&self) -> Option<(Vec3, Quat, f32, bool)> {
+        let k = self.flying().filter(|k| !self.docked(*k))?;
+        let home = self.free_cradle(k, f32::MAX)?;
+        let (_, at, turn) = self.cradles()[home];
+        let far = self.drone_middle(k)?.distance(at) * 0.05;
+        Some((at, turn, far, far < CATCH.0))
     }
     /// The cradle draws a drone in and clamps it.
     fn pull_in(&mut self, k: usize, cradle: Option<(usize, Vec3, Quat)>) {
@@ -833,8 +863,8 @@ impl Sim {
         let d = &mut self.fleet.all[k];
         let thrust = d.state.thrust * share;
         // It goes around with the ship, and then turns as it is told.
-        let by = Vec3::new(-i.turn[1], -i.turn[0], i.roll * DT * 1.2);
-        let by = by.clamp_length_max(TURN * DT);
+        // As fast as somebody in a suit.
+        let by = Vec3::new(-i.turn[1], -i.turn[0], i.roll * DT * 1.75);
         d.aim = Quat::from_scaled_axis(spin * DT) * d.aim * Quat::from_scaled_axis(by);
         d.aim = d.aim.normalize();
         let mut off = d.aim * b.rotation.inverse();
@@ -842,11 +872,11 @@ impl Sim {
             off = -off;
         }
         // Never so far ahead that it goes on turning for long.
-        if off.w < 0.95 {
+        if off.w < 0.87 {
             d.aim = b.rotation.slerp(d.aim, 0.9).normalize();
         }
         let err = Vec3::new(off.x, off.y, off.z) * 2.;
-        let turn = spin + (err * 7.).clamp_length_max(TURN);
+        let turn = spin + (err * 20.).clamp_length_max(TURN * thrust);
         let top = ((far - 10.) * 0.3).clamp(SPEED.0, SPEED.1) * share.sqrt();
         let axes = if i.brake { Vec3::ZERO } else { i.axes };
         let goal = drift + b.rotation * axes.clamp_length_max(1.) * top;

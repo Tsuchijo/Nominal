@@ -58,6 +58,10 @@ fn gate(s: &mut Sim) {
         let gate = s.job.as_ref().unwrap().gate;
         s.flight.pos = gate + Vec3::X;
         s.flight.velocity = Vec3::ZERO;
+        // As if they had docked first.
+        for p in &mut s.ship.pods {
+            p.fuel = p.stats.get(nominal::modules::Stat::Fuel);
+        }
     });
     s.job.as_mut().unwrap().dock = Dock::Away;
 }
@@ -131,8 +135,8 @@ fn every_ship_finds_a_berth() {
         for p in &HULLS {
             t.spawn(move || {
                 let mut s = Sim::station(&Design::from_text(p.1).unwrap(), 5, false);
-                let berth = s.job.as_ref().unwrap().berth;
                 rest(&mut s, 0.5);
+                let berth = s.job.as_ref().unwrap().berth;
                 let o = s.other.as_ref().unwrap();
                 assert_eq!((o.flight.pos, o.flight.attitude), berth, "{}", p.0);
                 // Nothing of it reaches into the station.

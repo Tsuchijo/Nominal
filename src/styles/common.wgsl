@@ -499,14 +499,15 @@ fn behind_glass(c0:vec3f,d:vec3f)->vec3f{
     }
     var c=select(c0,RIM,pane>1.)*shadowed(pane_q);
     let own=c;
-    deck=0u;feed=0.;
+    // The room in front of it is lit by the lamp on the helmet, unlike the picture.
+    let shown=feed;deck=0u;feed=0.;
     let r=reflect(d,pane_n);
     let f=.016+.5*pow(1.-max(0.,dot(-d,pane_n)),5.);
     c+=min(glimpse(pane_p+pane_n*.6,r),vec3f(1.8))*f;
     // A soft window of light across the upper corner.
     let g=pane_q-vec2f(-.45,-.62);
     c+=vec3f(.022,.023,.025)*exp(-dot(g*vec2f(1.6,3.2),g*vec2f(1.6,3.2)));
-    extra=c-own;
+    extra=c-own;feed=shown;
     return c;
 }
 // A page of a console, set in type by paint.rs.

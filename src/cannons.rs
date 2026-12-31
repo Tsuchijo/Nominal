@@ -82,8 +82,8 @@ impl Sim {
                 s.dish(hit.at, out, AUTO_DISH.get(), AUTO_DISH_DEPTH.get() / tough);
                 let end = hit.at - out * (AUTO_HOLE_DEPTH.get() / tough);
                 s.gouge(hit.at, end, AUTO_HOLE.get());
-                let inner = end - out * 2.;
-                if s.indoors(inner) {
+                // The surface around it is gone, so begin from where the round was.
+                if let Some(inner) = s.broke_through(hit.at, -out, hit.at.distance(end) + 2.) {
                     s.spall(inner, -out, AUTO_SPLINTERS.count());
                 }
             }

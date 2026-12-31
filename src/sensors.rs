@@ -61,8 +61,6 @@ pub enum Key {
     Page(Page),
     /// A place in the system to go to next, or no longer.
     Next(usize),
-    /// The same for another system.
-    Bound(usize),
     /// Through the gate that they are at, or no longer.
     Warp,
     /// Give up a task.
@@ -85,7 +83,6 @@ impl Key {
         let (kind, n) = match self {
             Key::Page(p) => (0, p as u32),
             Key::Next(k) => (1, k as u32),
-            Key::Bound(k) => (2, k as u32),
             Key::Warp => (3, 0),
             Key::Drop(uid) => (4, uid),
             Key::Scan(None) => (5, 0),
@@ -111,7 +108,6 @@ impl Key {
         Some(match kind {
             0 => Key::Page(PAGES.get(k)?.0),
             1 => Key::Next(k),
-            2 => Key::Bound(k),
             3 => Key::Warp,
             4 => Key::Drop(n),
             5 => Key::Scan(None),
@@ -514,13 +510,12 @@ impl Sim {
         match key {
             Key::Page(p) => self.nav.page = p,
             Key::Next(k) => self.chart(k),
-            Key::Bound(n) => self.bind(n),
             Key::Warp => match self.run().is_some_and(|r| r.warp) {
                 true => self.job.as_mut().unwrap().run.warp = false,
                 false => self.set_warp(),
             },
             Key::Drop(uid) => {
-                if self.certain(key, "GIVE UP THIS TASK".into()) {
+                if self.certain(key, "FORGET ABOUT THIS".into()) {
                     self.drop_task(uid);
                 }
             }

@@ -59,6 +59,7 @@ talk = ["visit"]
 id = "meet"
 task = "Answer the call at the sensor station"
 go = "wreck"
+mark = "Old Mags' wreck"
 
 [[stage]]
 id = "ours"
