@@ -1,6 +1,6 @@
 use nominal::{
     editor::Editor,
-    meter::{Draw, KINDS, SPAN},
+    meter::{Draw, BURNERS, KINDS, SPAN},
     items::Offer,
     modules::{Stat, System, STATS},
     sensors::wrap,
@@ -1044,8 +1044,6 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             " ENGAGE FLIGHT CONTROL      >>"
         },
     );
-    h.screen(2, 0, 3, " 03   MAIN DRIVE    /    LOCAL");
-    h.screen(2, 2, 1, &power);
     let mut j = 0;
     let pitch = grid.pitch();
     let most = grid.rows().iter().map(|r| r.mw).fold(0.1, f32::max);
@@ -1060,7 +1058,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         };
         // The switch covers the start of the line, unless there is a board for them.
         let label = if nominal::crt::on() && s.design.is_some() {
-            format!(" {:14} {mw} MW", c.label)
+            // The bar takes the columns from 12 to 18.
+            format!(" {:16} {mw} MW", c.label)
         } else if s.design.is_some() {
             // What the switch and the state leave free, down to the last letter.
             let n = NAME + 4 - c.label.len().min(NAME);
@@ -1080,6 +1079,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         };
         let bar = nominal::crt::on() && s.design.is_some();
         let mut line = |id: usize, row: usize| {
+            // The engine has lines of its own for what comes in and what goes out.
+            let label = if id == 2 && c.gives >= 0.05 { label.replace(&mw, &format!("{:5.1}", c.mw)) } else { label.clone() };
             h.screen(id, row, if c.live { 4 } else { DIM }, &label);
             if bar {
                 // Next to whatever takes the most when it is on.
@@ -1097,22 +1098,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         }
     }
     reactor(&mut h, s);
-    let packs: Vec<_> = grid.pods.iter().filter(|p| p.spec.capacity > 0.).collect();
-    let top = 5 + j * pitch;
-    let gap = if top + packs.len() * 2 > 24 { 1 } else { 2 };
-    for (i, p) in packs.iter().take((24 - top) / gap).enumerate() {
-        h.screen(
-            2,
-            top + i * gap,
-            1,
-            &format!(
-                " {:8}  {:3.0} MJ   {}",
-                p.spec.name,
-                p.charge,
-                if p.connected { "GRID" } else { "ISLAND" }
-            ),
-        );
-    }
+    engine(&mut h, s, TOP + j * pitch + pitch % 2);
     h.screen(3, 0, 3, " 04   WEAPONS       /  TOUCH TO AIM");
     let shot = s.guns.iter().find(|g| g.kind == System::Railgun).map(|g| {
         let v = grid.pods[g.pod].stats.get(Stat::Shot);
@@ -2703,6 +2689,104 @@ fn reactor(h: &mut Hud, s: &Sim) {
     if nominal::crt::on() {
         h.screen(1, 23, 3, &format!("{:<30}>", " TOUCH FOR GRAPH"));
     }
+}
+/// Minutes and seconds that the fuel lasts.
+fn lasts(tonnes: f32, burn: f32) -> String {
+    let t = tonnes * 1000. / burn.max(1e-6);
+    match t < 3600. {
+        true => format!("{}:{:02}", t as u32 / 60, t as u32 % 60),
+        false => "OVER 1 H".into(),
+    }
+}
+/// The screen at an engine, but for its switches. The rest starts at `row`.
+fn engine(h: &mut Hud, s: &Sim, mut row: usize) {
+    let grid = &s.ship;
+    let on = grid.live(Device::Propulsion);
+    let state = match on {
+        false => "OFF",
+        _ if grid.rows().iter().any(|r| r.starting) => "STARTING",
+        _ if grid.live(Device::Boost) => "OVERDRIVE",
+        _ => "ONLINE",
+    };
+    h.screen(2, 0, 3, &format!(" 03   ENGINE   /   {state}"));
+    if s.design.is_none() {
+        return;
+    }
+    let bars = nominal::crt::on();
+    let (fuel, room) = (grid.fuel(), grid.tankage());
+    let share = fuel / room.max(0.001);
+    let (burn, full) = (grid.meter.burn, grid.full_burn());
+    let (now, most) = (burn.iter().sum::<f32>(), full.iter().sum::<f32>());
+    let low = share < 0.1;
+    let left = format!("{:.0} % / {fuel:.1} OF {room:.0} T", share * 100.);
+    // Something has to stay empty between them.
+    for (col, wide, name, value, part, bad) in [
+        (1, 20, "FUEL LEFT", left, share, low),
+        (22, 9, "BURN", format!("{now:.1} KG/S"), now / most.max(0.1), false),
+    ] {
+        let off = bad as u32;
+        h.cells(2, 1, col, MIDDLE, &format!("{name:^wide$}"));
+        h.cells(2, 2, col, MIDDLE + off, &format!("{value:^wide$}"));
+        if bars {
+            h.cells(2, 3, col, BAR + off, &format!("{} ", meter(wide - 1, part)));
+        }
+    }
+    // Only what goes into the engines and what they make, and not the rest of the ship.
+    let engines = || grid.pods.iter().filter(|p| p.system == System::Engine);
+    let taken: f32 = grid.circuits.iter().filter(|c| c.live && matches!(c.device, Device::Propulsion | Device::Boost)).map(|c| c.mw).sum();
+    let made: f32 = engines().filter(|p| p.connected && p.running()).map(|p| p.spin * p.stats.get(Stat::Power)).sum();
+    h.screen(2, row, 1, &format!(" {:16}{taken:10.1} MW", "POWER IN"));
+    h.screen(2, row + 1, 1, &format!(" {:16}{made:10.1} MW", "POWER OUT"));
+    row += 3;
+    for (k, (name, color)) in BURNERS.iter().enumerate() {
+        // Every ship has life support, but it has no most.
+        if full[k] <= 0. && k < 3 {
+            continue;
+        }
+        h.screen(2, row, if burn[k] >= 0.05 { 4 } else { DIM }, &format!(" {name:16}{:8.1} KG/S", burn[k]));
+        if bars {
+            h.cells(2, row, 12, KIND + *color as u32, &meter(6, burn[k] / full[k].max(1.)));
+        }
+        row += 1;
+    }
+    row += 1;
+    let mut line = |style: u32, name: &str, value: String| {
+        h.screen(2, row, style, &format!(" {name:16}{value:>13}"));
+        row += 1;
+    };
+    line(1, "LASTS NOW", if now < 0.05 { "NO BURN".into() } else { lasts(fuel, now) });
+    line(1, "AT FULL THRUST", if full[0] > 0. { lasts(fuel, full[0]) } else { "NO ENGINE".into() });
+    let jump = s.jump_fuel();
+    if jump > 0. {
+        line(if jump > fuel { 2 } else { 1 }, "NEXT JUMP TAKES", format!("{jump:.1} T"));
+    }
+    let cut: f32 = grid.pods.iter().filter(|p| !p.connected && p.system != System::Reactor).map(|p| p.fuel).sum();
+    let cut_off = format!("{cut:.1} T CUT OFF / MEND PIPES");
+    let rows = grid.rows();
+    let drive = rows.iter().find(|r| r.drive);
+    let (style, text) = if fuel < 0.01 {
+        (5, "OUT OF FUEL")
+    } else if engines().any(|p| p.fault == Some(Fault::Hot)) {
+        (5, "TOO HOT / SHUT DOWN TO COOL")
+    } else if drive.is_none_or(|r| r.broken) {
+        (5, "ENGINE BROKEN / REPAIR IT")
+    } else if drive.is_some_and(|r| !r.requested) {
+        (5, "TURN MAIN DRIVE ON")
+    } else if grid.tripped || !grid.supply {
+        (5, "NO POWER / CHECK THE REACTOR")
+    } else if engines().any(|p| p.temp > COOL) {
+        (5, "RUNS HOT / EASE OFF")
+    } else if jump > fuel {
+        (5, "JUMP NEEDS A TANKER / COSTS 3X")
+    } else if low {
+        (5, "FUEL IS LOW")
+    } else if cut >= 0.05 {
+        (2, &*cut_off)
+    } else {
+        (1, "ALL GOOD")
+    };
+    // The glass of an engine ends below this.
+    h.screen(2, 19, style, &format!(" {text}"));
 }
 /// How the power is doing, and what to do about it.
 fn advice(s: &Sim) -> (u32, String) {

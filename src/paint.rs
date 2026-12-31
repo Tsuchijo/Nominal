@@ -436,7 +436,8 @@ impl Painter {
             }
             let face = if head { Face::Head } else { Face::Text };
             let px = if head { 15. } else { 17. } * u;
-            if boxed && r.col > 0 {
+            let barred = k > 0 && all[k - 1].row == r.row && all[k - 1].style >= KIND && matches!(r.style, 4 | DIM);
+            if (boxed || barred) && r.col > 0 {
                 c.text(&mut self.fonts, face, r.text.trim(), px, right, mid, Align::Right, ink);
                 continue;
             }
