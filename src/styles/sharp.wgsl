@@ -61,6 +61,7 @@ fn sharpen(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
 }
 fn sharper(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
     let k=i.x+i.y*u32(cam.frame.x);
+    if((pixels[k]&(1u<<24u))==0u){return rgb;}
     let note=aux[k];
     if(note.x>=0.){return rgb;}
     let id=u32(-note.x);
@@ -113,7 +114,7 @@ fn sharper(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
         if(one.a==0.){return rgb;}
         sum+=one.rgb;
     }}
-    let glow=unpack4x8unorm(pixels[k]).a;
+    let glow=f32(pixels[k]>>25u)/127.;
     let light=sum/f32(n*n)*shadowed(q)+note.yzw+glow*glow*.1*vec3f(1.5,.85,.2);
     return grade(i,light);
 }

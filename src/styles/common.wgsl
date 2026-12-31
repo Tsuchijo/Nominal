@@ -282,65 +282,35 @@ fn cast_at(h:Hit)->Cast{
     if(h.own==WORKS){grand=true;c.gap=open(blocks_at(h.p),h.n);grand=false;}
     return c;
 }
-// Pixels that need rays of their own: how many groups of 64 there are, and then which.
-struct Todo {groups:atomic<u32>,y:u32,z:u32,n:atomic<u32>,list:array<u32>}
+// Set on pixels that take what shades them from the first of their block of four, and on
+// that one.
+const SHARES=1u<<15u;
+// Set on the first where it only asks for the others, and has its light already.
+const ONLY_ASKS=1u<<18u;
+// Lists of pixels with work left: how many groups of 64 there are, and how many pixels.
+struct Row {groups:atomic<u32>,y:u32,z:u32,n:atomic<u32>}
+struct Todo {rows:array<Row,4>,list:array<u32>}
 @group(0) @binding(15) var<storage,read_write> todo:Todo;
 fn cast_one(i:u32){
-    let a=kept[i*KEPT];
-    if((a.w&(1u<<12u))!=0u||a.z==0u){return;}
+    let a=kept[i];
+    let m=a.z&65535u;
+    // Screens have a light of their own, and nothing shades them.
+    if((a.w&(1u<<12u))!=0u||a.z==0u||(m>=15u&&m<=18u)||(m>=26u&&m<30u)){return;}
     let w=u32(cam.frame.x);
     aim(vec2u(i%w,i/w),i);seed=hash(seed+3u);
     let h=take_hit(i,a);
     let c=pack_cast(cast_at(h));
-    let far=kept[i*KEPT+1u].z;
-    kept[i*KEPT+1u]=vec4u(c.xy,far,c.z);
-}
-// One pixel in four.
-@compute @workgroup_size(8,8)
-fn cast_first(@builtin(global_invocation_id) half_:vec3u){
-    let id=half_.xy*2u;
-    if(all(id<vec2u(cam.frame.xy))){cast_one(index(id));}
-}
-// The others are the same where all four around them are, on one flat place. The rest go
-// on a list, so that the next pass has nothing but work.
-@compute @workgroup_size(8,8)
-fn cast_between(@builtin(global_invocation_id) id:vec3u){
-    let sub=id.xy&vec2u(1u);
-    if(any(id.xy>=vec2u(cam.frame.xy))||all(sub==vec2u(0u))){return;}
-    let i=index(id.xy);let a=kept[i*KEPT];
-    if((a.w&(1u<<12u))!=0u||a.z==0u){return;}
-    let from_=id.xy-sub;
-    if(cam.frame.z==0.&&all(from_+2u<vec2u(cam.frame.xy))){
-        let w=u32(cam.frame.x);let k0=index(from_);
-        var same=true;var far=vec4f(0.);var gap=vec4f(0.);
-        let first=kept[k0*KEPT+1u];
-        for(var k=0u;k<4u&&same;k++){
-            let n=k0+2u*(k&1u)+2u*w*(k>>1u);
-            let b=kept[n*KEPT];let c=kept[n*KEPT+1u];
-            // The way it faces, what it is on, which ship, and every light.
-            same=b.y==a.y&&(b.z>>16u)==(a.z>>16u)&&((b.w^a.w)&0x1807u)==0u&&all(c.xy==first.xy)&&((c.w^first.w)&0xff00ffffu)==0u;
-            far[k]=1./bitcast<f32>(b.x);gap[k]=f32((c.w>>16u)&255u);
-        }
-        if(same){
-            let f=vec2f(sub)*.5;
-            let share=vec4f((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y);
-            // On one plane 1/t is even across the picture.
-            let mid=1./bitcast<f32>(a.x);
-            let apart=max(max(gap.x,gap.y),max(gap.z,gap.w))-min(min(gap.x,gap.y),min(gap.z,gap.w));
-            if(abs(dot(far,share)-mid)<mid*.001&&apart<40.){
-                kept[i*KEPT+1u].x=first.x;kept[i*KEPT+1u].y=first.y;
-                kept[i*KEPT+1u].w=(first.w&0xff00ffffu)|(u32(dot(gap,share)+.5)<<16u);
-                return;
-            }
-        }
+    let far=kept[next_row(i)].z;
+    if((a.w&ONLY_ASKS)==0u){kept[next_row(i)]=vec4u(c.xy,far,c.z);}
+    if((a.w&SHARES)==0u){return;}
+    for(var k=1u;k<4u;k++){
+        let j=i+(k&1u)+(k>>1u)*w;
+        if((kept[j].w&SHARES)!=0u){kept[next_row(j)]=vec4u(c.xy,far,c.z);}
     }
-    let n=atomicAdd(&todo.n,1u);
-    if(n%64u==0u){atomicAdd(&todo.groups,1u);}
-    todo.list[n]=i;
 }
 @compute @workgroup_size(64)
 fn cast_rest(@builtin(global_invocation_id) id:vec3u){
-    if(id.x<atomicLoad(&todo.n)){cast_one(todo.list[id.x]);}
+    if(id.x<atomicLoad(&todo.rows[3].n)){cast_one(listed(3u,id.x));}
 }
 var<private> thrown:Cast;
 fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{

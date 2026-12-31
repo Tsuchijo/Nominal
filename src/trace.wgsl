@@ -17,7 +17,7 @@ struct View {
     sys:vec4f, // radiator glow, loose items, floodlights, brightness of the cabin lights
     items:array<vec4f,168>, // center and half width, rotation, color
     lamps:array<vec4f,8>, // position, direction
-    glow:vec4f, // lines. Sparks are in sparks.wgsl
+    glow:vec4f, // lines, and whether anything is in the air. Sparks are in sparks.wgsl
     sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
     feeds:array<vec4f,7>, // working screens, one bit per tile
     monitors:array<vec4f,40>, // screens at the desk in use, five rows each, and the sensor station. See main.rs
@@ -27,7 +27,7 @@ const DIM=vec3u(448,448,512);
 @group(0) @binding(0) var<uniform> cam: View;
 @group(0) @binding(1) var<storage,read> cells: array<u32>;
 @group(0) @binding(2) var<storage,read> counts: array<u32>;
-@group(0) @binding(3) var<storage,read_write> history: array<vec4f>;
+@group(0) @binding(3) var<storage,read_write> history: array<vec2u>; // see keep_sample()
 @group(0) @binding(4) var<storage,read> ui:array<u32>;
 @group(0) @binding(5) var<storage,read> pieces:array<u32>;
 // Another ship: the pivot of the one that the eye is on in its cells and its slot, the
@@ -38,7 +38,7 @@ struct Ship {at:vec4f,turn:vec4f,sun:vec4f,cfg:vec4f,sys:vec4f,lo:vec4f,hi:vec4f
 // the barrels. Then boxes of haze: a corner and how thick, the other and the ship.
 struct Fleet {ships:array<Ship,7>,guns:array<vec4f,GUN_ROWS>,haze:array<vec4f,HAZE_ROWS>}
 @group(0) @binding(6) var<storage,read> fleet:Fleet;
-// What one pass leaves for the next, KEPT rows to a pixel. See keep().
+// What one pass leaves for the next, six rows to a pixel. See next_row().
 @group(0) @binding(12) var<storage,read_write> kept:array<vec4u>;
 // Everything that moves, as a tree of boxes. See tree.rs. Then the pieces among it.
 struct Things {nodes:array<vec4f,NODE_ROWS>,parts:array<Body>}
@@ -877,6 +877,15 @@ fn coat(m:u32)->vec3f{
         default:{return vec3f(1.,0.,1.);}
     }
 }
+// Whether one is in front of what is `most` away.
+fn at_visor(o:vec3f,d:vec3f,most:f32)->bool{
+    for(var i=0u;i<u32(handles.info.y);i++){
+        let ball=handles.people[i].visor;let to=o-ball.xyz;let b=dot(to,d);
+        let inside=b*b-dot(to,to)+ball.w*ball.w;
+        if(handles.people[i].info.z>=.5&&inside>0.&&b<0.&&-b-sqrt(inside)<most){return true;}
+    }
+    return false;
+}
 // Helmets have round glass in front, which only the eye notices. It is dark and shiny,
 // and the face behind it only just shows.
 // Third pass, from here on.
@@ -1589,7 +1598,10 @@ fn placement(o:vec3f,d:vec3f)->bool{
     }
     return false;
 }
-const KEPT=6u;
+// The first row of every pixel, close together, since nearly all work is on those. Then the
+// second of every pixel, and behind them all the four that few pixels need.
+fn next_row(i:u32)->u32{return u32(cam.frame.x)*u32(cam.frame.y)+i;}
+fn seldom(i:u32)->u32{return u32(cam.frame.x)*u32(cam.frame.y)*2u+i*4u-2u;}
 // A direction in one number, exact along the axes.
 fn fold(n:vec3f)->u32{
     let p=n.xy/max(1e-9,abs(n.x)+abs(n.y)+abs(n.z));
@@ -1606,21 +1618,35 @@ fn tube_of(h:Hit,d:vec3f)->Hit{return h;}
 fn behind_pane(c:vec3f,i:u32)->vec3f{return c;}
 fn note(i:u32){}
 fn remarked(i:u32){}
+// How far away what a pixel shows is, from the first of its rows.
+fn how_far(a:vec4u)->f32{return select(bitcast<f32>(a.x),1e6,(a.z&65535u)==0u&&(a.w&(1u<<12u))==0u);}
+// Whether a pixel has to go through air(). Where nothing is in the air, only windows do,
+// and the visors of people.
+fn is_airy(a:vec4u)->bool{return cam.glow.y>0.||(a.w&(3u<<16u))!=0u;}
+// The picture, evened out over all looks since something moved. The last number tells
+// surfaces apart: 0 is the sky, and below that is a text that is drawn again later.
+fn keep_sample(i:u32,c:vec3f,g:f32){
+    let new_=min(c,vec3f(6e4));
+    if(cam.frame.z<.5){history[i]=vec2u(pack2x16float(new_.rg),pack2x16float(vec2f(new_.b,g)));return;}
+    let last=history[i];let b=unpack2x16float(last.y);
+    let all=mix(vec3f(unpack2x16float(last.x),b.x),new_,2./(2.+cam.frame.z));
+    history[i]=vec2u(pack2x16float(all.rg),pack2x16float(vec2f(all.b,b.y)));
+}
 fn index(id:vec2u)->u32{return id.x+id.y*u32(cam.frame.x);}
 fn put(i:u32,c:vec3f,far:f32,g:f32){
-    kept[i*KEPT+1u]=vec4u(pack2x16float(min(c.rg,vec2f(6e4))),pack2x16float(vec2f(min(c.b,6e4),0.)),bitcast<u32>(far),bitcast<u32>(g));
+    kept[next_row(i)]=vec4u(pack2x16float(min(c.rg,vec2f(6e4))),pack2x16float(vec2f(min(c.b,6e4),0.)),bitcast<u32>(far),bitcast<u32>(g));
 }
 // What pixels seldom have, and only then is written and read: glass, a screen that
 // shows another place, or a window in front.
 fn put_more(i:u32){
-    let k=i*KEPT;
+    let k=seldom(i);
     kept[k+2u]=vec4u(bitcast<vec3u>(pane_p),fold(pane_n));
     kept[k+3u]=vec4u(bitcast<vec2u>(pane_q),bitcast<u32>(feed),bitcast<u32>(mark));
     kept[k+4u]=vec4u(bitcast<vec3u>(ray_o),fold(ray_d));
     kept[k+5u]=vec4u(bitcast<u32>(glazed.w),fold(glazed.xyz),pack2x16float(extra.rg),pack2x16float(vec2f(extra.b,f32(glazed_deck))));
 }
 fn get_more(i:u32){
-    let k=i*KEPT;
+    let k=seldom(i);
     let a=kept[k+2u];pane_p=bitcast<vec3f>(a.xyz);pane_n=unfold(a.w);
     let b=kept[k+3u];pane_q=bitcast<vec2f>(b.xy);feed=bitcast<f32>(b.z);mark=bitcast<f32>(b.w);
     let c=kept[k+4u];
@@ -1629,26 +1655,33 @@ fn get_more(i:u32){
     glazed=vec4f(unfold(e.y),bitcast<f32>(e.x));glazed_deck=u32(last.y);extra=vec3f(unpack2x16float(e.z),last.x);
 }
 var<private> uv:vec2f;
+// How far from the middle of the pixel the ray is.
+var<private> shake:vec2f;
 // The ray of a pixel, the same in every pass.
 fn aim(id:vec2u,i:u32){
     seed=hash(i+u32(cam.frame.z)*198491317u);
-    uv=(2.*(vec2f(id)+select(vec2f(.5),vec2f(rand(),rand()),cam.frame.z>0.))-cam.frame.xy)/cam.frame.y;
+    shake=select(vec2f(0.),vec2f(rand(),rand())-.5,cam.frame.z>0.);
+    uv=(2.*(vec2f(id)+.5+shake)-cam.frame.xy)/cam.frame.y;
     let seen=helmet(uv);
     ray_o=cam.eye.xyz;
     ray_d=normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
 }
 @compute @workgroup_size(8,8)
 fn see(@builtin(global_invocation_id) id:vec3u){
-    if(any(id.xy>=vec2u(cam.frame.xy))){return;}
-    let i=index(id.xy);
-    aim(id.xy,i);
+    if(all(id.xy<vec2u(cam.frame.xy))){see_one(id.xy);}
+}
+fn see_one(id:vec2u){
+    let i=index(id);
+    aim(id,i);
     let s=look_at(ray_o,ray_d);
     let h=s.h;
-    let more=feed>0.||pane>0.||mark>0.||glazed.w<h.t;
+    // The picture ahead is seen along the same ray, so its brightness is all there is to it.
+    let easy=feed>0.&&pane==0.&&mark==0.&&glazed.w>=h.t&&distance(ray_o,cam.eye.xyz)<=.01;
+    let more=!easy&&(feed>0.||pane>0.||mark>0.||glazed.w<h.t);
     if(pane>0.&&feed==0.&&!done){pane_p=h.p;}
-    let bits=deck|(held<<3u)|(u32(pane)<<9u)|select(0u,1u<<11u,lined)|select(0u,1u<<12u,done)|select(0u,1u<<13u,more)|select(0u,1u<<14u,sliced);
-    kept[i*KEPT]=vec4u(bitcast<u32>(h.t),fold(h.n),h.m|(h.own<<16u),bits);
-    put(i,s.c,select(h.t,1e6,h.m==0u&&!done),guide);
+    let bits=deck|(held<<3u)|(u32(pane)<<9u)|select(0u,1u<<11u,lined)|select(0u,1u<<12u,done)|select(0u,1u<<13u,more)|select(0u,1u<<14u,sliced)|select(0u,1u<<16u,at_visor(ray_o,ray_d,h.t))|select(0u,1u<<17u,glazed.w<h.t)|select(0u,u32(feed*255.+.5)<<24u,easy);
+    kept[i]=vec4u(bitcast<u32>(h.t),fold(h.n),h.m|(h.own<<16u),bits);
+    if(done){put(i,s.c,h.t,guide);}
     if(more){put_more(i);}
 }
 // For looks that cast shadows in a pass of their own.
@@ -1658,6 +1691,7 @@ fn take_cast(b:vec4u){}
 fn take_hit(i:u32,a:vec4u)->Hit{
     var h=Hit(vec3f(0),unfold(a.y),a.z&65535u,bitcast<f32>(a.x),a.z>>16u);
     pane=f32((a.w>>9u)&3u);held=(a.w>>3u)&63u;lined=(a.w&(1u<<11u))!=0u;sliced=(a.w&(1u<<14u))!=0u;
+    feed=f32(a.w>>24u)/255.;
     if((a.w&(1u<<13u))!=0u){get_more(i);}
     depth=select(h.t,1e6,h.m==0u&&(a.w&(1u<<12u))==0u);pixel=clamp(h.t*.0014,.02,.4);
     deck=a.w&7u;
@@ -1669,10 +1703,17 @@ fn take_hit(i:u32,a:vec4u)->Hit{
 }
 @compute @workgroup_size(8,8)
 fn light(@builtin(global_invocation_id) id:vec3u){
-    if(any(id.xy>=vec2u(cam.frame.xy))){return;}
-    let i=index(id.xy);
-    aim(id.xy,i);seed=hash(seed);
-    let a=kept[i*KEPT];let b=kept[i*KEPT+1u];
+    if(all(id.xy<vec2u(cam.frame.xy))){light_one(id.xy);}
+}
+// On a screen, the picture of another place.
+fn on_screen(c:vec3f)->vec3f{
+    let grey=dot(c,vec3f(.3,.6,.1));
+    return (mix(vec3f(grey),c,.8)*vec3f(.86,1.02,1.06)+vec3f(.004,.013,.016))*feed;
+}
+fn light_one(id:vec2u){
+    let i=index(id);
+    aim(id,i);seed=hash(seed);
+    let a=kept[i];let b=kept[next_row(i)];
     var h=take_hit(i,a);
     let more=(a.w&(1u<<13u))!=0u;
     var c=vec3f(unpack2x16float(b.x),unpack2x16float(b.y).x);
@@ -1685,25 +1726,27 @@ fn light(@builtin(global_invocation_id) id:vec3u){
     }else{guide=bitcast<f32>(b.w);}
     deck=0u;
     if(feed>0.){
-        let grey=dot(c,vec3f(.3,.6,.1));
-        c=(mix(vec3f(grey),c,.8)*vec3f(.86,1.02,1.06)+vec3f(.004,.013,.016))*feed;
+        c=on_screen(c);
         mark=0.;
     }
     c=behind_pane(c,i);
-    let still=mark>0.&&!more;
-    if(more||still){put_more(i);if(still){kept[i*KEPT].w=a.w|(1u<<13u);}}
-    put(i,c,depth,guide);
+    let still=mark>0.&&!more&&is_airy(a);
+    if(more||still){put_more(i);if(still){kept[i].w=a.w|(1u<<13u);}}
     note(i);
+    if(is_airy(kept[i])){put(i,c,depth,guide);}else{keep_sample(i,c,select(guide,-1.,mark>0.));}
 }
 @compute @workgroup_size(8,8)
 fn air(@builtin(global_invocation_id) id:vec3u){
-    if(any(id.xy>=vec2u(cam.frame.xy))){return;}
-    let i=index(id.xy);
-    aim(id.xy,i);seed=hash(seed+7u);
+    if(all(id.xy<vec2u(cam.frame.xy))){air_one(id.xy);}
+}
+fn air_one(id:vec2u){
+    let i=index(id);
+    let a=kept[i];
+    aim(id,i);seed=hash(seed+7u);
     let d=ray_d;
-    let a=kept[i*KEPT];let b=kept[i*KEPT+1u];
+    let b=kept[next_row(i)];
     if((a.w&(1u<<13u))!=0u){get_more(i);}
-    guide=bitcast<f32>(b.w);depth=bitcast<f32>(b.z);
+    guide=bitcast<f32>(b.w);depth=how_far(a);
     var sample_color=vec3f(unpack2x16float(b.x),unpack2x16float(b.y).x);
     let marked=mark;
     sample_color=visors(sample_color,ray_o,ray_d);
@@ -1758,6 +1801,5 @@ fn air(@builtin(global_invocation_id) id:vec3u){
     // Screens behind it are drawn again later, without this.
     if(mark>0.&&mark<100.){extra+=gleam;}
     if(mark!=marked||(mark>0.&&mark<100.)){remarked(i);}
-    let linear=mix(history[i].rgb,sample_color,1./(1.+cam.frame.z));
-    history[i]=vec4f(linear,guide);
+    keep_sample(i,sample_color,select(guide,-1.,mark>0.));
 }

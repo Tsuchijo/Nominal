@@ -127,15 +127,18 @@ fn fog(@builtin(global_invocation_id) half_:vec3u){
     let id=min(half_.xy*2u,vec2u(cam.frame.xy)-1u);
     if(half_.x>=wide||half_.y*2u>=u32(cam.frame.y)+1u){return;}
     let i=index(id);let out=2u*(half_.x+half_.y*wide);
+    // The last one of all says whether there is anything.
+    if(all(half_.xy==vec2u(0u))){fogs[arrayLength(&fogs)-1u]=vec4f(airs[0].x);}
+    if(airs[0].x==0.){fogs[out]=vec4f(0.,0.,0.,1.);fogs[out+1u]=vec4f(0.,0.,1e6,1e6);return;}
     seed=hash(half_.x*1973u+half_.y*9277u);
     uv=(2.*(vec2f(id)+1.)-cam.frame.xy)/cam.frame.y;
     let seen=helmet(uv);
     var o=cam.eye.xyz;
     var d=normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
-    var far=bitcast<f32>(kept[i*KEPT+1u].z);
+    var far=how_far(kept[i]);
     // A screen with a picture of elsewhere.
-    if((kept[i*KEPT].w&(1u<<13u))!=0u){
-        let c=kept[i*KEPT+4u];let from_=bitcast<vec3f>(c.xyz);
+    if((kept[i].w&(1u<<13u))!=0u){
+        let c=kept[seldom(i)+4u];let from_=bitcast<vec3f>(c.xyz);
         if(distance(from_,o)>.01){o=from_;d=unfold(c.w);}
     }
     var sum=vec3f(0);var clear=1.;var bend=vec2f(0);var first=1e6;

@@ -1950,10 +1950,14 @@ impl Game {
     }
 }
 /// `width` is that of the world, and `sheet` that of the picture if there is no window.
-/// `width` is how wide the picture may be. A window without one gets what is smooth.
+/// A window without a width gets what is smooth, up to every pixel of its screen.
 fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> App {
     let fixed = width.is_some();
-    let width = width.unwrap_or(1600);
+    let width = width.unwrap_or_else(|| {
+        let screen = win.as_ref().and_then(|w| w.current_monitor()).map(|m| m.size());
+        let wide = screen.map_or(1600, |s| s.width.min(s.height * 16 / 9));
+        wide.next_multiple_of(16).clamp(1280, 3840)
+    });
     let gpu = pollster::block_on(Gpu::new(win, width, width * 9 / 16, sheet, fixed));
     diagnostics::note("Starting simulation");
     let mut app = App::new();
@@ -5135,11 +5139,13 @@ fn main() {
             }
             s.ship.solve(0.);
         }
+        let timed = a.iter().any(|x| x == "--time");
+        app.world_mut().resource_mut::<Gpu>().reuse = timed;
         for _ in 0..arg(4, 12).clamp(1, 512) {
             app.update();
         }
         // How long the GPU takes for a picture while the view moves.
-        if a.iter().any(|x| x == "--time") {
+        if timed {
             let mut all: Vec<f32> = (0..40)
                 .map(|k| {
                     let turn = glam::Quat::from_rotation_y(if k % 2 == 0 { 0.001 } else { -0.001 });

@@ -82,17 +82,17 @@ fn spin(q:vec4f,v:vec3f)->vec3f{let t=2.*cross(q.xyz,v);return v+q.w*t+cross(q.x
     // Behind something?
     let size=cam.frame.xy;
     let i=vec2u(clamp((vec2f(v.p.x*window.y/window.x,v.p.y)*.5+.5)*size,vec2f(0),size-1.));
-    let k=(i.x+i.y*u32(size.x))*6u;
-    let depth=bitcast<f32>(kept[k+1u].z);
+    let own=i.x+i.y*u32(size.x);let k=own;
+    let depth=select(bitcast<f32>(kept[k].x),1e6,(kept[k].z&65535u)==0u);
     let soft=v.look.w>.5;
     let there=clamp((depth-far)/select(1.5,v.color.w*.4+2.,soft)+1.,0.,1.);
     if(there<=0.){discard;}
     // Only where this pixel is seen from the same place.
     var from_=cam.eye.xyz;
-    if((kept[k].w&(1u<<13u))!=0u){from_=bitcast<vec3f>(kept[k+4u].xyz);}
-    let own=select(cam.eye.xyz,cam.monitors[5u*(max(v.screen,1u)-1u)+3u].xyz,v.screen>0u);
+    if((kept[k].w&(1u<<13u))!=0u){from_=bitcast<vec3f>(kept[u32(size.x)*u32(size.y)*2u+own*4u+2u].xyz);}
+    let there_=select(cam.eye.xyz,cam.monitors[5u*(max(v.screen,1u)-1u)+3u].xyz,v.screen>0u);
     // And not on the rim of a screen.
-    if(distance(from_,own)>.05||(v.screen>0u&&((kept[k].w>>9u)&3u)==2u)){discard;}
+    if(distance(from_,there_)>.05||(v.screen>0u&&((kept[k].w>>9u)&3u)==2u)){discard;}
     var light=0.;var white=0.;
     if(soft){
         light=exp(-r*r*3.2)+.16*exp(-r*1.8)*(1.-smoothstep(1.6,2.6,r));
