@@ -1,0 +1,283 @@
+# What there is to see when something is fired, hits or blows up.
+#
+# A table is named after what happens, and then after what did it: the id of a module or
+# one of the words below. Whatever has no table of its own gets the general one, so
+# [hit.CHAIN_TURRET] is for the chain gun and [hit] for everything else that hits something.
+# A new weapon looks right without a word here.
+#
+#   muzzle  at the end of a barrel             SMALL_ARMS, POINT_DEFENSE, or a weapon
+#   hit     on the outside of what is hit      the same, ROCK, FRAGMENT, DRONE
+#   spall   inside, where it came through      a weapon
+#   cut     every tick while something cuts    TOOL, or a weapon
+#   blast   something goes off                 TORPEDO, HEAVY_SHELL, SHELL, CHARGE,
+#                                              WARHEAD, ROOM, GEAR
+#   trail   behind a round in flight           a weapon, SPENT, SPLINTER, FRAGMENT, TORPEDO
+#   beam    a line of light                    a weapon
+#
+# Each is made of layers. All of them may be left out, and [[...]] ones may be repeated.
+#   like     take over all layers of another one, by its full name, and `scale` its size
+#   sparks   bits of hot metal. count, speed in m/s, cone (0 straight on, 1 half of all
+#            ways, 2 all of them), life in seconds, width in metres, heat (1 is white),
+#            cool (how fast they lose it), drag, and color for those that are not hot
+#   puffs    clouds. count, size at first and at the end in metres, speed, cone, life,
+#            heat (0 is smoke and 1 a fireball), thick, color, sun (how much they shine
+#            in sunlight)
+#   shock    a shell of gas that spreads out and bends the light: size, life, power
+#   flash    a glare: size, life, color
+#   light    lights up what is around: color, reach in metres, life
+#   line     for trails and beams: color, width in metres, long (seconds of flight)
+# Two numbers are the least and the most.
+
+[muzzle]
+sparks = [{ count = 10, speed = [15, 60], cone = 0.25, life = [0.08, 0.25], width = 0.012, heat = 0.9 }]
+puffs = [
+  { count = 1, size = [0.15, 0.7], speed = [6, 10], cone = 0.1, life = [0.1, 0.16], heat = 1.0, thick = 1.6 },
+  { count = 1, size = [0.3, 1.8], speed = [5, 9], cone = 0.15, life = [0.5, 0.8], heat = 0.0, thick = 0.35, sun = 1.0 },
+]
+flash = { size = 0.7, life = 0.05, color = [1.0, 0.62, 0.25] }
+light = { color = [9.0, 5.0, 2.0], reach = 14, life = 0.06 }
+
+[muzzle.SMALL_ARMS]
+sparks = [{ count = 4, speed = [6, 22], cone = 0.3, life = [0.05, 0.15], width = 0.004, heat = 0.9 }]
+flash = { size = 0.16, life = 0.045, color = [1.0, 0.65, 0.3] }
+light = { color = [1.6, 1.0, 0.5], reach = 6, life = 0.05 }
+
+[muzzle.POINT_DEFENSE]
+sparks = [{ count = 3, speed = [20, 60], cone = 0.15, life = [0.05, 0.12], width = 0.01, heat = 0.9 }]
+flash = { size = 0.4, life = 0.035, color = [1.0, 0.7, 0.35] }
+
+[muzzle.CHAIN_TURRET]
+sparks = [{ count = 5, speed = [20, 80], cone = 0.2, life = [0.06, 0.2], width = 0.012, heat = 1.0 }]
+puffs = [] # It would be in front of what the gunner aims at
+flash = { size = 0.6, life = 0.035, color = [1.0, 0.68, 0.3] }
+light = { color = [7.0, 4.0, 1.6], reach = 12, life = 0.04 }
+
+[muzzle.ARTILLERY]
+like = "muzzle"
+scale = 2.2
+shock = { size = 7, life = 0.3, power = 0.5 }
+
+[muzzle.FRAG_CANNON]
+like = "muzzle"
+scale = 1.8
+sparks = [{ count = 50, speed = [20, 110], cone = 0.35, life = [0.1, 0.4], width = 0.014, heat = 1.0 }]
+
+[muzzle.RAIL_TURRET]
+sparks = [{ count = 34, speed = [30, 160], cone = 0.12, life = [0.1, 0.45], width = 0.012, heat = 1.2 }]
+puffs = [{ count = 1, size = [0.2, 1.4], speed = [14, 26], cone = 0.1, life = [0.12, 0.25], heat = 0.0, thick = 0.4, color = [0.3, 0.55, 1.4], sun = 0.6 }]
+flash = { size = 1.6, life = 0.09, color = [0.5, 0.72, 1.0] }
+light = { color = [5.0, 8.0, 14.0], reach = 24, life = 0.12 }
+shock = { size = 5, life = 0.22, power = 0.5 }
+
+[muzzle.BURST_TURRET]
+like = "muzzle.RAIL_TURRET"
+scale = 0.7
+
+[hit]
+sparks = [
+  { count = 69, speed = [8, 70], cone = 0.95, life = [0.15, 0.8], width = 0.0228, heat = 1.1, drag = 0.4 },
+  { count = 18, speed = [3, 16], cone = 1.0, life = [0.6, 1.8], width = 0.0418, heat = 0.75, cool = 0.6 },
+]
+puffs = [{ count = 1, size = [0.15, 1.2], speed = [1, 4], cone = 0.5, life = [0.3, 0.7], heat = 0.35, thick = 0.5, sun = 0.8 }]
+flash = { size = 1.19, life = 0.06, color = [1.0, 0.78, 0.5] }
+light = { color = [7.0, 4.6, 2.2], reach = 9, life = 0.09 }
+
+# Twenty a second, so mostly sparks, or nobody sees what they hit.
+[hit.CHAIN_TURRET]
+like = "hit"
+puffs = [{ count = 0.12, size = [0.15, 1.0], speed = [2, 6], cone = 0.5, life = [0.2, 0.45], heat = 0.5, thick = 0.4, sun = 0.8 }]
+flash = { size = 0.9, life = 0.05, color = [1.0, 0.78, 0.5] }
+
+[hit.SMALL_ARMS]
+sparks = [{ count = 14, speed = [4, 24], cone = 0.95, life = [0.1, 0.4], width = 0.0076, heat = 1.0, drag = 0.6 }]
+flash = { size = 0.2, life = 0.04, color = [1.0, 0.8, 0.5] }
+
+[hit.POINT_DEFENSE]
+like = "hit.SMALL_ARMS"
+scale = 2.0
+
+[hit.FRAGMENT]
+sparks = [{ count = 12, speed = [6, 40], cone = 0.95, life = [0.1, 0.5], width = 0.0171, heat = 1.0, drag = 0.4 }]
+flash = { size = 0.42, life = 0.04, color = [1.0, 0.75, 0.45] }
+
+[hit.DRONE]
+sparks = [{ count = 30, speed = [4, 30], cone = 1.1, life = [0.1, 0.6], width = 0.0133, heat = 1.0 }]
+flash = { size = 0.51, life = 0.05, color = [1.0, 0.8, 0.5] }
+
+[hit.ROCK]
+sparks = [
+  { count = 30, speed = [5, 40], cone = 1.0, life = [0.1, 0.4], width = 0.019, heat = 0.9 },
+  { count = 24, speed = [2, 12], cone = 1.0, life = [1.0, 2.5], width = 0.057, color = [0.3, 0.26, 0.22] },
+]
+puffs = [{ count = 2, size = [0.3, 2.4], speed = [1, 4], cone = 0.7, life = [1.0, 2.2], heat = 0.0, thick = 0.9, color = [0.5, 0.43, 0.36], sun = 1.0 }]
+
+[hit.RAIL_TURRET]
+sparks = [
+  { count = 225, speed = [10, 160], cone = 0.8, life = [0.15, 0.9], width = 0.0247, heat = 1.3, drag = 0.4 },
+  { count = 60, speed = [4, 26], cone = 1.0, life = [0.8, 2.4], width = 0.057, heat = 0.9, cool = 0.6 },
+]
+puffs = [
+  { count = 2, size = [0.4, 2.6], speed = [4, 14], cone = 0.4, life = [0.2, 0.45], heat = 1.1, thick = 1.6 },
+  { count = 2, size = [0.5, 4.0], speed = [3, 8], cone = 0.6, life = [0.9, 1.8], heat = 0.0, thick = 0.6, sun = 1.0 },
+]
+flash = { size = 4.42, life = 0.1, color = [0.85, 0.9, 1.0] }
+light = { color = [22.0, 20.0, 18.0], reach = 26, life = 0.16 }
+shock = { size = 6, life = 0.25, power = 0.6 }
+
+[hit.BURST_TURRET]
+like = "hit.RAIL_TURRET"
+scale = 0.6
+
+[hit.PULSE_TURRET]
+sparks = [
+  { count = 105, speed = [6, 60], cone = 0.9, life = [0.2, 1.0], width = 0.0228, heat = 1.2, drag = 0.4 },
+  { count = 21, speed = [2, 10], cone = 1.0, life = [1.0, 2.4], width = 0.057, heat = 0.8, cool = 0.5 },
+]
+puffs = [{ count = 1, size = [0.3, 2.6], speed = [3, 7], cone = 0.3, life = [0.3, 0.8], heat = 0.7, thick = 1.0, sun = 0.8 }]
+flash = { size = 2.72, life = 0.12, color = [0.6, 0.85, 1.0] }
+light = { color = [8.0, 13.0, 18.0], reach = 18, life = 0.18 }
+
+[spall]
+sparks = [
+  { count = 60, speed = [8, 46], cone = 0.75, life = [0.2, 0.9], width = 0.0114, heat = 1.1, drag = 1.2 },
+  { count = 21, speed = [3, 16], cone = 0.85, life = [0.8, 2.2], width = 0.0266, heat = 0.85, cool = 0.6, drag = 0.8 },
+]
+puffs = [{ count = 1, size = [0.1, 0.9], speed = [2, 6], cone = 0.4, life = [0.5, 1.2], heat = 0.1, thick = 0.6, color = [0.5, 0.48, 0.45] }]
+flash = { size = 0.85, life = 0.06, color = [1.0, 0.75, 0.45] }
+light = { color = [6.0, 3.8, 1.8], reach = 8, life = 0.14 }
+
+[spall.RAIL_TURRET]
+like = "spall"
+scale = 1.7
+sparks = [
+  { count = 180, speed = [10, 80], cone = 0.7, life = [0.2, 1.1], width = 0.0133, heat = 1.3, drag = 1.2 },
+  { count = 54, speed = [3, 24], cone = 0.9, life = [0.8, 2.6], width = 0.0342, heat = 0.9, cool = 0.6, drag = 0.8 },
+]
+
+[cut]
+sparks = [
+  { count = 3, speed = [5, 34], cone = 0.9, life = [0.15, 0.7], width = 0.009, heat = 1.15, drag = 0.4 },
+  { count = 0.4, speed = [1, 5], cone = 0.9, life = [0.8, 2.0], width = 0.02, heat = 0.8, cool = 0.5 },
+]
+puffs = [{ count = 0.12, size = [0.15, 1.3], speed = [1, 3], cone = 0.4, life = [0.5, 1.0], heat = 0.2, thick = 0.35, sun = 0.8 }]
+flash = { size = 0.5, life = 0.03, color = [1.0, 0.85, 0.65] }
+light = { color = [4.0, 3.2, 2.2], reach = 10, life = 0.04 }
+
+[cut.TOOL]
+sparks = [{ count = 2, speed = [2, 13], cone = 0.9, life = [0.15, 0.6], width = 0.003, heat = 1.1, drag = 1.0 }]
+flash = { size = 0.16, life = 0.03, color = [1.0, 0.85, 0.65] }
+light = { color = [0.9, 0.75, 0.5], reach = 5, life = 0.04 }
+
+[blast]
+sparks = [
+  { count = 420, speed = [15, 150], cone = 1.35, life = [0.3, 1.5], width = 0.03, heat = 1.3, drag = 0.35 },
+  { count = 110, speed = [4, 36], cone = 1.35, life = [1.2, 3.5], width = 0.06, heat = 1.0, cool = 0.5 },
+]
+puffs = [
+  { count = 11, size = [1.0, 4.4], speed = [3, 15], cone = 1.3, life = [0.5, 1.1], heat = 1.1, thick = 2.4, color = [0.3, 0.27, 0.25], sun = 0.6 },
+  { count = 5, size = [1.4, 7.5], speed = [2, 7], cone = 1.3, life = [1.2, 2.4], heat = 0.2, thick = 0.8, color = [0.34, 0.31, 0.29], sun = 0.9 },
+]
+flash = { size = 13, life = 0.22, color = [1.0, 0.8, 0.5] }
+light = { color = [60.0, 38.0, 18.0], reach = 50, life = 0.6 }
+shock = { size = 34, life = 0.5, power = 1.0 }
+
+[blast.SHELL]
+sparks = [
+  { count = 170, speed = [12, 110], cone = 1.1, life = [0.2, 1.0], width = 0.024, heat = 1.3, drag = 0.4 },
+  { count = 44, speed = [3, 24], cone = 1.1, life = [0.8, 2.2], width = 0.045, heat = 1.0, cool = 0.6 },
+]
+puffs = [
+  { count = 5, size = [0.5, 2.3], speed = [3, 9], cone = 1.1, life = [0.25, 0.6], heat = 1.1, thick = 2.2, color = [0.3, 0.27, 0.25], sun = 0.6 },
+  { count = 2, size = [0.7, 4.0], speed = [1, 5], cone = 0.9, life = [0.9, 1.9], heat = 0.1, thick = 1.0, color = [0.36, 0.33, 0.3], sun = 0.9 },
+]
+flash = { size = 5.5, life = 0.12, color = [1.0, 0.78, 0.48] }
+light = { color = [24.0, 15.0, 7.0], reach = 26, life = 0.28 }
+shock = { size = 12, life = 0.28, power = 0.9 }
+
+[blast.HEAVY_SHELL]
+like = "blast"
+scale = 1.3
+
+[blast.CHARGE]
+like = "blast.SHELL"
+scale = 1.2
+
+[blast.WARHEAD]
+like = "blast.SHELL"
+scale = 1.5
+
+# A room of a ship. The pieces that fly apart are real.
+[blast.ROOM]
+sparks = [
+  { count = 650, speed = [10, 130], cone = 2.0, life = [0.4, 2.2], width = 0.036, heat = 1.3, drag = 0.3 },
+  { count = 200, speed = [3, 30], cone = 2.0, life = [1.5, 5.0], width = 0.075, heat = 1.05, cool = 0.4 },
+]
+puffs = [
+  { count = 14, size = [1.8, 7.5], speed = [4, 17], cone = 2.0, life = [0.7, 1.7], heat = 1.12, thick = 2.4, color = [0.3, 0.27, 0.25], sun = 0.6 },
+  { count = 7, size = [2.4, 10.0], speed = [2, 8], cone = 2.0, life = [1.2, 2.4], heat = 0.22, thick = 0.7, color = [0.32, 0.29, 0.27], sun = 0.9 },
+]
+flash = { size = 24, life = 0.28, color = [1.0, 0.8, 0.5] }
+light = { color = [90.0, 54.0, 24.0], reach = 70, life = 0.9 }
+shock = { size = 55, life = 0.8, power = 1.2 }
+
+[blast.GEAR]
+like = "blast.SHELL"
+scale = 1.2
+
+[trail]
+line = { color = [3.0, 1.35, 0.36], width = 0.035, long = 0.007 }
+
+[trail.SMALL_ARMS]
+line = { color = [3.0, 1.6, 0.6], width = 0.012, long = 0.004 }
+
+[trail.POINT_DEFENSE]
+line = { color = [3.2, 1.9, 0.7], width = 0.03, long = 0.009 }
+
+[trail.CHAIN_TURRET]
+line = { color = [3.6, 1.5, 0.35], width = 0.04, long = 0.009 }
+
+[trail.AUTOCANNON]
+line = { color = [4.0, 1.1, 0.25], width = 0.07, long = 0.01 }
+
+[trail.RAIL_TURRET]
+line = { color = [1.4, 2.6, 5.0], width = 0.06, long = 0.016 }
+
+[trail.BURST_TURRET]
+like = "trail.RAIL_TURRET"
+scale = 0.7
+
+[trail.SPENT]
+line = { color = [2.4, 0.9, 0.22], width = 0.03, long = 0.02 }
+
+[trail.SPLINTER]
+line = { color = [2.6, 0.9, 0.2], width = 0.012, long = 0.014 }
+
+[trail.FRAGMENT]
+line = { color = [3.0, 1.2, 0.3], width = 0.02, long = 0.012 }
+
+[beam]
+line = { color = [0.7, 1.9, 3.4], width = 0.05, long = 0 }
+
+[beam.RAIL_TURRET]
+line = { color = [0.8, 1.5, 3.2], width = 0.05, long = 0 }
+
+[beam.PULSE_TURRET]
+line = { color = [1.2, 3.0, 5.5], width = 0.09, long = 0 }
+
+# Guns with a room of their own.
+[muzzle.RAILGUN]
+like = "muzzle.RAIL_TURRET"
+[hit.RAILGUN]
+like = "hit.RAIL_TURRET"
+[spall.RAILGUN]
+like = "spall.RAIL_TURRET"
+[trail.RAILGUN]
+like = "trail.RAIL_TURRET"
+[beam.RAILGUN]
+like = "beam.RAIL_TURRET"
+[muzzle.CHAINGUN]
+like = "muzzle.CHAIN_TURRET"
+[hit.CHAINGUN]
+like = "hit.CHAIN_TURRET"
+[trail.CHAINGUN]
+like = "trail.CHAIN_TURRET"

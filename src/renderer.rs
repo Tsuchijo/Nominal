@@ -12,11 +12,25 @@ pub(crate) struct Gpu {
     queue: w::Queue,
     resolve: w::ComputePipeline,
     resolve_group: w::BindGroup,
-    pipe: w::ComputePipeline,
+    /// What is seen, its light, and the air in front of it. See trace.wgsl.
+    pipes: Vec<(usize, w::ComputePipeline)>,
     group: w::BindGroup,
     params: w::Buffer,
     leaks: w::Buffer,
     handles: w::Buffer,
+    /// Everything that moves: a tree, and then the pieces.
+    things: w::Buffer,
+    /// Lights and clouds, those last sent, and streaks. See fx.rs.
+    airs: w::Buffer,
+    aired: Vec<[f32; 4]>,
+    streaks: w::Buffer,
+    streaked: u32,
+    watched: Vec<u32>,
+    sparks: (w::BindGroup, w::RenderPipeline),
+    /// Pixels that need shadow rays of their own, and how many groups of them.
+    todo: w::Buffer,
+    rest: w::Buffer,
+    parts: Vec<[f32; 4]>,
     /// Those last drawn, and when.
     thrown: Vec<[u32; 4]>,
     drawn: f32,
@@ -24,12 +38,15 @@ pub(crate) struct Gpu {
     /// Bricks of all ships, and where in there each brick of each ship is.
     cells: w::Buffer,
     counts: w::Buffer,
+    bits: w::Buffer,
     store: Store,
     /// The other ships and all guns, and what was last sent.
     fleet: w::Buffer,
     ships: Vec<[f32; 4]>,
+    /// Room for this many pixels. The picture may have fewer, see pace.rs.
     width: u32,
     height: u32,
+    pub(crate) pace: pace::Pace,
     screen: Option<Screen>,
     /// Milliseconds that the last picture waited for the screen.
     pub(crate) waited: f32,
@@ -47,6 +64,8 @@ pub(crate) struct Gpu {
 /// Bricks that there is room for, for all ships together: 128 MB. A large ship has some
 /// 15,000, and one built into rock 40,000.
 const ROOM: usize = 1 << 18;
+/// Rows for each pixel that one pass leaves for the next, as in trace.wgsl.
+const KEPT: usize = 6;
 /// Which brick of which ship is where on the GPU. The empty ones are not there at all.
 struct Store {
     /// Places that are free, the first ones last.
@@ -56,10 +75,52 @@ struct Store {
 struct Slot {
     /// The hull that is there now. See Volume.
     id: Option<u32>,
-    /// For each brick 0, or its place counted from 1.
+    /// For each brick its place counted from 1. For an empty one HOLLOW, and how many
+    /// bricks in every direction are empty as well, itself included.
     table: Vec<u32>,
     /// The box in cells that all of its bricks are in.
     bounds: (Vec3, Vec3),
+}
+/// See trace.wgsl, which crosses that much in one step.
+const HOLLOW: u32 = 1 << 31;
+/// Set for a brick with windows in it.
+const PANES: u32 = 1 << 30;
+/// The most that is looked for.
+const OPEN: u32 = 12;
+fn at(b: usize) -> [i32; 3] {
+    let [x, y, _] = nominal::GRID;
+    [(b % x) as i32, (b / x % y) as i32, (b / (x * y)) as i32]
+}
+fn brick([x, y, z]: [i32; 3]) -> Option<usize> {
+    let g = nominal::GRID.map(|n| n as i32);
+    let within = (0..g[0]).contains(&x) && (0..g[1]).contains(&y) && (0..g[2]).contains(&z);
+    within.then_some((x + g[0] * (y + g[1] * z)) as usize)
+}
+/// How far it is from every empty brick to the next one with something in it: once from
+/// one corner to the other and once back.
+fn hollows(table: &mut [u32]) {
+    let far = |t: &[u32], b: usize| if t[b] >= HOLLOW { t[b] & 255 } else { 0 };
+    let before: Vec<[i32; 3]> = (0..13).map(|k| [k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1]).collect();
+    for b in table.iter_mut().filter(|b| **b == 0) {
+        *b = HOLLOW | OPEN;
+    }
+    for back in [false, true] {
+        for k in 0..table.len() {
+            let b = if back { table.len() - 1 - k } else { k };
+            if table[b] < HOLLOW {
+                continue;
+            }
+            let p = at(b);
+            let mut most = far(table, b);
+            for d in &before {
+                let s = if back { -1 } else { 1 };
+                if let Some(n) = brick([0, 1, 2].map(|k| p[k] + s * d[k])) {
+                    most = most.min(far(table, n) + 1);
+                }
+            }
+            table[b] = HOLLOW | most;
+        }
+    }
 }
 impl Store {
     fn new() -> Self {
@@ -70,14 +131,14 @@ impl Store {
         };
         Self {
             free: (0..ROOM as u32).rev().collect(),
-            slots: (0..SHIPS).map(|_| slot()).collect(),
+            slots: (0..=SHIPS).map(|_| slot()).collect(),
         }
     }
     fn clear(&mut self, slot: usize) {
         let s = &mut self.slots[slot];
         s.id = None;
         s.bounds = (Vec3::ZERO, Vec3::ZERO);
-        self.free.extend(s.table.iter().filter(|p| **p > 0).map(|p| p - 1));
+        self.free.extend(s.table.iter().filter(|p| (1..HOLLOW).contains(*p)).map(|p| (p & !PANES) - 1));
         s.table.clear();
         // Bricks next to each other go up in one piece.
         self.free.sort_unstable_by(|a, b| b.cmp(a));
@@ -98,17 +159,21 @@ impl Store {
             table = Some((0, BRICKS));
             (0..BRICKS).filter(|b| hull.counts[*b] > 0).collect()
         };
+        let fresh = table.is_some();
         let mut sent = Vec::with_capacity(bricks.len());
+        let mut filled = Vec::new();
         for b in bricks {
             let was = s.table[b];
             if hull.counts[b] == 0 {
-                self.free.extend((was > 0).then(|| was - 1));
-                s.table[b] = 0;
+                self.free.extend((1..HOLLOW).contains(&was).then(|| (was & !PANES) - 1));
+                // Those around it may see less than there is, but never more.
+                s.table[b] = if was >= HOLLOW { was } else { HOLLOW | 1 };
             } else {
-                if was == 0 {
+                if was == 0 || was >= HOLLOW {
                     // What there is no room for is not seen.
                     let Some(at) = self.free.pop() else { continue };
                     s.table[b] = at + 1;
+                    filled.push(b);
                     let at = Vec3::new((b % 56) as f32, (b / 56 % 56) as f32, (b / 3136) as f32);
                     let (lo, hi) = (at * 8., at * 8. + 8.);
                     s.bounds = match s.bounds.0 == s.bounds.1 {
@@ -116,11 +181,31 @@ impl Store {
                         false => (s.bounds.0.min(lo), s.bounds.1.max(hi)),
                     };
                 }
-                sent.push((s.table[b] as usize - 1, b));
+                let place = s.table[b] & !PANES;
+                let glass = hull.cells[b * CELLS..(b + 1) * CELLS].contains(&nominal::hatch::GLASS);
+                s.table[b] = place | if glass { PANES } else { 0 };
+                sent.push((place as usize - 1, b));
             }
             if s.table[b] != was {
                 let (from, to) = table.unwrap_or((b, b + 1));
                 table = Some((from.min(b), to.max(b + 1)));
+            }
+        }
+        if fresh {
+            hollows(&mut s.table);
+        } else {
+            for b in filled {
+                let p = at(b);
+                let reach = OPEN as i32 - 1;
+                for (z, y, x) in (-reach..=reach).flat_map(|z| (-reach..=reach).flat_map(move |y| (-reach..=reach).map(move |x| (z, y, x)))) {
+                    let Some(n) = brick([p[0] + x, p[1] + y, p[2] + z]) else { continue };
+                    let far = HOLLOW | x.abs().max(y.abs()).max(z.abs()) as u32;
+                    if s.table[n] > far {
+                        s.table[n] = far;
+                        let (from, to) = table.unwrap_or((n, n + 1));
+                        table = Some((from.min(n), to.max(n + 1)));
+                    }
+                }
             }
         }
         sent.sort_unstable();
@@ -141,7 +226,7 @@ const PLAIN: w::TextureFormat = w::TextureFormat::Rgba8Unorm;
 impl Gpu {
     /// `width` and `height` are for the world. `sheet` is how wide a picture is without a
     /// window.
-    pub(crate) async fn new(win: Option<Arc<Window>>, width: u32, height: u32, sheet: u32) -> Self {
+    pub(crate) async fn new(win: Option<Arc<Window>>, width: u32, height: u32, sheet: u32, fixed: bool) -> Self {
         diagnostics::note("Opening graphics surface");
         let instance = w::Instance::default();
         let surface = win
@@ -163,8 +248,11 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(
                 &w::DeviceDescriptor {
+                    required_features: adapter.features() & w::Features::TIMESTAMP_QUERY,
                     required_limits: w::Limits {
-                        max_storage_buffers_per_shader_stage: if styles::styled() { 8 } else { 6 },
+                        max_storage_buffers_per_shader_stage: 20.min(adapter.limits().max_storage_buffers_per_shader_stage),
+                        max_storage_buffer_binding_size: adapter.limits().max_storage_buffer_binding_size,
+                        max_buffer_size: adapter.limits().max_buffer_size,
                         ..w::Limits::downlevel_defaults().using_resolution(adapter.limits())
                     },
                     ..Default::default()
@@ -211,7 +299,21 @@ impl Gpu {
             })
         };
         let cells = blank(ROOM * CELLS);
-        let counts = blank(BRICKS * 4 * SHIPS);
+        let counts = blank(BRICKS * 4 * (SHIPS + 1));
+        let bits = blank(ROOM * 64);
+        let todo = device.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size: 16 + (width * height * 4) as u64,
+            usage: U::STORAGE | U::COPY_DST | U::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        let rest = device.create_buffer(&w::BufferDescriptor {
+            label: None,
+            size: 16,
+            usage: U::INDIRECT | U::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let things = blank((NODE_ROWS + 5 * PIECES) * 16);
         let fleet = blank(FLEET_ROWS * 16);
         let size = (width * height * 4) as u64;
         let hist = device.create_buffer(&w::BufferDescriptor {
@@ -228,6 +330,9 @@ impl Gpu {
         });
         let painter = paint::Painter::new();
         let shapes = init(bytemuck::cast_slice(&painter.shapes()), U::STORAGE);
+        let rows: Vec<_> = nominal::style::all().iter().flat_map(nominal::style::Style::rows).collect();
+        let paints = init(bytemuck::cast_slice(&rows), U::STORAGE);
+        let spray = init(bytemuck::cast_slice(&graffiti::all()), U::STORAGE);
         // What each pixel shows and how far away it is.
         let aux = blank(if styles::styled() { size as usize * 4 } else { 16 });
         let screen = surface.map(|surface| {
@@ -266,24 +371,55 @@ impl Gpu {
         let full = std::env::args().any(|a| a == "--full");
         let compact =
             std::env::args().any(|a| a == "--compact") || (cfg!(target_os = "macos") && !full);
-        let pipe = match make_tracer(&device, compact).await {
+        let entry = |binding, ty| w::BindGroupLayoutEntry {
+            binding,
+            visibility: w::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let buffer = |ty| w::BindingType::Buffer {
+            ty,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let (own, read) = (buffer(w::BufferBindingType::Uniform), w::BufferBindingType::Storage { read_only: true });
+        let (read, write) = (buffer(read), buffer(w::BufferBindingType::Storage { read_only: false }));
+        let sheets = w::BindingType::Texture {
+            sample_type: w::TextureSampleType::Float { filterable: true },
+            view_dimension: w::TextureViewDimension::D2Array,
+            multisampled: false,
+        };
+        let kinds = [own, read, read, write, read, read, read, own, read, write, sheets];
+        let kinds = kinds.into_iter().chain([w::BindingType::Sampler(w::SamplerBindingType::Filtering), write, read, read, write, read, read, read, write]);
+        let entries: Vec<_> = (0..).zip(kinds).map(|(k, ty)| entry(k, ty)).collect();
+        let layout = device.create_bind_group_layout(&w::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &entries,
+        });
+        let pipes = match make_tracer(&device, &layout, compact).await {
             Ok(p) => p,
             Err(reason) => {
                 diagnostics::note(&format!(
                     "Trace pipeline failed: {reason}. Trying alternate pipeline"
                 ));
-                make_tracer(&device, !compact)
+                make_tracer(&device, &layout, !compact)
                     .await
                     .expect("Neither trace pipeline could start")
             }
         };
-        let layout = pipe.get_bind_group_layout(0);
-        let mut used = buffers(&[&params, &cells, &counts, &hist, &hud, &pieces, &fleet, &handles]);
-        if styles::styled() {
-            used.extend(buffers(&[&shapes, &aux]));
-            used.push(w::BindingResource::TextureView(&ui.sheets));
-            used.push(w::BindingResource::Sampler(&ui.even));
-        }
+        let airs = blank(fx::AIR_ROWS * 16);
+        let fogs = blank((width.div_ceil(2) * height.div_ceil(2)) as usize * 32);
+        let streaks = device.create_buffer(&w::BufferDescriptor {
+            label: Some("Sparks"),
+            size: (fx::QUADS * fx::QUAD_ROWS * 16) as u64,
+            usage: U::VERTEX | U::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let kept = blank(size as usize / 4 * KEPT * 16);
+        let mut used = buffers(&[&params, &cells, &counts, &hist, &hud, &pieces, &fleet, &handles, &shapes, &aux]);
+        used.push(w::BindingResource::TextureView(&ui.sheets));
+        used.push(w::BindingResource::Sampler(&ui.even));
+        used.extend(buffers(&[&kept, &bits, &things, &todo, &paints, &spray, &airs, &fogs]));
         let group = bind(&device, &layout, used);
         let module = device.create_shader_module(w::ShaderModuleDescriptor {
             label: Some("Resolve"),
@@ -303,18 +439,25 @@ impl Gpu {
         if styles::styled() {
             used.push(&aux);
         }
-        let resolve_group = bind(&device, &layout, buffers(&used));
+        let entries = (0..).zip(used).chain([(4, &kept), (5, &fogs)]);
+        let entries: Vec<_> = entries.map(|(binding, b)| w::BindGroupEntry { binding, resource: b.as_entire_binding() }).collect();
+        let resolve_group = device.create_bind_group(&w::BindGroupDescriptor { label: None, layout: &layout, entries: &entries });
         let pipe_out = display(&device, format);
         let mut used = buffers(&[&params, &pixels, &leaks, &hud, &window]);
         if styles::styled() {
             used.extend(buffers(&[&aux, &shapes]));
             used.push(w::BindingResource::TextureView(&ui.sheets));
             used.push(w::BindingResource::Sampler(&ui.even));
-            used.extend(buffers(&[&handles]));
+            used.extend(buffers(&[&handles, &fogs]));
         }
         let display = (bind(&device, &pipe_out.get_bind_group_layout(0), used), pipe_out);
         let display = (display.1, display.0);
+        let sparks = sparks(&device, format);
+        let used = buffers(&[&params, &window, &kept, &fogs]);
+        let sparks = (bind(&device, &sparks.get_bind_group_layout(0), used), sparks);
+        let pace = pace::Pace::new(&device, &queue, [width, height], fixed || screen.is_none());
         Self {
+            pace,
             frame: 0,
             last: [[0.; 4]; ROWS],
             hud,
@@ -324,16 +467,27 @@ impl Gpu {
             queue,
             resolve,
             resolve_group,
-            pipe,
+            pipes,
             group,
             params,
             leaks,
             handles,
+            things,
+            airs,
+            streaks,
+            streaked: 0,
+            watched: Vec::new(),
+            aired: Vec::new(),
+            sparks,
+            todo,
+            rest,
+            parts: Vec::new(),
             thrown: Vec::new(),
             drawn: 0.,
             start: std::time::Instant::now(),
             cells,
             counts,
+            bits,
             store: Store::new(),
             fleet,
             ships: Vec::new(),
@@ -348,6 +502,10 @@ impl Gpu {
             sheet,
             snapshots: Default::default(),
         }
+    }
+    /// Until everything asked for is drawn.
+    pub(crate) fn wait(&self) {
+        self.device.poll(w::Maintain::Wait);
     }
     /// The last picture that was drawn without a window.
     fn read(&self) -> Vec<u8> {
@@ -405,9 +563,9 @@ fn tracer_source(compact: bool) -> String {
         .collect();
     let shader = format!(
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
-        include_str!("trace.wgsl")
+        (styles::file("trace.wgsl", include_str!("trace.wgsl")) + &styles::file("fog.wgsl", include_str!("fog.wgsl")))
             .replace("GUN_ROWS", &(3 * GUNS).to_string())
-            .replace("JET_ROWS", &(3 * JETS).to_string())
+            .replace("NODE_ROWS", &NODE_ROWS.to_string())
             .replace("HAZE_ROWS", &(2 * HAZE).to_string())
             .replace("HELMET_OPEN", &format!("{:?}", nominal::figure::OPEN))
             .replace("EYE_LID", &format!("{:?}", nominal::figure::LID))
@@ -449,7 +607,7 @@ fn display_source(srgb: bool) -> String {
     };
     format!("{view}\n{LETTERS}\n{text}")
 }
-async fn make_tracer(device: &w::Device, compact: bool) -> Result<w::ComputePipeline, String> {
+async fn make_tracer(device: &w::Device, layout: &w::BindGroupLayout, compact: bool) -> Result<Vec<(usize, w::ComputePipeline)>, String> {
     let label = if compact {
         "Compact voxel traversal"
     } else {
@@ -462,20 +620,39 @@ async fn make_tracer(device: &w::Device, compact: bool) -> Result<w::ComputePipe
         label: Some(label),
         source: w::ShaderSource::Wgsl(tracer_source(compact).into()),
     });
-    let pipe = device.create_compute_pipeline(&w::ComputePipelineDescriptor {
-        label: Some(label),
-        layout: None,
-        module: &module,
-        entry_point: Some("main"),
-        compilation_options: Default::default(),
-        cache: None,
+    let layout = device.create_pipeline_layout(&w::PipelineLayoutDescriptor {
+        label: None,
+        bind_group_layouts: &[layout],
+        push_constant_ranges: &[],
+    });
+    // Each is small enough that everything it works with stays in the registers. In one
+    // piece it took twice as long.
+    let all: &[(usize, &'static str)] = match styles::styled() {
+        true => &[(0, "see"), (1, "cast_first"), (2, "cast_between"), (3, "cast_rest"), (5, "light"), (6, "air"), (4, "fog")],
+        false => &[(0, "see"), (5, "light"), (6, "air"), (4, "fog")],
+    };
+    let make = |&(k, name): &(usize, &'static str)| {
+        let pipe = device.create_compute_pipeline(&w::ComputePipelineDescriptor {
+            label: Some(name),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some(name),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        (k, pipe)
+    };
+    // The first time each takes seconds, so all at once. After that they are remembered.
+    let pipes = std::thread::scope(|s| {
+        let all: Vec<_> = all.iter().map(|p| s.spawn(move || make(p))).collect();
+        all.into_iter().map(|t| t.join().expect("a pass")).collect()
     });
     let validation = device.pop_error_scope().await;
     let internal = device.pop_error_scope().await;
     if let Some(e) = validation.or(internal) {
         return Err(e.to_string());
     }
-    Ok(pipe)
+    Ok(pipes)
 }
 fn buffers<'a>(all: &[&'a w::Buffer]) -> Vec<w::BindingResource<'a>> {
     all.iter().map(|b| b.as_entire_binding()).collect()
@@ -530,6 +707,16 @@ impl Gpu {
         p.set_pipeline(&self.display.0);
         p.set_bind_group(0, &self.display.1, &[]);
         p.draw(0..3, 0..1);
+        if self.streaked > 0 {
+            p.set_pipeline(&self.sparks.1);
+            p.set_bind_group(0, &self.sparks.0, &[]);
+            p.set_vertex_buffer(0, self.streaks.slice(..));
+            p.draw(0..4, 0..self.streaked);
+            // Once more for each screen with a camera.
+            for k in &self.watched {
+                p.draw(4 * k + 4..4 * k + 8, 0..self.streaked);
+            }
+        }
         if !bare {
             self.ui.over(&mut p);
         }
@@ -556,8 +743,33 @@ impl Gpu {
 pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     // A picture for a file has to be of the finished ship.
     game.show_yard(gpu.screen.is_none());
-    let mut params = game.params(gpu.width, gpu.height);
-    if params != gpu.last {
+    let moving = gpu.frame <= 1;
+    gpu.pace.step(moving);
+    let [width, height] = gpu.pace.size;
+    game.look_back();
+    let still = gpu.screen.is_none();
+    {
+        // The world stands still behind a card or in the yard.
+        let jets = game.jets();
+        let Game { fx, sim, streaks, yard, .. } = &mut *game;
+        fx.step(sim, still);
+        let rows = fx.rows(sim, &jets);
+        *streaks = rows.quads;
+        if yard.is_some() {
+            streaks.clear();
+        }
+        if gpu.aired != rows.air {
+            // Clouds are laid over the picture, but lights are part of it.
+            let lit = 1 + 2 * fx::LIGHTS;
+            if gpu.aired.is_empty() || gpu.aired[0][1] != rows.air[0][1] || gpu.aired[1..lit] != rows.air[1..lit] {
+                gpu.frame = 0;
+            }
+            gpu.queue.write_buffer(&gpu.airs, 0, bytemuck::cast_slice(&rows.air));
+            gpu.aired = rows.air;
+        }
+    }
+    let (mut params, parts) = game.params(width, height);
+    if params != gpu.last || parts != gpu.parts {
         gpu.frame = 0;
         gpu.last = params;
     }
@@ -566,7 +778,6 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         Some(_) => gpu.start.elapsed().as_secs_f32(),
         None => 0.4,
     };
-    let still = gpu.screen.is_none();
     let Game { shower, sim, .. } = &mut *game;
     shower.step(sim, still);
     let light = game.visor_light(time);
@@ -589,6 +800,14 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         hud.hold(&game.sim, does, *done);
     }
     let words = hud.words();
+    let hidden = words[256..5856].iter().any(|c| c / 256 == 7);
+    let watched = (0..8).filter(|k| {
+        let row = &params[MONITORS + 5 * k..];
+        (1.5..8.).contains(&row[0][3]) && row[3][3] > 0.
+    });
+    gpu.watched = watched.map(|k| k as u32).collect();
+    gpu.streaked = if hidden { 0 } else { (game.streaks.len() / fx::QUAD_ROWS) as u32 };
+    gpu.queue.write_buffer(&gpu.streaks, 0, bytemuck::cast_slice(&game.streaks));
     if gpu.screens != words[5856..] {
         gpu.frame = 0;
         gpu.screens = words[5856..].to_vec();
@@ -608,10 +827,10 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.queue
             .write_buffer(&gpu.pieces, 0, &game.sim.debris.packed);
         game.sim.debris.dirty = false;
-        game.sim.debris.touched = None;
+        game.sim.debris.touched.clear();
         gpu.frame = 0;
     }
-    if let Some((from, to)) = game.sim.debris.touched.take() {
+    for (from, to) in std::mem::take(&mut game.sim.debris.touched) {
         let packed = &game.sim.debris.packed;
         let (from, to) = (from / 4 * 4, to.next_multiple_of(4).min(packed.len()));
         gpu.queue
@@ -624,32 +843,49 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     let gpu = &mut *gpu;
     let s = &mut lab.sim;
     let others = s.other.iter_mut().chain(&mut s.more);
-    let others = others.map(|o| (o.slot, &mut o.hull));
+    let mut works = s.design.as_ref().and_then(nominal::works::of);
+    let others = others.map(|o| {
+        works = works.take().or_else(|| o.design.as_ref().and_then(nominal::works::of));
+        (o.slot, &mut o.hull)
+    });
     let mut hulls: Vec<_> = std::iter::once((s.slot, &mut s.hull)).chain(others).collect();
     // First make room.
-    for slot in 0..SHIPS {
-        let id = hulls.iter().find(|h| h.0 == slot).map(|h| h.1.id);
+    for slot in 0..=SHIPS {
+        let id = match slot {
+            SHIPS => works.as_ref().map(|w| w.id),
+            _ => hulls.iter().find(|h| h.0 == slot).map(|h| h.1.id),
+        };
         if gpu.store.slots[slot].id != id {
             gpu.store.clear(slot);
         }
     }
-    for (slot, hull) in &mut hulls {
-        if !gpu.store.wants(*slot, hull) {
+    let all = hulls.iter().map(|(slot, hull)| (*slot, &**hull)).chain(works.as_deref().map(|w| (SHIPS, w)));
+    for (slot, hull) in all {
+        if !gpu.store.wants(slot, hull) {
             continue;
         }
-        let (runs, table) = gpu.store.take(*slot, hull);
+        let (runs, table) = gpu.store.take(slot, hull);
         for (at, bytes) in runs {
+            // Light goes through windows.
+            let solid = bytes.chunks(32).map(|row| {
+                (0..).zip(row).fold(0u32, |all, (k, m)| all | (((*m != 0 && *m != nominal::hatch::GLASS) as u32) << k))
+            });
+            let solid: Vec<u32> = solid.collect();
+            gpu.queue
+                .write_buffer(&gpu.bits, (at * 64) as u64, bytemuck::cast_slice(&solid));
             gpu.queue
                 .write_buffer(&gpu.cells, (at * CELLS) as u64, &bytes);
         }
         if let Some((from, to)) = table {
-            let start = ((*slot * BRICKS + from) * 4) as u64;
-            let rows = &gpu.store.slots[*slot].table[from..to];
+            let start = ((slot * BRICKS + from) * 4) as u64;
+            let rows = &gpu.store.slots[slot].table[from..to];
             gpu.queue
                 .write_buffer(&gpu.counts, start, bytemuck::cast_slice(rows));
         }
-        hull.dirty.clear();
         gpu.frame = 0;
+    }
+    for (_, hull) in &mut hulls {
+        hull.dirty.clear();
     }
     let boxes: Vec<_> = gpu.store.slots.iter().map(|s| s.bounds).collect();
     let ships = lab.fleet(&boxes);
@@ -659,6 +895,20 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
             .write_buffer(&gpu.fleet, 0, bytemuck::cast_slice(&ships));
         gpu.ships = ships;
     }
+    // All that moves, in boxes. What a ray never meets takes no time.
+    let n = |x: u32| f32::from_bits(x) as usize;
+    let count = params[GUNS_AT][1] as usize;
+    let leaves = tree::guns(&gpu.ships[REST * SHIP_ROWS..], count)
+        .chain(tree::items(&params[ITEMS_AT..], params[ITEMS_AT - 1][1] as usize))
+        .chain(tree::pieces(&parts))
+        .chain(tree::people(&gpu.thrown[FOLK_AT..], FOLK_ROWS, n(gpu.thrown[0][1])))
+        .chain(tree::handles(&gpu.thrown[1..FOLK_AT], n(gpu.thrown[0][0])));
+    let nodes = tree::grow(leaves.collect(), NODE_ROWS / 4);
+    params[GUNS_AT][1] = (nodes.len() / 2) as f32;
+    gpu.queue.write_buffer(&gpu.things, 0, bytemuck::cast_slice(&nodes));
+    gpu.queue
+        .write_buffer(&gpu.things, NODE_ROWS as u64 * 16, bytemuck::cast_slice(&parts));
+    gpu.parts = parts;
     params[FRAME][2] = gpu.frame as f32;
     gpu.queue
         .write_buffer(&gpu.params, 0, bytemuck::cast_slice(&params));
@@ -668,20 +918,38 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.ui
             .prepare(&gpu.device, &gpu.queue, &mut enc, gpu.painter.sheet(), &pages, &visor);
     }
-    if gpu.frame < 512 {
-        let mut p = enc.begin_compute_pass(&Default::default());
-        p.set_pipeline(&gpu.pipe);
-        p.set_bind_group(0, &gpu.group, &[]);
-        p.dispatch_workgroups(gpu.width.div_ceil(8), gpu.height.div_ceil(8), 1);
-        drop(p);
+    let run = |enc: &mut w::CommandEncoder, k: usize, pipe, group| {
+        let mut p = enc.begin_compute_pass(&w::ComputePassDescriptor {
+            label: Some(pace::PASSES[k]),
+            timestamp_writes: gpu.pace.marks(k),
+        });
+        p.set_pipeline(pipe);
+        p.set_bind_group(0, group, &[]);
+        match k {
+            // One pixel in four, and then those on the list.
+            1 => p.dispatch_workgroups(width.div_ceil(16), height.div_ceil(16), 1),
+            3 => p.dispatch_workgroups_indirect(&gpu.rest, 0),
+            // One in four as well, but larger.
+            4 => p.dispatch_workgroups(width.div_ceil(16), height.div_ceil(16), 1),
+            _ => p.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1),
+        }
+    };
+    let working = gpu.frame < 512;
+    if working {
+        gpu.queue.write_buffer(&gpu.todo, 0, bytemuck::cast_slice(&[0u32, 1, 1, 0]));
+        for (k, pipe) in &gpu.pipes {
+            if *k == 3 {
+                enc.copy_buffer_to_buffer(&gpu.todo, 0, &gpu.rest, 0, 16);
+            }
+            run(&mut enc, *k, pipe, &gpu.group);
+        }
         gpu.frame += 1;
+    } else if let Some((k, pipe)) = gpu.pipes.iter().find(|p| p.0 == 4) {
+        // Smoke moves on over a picture that is done.
+        run(&mut enc, *k, pipe, &gpu.group);
     }
-    {
-        let mut p = enc.begin_compute_pass(&Default::default());
-        p.set_pipeline(&gpu.resolve);
-        p.set_bind_group(0, &gpu.resolve_group, &[]);
-        p.dispatch_workgroups(gpu.width.div_ceil(8), gpu.height.div_ceil(8), 1);
-    }
+    run(&mut enc, 7, &gpu.resolve, &gpu.resolve_group);
+    let read = if working { gpu.pace.collect(&mut enc) } else { None };
     let mut present = None;
     if let Some(s) = &gpu.screen {
         let asked = std::time::Instant::now();
@@ -699,6 +967,10 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     }
     let shot = gpu.snapshot(&mut enc);
     gpu.queue.submit([enc.finish()]);
+    if let Some(k) = read {
+        gpu.pace.sent(k);
+        gpu.device.poll(w::Maintain::Poll);
+    }
     if let Some(f) = present {
         f.present()
     }
@@ -719,6 +991,45 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         }
         None => {}
     }
+}
+/// See sparks.wgsl.
+fn sparks_source(srgb: bool) -> String {
+    let (view, _) = include_str!("trace.wgsl").split_once("const DIM=").expect("the end of View");
+    let text = styles::file("sparks.wgsl", include_str!("sparks.wgsl"));
+    format!("{view}\n{}\n{}", include_str!("visor.wgsl"), text.replace("SRGB_TARGET", if srgb { "true" } else { "false" }))
+}
+fn sparks(device: &w::Device, format: w::TextureFormat) -> w::RenderPipeline {
+    let module = device.create_shader_module(w::ShaderModuleDescriptor {
+        label: Some("Sparks"),
+        source: w::ShaderSource::Wgsl(sparks_source(format.is_srgb()).into()),
+    });
+    // Light adds up, but never beyond white.
+    let blend = w::BlendComponent { src_factor: w::BlendFactor::One, dst_factor: w::BlendFactor::OneMinusSrc, operation: w::BlendOperation::Add };
+    device.create_render_pipeline(&w::RenderPipelineDescriptor {
+        label: Some("Sparks"),
+        layout: None,
+        vertex: w::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            buffers: &[w::VertexBufferLayout {
+                array_stride: (fx::QUAD_ROWS * 16) as u64,
+                step_mode: w::VertexStepMode::Instance,
+                attributes: &w::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
+            }],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(w::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            targets: &[Some(w::ColorTargetState { format, blend: Some(w::BlendState { color: blend, alpha: blend }), write_mask: w::ColorWrites::COLOR })],
+            compilation_options: Default::default(),
+        }),
+        primitive: w::PrimitiveState { topology: w::PrimitiveTopology::TriangleStrip, ..Default::default() },
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview: None,
+        cache: None,
+    })
 }
 fn display(device: &w::Device, format: w::TextureFormat) -> w::RenderPipeline {
     let source = display_source(format.is_srgb());
@@ -758,7 +1069,7 @@ static LOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn gameplay_render() {
     let _turn = LOOK.lock().unwrap_or_else(|e| e.into_inner());
     use nominal::flight::Input;
-    let mut app = setup(None, 320, 320, Sim::default());
+    let mut app = setup(None, Some(320), 320, Sim::default());
     let gpu = app.world().resource::<Gpu>();
     for format in [
         w::TextureFormat::Bgra8UnormSrgb,
@@ -821,7 +1132,7 @@ fn gameplay_render() {
 }
 #[cfg(test)]
 mod tests {
-    /// The cassette look is put together from pieces of two shaders. They have to
+    /// The main look is put together from pieces of two shaders. They have to
     /// go on fitting when one of them changes.
     #[test]
     fn shaders_are_sound() {
@@ -830,12 +1141,13 @@ mod tests {
             valid::{Capabilities, ValidationFlags, Validator},
         };
         let _turn = super::LOOK.lock().unwrap_or_else(|e| e.into_inner());
-        for look in ["classic", "cassette"] {
+        for look in ["classic", "main"] {
             assert!(nominal::dress::choose(look));
             let mut all = vec![super::tracer_source(true), super::tracer_source(false)];
             all.push(super::resolve_source());
             all.extend([false, true].map(super::display_source));
             all.extend([false, true].map(crate::quads::source));
+            all.extend([false, true].map(super::sparks_source));
             for text in all {
                 let module = parse_str(&text).unwrap_or_else(|e| panic!("{look}: {}", e.emit_to_string(&text)));
                 let mut check = Validator::new(ValidationFlags::all(), Capabilities::all());

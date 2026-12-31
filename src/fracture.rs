@@ -3,14 +3,21 @@
 use crate::{brick_origin, flight::Flight, sim::DT, Volume, BRICKS, CELLS, DIM};
 use glam::{IVec3, Quat, Vec3};
 use std::collections::HashMap;
-/// Most pieces at once. The shader has room for this many.
-pub const LIMIT: usize = 40;
+/// Most pieces at once.
+pub const LIMIT: usize = 400;
+/// Most of them to draw. The shader has room for this many.
+pub const SHOWN: usize = 200;
+/// Below this many cells a piece is a chunk. Chunks bump into hulls and into larger
+/// pieces, but not into each other: nobody would notice, and there are many of them.
+const CHUNK: usize = 1000;
 /// Fewer cells than this are swarf, and vanish.
 const CRUMB: usize = 32;
 /// Points on the surface of a piece that are tested for collisions.
 const SKIN: usize = 420;
 /// Seconds after a cut before a piece is checked for coming apart.
 const PAUSE: f32 = 0.12;
+/// Seconds until pieces of an explosion bump into each other.
+pub(crate) const BURST: f32 = 1.5;
 pub const BUDGET: usize = 64 * 1024 * 1024;
 pub struct Body {
     /// Tells the sensors which piece this is.
@@ -38,6 +45,9 @@ pub struct Body {
     pub(crate) skin: Vec<Vec3>,
     /// Seconds until it is checked for coming apart, after a cut.
     pub(crate) cracked: f32,
+    /// Seconds that it passes through others of the same ship. When something blows up
+    /// they all begin in one place, and most of them only fly apart.
+    pub(crate) apart: f32,
 }
 /// How the cells of a ship sat in space when a piece of it came loose: a cell,
 /// where that is, which way the ship was turned, and how that place moved.
@@ -85,8 +95,10 @@ pub struct Debris {
     pub packed: Vec<u8>,
     /// The whole atlas has changed.
     pub dirty: bool,
-    /// Bytes that cuts have changed since it was last drawn, from and to.
-    pub touched: Option<(usize, usize)>,
+    /// Bytes that have changed since it was last drawn, from and to.
+    pub touched: Vec<(usize, usize)>,
+    /// Where the models end and the pieces begin.
+    base: usize,
 }
 /// Bytes at the start of the atlas that hold the models of moving things: a
 /// torpedo, the arm, and what people hold.
@@ -97,9 +109,7 @@ impl Default for Debris {
     /// The atlas begins with the torpedo and the suit, which the renderer draws
     /// as bodies.
     fn default() -> Self {
-        Self {
-            bodies: Vec::new(),
-            packed: [
+        let packed = [
                 crate::torpedo::model(),
                 crate::arm::boom(),
                 crate::arm::hand(),
@@ -109,9 +119,13 @@ impl Default for Debris {
                 crate::bots::model(),
                 crate::locker::outline(),
             ]
-            .concat(),
+            .concat();
+        Self {
+            bodies: Vec::new(),
+            base: packed.len(),
+            packed,
             dirty: true,
-            touched: None,
+            touched: Vec::new(),
         }
     }
 }
@@ -249,7 +263,7 @@ fn loose(v: &Volume, anchor: IVec3) -> Vec<Vec<IVec3>> {
 impl Debris {
     /// Make room for a piece by dropping smaller ones. False if it cannot fit.
     fn make_room(&mut self, cells: usize, need: usize) -> bool {
-        while self.bodies.len() >= LIMIT || self.packed.len() + need > BUDGET {
+        while self.bodies.len() >= LIMIT || self.gap(need).is_none() {
             // Never something worth keeping, or already stowed.
             let kept = |b: &Body| {
                 b.drone
@@ -270,14 +284,79 @@ impl Debris {
         true
     }
     pub(crate) fn remove(&mut self, i: usize) -> Body {
-        let b = self.bodies.remove(i);
-        let n = bytes(b.size);
-        self.packed.drain(b.offset..b.offset + n);
-        for later in self.bodies.iter_mut().filter(|l| l.offset > b.offset) {
-            later.offset -= n;
+        // Its place in the atlas is free from now on, and nothing else has to move.
+        self.bodies.remove(i)
+    }
+    /// The first place in the atlas with this much room.
+    fn gap(&self, need: usize) -> Option<usize> {
+        let mut taken: Vec<_> = self.bodies.iter().map(|b| (b.offset, b.offset + bytes(b.size))).collect();
+        taken.sort_unstable();
+        let mut at = self.base;
+        for (from, to) in taken {
+            if at + need <= from {
+                break;
+            }
+            at = at.max(to);
         }
-        self.dirty = true;
-        b
+        (at + need <= BUDGET).then_some(at)
+    }
+    /// Empty room for a new piece. There has to be some.
+    fn claim(&mut self, need: usize) -> usize {
+        let at = self.gap(need).expect("room in the atlas");
+        let last = self.bodies.iter().map(|b| b.offset + bytes(b.size)).max();
+        self.packed.truncate(last.unwrap_or(self.base).max(self.base));
+        if self.packed.len() < at + need {
+            self.packed.resize(at + need, 0);
+        }
+        self.packed[at..at + need].fill(0);
+        self.touch(at, at + need);
+        at
+    }
+    /// These bytes have to be drawn again.
+    fn touch(&mut self, from: usize, to: usize) {
+        // What is next to each other goes up in one piece.
+        match self.touched.last_mut() {
+            Some(l) if from <= l.1 + 4096 && l.0 <= to + 4096 => *l = (l.0.min(from), l.1.max(to)),
+            _ => self.touched.push((from, to)),
+        }
+        // Without a window nothing ever takes them.
+        if self.touched.len() > 256 {
+            let all = self.touched.drain(..).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)));
+            self.touched.extend(all);
+        }
+    }
+    /// Pairs of pieces that are close enough to touch, in order. Sorted along one axis
+    /// each has to be compared only with those that begin before it ends.
+    pub(crate) fn near(&self) -> Vec<(usize, usize)> {
+        let mut all: Vec<_> = self.bodies.iter().map(|b| (b.pos.x - b.radius(), b.radius())).enumerate().collect();
+        all.sort_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
+        let mut out = Vec::new();
+        for (k, &(i, (from, r))) in all.iter().enumerate() {
+            let a = &self.bodies[i];
+            for &(j, (_, s)) in all[k + 1..].iter().take_while(|o| o.1 .0 <= from + 2. * r) {
+                let b = &self.bodies[j];
+                let chunks = a.cells.max(b.cells) < CHUNK;
+                let clamped = a.rest.is_some() && b.rest.is_some();
+                let siblings = a.owner == b.owner && a.apart > 0. && b.apart > 0.;
+                if !chunks && !clamped && !siblings && a.pos.distance_squared(b.pos) <= (r + s) * (r + s) {
+                    out.push((i.min(j), i.max(j)));
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+    /// The pieces to draw from some place: all of them if there is room, or else those
+    /// that look the largest from there. They stay in order.
+    pub fn shown(&self, eye: Vec3) -> Vec<&Body> {
+        let mut all: Vec<_> = self.bodies.iter().enumerate().collect();
+        if all.len() > SHOWN {
+            let look = |b: &Body| b.radius() / b.pos.distance(eye).max(0.1);
+            all.sort_by(|a, b| look(b.1).total_cmp(&look(a.1)));
+            all.truncate(SHOWN);
+            all.sort_unstable_by_key(|b| b.0);
+        }
+        all.into_iter().map(|b| b.1).collect()
     }
     pub fn find(&self, id: u32) -> Option<usize> {
         self.bodies.iter().position(|b| b.id == id)
@@ -384,13 +463,12 @@ impl Debris {
             let layer = (b.size.x * b.size.y) as usize;
             let from = b.offset + (lo - b.origin.z) as usize * layer;
             let to = b.offset + (hi - b.origin.z + 1) as usize * layer;
-            let (x, y) = self.touched.unwrap_or((from, to));
-            self.touched = Some((x.min(from), y.max(to)));
             b.cells -= n;
             b.worth = None;
             if b.cracked <= 0. {
                 b.cracked = PAUSE;
             }
+            self.touch(from, to);
         }
     }
     /// Look for pieces that recent cuts have parted.
@@ -402,16 +480,22 @@ impl Debris {
                 due.push(b.id);
             }
         }
-        for id in due {
-            if let Some(i) = self.find(id) {
-                self.part(i);
+        // Looking for the parts is most of the work, and changes nothing.
+        let look = |id: &u32| self.find(*id).map(|i| self.parts(&self.bodies[i]));
+        let found: Vec<_> = match due.len() < 3 {
+            true => due.iter().map(look).collect(),
+            false => crate::cladding::share(&due, look),
+        };
+        for (id, groups) in due.into_iter().zip(found) {
+            // One before it may have taken its place.
+            if let (Some(i), Some(groups)) = (self.find(id), groups) {
+                self.part(i, groups);
             }
         }
     }
-    /// Split a piece into whatever no longer hangs together. The largest part
-    /// keeps its number.
-    fn part(&mut self, i: usize) {
-        let b = &self.bodies[i];
+    /// Cells of a piece that hang together, counted within its box, the largest part
+    /// first.
+    fn parts(&self, b: &Body) -> Vec<Vec<u32>> {
         let (size, base) = (b.size, b.offset);
         let volume = (size.x * size.y * size.z) as usize;
         let step = [1, size.x, size.x * size.y];
@@ -451,6 +535,16 @@ impl Debris {
             groups.push(group);
         }
         groups.sort_by_key(|g| (std::cmp::Reverse(g.len()), g[0]));
+        groups
+    }
+    /// Split a piece into whatever no longer hangs together. The largest part
+    /// keeps its number.
+    fn part(&mut self, i: usize, groups: Vec<Vec<u32>>) {
+        let size = self.bodies[i].size;
+        let spot = |k: usize| {
+            let k = k as i32;
+            IVec3::new(k % size.x, k / size.x % size.y, k / (size.x * size.y))
+        };
         let whole = groups.len() == 1;
         let b = self.remove_shell(i, whole);
         let Some((mut old, cells)) = b else { return };
@@ -476,6 +570,7 @@ impl Debris {
             };
             // Cut apart, not blown apart.
             if self.add(&list, setting, old.owner, 0.02) {
+                self.bodies.last_mut().unwrap().apart = old.apart;
                 if let Some(id) = id.take() {
                     let b = self.bodies.last_mut().unwrap();
                     b.id = id;
@@ -508,8 +603,7 @@ impl Debris {
         if g.len() < CRUMB || !self.make_room(g.len(), need) {
             return false;
         }
-        let offset = self.packed.len();
-        self.packed.resize(offset + need, 0);
+        let offset = self.claim(need);
         for (p, m) in g {
             let a = *p - lo;
             self.packed[offset + (a.x + size.x * (a.y + a.z * size.y)) as usize] = *m;
@@ -533,8 +627,8 @@ impl Debris {
             worth: None,
             skin: skin(&local, size),
             cracked: 0.,
+            apart: 0.,
         });
-        self.dirty = true;
         true
     }
     /// Put together something new that is clamped to a ship: its cells within a
@@ -551,8 +645,7 @@ impl Debris {
             return None;
         }
         let id = crate::track::serial();
-        let offset = self.packed.len();
-        self.packed.resize(offset + bytes(size), 0);
+        let offset = self.claim(bytes(size));
         self.bodies.push(Body {
             id,
             pos,
@@ -570,6 +663,7 @@ impl Debris {
             worth: None,
             skin: Vec::new(),
             cracked: 0.,
+            apart: 0.,
         });
         self.mend(id, size, cells);
         Some(id)
@@ -580,10 +674,12 @@ impl Debris {
         let Some(mut i) = self.find(id) else { return };
         let b = &self.bodies[i];
         if (b.origin, b.size) != (IVec3::ZERO, size) {
+            if self.gap(bytes(size)).is_none() {
+                return;
+            }
             let left = within(b.origin, b.origin + b.size - 1, |p| self.cell(b, p));
             let old = self.remove(i);
-            let offset = self.packed.len();
-            self.packed.resize(offset + bytes(size), 0);
+            let offset = self.claim(bytes(size));
             for (p, m) in left {
                 self.packed[offset + (p.x + size.x * (p.y + size.y * p.z)) as usize] = m;
             }
@@ -615,7 +711,8 @@ impl Debris {
         let b = &mut self.bodies[i];
         b.skin = skin(&all, size);
         b.worth = None;
-        self.dirty = true;
+        let at = b.offset;
+        self.touch(at, at + bytes(size));
     }
     /// Whether another piece of any likely size would fit.
     pub(crate) fn has_room(&self) -> bool {
@@ -650,7 +747,7 @@ impl Debris {
         (lo, hi): (IVec3, IVec3),
         out: IVec3,
     ) -> bool {
-        let g = within(lo, hi, |p| v.get(p));
+        let g = v.within(lo, hi);
         if g.is_empty() || !self.add(&g, setting(f), owner, 0.) {
             return false;
         }
@@ -694,6 +791,14 @@ impl Debris {
         b.cracked = b.cracked.max(DT);
         true
     }
+    /// A lump with nothing to do with any ship, `half` cells across from its middle.
+    pub(crate) fn strew(&mut self, half: i32, at: Vec3, velocity: Vec3, spin: Vec3) {
+        let all = -half..=half;
+        let cells = all.clone().flat_map(|z| all.clone().flat_map(move |y| (-half..=half).map(move |x| IVec3::new(x, y, z))));
+        let list: Vec<_> = cells.filter(|p| p.length_squared() <= half * half).map(|p| (p + 100, 1)).collect();
+        let from = Setting { cell: Vec3::splat(100.5), at, turn: Quat::IDENTITY, velocity, spin };
+        self.add(&list, from, usize::MAX, 0.);
+    }
     /// Send the newest piece on its way, slowly.
     fn nudge(&mut self, way: Vec3) {
         if let Some(b) = self.bodies.last_mut() {
@@ -702,6 +807,7 @@ impl Debris {
     }
     pub fn step(&mut self, dt: f32) {
         for b in self.bodies.iter_mut().filter(|b| b.rest.is_none()) {
+            b.apart = (b.apart - dt).max(0.);
             b.pos += b.velocity * dt;
             b.rotation = (Quat::from_scaled_axis(b.spin * dt) * b.rotation).normalize();
         }
@@ -760,8 +866,9 @@ impl Debris {
     }
     /// The same, but for a piece that somebody has hold of.
     pub fn blocks_but(&self, f: &Flight, p: Vec3, r: f32, held: Option<u32>) -> bool {
+        let at = f.pos + f.attitude * ((p - f.pivot) * 0.05);
         self.bodies.iter().any(|b| {
-            if Some(b.id) == held {
+            if Some(b.id) == held || b.pos.distance(at) > b.radius() + r * 0.05 + 0.01 {
                 return false;
             }
             let (center, q) = b.relative(f);
@@ -794,10 +901,16 @@ impl Debris {
             let mut from = setting(f);
             let mut kick = 0.05;
             if !gentle {
-                kick = 0.24 + 3. / (g.len() as f32).sqrt();
-                from.spin += Vec3::new(0.024, -0.036, 0.018);
+                // Crumbs fly, but a large part only drifts off, so that a cutter can stay
+                // on it.
+                let light = 1. / (g.len() as f32).sqrt();
+                kick = 0.05 + 3. * light;
+                from.spin += Vec3::new(0.024, -0.036, 0.018) * (light * 40.).min(1.);
             }
             let fits = self.add(&list, from, owner, kick);
+            if fits && !gentle {
+                self.bodies.last_mut().unwrap().apart = BURST;
+            }
             // Rather than vanish, a chunk of a wreck hangs on until there is room.
             if gentle && !fits && g.len() >= CRUMB {
                 continue;
@@ -819,16 +932,17 @@ fn setting(f: &Flight) -> Setting {
 }
 /// Points spread over the outside of some cells, measured from the middle.
 fn skin(cells: &[IVec3], size: IVec3) -> Vec<Vec3> {
-    let at = |p: IVec3| (p.x + size.x * (p.y + size.y * p.z)) as usize;
-    let mut full = vec![false; (size.x * size.y * size.z) as usize];
+    // With an empty layer all around, so that nothing has to ask where it ends.
+    let wide = size + 2;
+    let steps = [1, wide.x as usize, (wide.x * wide.y) as usize];
+    let at = |p: IVec3| (p.x + 1) as usize + (p.y + 1) as usize * steps[1] + (p.z + 1) as usize * steps[2];
+    let mut full = vec![false; wide.element_product() as usize];
     for &p in cells {
         full[at(p)] = true;
     }
     let bare = |p: &IVec3| {
-        IVec3::AXES.into_iter().flat_map(|a| [a, -a]).any(|d| {
-            let q = *p + d;
-            q.cmplt(IVec3::ZERO).any() || q.cmpge(size).any() || !full[at(q)]
-        })
+        let k = at(*p);
+        steps.iter().any(|s| !full[k + s] || !full[k - s])
     };
     let outside: Vec<IVec3> = cells.iter().copied().filter(bare).collect();
     let skip = outside.len().div_ceil(SKIN).max(1);

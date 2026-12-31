@@ -99,6 +99,74 @@ impl Volume {
             }
         }
     }
+    /// Take out everything in a box. Quick where there is little.
+    pub fn clear(&mut self, lo: IVec3, hi: IVec3) {
+        for (at, x) in self.rows(lo, hi) {
+            for i in x {
+                self.put(at + i, 0);
+            }
+        }
+    }
+    /// The cells of a box in runs along x, in the order of z, y and x, without the
+    /// bricks that are empty: where a run of a brick begins, and which of it are inside.
+    fn rows(&self, lo: IVec3, hi: IVec3) -> Vec<(usize, std::ops::RangeInclusive<usize>)> {
+        let (lo, hi) = (lo.max(IVec3::ZERO), hi.min(DIM - 1));
+        let mut out = Vec::new();
+        for z in lo.z..=hi.z {
+            for y in lo.y..=hi.y {
+                for b in lo.x / 8..=hi.x / 8 {
+                    let at = index(IVec3::new(b * 8, y, z));
+                    if self.counts[at / CELLS] > 0 {
+                        let from = (lo.x - b * 8).max(0) as usize;
+                        out.push((at, from..=(hi.x - b * 8).min(7) as usize));
+                    }
+                }
+            }
+        }
+        out
+    }
+    /// Whether a box has anything in it. Quick where there is little.
+    pub(crate) fn any(&self, lo: IVec3, hi: IVec3) -> bool {
+        let (lo, hi) = (lo.max(IVec3::ZERO), hi.min(DIM - 1));
+        if lo.cmpgt(hi).any() {
+            return false;
+        }
+        let (a, z) = (lo / 8, hi / 8);
+        (a.z..=z.z).any(|bz| {
+            (a.y..=z.y).any(|by| {
+                (a.x..=z.x).any(|bx| {
+                    let base = IVec3::new(bx, by, bz) * 8;
+                    let first = index(base);
+                    if self.counts[first / CELLS] == 0 {
+                        return false;
+                    }
+                    let (l, h) = ((lo - base).max(IVec3::ZERO), (hi - base).min(IVec3::splat(7)));
+                    (l.z..=h.z).any(|z| {
+                        (l.y..=h.y).any(|y| {
+                            let row = first + (8 * (y + 8 * z)) as usize;
+                            self.cells[row + l.x as usize..=row + h.x as usize].iter().any(|m| *m != 0)
+                        })
+                    })
+                })
+            })
+        })
+    }
+    /// The solid cells of a box, in the same order.
+    pub(crate) fn within(&self, lo: IVec3, hi: IVec3) -> Vec<(IVec3, u8)> {
+        let mut out = Vec::new();
+        for (at, x) in self.rows(lo, hi) {
+            let base = brick_origin(at / CELLS);
+            let row = (at % CELLS) as i32;
+            let start = base + IVec3::new(0, row / 8 % 8, row / 64);
+            for i in x {
+                let m = self.cells[at + i];
+                if m != 0 {
+                    out.push((start + IVec3::X * i as i32, m));
+                }
+            }
+        }
+        out
+    }
     pub fn undo(&mut self) {
         if let Some(v) = self.history.pop() {
             for (i, m) in v {
@@ -335,6 +403,10 @@ pub mod salvage;
 pub mod shop;
 pub mod station;
 pub mod story;
+pub mod stress;
+pub mod style;
+pub mod works;
+pub mod burst;
 pub mod suit;
 pub mod switches;
 pub mod systems;

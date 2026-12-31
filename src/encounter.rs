@@ -19,6 +19,13 @@ pub const POST: Vec3 = Vec3::new(38., 5., -100.);
 pub const SHIPS: usize = 8;
 /// Hulls that met this many seconds ago are still in the same collision.
 const TOUCH: f32 = 0.2;
+/// A ship with less than this share of its mass left flies no more.
+const WRECK: f32 = 0.6;
+/// Most rooms of a ship that blow up in one tick.
+const ROOMS: usize = 1;
+/// Farther from each other than this, no two hulls touch. Corner to corner a build
+/// volume is about 41 m.
+const APART: f32 = 42.;
 macro_rules! vessel {
     ($($(#[$doc:meta])* $field:ident: $kind:ty,)*) => {
         /// Everything that belongs to a ship rather than to the crew.
@@ -39,7 +46,15 @@ vessel! {
     slot: usize,
     autopilot: bool,
     shell: Vec<IVec3>,
+    /// The box in cells that all of the hull is in.
+    girth: (Vec3, Vec3),
     cracked: f32,
+    /// Modules that have blown up since the last search for loose pieces.
+    falling: Vec<&'static str>,
+    /// Seconds until its computer and its pilot have control again after it was blown
+    /// apart, and tonnes before that ever happened.
+    reeling: f32,
+    whole: f32,
     wear: std::collections::BTreeMap<usize, f32>,
     guns: Vec<crate::gunnery::Turret>,
     design: Option<Design>,
@@ -276,6 +291,15 @@ pub(crate) fn shell(v: &Volume) -> Vec<IVec3> {
         .filter(|b| v.counts[*b] > 0)
         .map(brick_origin)
         .collect()
+}
+/// The box in cells around all of these bricks.
+pub(crate) fn girth(shell: &[IVec3]) -> (Vec3, Vec3) {
+    let ends = shell.iter().fold(None, |e: Option<(IVec3, IVec3)>, p| {
+        let (lo, hi) = e.unwrap_or((*p, *p));
+        Some((lo.min(*p), hi.max(*p)))
+    });
+    // Nothing comes near a hull with nothing left of it.
+    ends.map_or((Vec3::splat(-1e6), Vec3::splat(-1e6)), |(lo, hi)| (lo.as_vec3(), hi.as_vec3() + 8.))
 }
 impl Sim {
     /// Your ship, with a powered raider holding position nearby.
@@ -603,7 +627,9 @@ impl Sim {
     /// Whether one of the other ships is in the way at `p`. `links` are the ways there.
     pub(crate) fn others_block(&self, links: &[(usize, Link)], p: Vec3) -> bool {
         let mut all = links.iter().zip(self.others());
-        all.any(|((_, l), o)| o.hull.solid_at(l.point(p), RADIUS))
+        let around = |d: &Option<Design>, p| d.as_ref().and_then(crate::works::of).is_some_and(|w| crate::works::solid_at(&w, p, RADIUS));
+        around(&self.design, p)
+            || all.any(|((_, l), o)| o.hull.solid_at(l.point(p), RADIUS) || around(&o.design, l.point(p)))
     }
     /// First thing hit within `far` cells of `o`, on any ship.
     pub fn strike(&self, o: Vec3, d: Vec3, far: f32) -> Option<Strike> {
@@ -641,6 +667,31 @@ impl Sim {
     /// Hit this ship with an impulse, in kN s, at a point in space. Whatever
     /// floats aboard does not feel it.
     pub(crate) fn shove(&mut self, at: Vec3, kick: Vec3) {
+        self.jolt(kick, (at - self.flight.pos).cross(kick));
+    }
+    /// The number of the newest loose piece, for `recoil`.
+    pub(crate) fn newest(&self) -> u32 {
+        self.debris.bodies.iter().map(|b| b.id).max().unwrap_or(0)
+    }
+    /// Whatever threw pieces off this ship pushes it the other way. They are all those
+    /// that are newer than `last`.
+    pub(crate) fn recoil(&mut self, last: u32) {
+        let f = &self.flight;
+        let (mut kick, mut twist) = (Vec3::ZERO, Vec3::ZERO);
+        for b in self.debris.bodies.iter().filter(|b| b.id > last && b.owner == self.slot && b.rest.is_none()) {
+            let arm = b.pos - f.pos;
+            let push = (b.velocity - f.velocity - f.omega.cross(arm)) * b.mass();
+            kick -= push;
+            twist -= arm.cross(push) + (b.spin - f.omega) * b.inertia();
+        }
+        let (mass, inverse) = self.heft();
+        // A small rest of a ship would be thrown about by what was most of it.
+        let turn = f.attitude * (inverse * (f.attitude.inverse() * twist));
+        let most = (0.6 / turn.length().max(1e-6)).min(1.);
+        self.jolt(kick.clamp_length_max(mass * 3.), twist * most);
+    }
+    /// A push in kN s and a twist in kNm s, both in space.
+    fn jolt(&mut self, kick: Vec3, twist: Vec3) {
         if self.fixed() {
             return;
         }
@@ -648,7 +699,7 @@ impl Sim {
         let f = &mut self.flight;
         let old = (f.attitude, f.velocity, f.omega);
         f.velocity += kick / mass;
-        let torque = f.attitude.inverse() * (at - f.pos).cross(kick);
+        let torque = f.attitude.inverse() * twist;
         f.omega += f.attitude * (inverse * torque);
         let jolt = f.since(old.0, old.1, old.2);
         for i in self.items.iter_mut().filter(|i| i.slot.is_none()) {
@@ -677,17 +728,26 @@ impl Sim {
             return;
         }
         let all = self.slots_beside();
+        let at: Vec<Vec3> = self.others().map(|o| o.flight.pos).collect();
+        let wide: Vec<bool> = self.others().map(|o| o.design.as_ref().is_some_and(|d| d.works > 0)).collect();
         for (k, a) in all.iter().enumerate() {
             self.collide_with(*a);
-            for b in &all[k + 1..] {
+            // Going aboard costs more than a look at how far apart they are.
+            for (_, b) in (k + 1..).zip(&all[k + 1..]).filter(|(j, _)| wide[k] || wide[*j] || at[k].distance(at[*j]) <= APART) {
                 self.aboard(*a, |s| s.collide_with(*b));
             }
         }
     }
     fn collide_with(&mut self, slot: usize) {
         let Some(o) = self.vessel(slot) else { return };
-        // Corner to corner a build volume is about 41 m.
-        if o.flight.pos.distance(self.flight.pos) > 42. {
+        let built = |d: &Option<Design>| d.as_ref().is_some_and(|d| d.works > 0);
+        if built(&self.design) && !built(&o.design) {
+            // Whoever is on the station looks at it from the ship as well.
+            let me = self.slot;
+            return self.aboard(slot, |s| s.collide_with(me));
+        }
+        let works = o.design.as_ref().and_then(crate::works::of);
+        if works.is_none() && o.flight.pos.distance(self.flight.pos) > APART {
             return;
         }
         let link = Link::new(&self.flight, &o.flight);
@@ -701,9 +761,14 @@ impl Sim {
         let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         let (mut sum, mut n) = (Vec3::ZERO, 0);
         let mut met = Vec::new();
+        let solid = |q: Vec3| {
+            let block = |w: &crate::Volume| w.get(crate::works::block(q).floor().as_ivec3()) != 0;
+            o.hull.get(q.floor().as_ivec3()) != 0 || works.as_deref().is_some_and(block)
+        };
         'all: for &b in &self.shell {
             let p = link.point(b.as_vec3() + 4.);
-            if p.cmplt(Vec3::splat(-7.)).any() || p.cmpgt(DIM.as_vec3() + 7.).any() {
+            let near = works.as_ref().is_some_and(|w| crate::works::solid_at(w, p, 7.));
+            if !near && (p.cmplt(Vec3::splat(-7.)).any() || p.cmpgt(DIM.as_vec3() + 7.).any()) {
                 continue;
             }
             let (a, z) = (
@@ -712,7 +777,7 @@ impl Sim {
             );
             let close = (a.z..=z.z)
                 .any(|z1| (a.y..=z.y).any(|y| (a.x..=z.x).any(|x| full(IVec3::new(x, y, z1)))));
-            if !close {
+            if !close && !near {
                 continue;
             }
             let start = link.point(b.as_vec3() + 0.5);
@@ -722,7 +787,7 @@ impl Sim {
                     + steps[0] * (k % 8) as f32
                     + steps[1] * (k / 8 % 8) as f32
                     + steps[2] * (k / 64) as f32;
-                if o.hull.get(q.floor().as_ivec3()) != 0 {
+                if solid(q) {
                     lo = lo.min(q);
                     hi = hi.max(q);
                     sum += q;
@@ -752,8 +817,7 @@ impl Sim {
         // unless both are the same.
         let deep = normal * size[axis].min(12.);
         let stuck = |by: Vec3| {
-            let all = met.iter().map(|q| (*q + by).floor().as_ivec3());
-            all.filter(|p| o.hull.get(*p) != 0).count() as f32
+            met.iter().filter(|q| solid(**q + by)).count() as f32
         };
         let better = stuck(-deep) - stuck(deep);
         // Which side they came from. Once they bounce the speed says the opposite,
@@ -825,8 +889,24 @@ impl Sim {
         };
         let before = works(self);
         self.hull.discard_undo();
-        let gone = self.fall_apart();
+        let mass = self.mass;
+        self.whole = self.whole.max(mass);
+        // A whole ship does not go in a single tick. The search waits for the last of it.
+        if !self.fall_apart(ROOMS) {
+            self.cracked = DT * 0.5;
+            return;
+        }
+        let gone = std::mem::take(&mut self.falling);
         self.fracture();
+        // Losing a large part throws it off course for a while. What is left of a ship
+        // that lost most of itself never gets back on it, and drifts like the rest.
+        let lost = 1. - self.mass / mass.max(1e-3);
+        if mass > 0. && lost > 0.04 {
+            self.reeling = self.reeling.max(3. + 30. * lost);
+        }
+        if self.mass < self.whole * WRECK {
+            self.reeling = f32::MAX;
+        }
         let after = works(self);
         let mut lost: Vec<&str> = before
             .iter()

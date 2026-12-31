@@ -1,4 +1,4 @@
-// Light and glass of the cassette look. styles.rs puts this and cassette.wgsl, which
+// Light and glass of the main look. styles.rs puts this and main.wgsl, which
 // has its colors, after trace.wgsl, in place of the original colors and light.
 // Surface: color, roughness, metal, light of its own, and the way it faces.
 struct Surf {a:vec3f,r:f32,m:f32,e:vec3f,n:vec3f}
@@ -7,7 +7,6 @@ const SHARP=true;
 @group(0) @binding(9) var<storage,read_write> aux:array<vec4f>;
 @group(0) @binding(10) var sheets:texture_2d_array<f32>;
 @group(0) @binding(11) var even:sampler;
-var<private> place:vec2f;
 // 0 close by, and 1 where a cell is no larger than a pixel.
 var<private> far_off:f32=0.;
 var<private> seen_n:vec3f;
@@ -20,12 +19,23 @@ fn noise3(p:vec3f)->f32{
     return mix(a,b,u.z);
 }
 fn fbm(p:vec3f)->f32{return .5*noise3(p)+.27*noise3(p*2.1+7.)+.15*noise3(p*4.3+3.)+.08*noise3(p*8.7);}
+// A piece of a ship that is looked at, from 1, or 0. Its cells count from where they were
+// in the ship, as in home().
+var<private> chunk:u32=0u;
+fn is_chunk(own:u32)->bool{return own>0u&&own<1001u&&things.parts[own-1u].x.w==1.;}
 fn solid(c:vec3i)->bool{
+    if(chunk>0u){
+        let b=things.parts[chunk-1u];let low=u32(b.y.w);let size=vec3i(b.size.xyz);
+        let q=c-vec3i(i32(low%512u),i32(low/512u),i32(b.z.w));
+        if(any(q<vec3i(0))||any(q>=size)){return false;}
+        let k=u32(q.x+size.x*(q.y+size.y*q.z));
+        let m=(pieces[u32(b.center.w)+k/4u]>>((k%4u)*8u))&255u;
+        return m!=0u&&m!=10u;
+    }
     if(any(c<vec3i(0))||any(c>=vec3i(DIM))){return false;}
     let u=vec3u(c);let b=counts[brick(u)+slot()*BRICKS];
-    if(b==0u){return false;}
-    let m=material(u,b);
-    return m!=0u&&m!=10u;
+    if(b==0u||b>=HOLLOW){return false;}
+    return filled(u,b);
 }
 // Sides of the face, along the ship where there is a choice.
 fn sideways(n:vec3f)->vec3f{return select(vec3f(1.,0.,0.),vec3f(0.,0.,1.),abs(n.x)>.5);}
@@ -40,16 +50,19 @@ fn open(p:vec3f,n:vec3f)->f32{
     let u=vec3i(sideways(n));let v=vec3i(upward(n));let w=vec3i(round(n));
     var near=0.;var wide=0.;
     for(var i=-2;i<=2;i++){for(var j=-2;j<=2;j++){
-        if(i==0&&j==0){continue;}
+        // The corners are too far off to count.
+        let r=i*i+j*j;
+        if(r==0||r>5){continue;}
         let q=c+w+u*i+v*j;
         if(solid(q)){
             let d=length((vec3f(q)+.5-p)*(1.-abs(n)));
             near+=max(0.,1.-d/2.5);
         }
-        let k=c+w*3+(u*i+v*j)*4;
-        if(solid(k)){wide+=1.;}
     }}
-    return clamp(1.-near*.28,.25,1.)*(1.-.5*wide/24.);
+    for(var i=-1;i<=1;i++){for(var j=-1;j<=1;j++){
+        if(solid(c+w*3+(u*i+v*j)*6)){wide+=1.;}
+    }}
+    return clamp(1.-near*.28,.25,1.)*(1.-.5*wide/9.);
 }
 // Whether it is on something that moves, whose cells are not those of the ship.
 var<private> adrift:bool=false;
@@ -133,8 +146,10 @@ fn main_side(n:vec3f)->vec3f{
     return vec3f(sign(n.x),0.,0.);
 }
 fn blocked(o:vec3f,d:vec3f,most:f32)->bool{
-    if(FULL){return trace(o,d,most).m!=0u;}
-    return mainHull(o,d,most).m!=0u;
+    if(FULL){if(trace(o,d,most).m!=0u){return true;}}
+    else if(mainHull(o,d,most).m!=0u){return true;}
+    // The sun has a long way through the towers of a station.
+    return most>800.&&has_works()&&scaffold(o,d,5000.).m!=0u;
 }
 fn lobe(s:Surf,v:vec3f,l:vec3f)->vec3f{
     let k=normalize(v+l);let nh=max(0.,dot(s.n,k));
@@ -145,53 +160,201 @@ fn lobe(s:Surf,v:vec3f,l:vec3f)->vec3f{
     let den=nh*nh*(a*a-1.)+1.;let g=a*.5;
     return min(a*a*f/(4.*den*den*mix(nv,1.,g)*mix(nl,1.,g)),vec3f(6.));
 }
-fn cabin_lamp()->vec3f{return select(LAMP,STATION_LAMP,fit().x>1.5);}
+fn cabin_lamp()->vec3f{return styles_[style_here()*STYLE_ROWS+LAMP_COLOR].rgb;}
 struct Light {sun:vec3f,lamp:vec3f,shine:vec3f}
-fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
-    var out=Light(vec3f(0),vec3f(0),vec3f(0));
-    let start=lift;
-    var l=sunlight();
-    if(cam.frame.z>0.){l=normalize(l+SOFT*(vec3f(rand(),rand(),rand())-.5));}
-    let nl=max(0.,dot(s.n,l));
-    if(!lamps&&nl>0.&&dot(front,l)>0.&&!blocked(start,l,900.)){
-        out.sun=SUN*nl;
-        out.shine+=SUN*nl*lobe(s,v,l);
-    }
-    if(lamps){out.lamp=LAMP*.6*(.8+.2*s.n.y);return out;}
-    if(fit().x>0.){
-        let tile=floor(h.p/64.)*64.+32.;
-        let off=h.p-tile;let mag=abs(off);
+// Lights that can throw a shadow, by number: the sun, two lamps of the room, floodlights
+// from 3, the lamp of the helmet, and from 8 on blasts.
+const SOURCES=12u;
+// Which way to one from p, and how far it is. 0 is one that does not count here.
+fn source(k:u32,p:vec3f)->vec4f{
+    if(k==0u){return vec4f(sunlight(),900.);}
+    if(k<3u){
+        if(fit().x==0.){return vec4f(0.);}
+        let tile=floor(p/64.)*64.+32.;
+        let off=p-tile;let mag=abs(off);
         var side=vec3f(0,0,sign(off.z));
         if(mag.x>mag.z){side=vec3f(sign(off.x),0,0);}
         if(mag.y>max(mag.x,mag.z)){side=vec3f(0,sign(off.y),0);}
-        for(var i=0;i<2;i++){
-            var lamp=tile+side*f32(i)*64.+vec3f(.5,11.5,.5);
-            let on=zone(lamp).y;let red=alert(lamp);
-            if(on+red==0.){continue;}
-            if(cam.frame.z>0.){lamp+=(vec3f(rand(),rand(),rand())-.5)*vec3f(16.,3.,16.);}
-            let delta=lamp-h.p;let way=normalize(delta);
-            let nk=max(0.,dot(s.n,way));
-            if(dot(front,way)<=0.||nk<=0.){continue;}
-            if(!blocked(start,way,length(delta)-.1)){
-                let g=nk*330./(230.+dot(delta,delta));
-                let c=cabin_lamp()*on+vec3f(1.3,.05,.03)*red;
-                out.lamp+=c*g;out.shine+=c*g*lobe(s,v,way);
+        let lamp=tile+side*f32(k-1u)*64.+vec3f(.5,11.5,.5);
+        if(zone(lamp).y+alert(lamp)==0.){return vec4f(0.);}
+        let to=lamp-p;let far=length(to);return vec4f(to/far,far);
+    }
+    if(k<7u){
+        let lamp=cam.lamps[2u*(k-3u)];
+        if(lamp.w<.5){return vec4f(0.);}
+        var at=lamp.xyz;var aim=cam.lamps[2u*(k-3u)+1u].xyz;
+        // They are placed in the axes of the ship that the eye is on.
+        if(deck>0u){at=over(at);aim=along(aim);}
+        let to=at-p;let far=length(to);let way=to/far;
+        if(dot(-way,aim)<.45){return vec4f(0.);}
+        return vec4f(way,far);
+    }
+    // Blasts and flames, see fx.rs.
+    if(k<8u||k-8u>=u32(airs[0].y)){return vec4f(0.);}
+    var blast=airs[1u+2u*(k-8u)];
+    if(deck>0u){blast=vec4f(over(blast.xyz),blast.w);}
+    let to=blast.xyz-p;let far=length(to);
+    return vec4f(to/max(far,1e-3),select(max(far,2.),0.,far>blast.w));
+}
+// How bright one is at p, for a face that looks right at it.
+fn glow_of(k:u32,p:vec3f,l:vec4f)->vec3f{
+    if(k==0u){return SUN;}
+    if(k<3u){
+        let lamp=p+l.xyz*l.w;
+        return (cabin_lamp()*zone(lamp).y+vec3f(1.3,.05,.03)*alert(lamp))*330./(230.+l.w*l.w);
+    }
+    if(k<7u){
+        var aim=cam.lamps[2u*(k-3u)+1u].xyz;
+        if(deck>0u){aim=along(aim);}
+        return LAMP*smoothstep(.45,.8,dot(-l.xyz,aim))*4500./(900.+l.w*l.w);
+    }
+    if(k<8u||k-8u>=u32(airs[0].y)){return vec3f(0.);}
+    let reach=airs[1u+2u*(k-8u)].w;let near=l.w/(reach*.16);let left=max(0.,1.-l.w/reach);
+    return airs[2u+2u*(k-8u)].rgb*left*left/(1.+near*near);
+}
+// What gets through to a place, and what the place is like: four bits for each light,
+// the way it faces, and how open it is.
+struct Cast {lit:u32,more:u32,front:vec3f,gap:f32,stair:f32,outer:f32}
+fn pack_cast(c:Cast)->vec3u{
+    return vec3u(c.lit,fold(c.front),c.more|(u32(c.gap*255.+.5)<<16u)|(u32(c.stair)<<24u)|(u32(c.outer)<<25u));
+}
+fn cast_from(a:vec3u)->Cast{
+    return Cast(a.x,a.z&0xffffu,unfold(a.y),f32((a.z>>16u)&255u)/255.,f32((a.z>>24u)&1u),f32((a.z>>25u)&1u));
+}
+// Whether a place is on the outside of a hull, where the lamps of the room behind it do
+// not reach. zone() only goes by the tile.
+var<private> outer:f32=0.;
+fn indoor(p:vec3f)->f32{return zone(p).y*(1.-outer);}
+fn lit_by(c:Cast,k:u32)->f32{
+    return f32((select(c.lit,c.more,k>7u)>>(4u*(k&7u)))&15u)/15.;
+}
+fn is_small(h:Hit)->bool{return h.m>=1089u&&h.m<1100u;}
+fn stay_away(t:f32)->f32{return smoothstep(.35,1.1,2.*t*cam.forward.w/cam.frame.y*1.6);}
+fn cast_at(h:Hit)->Cast{
+    var c:Cast;
+    c.front=h.n;c.gap=1.;
+    var start=h.p+h.n*.03;
+    let far=stay_away(h.t);
+    // Pieces of a ship are looked at in their own axes.
+    let piece=is_chunk(h.own);let whole=h.own==0u||piece;
+    chunk=select(0u,h.own,piece);
+    let at=home(h);
+    if(!is_small(h)&&whole&&h.m<2000u&&(h.m<32u||h.m>=88u)&&far<.999){
+        var s=stepped(at.p,at.n);
+        // Domes and the ends of tanks bend both ways, so ask all cells around.
+        if(h.m<32u&&(piece||zone(h.p+h.n).y==0.)){
+            let all=rounded(at.p,at.n);
+            if(dot(s,at.n)<.999){s=normalize(s+all*2.);}else if(dot(all,at.n)<.93){s=all;}
+        }
+        if(dot(s,at.n)<.999&&!solid(vec3i(floor(at.p+s*1.6)))){
+            if(piece){s=axes(h.own)*s;}
+            c.stair=1.;c.front=s;start=h.p+s*1.6;
+        }
+    }
+    if(piece){c.outer=1.-min(1.,zone(h.p+h.n).y);}
+    else if(h.own==0u&&fit().x>0.){
+        // It faces away from the room, or sticks out of its walls, and nothing is there.
+        let off=tile_at(h.p);let k=abs(off);let most=max(k.x,max(k.y,k.z));
+        let way=sign(off)*step(vec3f(most),k);
+        if(most>16.&&dot(off,h.n)>0.&&!blocked(start,h.n,64.)){c.outer=1.;}
+        else if(most>24.&&dot(way,h.n)>-.5&&!blocked(start,normalize(way),64.)){c.outer=1.;}
+    }
+    for(var k=0u;k<SOURCES;k++){
+        if(lined&&k<7u){continue;}
+        var l=source(k,h.p);
+        if(k==7u){
+            if(cam.frame.w>0.&&feed==0.&&deck==0u){c.lit|=u32(headlamp_clear(h.p,h.n)*15.)<<28u;}
+            continue;
+        }
+        if(l.w==0.||dot(c.front,l.xyz)<=0.){continue;}
+        if(cam.frame.z>0.){
+            // Many looks at slightly different places make soft shadows.
+            let j=vec3f(rand(),rand(),rand())-.5;
+            if(k==0u){l=vec4f(normalize(l.xyz+SOFT*j),l.w);}
+            else if(k<3u){let to=l.xyz*l.w+j*vec3f(16.,3.,16.);let w=length(to);l=vec4f(to/w,w);}
+        }
+        if(!blocked(start,l.xyz,l.w-select(.1,1.,k>2u))){
+            if(k<8u){c.lit|=15u<<(4u*k);}else{c.more|=15u<<(4u*(k-8u));}
+        }
+    }
+    if(whole){c.gap=mix(open(at.p,at.n),1.,c.stair*.75);}
+    chunk=0u;
+    if(h.own==WORKS){grand=true;c.gap=open(blocks_at(h.p),h.n);grand=false;}
+    return c;
+}
+// Pixels that need rays of their own: how many groups of 64 there are, and then which.
+struct Todo {groups:atomic<u32>,y:u32,z:u32,n:atomic<u32>,list:array<u32>}
+@group(0) @binding(15) var<storage,read_write> todo:Todo;
+fn cast_one(i:u32){
+    let a=kept[i*KEPT];
+    if((a.w&(1u<<12u))!=0u||a.z==0u){return;}
+    let w=u32(cam.frame.x);
+    aim(vec2u(i%w,i/w),i);seed=hash(seed+3u);
+    let h=take_hit(i,a);
+    let c=pack_cast(cast_at(h));
+    let far=kept[i*KEPT+1u].z;
+    kept[i*KEPT+1u]=vec4u(c.xy,far,c.z);
+}
+// One pixel in four.
+@compute @workgroup_size(8,8)
+fn cast_first(@builtin(global_invocation_id) half_:vec3u){
+    let id=half_.xy*2u;
+    if(all(id<vec2u(cam.frame.xy))){cast_one(index(id));}
+}
+// The others are the same where all four around them are, on one flat place. The rest go
+// on a list, so that the next pass has nothing but work.
+@compute @workgroup_size(8,8)
+fn cast_between(@builtin(global_invocation_id) id:vec3u){
+    let sub=id.xy&vec2u(1u);
+    if(any(id.xy>=vec2u(cam.frame.xy))||all(sub==vec2u(0u))){return;}
+    let i=index(id.xy);let a=kept[i*KEPT];
+    if((a.w&(1u<<12u))!=0u||a.z==0u){return;}
+    let from_=id.xy-sub;
+    if(cam.frame.z==0.&&all(from_+2u<vec2u(cam.frame.xy))){
+        let w=u32(cam.frame.x);let k0=index(from_);
+        var same=true;var far=vec4f(0.);var gap=vec4f(0.);
+        let first=kept[k0*KEPT+1u];
+        for(var k=0u;k<4u&&same;k++){
+            let n=k0+2u*(k&1u)+2u*w*(k>>1u);
+            let b=kept[n*KEPT];let c=kept[n*KEPT+1u];
+            // The way it faces, what it is on, which ship, and every light.
+            same=b.y==a.y&&(b.z>>16u)==(a.z>>16u)&&((b.w^a.w)&0x1807u)==0u&&all(c.xy==first.xy)&&((c.w^first.w)&0xff00ffffu)==0u;
+            far[k]=1./bitcast<f32>(b.x);gap[k]=f32((c.w>>16u)&255u);
+        }
+        if(same){
+            let f=vec2f(sub)*.5;
+            let share=vec4f((1.-f.x)*(1.-f.y),f.x*(1.-f.y),(1.-f.x)*f.y,f.x*f.y);
+            // On one plane 1/t is even across the picture.
+            let mid=1./bitcast<f32>(a.x);
+            let apart=max(max(gap.x,gap.y),max(gap.z,gap.w))-min(min(gap.x,gap.y),min(gap.z,gap.w));
+            if(abs(dot(far,share)-mid)<mid*.001&&apart<40.){
+                kept[i*KEPT+1u].x=first.x;kept[i*KEPT+1u].y=first.y;
+                kept[i*KEPT+1u].w=(first.w&0xff00ffffu)|(u32(dot(gap,share)+.5)<<16u);
+                return;
             }
         }
     }
-    for(var i=0u;i<4u;i++){
-        let lamp=cam.lamps[2u*i];
-        if(lamp.w<.5){continue;}
-        var at=lamp.xyz;var aim=cam.lamps[2u*i+1u].xyz;
-        if(deck>0u){
-            // As in flood(), for the ship that the eye is not on.
-            at=over(at);
-            aim=along(aim);
-        }
-        let delta=at-h.p;let way=normalize(delta);
-        let nk=dot(s.n,way);let cone=smoothstep(.45,.8,dot(-way,aim));
-        if(nk<=0.||cone<=0.){continue;}
-        if(!blocked(start,way,length(delta)-1.)){out.lamp+=LAMP*nk*cone*4500./(900.+dot(delta,delta));}
+    let n=atomicAdd(&todo.n,1u);
+    if(n%64u==0u){atomicAdd(&todo.groups,1u);}
+    todo.list[n]=i;
+}
+@compute @workgroup_size(64)
+fn cast_rest(@builtin(global_invocation_id) id:vec3u){
+    if(id.x<atomicLoad(&todo.n)){cast_one(todo.list[id.x]);}
+}
+var<private> thrown:Cast;
+fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
+    var out=Light(vec3f(0),vec3f(0),vec3f(0));
+    if(lamps){out.lamp=LAMP*.6*(.8+.2*s.n.y);}
+    for(var k=0u;k<SOURCES;k++){
+        let through=lit_by(thrown,k);
+        if(through<=0.||k==7u){continue;}
+        let l=source(k,h.p);
+        let nk=dot(s.n,l.xyz);
+        if(l.w==0.||nk<=0.){continue;}
+        let c=glow_of(k,h.p,l)*nk*through;
+        if(k==0u){out.sun=c;}else{out.lamp+=c;}
+        if(k<3u||k>7u){out.shine+=c*lobe(s,v,l.xyz);}
     }
     return out;
 }
@@ -199,20 +362,13 @@ fn lights_at(h:Hit,s:Surf,v:vec3f,lamps:bool)->Light{
 fn glimpse(o:vec3f,d:vec3f)->vec3f{
     if(!FULL){return sheen(d);}
     let h=trace(o,d,500.);
-    if(h.m==0u){return select(sky(d)*.5,sheen(d),fit().x>0.&&zone(o).y>0.);}
+    if(h.m==0u){return select(sky(d)*.5,sheen(d),fit().x>0.&&indoor(o)>0.);}
     if((h.m>=15u&&h.m<=18u)||h.m==26u||h.m==27u||h.m==28u||h.m==29u){return vec3f(.03);}
     let s=surf(h);
     let l=sunlight();var c=FILL;
     if(dot(h.n,l)>0.&&!blocked(h.p+h.n*.03,l,900.)){c+=SUN*dot(h.n,l);}
     c+=cabin_lamp()*.45*zone(h.p+h.n).y;
     return s.a*c+s.e;
-}
-// Switches, breakers and levers, which are finer than cells. See switches() in
-// trace.wgsl, and styles.rs for their numbers.
-fn handled(o:vec3f,d:vec3f,wall:Hit)->Hit{
-    var h=switches(o,d,wall);
-    if(h.t<wall.t){h.m+=1000u;}
-    return h;
 }
 // A collar, and a handle that leans to either side.
 fn bat(h0:Hit,o:vec3f,d:vec3f,basis:mat3x3f,eye:vec3f,ray:vec3f,half:vec2f,thrown:f32)->Hit{
@@ -253,24 +409,17 @@ fn handle_surf(h:Hit)->Surf{
     if(k==4u){return Surf(vec3f(.4,.4,.39)*grain*(1.-.35*worn),.35,.7,vec3f(0),h.n);}
     return Surf(HANDLE_PLATE*grain*(1.-.4*worn),.55,.2,vec3f(0),h.n);
 }
-fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
-    far_off=smoothstep(.35,1.1,2.*h.t*cam.forward.w/cam.frame.y*1.6);
-    let small=h.m>=1089u&&h.m<1100u;
-    front=h.n;lift=h.p+h.n*.03;stair=0.;
+fn shade(h:Hit,d:vec3f,lamps:bool)->vec3f{
+    far_off=stay_away(h.t);
+    let small=is_small(h);
+    front=thrown.front;lift=h.p+h.n*.03;stair=thrown.stair;
     var flat_=h;
-    if(!small&&h.own==0u&&h.m<2000u&&(h.m<32u||h.m>=88u)){
-        var r=stepped(h.p,h.n);
-        // Domes and the ends of tanks bend both ways, so ask all cells around.
-        if(h.m<32u&&zone(h.p+h.n).y==0.){
-            let all=rounded(h.p,h.n);
-            if(dot(r,h.n)<.999){r=normalize(r+all*2.);}else if(dot(all,h.n)<.93){r=all;}
-        }
-        let up=h.p+r*1.6;
-        if(dot(r,h.n)<.999&&!solid(vec3i(floor(up)))){
-            // Paint runs on over the steps too.
-            stair=1.;front=r;lift=up;flat_.n=main_side(r);
-        }
+    // Paint runs on over the steps too.
+    if(stair>0.){
+        lift=h.p+front*1.6;
+        if(h.own>0u){let a=axes(h.own);flat_.n=a*main_side(transpose(a)*front);}else{flat_.n=main_side(front);}
     }
+    outer=thrown.outer;
     let mine=held;
     var s=surf(flat_);
     s.n=normalize(s.n+front-flat_.n);
@@ -282,13 +431,12 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     if(h.m>=2000u){guide=f32(h.m)*8.+dot(h.n,vec3f(1,2,3));}
     let v=-d;
     var light=lights_at(h,s,v,lamps);
-    if(cam.frame.w>0.&&feed==0.){
-        light.lamp+=headlamp(h.p,s.n);
-    }
-    var gap=1.;
-    if(h.own==0u){gap=mix(open(h.p,h.n),1.,stair*.75);}
+    light.lamp+=headlamp_at(h.p,s.n)*lit_by(thrown,7u);
+    let gap=thrown.gap;
     var fill=FILL*cam.cfg.y;
-    if(zone(h.p+h.n).y>0.){fill+=cabin_lamp()*.13;}
+    if(indoor(h.p+h.n)>0.){fill+=cabin_lamp()*.13;}
+    // The same for a ship and for what came off it.
+    fill+=STARLIGHT*outer;
     if(FULL&&BOUNCE>0.){
         // On the move there is no time for it, so the first look has about as much
         // as there is on average. That way nothing changes once the view is still.
@@ -325,11 +473,6 @@ fn shade(h:Hit,d:vec3f,way:vec3f,lamps:bool)->vec3f{
     }
     return mist(compose(h,s,light,fill*gap,gap,mirror),h.t,d,zone(cam.eye.xyz).y);
 }
-// The glass of a tube: 0 is no glass, 1 its picture and 2 the dark rim around that.
-var<private> pane:f32=0.;
-var<private> pane_p:vec3f;
-var<private> pane_n:vec3f;
-var<private> pane_q:vec2f;
 // Moves a hit on a screen to the part of the flat picture that is seen there. See
 // src/crt.rs, which has the same numbers.
 fn tube(h0:Hit,d:vec3f)->Hit{

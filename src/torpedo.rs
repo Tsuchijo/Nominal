@@ -90,15 +90,16 @@ pub struct Frag {
     pub(crate) harm: f32,
     pub(crate) swath: f32,
 }
-/// Short-lived light: fireballs and gun tracers.
+/// A line of light for a short time, such as a laser. What goes off is in burst.rs.
 pub struct Flash {
     pub a: Vec3,
     pub b: Vec3,
     pub age: f32,
     pub life: f32,
-    /// Radius at the end, in metres.
+    /// How thick it is, in metres.
     pub size: f32,
-    pub hot: bool,
+    /// The module it is from.
+    pub by: &'static str,
 }
 #[derive(Default)]
 pub struct Ordnance {
@@ -106,6 +107,7 @@ pub struct Ordnance {
     pub frags: Vec<Frag>,
     pub flashes: Vec<Flash>,
     pub shots: Vec<crate::gunnery::Shot>,
+    pub bursts: crate::burst::Bursts,
     fired: u32,
 }
 impl Ordnance {
@@ -113,6 +115,7 @@ impl Ordnance {
     pub(crate) fn clear(&mut self) {
         *self = Self {
             fired: self.fired,
+            bursts: std::mem::take(&mut self.bursts),
             ..Default::default()
         };
     }
@@ -136,6 +139,8 @@ pub fn open(hull: &crate::Volume, muzzle: Vec3, way: Vec3) -> f32 {
     let hit = hull.pick_within(muzzle, way, far);
     hit.map_or(far, |at| at.distance(muzzle))
 }
+/// Tonnes. What a fragment pushes loose pieces with.
+const FRAG_MASS: f32 = 0.0004;
 impl Sim {
     /// Cells of the current ship for a point in space.
     pub fn local(&self, p: Vec3) -> Vec3 {
@@ -361,16 +366,7 @@ impl Sim {
     pub fn detonate(&mut self, i: usize) {
         let t = self.ordnance.torpedoes.swap_remove(i);
         let ahead = t.rotation * Vec3::NEG_Z;
-        for (life, size, hot) in [(0.7, 3.2, true), (0.22, 6., false)] {
-            self.ordnance.flashes.push(Flash {
-                a: t.pos,
-                b: t.pos,
-                age: 0.,
-                life,
-                size,
-                hot,
-            });
-        }
+        self.burst("blast", if t.shell { "HEAVY_SHELL" } else { "TORPEDO" }, t.pos, ahead, t.base, 1.);
         let seed = self.ordnance.roll().wrapping_mul(4096);
         let of = |shell: Num, torpedo: Num| if t.shell { shell } else { torpedo };
         let frags = of(HEAVY_FRAGMENTS, TORPEDO_FRAGMENTS).count();
@@ -408,10 +404,7 @@ impl Sim {
         self.doer = 0;
         let nose = self.flight.attitude.inverse() * ahead;
         let struck = self.strike(self.local(t.pos), nose, TORPEDO_FUSE.get() * 1.5).is_some();
-        for b in &mut self.debris.bodies {
-            let to = b.pos - t.pos;
-            b.velocity += to.normalize_or_zero() * 6. / (1. + to.length_squared() * 0.1);
-        }
+        self.blow(t.pos, 6., f32::MAX);
         self.each_crew(|s| {
             if s.mode != Mode::Suit {
                 return;
@@ -450,14 +443,7 @@ impl Sim {
     /// Shot to pieces before it could go off.
     pub(crate) fn shoot_down(&mut self, i: usize) {
         let t = self.ordnance.torpedoes.swap_remove(i);
-        self.ordnance.flashes.push(Flash {
-            a: t.pos,
-            b: t.pos,
-            age: 0.,
-            life: 0.5,
-            size: 1.6,
-            hot: true,
-        });
+        self.burst("blast", "WARHEAD", t.pos, t.rotation * Vec3::NEG_Z, t.velocity * 0.5, 1.);
         self.each_crew(|s| s.notify(format!("{} SHOT DOWN", t.name())));
     }
     fn step_frags(&mut self) {
@@ -488,6 +474,17 @@ impl Sim {
                 self.wound(id, part, f.harm, true, "SHRAPNEL");
                 return false;
             }
+            if !f.splinter {
+                let stop = from + (f.pos - from) * far;
+                if let Some(&(_, id, at, way)) = self.pieces_on(from, stop).first() {
+                    let i = self.debris.find(id).unwrap();
+                    let (place, drift) = (self.debris.bodies[i].point(at), self.debris.bodies[i].velocity);
+                    self.debris.cut(i, at, at + way * f.bite.0, f.bite.1);
+                    self.knock(id, place, f.velocity * FRAG_MASS);
+                    self.burst("hit", "FRAGMENT", place, -f.velocity.normalize_or_zero(), drift, 1.);
+                    return false;
+                }
+            }
             let Some(h) = hit else { return f.life > 0. };
             if f.splinter {
                 return false;
@@ -496,6 +493,7 @@ impl Sim {
                 return false;
             }
             let end = self.aboard(h.ship, |s| {
+                s.burst_here("hit", "FRAGMENT", h.at - h.dir, -h.dir, 1.);
                 let tough = s.ship.toughness(h.at);
                 let end = h.at + h.dir * (f.bite.0 / tough);
                 s.gouge(h.at, end, f.bite.1 / tough.sqrt());

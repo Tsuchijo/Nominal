@@ -1,3 +1,5 @@
+!STYLE station
+!WORKS harbour
 CONCOURSE -1 0 -3 0
 CONTRACT_OFFICE -2 0 -2 1
 SUPPLY_SHOP -3 0 0 1

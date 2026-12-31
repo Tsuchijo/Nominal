@@ -1,4 +1,4 @@
-//! The interface of the cassette look. hud.rs keeps writing its grid of
+//! The interface of the game. hud.rs keeps writing its grid of
 //! letters. This reads the grid back as lines and lists, and sets them in type,
 //! with plates, key caps, gauges and a belt of their own. Consoles on the walls are
 //! done the same way, a row to a row, so a touch still lands where it should.

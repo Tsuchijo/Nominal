@@ -13,11 +13,14 @@ use nominal::{
 use std::sync::Arc;
 use winit::window::Window;
 mod desktop;
+mod fx;
 mod diagnostics;
 mod glass;
+mod graffiti;
 mod holo;
 mod hud;
 mod outline;
+mod pace;
 mod paint;
 mod quads;
 mod radar;
@@ -27,6 +30,7 @@ mod replay;
 mod shower;
 mod snapshot;
 mod styles;
+mod tree;
 mod workshop;
 use renderer::Gpu;
 #[derive(Resource)]
@@ -49,10 +53,15 @@ struct Game {
     glint: Option<(f32, [f32; 2])>,
     /// Sparks from welding.
     shower: shower::Shower,
+    /// Sparks, smoke and blasts, and the streaks of this picture.
+    fx: fx::Fx,
+    streaks: Vec<[f32; 4]>,
     /// How everybody moves along, by their number.
     gaits: std::collections::HashMap<usize, Gait>,
     /// Stand-ins for the people who are there, in test pictures.
     lineup: Vec<Posed>,
+    /// The style of each piece of wreckage, by its number, from the ship it was part of.
+    styles: std::collections::HashMap<u32, u8>,
     /// Lines about the game on the network: a color and the text.
     notes: Vec<(u32, String)>,
     /// What the key that is held down will do, and how far that is.
@@ -67,14 +76,19 @@ const SIGHT: usize = GUN + 1;
 const PARTS_AT: usize = SIGHT + 1;
 /// Wreckage, torpedoes from several ships, weapons in hand, the robot arm, hull plates in
 /// three parts each, and the airbridge.
-const BODIES: usize = PARTS_AT
-    + 5 * (nominal::fracture::LIMIT
+const PIECES: usize = nominal::fracture::SHOWN
         + 2 * nominal::torpedo::SALVO
         + PEOPLE
         + nominal::bridge::MOST
         + 4
         + 3 * (PLATES + 1)
-        + BOTS);
+        + BOTS;
+const BODIES: usize = PARTS_AT;
+/// Rows of the tree of all that moves, two to a node.
+/// Where the number of guns is, and the first of the loose things.
+const GUNS_AT: usize = BODIES + 2;
+const ITEMS_AT: usize = SYSTEMS + 1;
+const NODE_ROWS: usize = 4 * (PIECES + GUNS + ITEMS + FOLK + HANDLES);
 /// Most people to draw besides the one looking, and from how far, in cells.
 const PEOPLE: usize = 9;
 /// Switches drawn at once, the rows of their buffer, and how far off they show.
@@ -118,7 +132,7 @@ const GUNS: usize = 48;
 /// Ships besides the one that the eye is on, rows for each, and rows of their buffer.
 const REST: usize = nominal::encounter::SHIPS - 1;
 const SHIP_ROWS: usize = 14;
-const FLEET_ROWS: usize = REST * SHIP_ROWS + 3 * GUNS + 2 * HAZE + 3 * JETS;
+const FLEET_ROWS: usize = REST * SHIP_ROWS + 3 * GUNS + 2 * HAZE;
 /// Jets of air drawn at once.
 const JETS: usize = 8;
 /// Boxes of haze drawn at once.
@@ -154,6 +168,14 @@ const OUTLINES: usize = ARC + shower::ROWS;
 /// Flight marks on the window share that buffer, since they move every frame too.
 const MARKS_AT: usize = 1 + 2 * LEAKS;
 const MARKS: usize = 8;
+/// How a ship looks, as a number for the shader.
+fn style(d: &Option<nominal::parts::Design>) -> f32 {
+    d.as_ref().map_or(0., |d| d.style as f32)
+}
+/// 1 for a station with large blocks around it.
+fn works(d: &Option<nominal::parts::Design>) -> f32 {
+    d.as_ref().map_or(0., |d| (d.works > 0) as u8 as f32)
+}
 /// Radiator glow. In steps of a few percent, so slow warming does not restart
 /// the image.
 fn glow(coolant: f32) -> f32 {
@@ -301,7 +323,7 @@ fn wield(eye: Vec3, head: glam::Quat, trunk: glam::Quat, tool: nominal::sim::Too
     Some((mid, size, at, [Some((spot, Clasp::Round(up))), left]))
 }
 impl Game {
-    /// Fireballs, tracers, motor flames and fragments. A count, then two rows each.
+    /// Lines of grapples, dust and the ring to another place. A count, then two rows each.
     fn sparks(&self, a: &mut [[f32; 4]]) {
         let s = &self.sim;
         let mut n = 0;
@@ -330,100 +352,6 @@ impl Game {
         };
         for (from, to, wide, kind) in lines {
             add(from, to, wide, kind);
-        }
-        // Flames, which lick upward or wherever the air takes them.
-        let theirs = s.others().flat_map(|o| {
-            let link = Link::new(&s.flight, &o.flight);
-            o.fires.iter().map(move |f| (link.back(f.pos), f.size))
-        });
-        let fires = s.fires.iter().map(|f| (f.pos, f.size));
-        for (k, (at, size)) in fires.chain(theirs).enumerate() {
-            if at.distance(s.eye().0) > 500. {
-                continue;
-            }
-            let t = s.timer * 9. + k as f32 * 2.4;
-            let lick = Vec3::new(t.sin(), 1.4 + (t * 1.3).cos(), (t * 0.8).cos()) * 2.2 * size;
-            let wide = 0.1 + 0.2 * size * (0.85 + 0.15 * (t * 2.1).sin());
-            let at = s.global(at);
-            add(at, at, wide, 3.2);
-            let up = s.flight.attitude * lick * 0.05;
-            add(at + up, at + up * 2.6, wide * 0.6, 2.4);
-        }
-        if s.arms.spraying {
-            let [d, r, u] = s.basis();
-            for k in 0..12 {
-                // All over the cone, from the nozzle on.
-                let t = (s.timer * 3. + k as f32 / 12.).fract();
-                let a = k as f32 * 2.4;
-                let wide = nominal::tune::SPRAY_WIDTH.get().min(1.2).tan() * (k as f32 / 12.).sqrt() * 0.8;
-                let way = (d + (r * a.cos() + u * a.sin()) * wide).normalize();
-                let at = s.pos + (r * 3. - u * 3.) * (1. - t) + d * 8. + way * 60. * t;
-                let at = s.global(at);
-                add(at, at, 0.05 + 0.3 * t, -0.7 * (1. - t));
-            }
-        }
-        for c in &s.charges {
-            if (c.left * (1. + 6. / c.left.max(0.4))).fract() < 0.4 {
-                let Some(at) = s.from_ship(c.slot, c.at - c.dir * 3.) else {
-                    continue;
-                };
-                add(s.global(at), s.global(at), 0.06, 9.);
-            }
-        }
-        for f in &s.ordnance.flashes {
-            let t = f.age / f.life;
-            let fade = (1. - t) * (1. - t);
-            if f.a == f.b {
-                let bright = if f.hot { 9. } else { 5. };
-                add(
-                    f.a,
-                    f.b,
-                    f.size * (0.25 + 0.75 * t.sqrt()),
-                    bright * fade + 1e-3,
-                );
-            } else {
-                let tint = if f.hot { 3. } else { -4. };
-                add(f.a, f.b, f.size, tint * fade);
-            }
-        }
-        // The newest rounds matter most, and fragments need some of the slots.
-        for r in s.ordnance.shots.iter().rev().take(SPARKS / 2) {
-            let (trail, wide, tint) = if r.harm.is_some() {
-                (0.004, 0.015, 5.)
-            } else if r.slug {
-                (0.012, 0.08, -9.)
-            } else if r.bomb {
-                (0.009, 0.08, 8.)
-            } else if r.spent {
-                // Wide enough to see from the ship that fired.
-                (0.03, 0.1, 6.)
-            } else {
-                // No farther back than the barrel, where the camera is.
-                let age = nominal::gunnery::SHELL_LIFE - r.life;
-                (age.clamp(0., 0.007), 0.04, 6.)
-            };
-            add(r.pos, r.pos - r.velocity * trail, wide, tint);
-        }
-        for t in s.ordnance.torpedoes.iter().filter(|t| !s.riding(t)) {
-            if t.shell {
-                // A streak behind it.
-                let back = t.rotation * Vec3::Z;
-                add(t.pos, t.pos + back * 3.5, 0.13, 7.);
-            } else if t.age < nominal::tune::TORPEDO_MOTOR.get() {
-                let tail = t.pos + t.rotation * Vec3::Z * 0.7;
-                add(tail, tail + t.rotation * Vec3::Z * 0.9, 0.09, 4.);
-            }
-        }
-        // Spread the slots over the whole cloud.
-        let frags = &s.ordnance.frags;
-        let skip = frags.len().div_ceil(SPARKS - 12).max(1);
-        for f in frags.iter().step_by(skip) {
-            add(
-                f.pos,
-                f.pos - f.velocity * 0.012,
-                0.035,
-                5. * f.life.min(0.4),
-            );
         }
         // Dust going by, in a tube around the ship. Slower than it would be, so
         // that it does not flicker.
@@ -1258,7 +1186,11 @@ impl Game {
         }
         if self.build.is_none() {
             if let Some(draft) = e.changed() {
-                let build = move || Sim::from_design(&draft);
+                let build = move || {
+                    // Made ahead of time, off the main thread.
+                    nominal::works::of(&draft);
+                    Sim::from_design(&draft)
+                };
                 if wait {
                     next = Some(build());
                 } else {
@@ -1351,22 +1283,23 @@ impl Game {
     }
     /// Rails of the guns on all ships, in cells of this one. The nearest, if there are
     /// too many.
-    fn rails(&self) -> Vec<(Vec3, glam::Quat, bool, [f32; 4])> {
+    fn rails(&self) -> Vec<(Vec3, glam::Quat, f32, [f32; 4])> {
         let s = &self.sim;
-        let rails = |guns: &[nominal::gunnery::Turret], ship: &nominal::ship::Ship| {
+        // 0 for a broken one, and otherwise 1 and the style of its ship.
+        let rails = |guns: &[nominal::gunnery::Turret], ship: &nominal::ship::Ship, look: f32| {
             guns.iter()
                 // Tubes in a torpedo room are part of the hull.
                 .filter(|g| g.outside || !g.tube())
-                .map(|g| {
-                    let intact = ship.pods[g.pod].terminal;
+                .map(move |g| {
+                    let intact = if ship.pods[g.pod].terminal { 1. + look } else { 0. };
                     (g.pivot, g.orientation(), intact, g.barrel())
                 })
                 .collect::<Vec<_>>()
         };
-        let mut guns = rails(&s.guns, &s.ship);
+        let mut guns = rails(&s.guns, &s.ship, style(&s.design));
         for o in s.others() {
             let link = Link::new(&o.flight, &s.flight);
-            let theirs = rails(&o.guns, &o.ship).into_iter();
+            let theirs = rails(&o.guns, &o.ship, style(&o.design)).into_iter();
             guns.extend(theirs.map(|(p, q, i, r)| (link.point(p), link.turn * q, i, r)));
         }
         if guns.len() > GUNS {
@@ -1377,39 +1310,55 @@ impl Game {
         }
         guns
     }
+    /// Remember which ship each piece is from, in case that is gone later.
+    fn look_back(&mut self) {
+        let s = &self.sim;
+        let looks: Vec<_> = std::iter::once((s.slot, style(&s.design)))
+            .chain(s.others().map(|o| (o.slot, style(&o.design))))
+            .collect();
+        for b in &s.debris.bodies {
+            if let Some((_, k)) = looks.iter().find(|l| l.0 == b.owner) {
+                self.styles.entry(b.id).or_insert(*k as u8);
+            }
+        }
+        if self.styles.len() > 4096 {
+            let there: std::collections::HashSet<u32> = s.debris.bodies.iter().map(|b| b.id).collect();
+            self.styles.retain(|id, _| there.contains(id));
+        }
+    }
     /// The other ships and all guns for trace.wgsl. `boxes` are the cells that each
     /// slot has something in.
     fn fleet(&self, boxes: &[(Vec3, Vec3)]) -> Vec<[f32; 4]> {
         let s = &self.sim;
         let mut a = vec![[0.; 4]; FLEET_ROWS];
         let sun = s.flight.attitude.inverse() * sun();
+        // There is room for those of one.
+        let mut works = Some(works(&s.design)).filter(|w| *w > 0.);
         for (o, a) in s.others().zip(a.chunks_mut(SHIP_ROWS)) {
+            let more = if works.is_none() { self::works(&o.design) } else { 0. };
+            works = works.or(Some(more).filter(|w| *w > 0.));
             let link = Link::new(&s.flight, &o.flight);
             let live = |d| o.ship.live(d) as u8 as f32;
             a[0] = link.point(s.flight.pivot).extend(o.slot as f32).into();
             a[1] = link.turn.into();
             a[2] = (link.turn * sun).extend(0.).into();
             let tiled = (o.design.is_some() as u8 + o.ship.station() as u8) as f32;
-            a[3] = [tiled, 1., live(Device::Propulsion), 0.];
+            a[3] = [tiled, 1., live(Device::Propulsion), style(&o.design)];
             let lamps = live(Device::Floodlight);
             a[4] = [glow(o.coolant), 0., lamps, o.ship.brightness(s.timer)];
-            a[5] = boxes[o.slot].0.extend(0.).into();
+            a[5] = boxes[o.slot].0.extend(more).into();
             a[6] = boxes[o.slot].1.extend(0.).into();
             lights(&o.ship, &mut a[7..]);
         }
         for (i, (pivot, aim, intact, barrel)) in self.rails().into_iter().enumerate() {
             let j = REST * SHIP_ROWS + 3 * i;
-            a[j] = pivot.extend(intact as u8 as f32).into();
+            a[j] = pivot.extend(intact).into();
             a[j + 1] = aim.into();
             a[j + 2] = barrel;
         }
         for (i, (lo, hi)) in self.haze().into_iter().enumerate() {
             let j = REST * SHIP_ROWS + 3 * GUNS + 2 * i;
             (a[j], a[j + 1]) = (lo, hi);
-        }
-        for (i, jet) in self.jets().into_iter().enumerate() {
-            let j = REST * SHIP_ROWS + 3 * GUNS + 2 * HAZE + 3 * i;
-            a[j..j + 3].copy_from_slice(&jet);
         }
         a
     }
@@ -1742,7 +1691,8 @@ impl Game {
             a[j + 1] = way.extend(0.).into();
         }
     }
-    fn params(&self, width: u32, height: u32) -> [[f32; 4]; ROWS] {
+    /// The View uniform, and five rows for each of the pieces.
+    fn params(&self, width: u32, height: u32) -> ([[f32; 4]; ROWS], Vec<[f32; 4]>) {
         let s = &self.sim;
         let (eye, head) = s.eye();
         let eye = eye + self.shake();
@@ -1778,7 +1728,7 @@ impl Game {
                 0.,
             ];
         }
-        a[FLEET] = [s.others().count() as f32, s.slot as f32, 0., 0.];
+        a[FLEET] = [s.others().count() as f32, s.slot as f32, style(&s.design), works(&s.design)];
         self.sparks(&mut a[EFFECTS..]);
         for (k, m) in s.monitors().into_iter().flatten().enumerate() {
             if m.size.x < 1. {
@@ -1852,7 +1802,8 @@ impl Game {
             (s.mode == Mode::Console(Role::Weapons) && !s.on_screens() && !behind) as u8 as f32,
             gun.is_some_and(|g| s.ship.pods[g.pod].terminal) as u8 as f32,
         ];
-        let bodies = s.debris.bodies.iter().map(|b| {
+        let shown = s.debris.shown(s.global(s.eye().0));
+        let bodies = shown.iter().map(|b| {
             let (center, rot) = b.relative(&s.flight);
             (center, rot, b.size, b.offset)
         });
@@ -1978,20 +1929,27 @@ impl Game {
         let bots = bots.into_iter().take(BOTS).map(|b| b.1);
         let tools = first..first + nominal::arms::bytes();
         let all = all.chain(grips).chain(plates).chain(bots).chain(bridge);
-        for (i, (center, rot, size, offset)) in all.take((BODIES - PARTS_AT) / 5).enumerate() {
+        let mut parts = Vec::new();
+        for (i, (center, rot, size, offset)) in all.take(PIECES).enumerate() {
             a[GUN][3] = (i + 1) as f32;
-            let j = PARTS_AT + 5 * i;
+            let j = 5 * i;
+            parts.resize(j + 5, [0.; 4]);
+            let a = &mut parts;
             a[j] = center.extend((offset / 4) as f32).into();
             let inside = (tube..tube + nominal::bridge::BYTES).contains(&offset);
-            a[j + 1] = size.as_vec3().extend(inside as u8 as f32).into();
+            // Below 0 is a style.
+            let style = shown.get(i).and_then(|b| self.styles.get(&b.id)).map_or(0., |s| -(*s as f32));
+            a[j + 1] = size.as_vec3().extend(if inside { 1. } else { style }).into();
             for (k, axis) in [Vec3::X, Vec3::Y, Vec3::Z].into_iter().enumerate() {
                 a[j + 2 + k] = (rot * axis).extend(0.).into()
             }
             // Pieces keep the texture that they had as part of a ship.
-            if let Some(b) = s.debris.bodies.get(i) {
+            if let Some(b) = shown.get(i) {
                 let o = b.origin.max(glam::IVec3::ZERO);
                 a[j + 3][3] = (o.x + 512 * o.y) as f32;
                 a[j + 4][3] = o.z as f32;
+                // They get the same smooth steps and worn edges, too.
+                a[j + 2][3] = 1.;
             }
             // Tools have finer voxels.
             if tools.contains(&offset) || offset == ghost {
@@ -1999,12 +1957,15 @@ impl Game {
             }
         }
         self.yard_params(&mut a[BODIES..]);
-        a
+        (a, parts)
     }
 }
 /// `width` is that of the world, and `sheet` that of the picture if there is no window.
-fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
-    let gpu = pollster::block_on(Gpu::new(win, width, width * 9 / 16, sheet));
+/// `width` is how wide the picture may be. A window without one gets what is smooth.
+fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> App {
+    let fixed = width.is_some();
+    let width = width.unwrap_or(1600);
+    let gpu = pollster::block_on(Gpu::new(win, width, width * 9 / 16, sheet, fixed));
     diagnostics::note("Starting simulation");
     let mut app = App::new();
     app.insert_resource(Game {
@@ -2018,8 +1979,11 @@ fn setup(win: Option<Arc<Window>>, width: u32, sheet: u32, sim: Sim) -> App {
         balls: Default::default(),
         glint: None,
         shower: Default::default(),
+        fx: Default::default(),
+        streaks: Vec::new(),
         gaits: Default::default(),
         lineup: Vec::new(),
+        styles: Default::default(),
         notes: Vec::new(),
         held: None,
     })
@@ -3347,6 +3311,9 @@ fn fight_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             );
             s.arms.spraying = true;
         }
+        // effect-blast.TORPEDO-0.2 is that effect on the side of a ship after 0.2 seconds,
+        // effect-spall-0.1 a hit from inside a room, and effect-all a bit of everything.
+        _ if view.starts_with("effect-") => effect_view(s, view),
         _ => {
             let o = s.other.as_mut().unwrap();
             o.flight.pos = Vec3::new(0., 0., -40.);
@@ -3359,6 +3326,57 @@ fn fight_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             let to = s.local(s.other.as_ref().unwrap().flight.pos);
             look(s, to + Vec3::new(-260., 190., 420.), to);
         }
+    }
+}
+/// Something from effects.toml, up close.
+fn effect_view(s: &mut Sim, view: &str) {
+    use nominal::burst::Burst;
+    let mut words = view.split('-').skip(1);
+    let name = words.next().unwrap_or("all");
+    let ago: f32 = words.next().and_then(|w| w.parse().ok()).unwrap_or(0.1);
+    s.other.as_mut().unwrap().flight.pos = Vec3::new(6., 0., -46.);
+    s.step(Default::default());
+    let show = |s: &mut Sim, name: &str, at: Vec3, dir: Vec3, ago: f32| {
+        let (what, by) = name.split_once('.').unwrap_or((name, ""));
+        let [what, by]: [&'static str; 2] = [what, by].map(|w| &*w.to_owned().leak());
+        let number = s.ordnance.bursts.all.back().map_or(1, |b| b.number + 1);
+        let time = s.timer - ago;
+        s.ordnance.bursts.all.push_back(Burst { what, by, at, dir, drift: Vec3::ZERO, size: 1., time, number });
+    };
+    if name.starts_with("spall") {
+        let c = s.ship.pods[0].center + 0.5;
+        let at = s.hull.pick(c, Vec3::new(0.8, 0.1, -0.5).normalize()).unwrap_or(c);
+        s.pos = c + Vec3::new(-6., 2., 14.);
+        s.head = nominal::camera::level((at - s.pos).normalize());
+        let (at, dir) = (s.global(at), s.flight.attitude * (c - at).normalize());
+        show(s, name, at, dir, ago);
+        return;
+    }
+    s.crew.suited = true;
+    let eye = Vec3::new(-7., 5., -25.);
+    let to = s.other.as_ref().unwrap().flight.pos;
+    let on = |s: &mut Sim, to: Vec3| {
+        let mut found = None;
+        s.visit(|s| {
+            let (a, b) = (s.local(eye), s.local(to));
+            found = s.hull.pick(a, (b - a).normalize()).map(|p| s.global(p));
+        });
+        found
+    };
+    let first = on(s, to).unwrap_or(to);
+    s.pos = s.local(eye);
+    s.head = nominal::camera::level((first - eye).normalize());
+    if name != "all" {
+        let dir = if name.starts_with("muzzle") { Vec3::X } else { (eye - first).normalize() };
+        show(s, name, first, dir, ago);
+        return;
+    }
+    let names = ["blast.TORPEDO", "hit.RAIL_TURRET", "blast.SHELL", "hit.PULSE_TURRET", "hit.CHAIN_TURRET", "blast.ROOM", "hit.CHAIN_TURRET", "hit"];
+    for (k, name) in names.into_iter().enumerate() {
+        let k = k as f32;
+        let at = to + Vec3::new((k * 2.4).sin() * 9., (k * 1.7).cos() * 4., (k * 3.1).sin() * 6.);
+        let Some(at) = on(s, at) else { continue };
+        show(s, name, at, (eye - at).normalize(), 0.03 + ago * (k * 0.61).fract());
     }
 }
 /// Offscreen poses at the station and on the way: the hall, the rooms, the bay of
@@ -3383,12 +3401,14 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
     };
     match view {
         "hall" => {}
-        // Up at the roof, from a gallery, and the whole station from two sides.
-        "hall-up" | "hall-gallery" | "station" | "station-aft" => {
+        // Along the hall from two places, and the whole station from two sides.
+        "hall-up" | "hall-gallery" | "station" | "station-aft" | "station-far" | "station-berth" => {
             let c = room(s, "CONCOURSE");
             let (at, to) = match view {
-                "hall-up" => (Vec3::new(10., 3., 86.), Vec3::new(0., 62., -20.)),
+                "hall-up" => (Vec3::new(10., 3., 86.), Vec3::new(0., 82., -40.)),
                 "hall-gallery" => (Vec3::new(-76., 56., 78.), Vec3::new(30., 20., -40.)),
+                "station-far" => (Vec3::new(900., 120., -1900.), Vec3::new(-150., 100., 0.)),
+                "station-berth" => (Vec3::new(700., 60., -260.), Vec3::new(-100., 230., 500.)),
                 "station" => (Vec3::new(-430., 260., 260.), Vec3::new(0., 70., 0.)),
                 _ => (Vec3::new(-260., 200., 470.), Vec3::new(0., 70., 0.)),
             };
@@ -3586,10 +3606,21 @@ fn custom_view(
             game.yard = Some(e);
             game.show_yard(true);
         }
-        "yard" | "cutaway" => {
+        "yard" | "cutaway" | "workshop" => {
             let mut e = Editor::new(design);
             if view == "cutaway" {
                 e.act(editor::Act::Cut);
+            }
+            if view == "workshop" {
+                // A station of its own, in another style, seen from afar.
+                e.workshop = true;
+                e.act(editor::Act::Style);
+                e.act(editor::Act::Works);
+                e.zoom(-40.);
+                e.unfold(nominal::modules::catalog().groups.iter().position(|g| *g == nominal::modules::STATION).unwrap());
+                game.yard = Some(e);
+                game.show_yard(true);
+                return;
             }
             // Offer the first part that fits near the middle of the view.
             'find: for pick in part
@@ -3980,12 +4011,35 @@ fn custom_view(
             station_view(s, &design, "hall");
             figures_view(game, view);
         }
-        "hall" | "hall-up" | "hall-gallery" | "station" | "station-aft" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "parcels" | "parcels-hand" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
+        "hall" | "hall-up" | "hall-gallery" | "station" | "station-aft" | "station-far" | "station-berth" | "map" | "map-galaxy" | "map-board" | "map-end" | "board" | "shop" | "parcels" | "parcels-hand" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
+        // The whole of a ship file from outside, from one of a few sides.
+        _ if view.starts_with("portrait") => {
+            *s = Sim::from_design(&design);
+            let side = match &view[8..] {
+                "-aft" => Vec3::new(0.75, 0.35, 0.9),
+                "-port" => Vec3::new(-0.6, -0.25, 0.9),
+                "-near" => Vec3::new(0.9, 0.3, -0.5),
+                "-works" => Vec3::new(0.75, 0.12, -1.),
+                _ => Vec3::new(0.95, 0.5, -0.8),
+            };
+            let (lo, hi) = s.design.as_ref().unwrap().core();
+            let size = ((hi - lo + 1) * nominal::parts::TILE).as_vec3().length();
+            let far = match &view[8..] {
+                "-near" => 0.55,
+                "-works" => 6.,
+                _ => 0.95,
+            };
+            let to = s.flight.pivot;
+            s.crew.suited = true;
+            s.pos = to + side.normalize() * size * far;
+            s.head = nominal::camera::level((to - s.pos).normalize());
+        }
         _ if view.starts_with("range:") => range_view(s, view),
         _ if view.starts_with("scenario:") => scenario_view(s, &design, view),
         "enemy" | "heavy" | "crew" | "boarding" | "fire" | "ruin" => fight_view(s, &design, view),
+        _ if view.starts_with("effect-") => fight_view(s, &design, view),
         // The shipyard while a friend is connected.
         "lobby" => {
             game.notes = vec![
@@ -4949,8 +5003,9 @@ fn custom_view(
     }
 }
 fn main() {
+    fx::check();
     let a: Vec<String> = std::env::args().collect();
-    // --style classic goes back to the look before cassette.
+    // --style classic goes back to the plain look before the main one.
     if let Some(i) = a.iter().position(|s| s == "--style") {
         let name = a.get(i + 1).map_or("", String::as_str);
         assert!(nominal::dress::choose(name), "no style called {name:?}");
@@ -4958,6 +5013,11 @@ fn main() {
     // Tools for whoever makes encounters.
     match a.get(1).map(String::as_str) {
         Some("--scenarios") => std::process::exit(!workshop::list() as i32),
+        // How many ships, and how many pieces are adrift before any of them blows up.
+        Some("--stress") => {
+            let arg = |i: usize, d| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
+            return nominal::stress::run(arg(2, nominal::encounter::SHIPS), arg(3, 0));
+        }
         Some("--ships") => std::process::exit(!workshop::ships() as i32),
         Some("--workshop") => match workshop::serve() {
             Ok(()) => return,
@@ -4983,7 +5043,7 @@ fn main() {
                 Ok(n) => nominal::parts::HULLS[n].1.to_owned(),
                 Err(_) => std::fs::read_to_string(name).expect("cannot read ship"),
             };
-            nominal::parts::Design::from_text(&text).expect("not a valid ship")
+            nominal::parts::Design::read(&text).expect("not a valid ship")
         });
         let sim = design.as_ref().map_or_else(Sim::default, Sim::from_design);
         // --window sets how wide the picture is. The world is stretched to it, as in a
@@ -4991,7 +5051,7 @@ fn main() {
         let wide = arg(3, 960).clamp(160, 3840);
         let sheet = a.iter().position(|s| s == "--window");
         let sheet = sheet.map_or(wide, |i| arg(i + 1, wide).clamp(160, 3840));
-        let mut app = setup(None, wide, sheet, sim);
+        let mut app = setup(None, Some(wide), sheet, sim);
         {
             let mut game = app.world_mut().resource_mut::<Game>();
             game.overlay = !a.iter().any(|s| s == "--clean");
@@ -5090,6 +5150,24 @@ fn main() {
         for _ in 0..arg(4, 12).clamp(1, 512) {
             app.update();
         }
+        // How long the GPU takes for a picture while the view moves.
+        if a.iter().any(|x| x == "--time") {
+            let mut all: Vec<f32> = (0..40)
+                .map(|k| {
+                    let turn = glam::Quat::from_rotation_y(if k % 2 == 0 { 0.001 } else { -0.001 });
+                    let s = &mut app.world_mut().resource_mut::<Game>().sim;
+                    s.head = (s.head * turn).normalize();
+                    let begun = std::time::Instant::now();
+                    app.update();
+                    app.world().resource::<Gpu>().wait();
+                    begun.elapsed().as_secs_f32() * 1e3
+                })
+                .collect();
+            all.sort_by(f32::total_cmp);
+            let gpu = &app.world().resource::<Gpu>().pace;
+            let parts: Vec<String> = pace::PASSES.iter().zip(gpu.spent).map(|(n, ms)| format!("{n} {ms:.1}")).collect();
+            println!("{:.1} ms for most pictures, {:.1} ms for the slowest. GPU: {:.1} ms, {}", all[20], all[38], gpu.spent.iter().sum::<f32>(), parts.join(", "));
+        }
         app.world().resource::<Gpu>().save(&a[2]);
         return;
     }
@@ -5138,7 +5216,7 @@ fn main() {
         open = desktop::Open::Range(setup, root);
     }
     desktop::launch(
-        arg(1, if cfg!(target_os = "macos") { 800 } else { 1120 }).clamp(480, 2560),
+        a.get(1).and_then(|w| w.parse().ok()).map(|w: u32| w.clamp(480, 2560)),
         lobby,
         ready,
         open,

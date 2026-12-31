@@ -1,4 +1,4 @@
-// Grading of the cassette look.
+// Grading of the main look.
 @group(0) @binding(3) var<storage,read> aux:array<vec4f>;
 fn raw(p:vec2i)->vec4f{
     let q=clamp(p,vec2i(0),vec2i(cam.frame.xy)-1);
@@ -34,4 +34,4 @@ fn smoother(p:vec2u,x:vec3f)->vec3f{
     let t=mix(mid,select(b,a,lb<lo||lb>hi),much);
     return t/max(1.-max(t.r,max(t.g,t.b)),.002);
 }
-fn finish(p:vec2u,x:vec3f)->vec3f{return grade(p,smoother(p,x));}
+fn finish(p:vec2u,x:vec3f)->vec3f{return grade(p,x);}

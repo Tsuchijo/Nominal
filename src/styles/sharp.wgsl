@@ -50,7 +50,16 @@ fn shown(id:u32,at:vec2f)->vec4f{
     if(any(p<vec2f(0))||p.x>=32.||p.y>=24.){return vec4f(0.);}
     return page(6u+u32(state)/8u-1u,p);
 }
+@group(0) @binding(10) var<storage,read> fogs:array<vec4f>;
 fn sharpen(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
+    let c=sharper(p,i,rgb);
+    if(all(c==rgb)){return rgb;}
+    // Smoke in front of a screen.
+    let f=fogs[2u*(i.x/2u+i.y/2u*((u32(cam.frame.x)+1u)/2u))];
+    if(f.a>.99){return c;}
+    return mix(rgb,c,f.a);
+}
+fn sharper(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
     let k=i.x+i.y*u32(cam.frame.x);
     let note=aux[k];
     if(note.x>=0.){return rgb;}

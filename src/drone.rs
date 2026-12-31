@@ -1276,14 +1276,8 @@ impl Sim {
         if b.rest.is_none() {
             b.push(b.rotation * way * 0.02 * size.1, Vec3::ZERO);
         }
-        self.ordnance.flashes.push(crate::torpedo::Flash {
-            a: place,
-            b: place,
-            age: 0.,
-            life: 0.06,
-            size: 0.12,
-            hot: true,
-        });
+        let (dir, drift) = ((from - to).normalize_or(Vec3::Y), b.velocity);
+        self.burst("hit", "DRONE", place, dir, drift, 1.);
         true
     }
 }

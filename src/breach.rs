@@ -8,6 +8,8 @@
 //! that is nearly foamed shut.
 use crate::suit::grips;
 use crate::{
+    airlock::Phase,
+    cladding::share,
     index,
     modules::Class,
     parts::{middle, Design, GRID, TILE},
@@ -237,34 +239,39 @@ impl Cabin {
         }
         let mut inside = Cells::new();
         let mut holds = vec![false; pods];
-        for (i, p) in design.parts.iter().enumerate() {
+        // Rooms have no tiles in common, so each can be filled on its own.
+        let filled = share(&design.parts, |p| {
             if !p.module.walkable {
-                continue;
+                return None;
             }
             let rooms: Vec<IVec3> = p
                 .tiles()
                 .take(p.module.enclosed().len())
                 .map(|t| t + shift)
                 .collect();
-            holds[i] = flood(plan, &rooms, &joined, &mut inside);
-            if !holds[i] {
-                for t in rooms {
-                    inside.0[slot(t).unwrap()] = None;
+            let mut air = Cells::new();
+            flood(plan, &rooms, &joined, &mut air).then_some(air)
+        });
+        for (i, air) in filled.into_iter().enumerate() {
+            let Some(air) = air else { continue };
+            holds[i] = true;
+            for (all, own) in inside.0.iter_mut().zip(air.0) {
+                if own.is_some() {
+                    *all = own;
                 }
             }
         }
-        let built = (0..owner.len())
-            .map(|t| {
-                if inside.0[t].is_none() {
-                    return 0;
-                }
-                let solid = |b: IVec3| {
-                    let i = index(b);
-                    plan[i..i + CELLS].iter().filter(|m| **m != 0).count() as u32
-                };
-                bricks(t).map(solid).sum()
-            })
-            .collect();
+        let tiles: Vec<usize> = (0..owner.len()).collect();
+        let built = share(&tiles, |&t| {
+            if inside.0[t].is_none() {
+                return 0;
+            }
+            let solid = |b: IVec3| {
+                let i = index(b);
+                plan[i..i + CELLS].iter().filter(|m| **m != 0).count() as u32
+            };
+            bricks(t).map(solid).sum()
+        });
         let doors = hatches
             .iter()
             .enumerate()
@@ -348,6 +355,21 @@ impl Cabin {
             scans: 0,
             page: 0,
         }
+    }
+    /// Whether nothing is going on in here: no air, no haze, no door on the move and no
+    /// airlock at work.
+    pub(crate) fn still(&self, hatches: &[crate::hatch::Hatch]) -> bool {
+        let idle = |i: usize| matches!(self.phase(i), None | Some(Phase::Normal | Phase::Empty));
+        let shut = |d: &Door| {
+            let h = &hatches[d.hatch];
+            d.travel == if h.sealed() { -2 } else { h.travel }
+        };
+        self.bridge.is_none()
+            && self.jets.is_empty()
+            && self.haze.iter().all(|h| *h < 0.01)
+            && (0..self.haze.len()).all(|i| self.air.pressure(i) <= 0.)
+            && (0..self.locks.len()).all(idle)
+            && self.doors.iter().all(shut)
     }
     /// Fog up where the pressure changes quickly or air blows out, and clear up again. While a room leaks
     /// it stays, and thins out along with the air.
@@ -1021,7 +1043,10 @@ impl Sim {
         let mut cabin = self
             .cabin
             .take()
-            .unwrap_or_else(|| Cabin::new(design, plan, self.ship.pods.len(), hatches));
+            .unwrap_or_else(|| {
+                let _t = crate::watch::time(crate::watch::Part::Rooms);
+                Cabin::new(design, plan, self.ship.pods.len(), hatches)
+            });
         if first && self.derelict {
             // It leaked out long ago.
             for i in 0..self.ship.pods.len() {

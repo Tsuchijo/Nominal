@@ -1,4 +1,4 @@
-// What all three shaders of the cassette look agree on: its colors, and the shape of the
+// What all three shaders of the main look agree on: its colors, and the shape of the
 // tubes. src/crt.rs has the same shape.
 const PAGE_GAIN=1.9;
 const LABEL_INK=array<vec3f,2>(vec3f(1.6,.75,.1),vec3f(.05,.02,.004));

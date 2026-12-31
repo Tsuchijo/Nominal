@@ -1,3 +1,5 @@
+!STYLE station
+!WORKS outpost
 HUB 0 0 0 0
 HUB 1 0 0 0
 REACTOR_HEAVY 0 0 1 0

@@ -15,14 +15,14 @@ use glam::{IVec3, Vec3};
 /// How far from a torpedo a pulse still kills it, in metres.
 const NEAR: f32 = 0.35;
 impl Sim {
-    pub(crate) fn flash(&mut self, a: Vec3, b: Vec3, life: f32, size: f32, hot: bool) {
+    pub(crate) fn flash(&mut self, by: &'static str, a: Vec3, b: Vec3, life: f32, size: f32) {
         self.ordnance.flashes.push(Flash {
             a,
             b,
             age: 0.,
             life,
             size,
-            hot,
+            by,
         });
     }
     /// What all of these check before a shot. Returns where it starts.
@@ -51,19 +51,25 @@ impl Sim {
         let aim = self.scatter(d, AUTO_SPREAD.get());
         let velocity = self.drift(from) + aim * AUTO_SPEED.get();
         self.shove(from, d * -3.);
-        self.flash(from, from, 0.08, 0.35, true);
+        self.muzzle_burst(k, from, aim);
+        let by = self.gun_id(k);
         self.ordnance.shots.push(Shot {
             gunner: self.id,
             bomb: true,
+            by,
             ..Shot::shell(from, velocity, self.slot)
         });
     }
     /// A round of high explosive goes off against a hull. `p` is where, in space.
     pub(crate) fn go_off(&mut self, p: Vec3, hit: Option<Strike>) {
-        self.flash(p, p, 0.3, 1.1, true);
-        self.flash(p, p, 0.1, 2., false);
+        let (out, drift) = match &hit {
+            Some(h) => self.aboard(h.ship, |s| (s.flight.attitude * s.outward(h.at, h.dir), s.drift(p))),
+            None => (Vec3::Y, Vec3::ZERO),
+        };
+        self.burst("blast", "SHELL", p, out, drift, 1.);
         let at = self.local(p);
         self.concuss(at, AUTO_SHOCK_REACH.get(), AUTO_SHOCK.get(), "AN EXPLOSIVE SHELL");
+        self.blow(p, 3., 4.);
         let Some(hit) = hit else { return };
         self.aboard(hit.ship, |s| {
             let tough = s.ship.toughness(hit.at + hit.dir * 0.5);
@@ -152,7 +158,7 @@ impl Sim {
             shell: true,
         });
         self.shove(pos, d * -20.);
-        self.flash(pos, pos, 0.18, 0.8, true);
+        self.muzzle_burst(k, pos, d);
         self.notify("SHELL AWAY");
     }
     /// One pulse. It is there at once, and burns off a little of the surface.
@@ -200,16 +206,19 @@ impl Sim {
         let end = from + way * (far * 0.05);
         let clear = if outside { 2. } else { 55. };
         let start = from + way * (far * 0.5).min(clear) * 0.05;
-        self.flash(start, end, 0.12, 0.09, false);
+        let by = self.gun_id(k);
+        self.flash(by, start, end, 0.12, 0.09);
         if let Some(name) = what {
             self.notify(format!("PULSE   /   {name}"));
             return;
         }
         let Some(hit) = hit else { return };
-        self.flash(end, end, 0.16, 0.5, true);
+        self.burst("hit", by, end, -way, Vec3::ZERO, 1.);
         if let Some(i) = hit.body.and_then(|id| self.debris.find(id)) {
             let c = hit.at - hit.dir * (PULSE_WIDTH.get() - PULSE_DEPTH.get());
             self.debris.cut(i, c, c, PULSE_WIDTH.get());
+            // What boils off pushes the rest away.
+            self.knock(self.debris.bodies[i].id, end, way * 0.15);
             self.notify("PULSE   /   SCRAP");
             return;
         }
@@ -257,11 +266,13 @@ impl Sim {
         let aim = self.scatter(d, BURST_SPREAD.get());
         let velocity = self.drift(from) + aim * BURST_SPEED.get();
         self.shove(from, d * -5.);
-        self.flash(from + d, from + d * 5., 0.1, 0.16, false);
+        self.muzzle_burst(k, from, aim);
+        let by = self.gun_id(k);
         self.ordnance.shots.push(Shot {
             gunner,
             punch: BURST_PUNCH.get(),
             radius: BURST_HOLE.get(),
+            by,
             ..Shot::slug(from, velocity, self.slot)
         });
     }
@@ -315,7 +326,7 @@ impl Sim {
         }
         let d = self.flight.attitude * dir;
         self.shove(from, d * -15.);
-        self.flash(from, from, 0.15, 0.8, true);
+        self.muzzle_burst(k, from, d);
         self.notify("FRAGMENTS AWAY");
     }
 }

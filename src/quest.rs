@@ -904,6 +904,8 @@ pub fn ship_fault(id: &str) -> Option<String> {
     let line = lines[bad - 1].trim();
     let name = line.split_whitespace().next()?.trim_start_matches('@');
     let why = match crate::modules::find(name) {
+        _ if name == "!STYLE" => "styles.toml has no such style",
+        _ if name == "!WORKS" => "there is nothing of that name to build around a station",
         None => "there is no such part",
         Some(_) => "it does not fit there, or a number is missing",
     };

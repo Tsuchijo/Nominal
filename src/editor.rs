@@ -27,6 +27,10 @@ pub enum Act {
     Cut,
     Preset,
     Clear,
+    /// The next of the looks in styles.toml, and what is built around a station. Only
+    /// in the workshop.
+    Style,
+    Works,
     Leave,
     /// Play with a friend on the same network.
     Host,
@@ -88,6 +92,11 @@ pub const BUTTONS: [(usize, usize, &str, Act); 11] = [
     (73, 48, " ESC     KEEP THE OLD ONE", Act::Leave),
     (73, 49, " I       INSPECT ROOMS   ", Act::Inspect),
 ];
+/// More of them for the workshop.
+pub const LOOKS: [(usize, usize, &str, Act); 2] = [
+    (73, 1, " P       NEXT STYLE      ", Act::Style),
+    (73, 3, " O       BUILT AROUND IT ", Act::Works),
+];
 pub const PALETTE_X: usize = 2;
 pub const PALETTE_WIDTH: usize = 24;
 pub const SEARCH_Y: usize = 4;
@@ -136,6 +145,8 @@ struct Close {
 /// How a close look is framed.
 const STEEP: f32 = -0.95;
 pub struct Editor {
+    /// Whether this is for a file in ships/, which can be a station or a raider.
+    pub workshop: bool,
     /// Which of the ships to begin with is shown, before a run. None in the yard.
     pub first: Option<usize>,
     /// Line of the main menu that Enter picks, and what the mouse is on there.
@@ -212,6 +223,7 @@ impl Editor {
     }
     pub fn new(design: Design) -> Self {
         let mut e = Self {
+            workshop: false,
             first: None,
             marked: 0,
             over: None,
@@ -276,16 +288,22 @@ impl Editor {
         let mut out = Vec::new();
         for (g, name) in c.groups.iter().enumerate() {
             let found: Vec<_> = (0..c.specs.len())
-                .filter(|&i| c.specs[i].group == *name && !c.specs[i].retired)
+                .filter(|&i| c.specs[i].group == *name && self.offers(i))
                 .filter(|&i| self.search.is_empty() && g == self.open || self.matches(i))
                 .map(Line::Module)
                 .collect();
-            if self.search.is_empty() || !found.is_empty() {
+            let any = (0..c.specs.len()).any(|i| c.specs[i].group == *name && self.offers(i));
+            if self.search.is_empty() && any || !found.is_empty() {
                 out.push(Line::Group(g));
                 out.extend(found);
             }
         }
         out
+    }
+    /// Whether a part can be picked. Those of stations only in the workshop.
+    pub fn offers(&self, i: usize) -> bool {
+        let m = &catalog().specs[i];
+        !m.retired || self.workshop && m.group == crate::modules::STATION
     }
     fn matches(&self, i: usize) -> bool {
         let m = &catalog().specs[i];
@@ -300,13 +318,14 @@ impl Editor {
     /// Move through the parts list, opening groups along the way.
     pub fn walk(&mut self, by: i32) {
         let c = catalog();
+        let me = &*self;
         let order: Vec<usize> = c
             .groups
             .iter()
             .flat_map(|g| {
-                (0..c.specs.len()).filter(move |&i| c.specs[i].group == *g && !c.specs[i].retired)
+                (0..c.specs.len()).filter(move |&i| c.specs[i].group == *g && me.offers(i))
             })
-            .filter(|&i| self.search.is_empty() || self.matches(i))
+            .filter(|&i| me.search.is_empty() || me.matches(i))
             .collect();
         if order.is_empty() {
             return;
@@ -578,7 +597,7 @@ impl Editor {
     }
     pub fn zoom(&mut self, n: f32) {
         self.goal = None;
-        self.distance = (self.distance * (-n * 0.08).exp()).clamp(120., 1100.);
+        self.distance = (self.distance * (-n * 0.08).exp()).clamp(120., if self.design.works > 0 { 5000. } else { 1100. });
     }
     /// Which text control is at a glyph cell.
     pub fn control(&self, x: usize, y: usize) -> Option<Hit> {
@@ -603,7 +622,8 @@ impl Editor {
         if x >= 73 && (5..39).contains(&y) {
             return Some(Hit::Nothing);
         }
-        BUTTONS.iter().find(on).map(|b| Hit::Act(b.3))
+        let more = LOOKS.iter().filter(|_| self.workshop);
+        BUTTONS.iter().chain(more).find(on).map(|b| Hit::Act(b.3))
     }
     /// Move the mouse. `uv` spans -1 to 1 vertically, y down. None is off the ship view.
     pub fn aim(&mut self, uv: Option<[f32; 2]>) {
@@ -1169,9 +1189,27 @@ impl Editor {
                 self.message = format!("EXAMPLE   {name}");
             }
             Act::Clear => {
-                self.change(Design::default());
+                self.change(Design { style: self.design.style, works: self.design.works, ..Design::default() });
                 self.step_back();
                 self.message = "BACK TO A BARE COMMAND DECK. Z TO UNDO".into();
+            }
+            Act::Style | Act::Works if !self.workshop => {}
+            Act::Style => {
+                let all = crate::style::all();
+                let mut d = self.design.clone();
+                d.style = (d.style + 1) % all.len() as u8;
+                self.message = format!("STYLE   {}", all[d.style as usize].name);
+                self.change(d);
+            }
+            Act::Works => {
+                let kinds = crate::works::KINDS;
+                let mut d = self.design.clone();
+                d.works = (d.works + 1) % (kinds.len() as u8 + 1);
+                self.message = match d.works {
+                    0 => "NOTHING BUILT AROUND IT".into(),
+                    n => format!("BUILT AROUND IT   {}. ZOOM OUT TO SEE IT", kinds[n as usize - 1].0.to_uppercase()),
+                };
+                self.change(d);
             }
             Act::Ship(n) => {
                 let n = n % STARTERS.len();

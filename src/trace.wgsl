@@ -7,7 +7,7 @@ struct View {
     ship:vec4f, // position in metres
     pod:array<vec4f,4>, // end Z, light, pack, connection
     fleet:vec4f, // number of other ships, slot of this one
-    frame: vec4f, gun:vec4f,tool:vec4f,parts:array<Body,110>, // dimensions, history length, lamps
+    frame: vec4f, gun:vec4f,tool:vec4f, // dimensions, history length, lamps
     cfg:vec4f, // tile ship or 2 for a station, ambient scale, drive on, cutaway height
     mid:vec4f, // cell at the ship's position
     num:vec4f, // panels, guns, placement frame, camera in a torpedo
@@ -17,7 +17,7 @@ struct View {
     sys:vec4f, // radiator glow, loose items, floodlights, brightness of the cabin lights
     items:array<vec4f,168>, // center and half width, rotation, color
     lamps:array<vec4f,8>, // position, direction
-    glow:vec4f, // sparks
+    glow:vec4f, // lines. Sparks are in sparks.wgsl
     sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
     feeds:array<vec4f,7>, // working screens, one bit per tile
     monitors:array<vec4f,40>, // screens at the desk in use, five rows each, and the sensor station. See main.rs
@@ -36,9 +36,16 @@ const DIM=vec3u(448,448,512);
 struct Ship {at:vec4f,turn:vec4f,sun:vec4f,cfg:vec4f,sys:vec4f,lo:vec4f,hi:vec4f,lit:array<vec4f,7>}
 // Guns of all ships: pivot and intact, orientation, then pulse, start, end and shape of
 // the barrels. Then boxes of haze: a corner and how thick, the other and the ship.
-// Last, air that blows out: see Game::jets.
-struct Fleet {ships:array<Ship,7>,guns:array<vec4f,GUN_ROWS>,haze:array<vec4f,HAZE_ROWS>,jets:array<vec4f,JET_ROWS>}
+struct Fleet {ships:array<Ship,7>,guns:array<vec4f,GUN_ROWS>,haze:array<vec4f,HAZE_ROWS>}
 @group(0) @binding(6) var<storage,read> fleet:Fleet;
+// What one pass leaves for the next, KEPT rows to a pixel. See keep().
+@group(0) @binding(12) var<storage,read_write> kept:array<vec4u>;
+// Everything that moves, as a tree of boxes. See tree.rs. Then the pieces among it.
+struct Things {nodes:array<vec4f,NODE_ROWS>,parts:array<Body>}
+@group(0) @binding(14) var<storage,read> things:Things;
+// One bit for each cell that light does not get through, 16 numbers to a brick. Much
+// quicker to look at than the cells, as far more of it fits in the cache.
+@group(0) @binding(13) var<storage,read> bits:array<u32>;
 // Ship whose cells and lights are being looked at. 0 is the one that the eye is on, and
 // the others count from 1.
 var<private> deck:u32=0u;
@@ -50,10 +57,28 @@ var<private> feed:f32=0.;
 var<private> ray_o:vec3f;
 var<private> ray_d:vec3f;
 const BRICKS=200704u;
+// From here on a brick is empty, and the rest is how many around it are as well.
+const HOLLOW=0x80000000u;
+// Set for a brick with windows in it. Below that is its place in the store, from 1.
+const PANES=0x40000000u;
+const PLACE=0x3fffffffu;
 // A place or a direction in cells of the ship on deck.
 fn over(p:vec3f)->vec3f{let s=fleet.ships[deck-1u];return s.at.xyz+turn(s.turn,p-cam.mid.xyz);}
 fn along(d:vec3f)->vec3f{return turn(fleet.ships[deck-1u].turn,d);}
-fn slot()->u32{if(deck==0u){return u32(cam.fleet.y);}return u32(fleet.ships[deck-1u].at.w);}
+// Whether the large blocks around a station are looked at instead of its own cells. See
+// src/works.rs: they are eight times as large, and have the last place in the store.
+var<private> grand:bool=false;
+const WORKS=4000u;
+fn has_works()->bool{return select(cam.fleet.w,fleet.ships[max(deck,1u)-1u].lo.w,deck>0u)>0.;}
+fn blocks_at(p:vec3f)->vec3f{let mid=vec3f(DIM)*.5;return (p-mid)/8.+mid;}
+fn scaffold(o:vec3f,d:vec3f,most:f32)->Hit{
+    grand=true;
+    var h=mainHull(blocks_at(o),d/8.,most);
+    grand=false;
+    if(h.m!=0u){h.m+=1200u;h.own=WORKS;h.p=o+d*h.t;}
+    return h;
+}
+fn slot()->u32{if(grand){return 8u;}if(deck==0u){return u32(cam.fleet.y);}return u32(fleet.ships[deck-1u].at.w);}
 fn sunlight()->vec3f{if(deck==0u){return cam.sun.xyz;}return fleet.ships[deck-1u].sun.xyz;}
 fn fit()->vec4f{if(deck==0u){return cam.cfg;}return fleet.ships[deck-1u].cfg;}
 fn plant()->vec4f{if(deck==0u){return cam.sys;}return fleet.ships[deck-1u].sys;}
@@ -64,6 +89,11 @@ var<private> guide:f32;
 var<private> mark:f32=0.;
 // Light that does not come from what is drawn again, or the color of its ink.
 var<private> extra:vec3f;
+// The glass of a tube: 0 is no glass, 1 its picture and 2 the dark rim around that.
+var<private> pane:f32=0.;
+var<private> pane_p:vec3f;
+var<private> pane_n:vec3f;
+var<private> pane_q:vec2f;
 fn remark(id:f32,p:vec3f,corner:vec3f,across:vec3f,down:vec3f){
     let off=dot(p-corner,cross(down,across));
     mark=id+(clamp(off,-1.9,1.9)+2.)*.22;
@@ -74,6 +104,7 @@ fn remark(id:f32,p:vec3f,corner:vec3f,across:vec3f,down:vec3f){
 struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32, own:u32 }
 // The axes of a moving thing.
 fn axes(own:u32)->mat3x3f{
+    if(own==WORKS){return mat3x3f(1.,0.,0.,0.,1.,0.,0.,0.,1.);}
     if(own>2000u){
         let q=fleet.guns[3u*(own-2001u)+1u];
         return mat3x3f(turn(q,vec3f(1,0,0)),turn(q,vec3f(0,1,0)),turn(q,vec3f(0,0,1)));
@@ -82,19 +113,19 @@ fn axes(own:u32)->mat3x3f{
         let q=cam.items[3u*(own-1001u)+1u];
         return mat3x3f(turn(q,vec3f(1,0,0)),turn(q,vec3f(0,1,0)),turn(q,vec3f(0,0,1)));
     }
-    let b=cam.parts[own-1u];
+    let b=things.parts[own-1u];
     return mat3x3f(b.x.xyz,b.y.xyz,b.z.xyz);
 }
 // Where a hit is in the axes of what it is on, so that the texture comes along when that
 // moves. Pieces of a ship count from where they were in it, and look as they did there.
 fn home(h:Hit)->Hit{
-    if(h.own==0u){return h;}
+    if(h.own==0u||h.own==WORKS){return h;}
     var at=h;let back=transpose(axes(h.own));
     at.n=round(back*h.n);
     if(h.own>2000u){at.p=back*(h.p-fleet.guns[3u*(h.own-2001u)].xyz)+128.;}
     else if(h.own>1000u){at.p=back*(h.p-cam.items[3u*(h.own-1001u)].xyz)+64.;}
     else{
-        let b=cam.parts[h.own-1u];let low=u32(b.y.w);
+        let b=things.parts[h.own-1u];let low=u32(b.y.w);
         at.p=back*(h.p-b.center.xyz)+.5*b.size.xyz/max(1.,b.x.w)+vec3f(f32(low%512u),f32(low/512u),b.z.w);
     }
     return at;
@@ -102,8 +133,12 @@ fn home(h:Hit)->Hit{
 fn brick(c:vec3u)->u32 {return c.x/8u + 56u*(c.y/8u + 56u*(c.z/8u));}
 // `b` is the place of the brick in the store, from 1.
 fn material(c:vec3u,b:u32)->u32{
-    let i=(b-1u)*512u + c.x%8u+8u*(c.y%8u+8u*(c.z%8u));
+    let i=((b&PLACE)-1u)*512u + c.x%8u+8u*(c.y%8u+8u*(c.z%8u));
     return (cells[i/4u]>>((i%4u)*8u))&255u;
+}
+fn filled(c:vec3u,b:u32)->bool{
+    let q=c&vec3u(7u);
+    return ((bits[((b&PLACE)-1u)*16u+q.z*2u+(q.y>>2u)]>>(q.x+8u*(q.y&3u)))&1u)!=0u;
 }
 // Whether a ray gets to a box within some distance.
 fn boxed(o:vec3f,d:vec3f,lo:vec3f,hi:vec3f,most:f32)->bool{
@@ -144,40 +179,61 @@ fn mainHull(start:vec3f,dir:vec3f,most:f32)->Hit{
     let far=min(limit,min(hi.x,min(hi.y,hi.z)));
     var n=-sign(d)*axis(lo,near);
     let positive=step(vec3f(0),d);
-    for(var j=0;j<1500;j++){
-        if(t>=far){break;}
-        let p=o+d*t+sign(d)*0.00006103515625;
-        let c=vec3u(p);
-        if(any(c>=DIM)||any(p<vec3f(0))){break;}
-        let id=counts[brick(c)+store];
-        let empty=id==0u;
-        if(!empty){
-            let m=material(c,id);
-            if(m!=0u && m!=10u){return Hit(o+d*t,n,m,t+skip,0u);}
-            // The first window in the way, for its glare.
-            if(m==10u&&glazing&&t+skip<glazed.w){glazed=vec4f(n,t+skip);glazed_deck=deck;}
+    let ahead=vec3i(sign(d));let pace=abs(inv);
+    if(t>=far){return Hit(o,vec3f(0),0u,most,0u);}
+    var c=vec3i(floor(o+d*t+sign(d)*0.00006103515625));
+    for(var j=0;j<400;j++){
+        if(any(c<vec3i(0))||any(c>=vec3i(DIM))){break;}
+        let id=counts[brick(vec3u(c))+store];
+        if(id==0u||id>=HOLLOW){
+            // Nothing here, and nothing in so many bricks all around.
+            let wide=i32(max(id&255u,1u));let b=c/8;
+            let face=select(vec3f((b-wide+1)*8),vec3f((b+wide)*8),d>vec3f(0));
+            let next=(face-o)*inv;
+            t=min(next.x,min(next.y,next.z));
+            let side=axis(next,t);
+            n=-sign(d)*side;
+            if(t>=far){break;}
+            // Rounding decides nothing about the side that it left through.
+            let at=vec3i(floor(o+d*t));let edge=vec3i(face)-select(vec3i(1),vec3i(0),d>vec3f(0));
+            c=select(clamp(at,(b-wide+1)*8,(b+wide)*8-1),edge,side>vec3f(.5));
+            continue;
         }
-        let size=select(1.,8.,empty);
-        let face=(floor(p/size)+positive)*size;
-        let next=(face-o)*inv;
-        t=min(next.x,min(next.y,next.z));
-        n=-sign(d)*axis(next,t);
+        let b=c>>vec3u(3u);let panes=glazing&&(id&PANES)!=0u;
+        // The nearest side of three each time, without working out where that is again.
+        var next=(vec3f(c)+positive-o)*inv;
+        let first=((id&PLACE)-1u)*16u;
+        for(var k=0;k<24;k++){
+            let q=vec3u(c&vec3i(7));
+            if((bits[first+q.z*2u+(q.y>>2u)]&(1u<<(q.x+8u*(q.y&3u))))!=0u){
+                return Hit(o+d*t,n,material(vec3u(c),id),t+skip,0u);
+            }
+            // The first window in the way, for its glare.
+            if(panes&&t+skip<glazed.w&&material(vec3u(c),id)==10u){glazed=vec4f(n,t+skip);glazed_deck=deck;}
+            let x=next.x<=min(next.y,next.z);let y=!x&&next.y<=next.z;
+            t=min(next.x,min(next.y,next.z));
+            let side=vec3f(f32(x),f32(y),f32(!x&&!y));
+            n=-side*vec3f(ahead);
+            next+=side*pace;
+            c+=ahead*vec3i(side);
+            let gone=c^(b*8);
+            if((u32(gone.x)|u32(gone.y)|u32(gone.z))>7u){break;}
+        }
+        if(t>=far){break;}
     }
     return Hit(o,vec3f(0),0u,most,0u);
 }
 // Two physical rails on a common yaw/elevation pivot, in ship coordinates.
 // They share the sight's basis; camera and shadow rays see the same carriage.
-fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
+fn gun_at(g:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit {
     var h=nearest;
-    for(var g=0u;g<u32(cam.num.y);g++){
     let pivot=fleet.guns[3u*g];let aim=fleet.guns[3u*g+1u];
-    if(pivot.w<.5){continue;}
-    let make=fleet.guns[3u*g+2u];
+        let make=fleet.guns[3u*g+2u];
     let slide=max(0.,make.x-.38)*28.;
     // Most rays go nowhere near it.
     let far=pivot.xyz-o;let ahead=dot(far,d);let off=far-ahead*d;
     let reach=max(abs(make.y-slide),abs(make.z))+18.;
-    if(dot(off,off)>reach*reach||ahead<-reach||ahead-reach>h.t){continue;}
+    if(dot(off,off)>reach*reach||ahead<-reach||ahead-reach>h.t){return h;}
     let forward=turn(aim,vec3f(0,0,-1));
     let right=turn(aim,vec3f(1,0,0));
     let up=cross(right,forward);
@@ -224,7 +280,6 @@ fn carriage(o:vec3f,d:vec3f,nearest:Hit)->Hit {
             h=Hit(o+d*t,n,m,t,2001u+g);
         }
     }
-    }
     return h;
 }
 
@@ -267,11 +322,6 @@ fn thing(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
     if(t>0.&&t<h.t&&t<min(hi.x,min(hi.y,hi.z))){
         h=Hit(o+d*t,turn(q,-sign(ray)*axis(lo,t)),32u+i,t,1001u+i);
     }
-    return h;
-}
-fn loose(o:vec3f,d:vec3f,nearest:Hit)->Hit{
-    var h=nearest;
-    for(var i=0u;i<u32(cam.sys.y);i++){h=thing(i,o,d,h);}
     return h;
 }
 @group(0) @binding(7) var<uniform> handles:Handles;
@@ -404,17 +454,16 @@ fn trackball(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
     return Hit(o+d*t,basis*n,select(93u,92u,line),t,0u);
 }
 const BALL=vec2f(.55,1.9);
-fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
+fn handle_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
-    for(var i=0u;i<u32(handles.info.x);i++){
         let w=handles.list[i];
-        if(w.at.w>5.5){h=button(h,o,d,w,i);continue;}
-        if(w.at.w>4.5){h=trackball(h,o,d,w);continue;}
-        if(w.at.w>3.5){h=paper(h,o,d,w,i);continue;}
-        if(w.at.w>2.5){h=controller(h,o,d,w);continue;}
+        if(w.at.w>5.5){return button(h,o,d,w,i);}
+        if(w.at.w>4.5){return trackball(h,o,d,w);}
+        if(w.at.w>3.5){return paper(h,o,d,w,i);}
+        if(w.at.w>2.5){return controller(h,o,d,w);}
         let to=w.at.xyz-o;let along=dot(to,d);let off=to-along*d;
         let wide=length(w.size.xy)+2.6;
-        if(along<-wide||along-wide>h.t||dot(off,off)>wide*wide){continue;}
+        if(along<-wide||along-wide>h.t||dot(off,off)>wide*wide){return h;}
         let basis=mat3x3f(w.right.xyz,w.up.xyz,cross(w.right.xyz,w.up.xyz));
         let ray=transpose(basis)*d;let eye=-(transpose(basis)*to);
         let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
@@ -474,7 +523,6 @@ fn switches(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 }
             }
         }
-    }
     return h;
 }
 // Compact rigid bodies share a byte atlas. Transform rays into each local
@@ -672,12 +720,11 @@ fn gaze(i:u32)->u32{
     return 2000u+64u*(k%16u)+1024u*(k/512u);
 }
 // People, in voxels that are finer than cells. See figure.rs.
-fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
+fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
-    for(var i=0u;i<u32(handles.info.y);i++){
         let ball=handles.people[i].ball;
         let to=ball.xyz-o;let ahead=dot(to,d);
-        if(ahead<-ball.w||ahead-ball.w>h.t||dot(to,to)-ahead*ahead>ball.w*ball.w){continue;}
+        if(ahead<-ball.w||ahead-ball.w>h.t||dot(to,to)-ahead*ahead>ball.w*ball.w){return h;}
         let info=handles.people[i].info;
         let turned=handles.people[i].parts[1u];
         // Nobody looks out of an empty suit.
@@ -765,7 +812,6 @@ fn folk(o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 next+=side*abs(inv);
             }
         }
-    }
     return h;
 }
 // Suits of the crew: orange, blue, green, yellow, red, purple, pink and white. Then
@@ -833,6 +879,7 @@ fn coat(m:u32)->vec3f{
 }
 // Helmets have round glass in front, which only the eye notices. It is dark and shiny,
 // and the face behind it only just shows.
+// Third pass, from here on.
 fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
     var c=seen;
     for(var i=0u;i<u32(handles.info.y);i++){
@@ -862,7 +909,7 @@ fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
             mirror+=min(sky(r),vec3f(2.))+vec3f(.05,.06,.075)*smoothstep(-.3,.9,dot(r,cam.sun.xyz));
             let near=max(0.,dot(r,cam.sun.xyz));
             let sun=60.*pow(near,400.)+2.5*pow(near,24.);
-            if(sun>.02){if(trace(p+n*.6,cam.sun.xyz,600.).m==0u){mirror+=vec3f(1.,.95,.86)*sun;}}
+            if(sun>.02){if(mainHull(p+n*.6,cam.sun.xyz,600.).m==0u){mirror+=vec3f(1.,.95,.86)*sun;}}
         }
         let raider=u32(info.y)%16u==8u;
         let tint=select(vec3f(.04,.05,.062),vec3f(.085,.034,.008),raider);
@@ -870,19 +917,16 @@ fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
     }
     return c;
 }
-fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
-    if(deck>0u){return mainHull(o,d,limit);}
-    lined=false;
-    var h=folk(o,d,loose(o,d,carriage(o,d,mainHull(o,d,limit))));
-    for(var j=0u;j<u32(cam.gun.w);j++){
-        let item=cam.parts[j];
+fn piece_at(j:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
+    var h=nearest;
+        let item=things.parts[j];
         let rot=mat3x3f(item.x.xyz,item.y.xyz,item.z.xyz);
         let fine=max(1.,item.x.w);
         let ray=transpose(rot)*d*fine;
         let dir=select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
         // As above, start close by.
         let skip=max(0.,dot(item.center.xyz-o,d)-length(item.size.xyz)*.5-2.);
-        if(skip>=h.t){continue;}
+        if(skip>=h.t){return h;}
         let local=transpose(rot)*(o-item.center.xyz)*fine+item.size.xyz*.5+dir*skip;
         let inv=1./dir;
         let a=-local*inv;
@@ -891,7 +935,7 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
         let near=max(lo.x,max(lo.y,lo.z));
         var t=max(0.,near);
         let far=min(h.t-skip,min(hi.x,min(hi.y,hi.z)));
-        if(t>=far){continue;}
+        if(t>=far){return h;}
         var n=-sign(dir)*axis(lo,near);
         for(var k=0;k<1200;k++){
             if(t>=far){break;}
@@ -903,13 +947,46 @@ fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{
             let m=(pieces[u32(item.center.w)+q/4u]>>((q%4u)*8u))&255u;
             if(m!=0u && m!=10u){
                 lined=item.size.w>0.&&dot(n.yz,p.yz-item.size.yz*.5)<0.;
-                h=Hit(o+(t+skip)*d,rot*n,select(m,4u,m>=15u&&m<30u),t+skip,1u+j);break;
+                h=Hit(o+(t+skip)*d,rot*n,select(m,4u,m>=15u&&m<30u&&m!=25u),t+skip,1u+j);break;
             }
             let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
             t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
         }
+    return h;
+}
+// For looks where switches have numbers of their own.
+fn renumber(h:Hit)->Hit{return h;}
+// The nearest of what moves. Each node comes before all that is in its box, and knows
+// where to go on after that, so there is nothing to remember on the way.
+fn moving(o:vec3f,d:vec3f,nearest:Hit,switches:bool)->Hit{
+    var h=nearest;
+    let inv=1./select(d,vec3f(1e-7),abs(d)<vec3f(1e-7));
+    let end=u32(cam.num.y);
+    for(var k=0u;k<end;){
+        let lo=things.nodes[2u*k];let hi=things.nodes[2u*k+1u];
+        let a=(lo.xyz-o)*inv;let b=(hi.xyz-o)*inv;
+        let s=min(a,b);let e=max(a,b);
+        if(max(0.,max(s.x,max(s.y,s.z)))>min(h.t,min(e.x,min(e.y,e.z)))){k=u32(lo.w);continue;}
+        k++;
+        let leaf=u32(hi.w);
+        if(leaf==0u){continue;}
+        let i=leaf&4095u;
+        switch leaf>>12u{
+            case 1u:{h=gun_at(i,o,d,h);}
+            case 2u:{h=thing(i,o,d,h);}
+            case 3u:{h=piece_at(i,o,d,h);}
+            case 4u:{h=person_at(i,o,d,h);}
+            default:{if(switches){let w=handle_at(i,o,d,h);if(w.t<h.t){h=renumber(w);}}}
+        }
     }
     return h;
+}
+fn trace(o:vec3f,d:vec3f,limit:f32)->Hit{return trace_all(o,d,limit,false);}
+fn trace_all(o:vec3f,d:vec3f,limit:f32,switches:bool)->Hit{
+    let h=mainHull(o,d,limit);
+    if(deck>0u){return h;}
+    lined=false;
+    return moving(o,d,h,switches);
 }
 const PICTURE=10744u;
 fn panel(h:Hit)->vec3f{
@@ -1231,31 +1308,38 @@ fn through(at:vec3f)->vec3f{
     let q=vec2f(2.*at.x-w,t-2.*at.y)/t*cam.monitors[5u*i+3u].w;
     return normalize(turn(cam.monitors[5u*i+4u],vec3f(q,-1.)));
 }
-fn render(eye:vec3f,way:vec3f)->vec3f{
-    var o=eye;var d=way;
+// Whether this pixel has its color already, and then no light falls on it.
+var<private> done:bool=false;
+var<private> sliced:bool=false;
+// First pass: what is seen, and in which of the ships. A color only counts once it is
+// `done`.
+fn look_at(eye:vec3f,way:vec3f)->Seen{
+    var out=Seen(Hit(eye,vec3f(0),0u,1e5,0u),way,vec3f(0));
+    var o=eye;var d=way;var past=0.;
     let above=cam.cfg.w>0.&&eye.y>cam.cfg.w;
     if(above){
-        if(d.y>=-.0001){return sky(d);}
-        o+=d*((cam.cfg.w-eye.y)/d.y);
+        if(d.y>=-.0001){return out;}
+        past=(cam.cfg.w-eye.y)/d.y;
+        o+=d*past;
     }
     glazing=cam.cfg.w==0.;
-    var h=switches(o,d,trace(o,d,1e5));
+    var h=trace_all(o,d,1e5,true);
     glazing=false;
     // Rows of screens in view are at most 720 or so, and a cell is about a letter.
     pixel=clamp(h.t*.0014,.02,.4);
-    var past=0.;
     // Screens without a picture are as near as any wall: nothing outside shows on them.
-    depth=select(h.t,1e6,h.m==0u);
+    out.h.t=h.t;
+    h=tube_of(h,d);
     if(h.m==28u&&picture(h.p-h.n*.01)){
         // Carry on from the far side of the armor, nine cells on. That is the
         // view from there, and it lines up with the guns and the marks.
         feed=raster(h,d);
         let jump=9.05/max(.05,abs(dot(d,h.n)));
-        o=h.p+d*jump;past=h.t+jump;
+        o=h.p+d*jump;past+=h.t+jump;
         h=trace(o,d,1e5);
     }else if(h.m==29u){
         let at=monitor(h.p,0u,7u);
-        if(at.z<0.){return vec3f(.004);}
+        if(at.z<0.){return settled(out,vec3f(.004));}
         let i=u32(at.z);
         // The state of a screen that is seen from afar is four more, and its
         // letters are twice as large.
@@ -1269,9 +1353,10 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
                 remark(20.+at.z,h.p,cam.monitors[5u*i].xyz,cam.monitors[5u*i+1u].xyz,cam.monitors[5u*i+2u].xyz);
                 let ink=letter(word,fract(q),pixel);
                 let style=word/256u;
-                if(style==3u){return mix(vec3f(.04,.82,.58),vec3f(.008,.016,.02),ink);}
-                if(style==5u){return mix(vec3f(.093,.028,.016),vec3f(1.45,.32,.065),ink);}
-                return mix(vec3f(.014,.095,.105),vec3f(.24,1.6,1.1),ink);
+                var back=vec3f(.014,.095,.105);var front=vec3f(.24,1.6,1.1);
+                if(style==3u){back=vec3f(.04,.82,.58);front=vec3f(.008,.016,.02);}
+                if(style==5u){back=vec3f(.093,.028,.016);front=vec3f(1.45,.32,.065);}
+                return settled(out,mix(back,front,ink));
             }
         }
         var way=through(at);
@@ -1280,13 +1365,13 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
             let page=u32(state)/8u-1u;
             let wide=cam.monitors[5u*i+1u].w;let tall=cam.monitors[5u*i+2u].w-2.;
             let p=vec2f(at.x-.5*(wide-tall*4./3.),at.y-2.)*24./tall;
-            if(any(p<vec2f(0))||p.x>=32.||p.y>=24.){return vec3f(.003,.011,.022);}
+            if(any(p<vec2f(0))||p.x>=32.||p.y>=24.){return settled(out,vec3f(.003,.011,.022));}
             let lens=cam.monitors[5u*i+3u].w;
             if(page!=2u||lens==0.||p.y<1.||p.y>=20.){
                 guide=600.;
                 remark(20.+at.z,h.p,cam.monitors[5u*i].xyz,cam.monitors[5u*i+1u].xyz,cam.monitors[5u*i+2u].xyz);
                 let start=66040u+page*56064u;
-                return glass(p,start,start+768u);
+                return settled(out,glass(p,start,start+768u));
             }
             // The camera of a room, where its text leaves space for it.
             let v=vec2f(2.*p.x-32.,21.-2.*p.y)/19.*lens;
@@ -1311,20 +1396,38 @@ fn render(eye:vec3f,way:vec3f)->vec3f{
     }
     // The other hulls, each in its own axes. Lighting there works the same way.
     var found=0u;let start=o;let toward=d;
+    if(cam.fleet.w>0.&&cam.cfg.w==0.){
+        let h2=scaffold(start,toward,h.t);
+        if(h2.m!=0u){h=h2;}
+    }
     for(var k=1u;k<=u32(cam.fleet.x);k++){
         deck=k;
         let there=over(start);let ray=along(toward);
+        if(has_works()){
+            let h2=scaffold(there,ray,h.t);
+            if(h2.m!=0u){h=h2;d=ray;found=k;}
+        }
         if(!boxed(there,ray,fleet.ships[k-1u].lo.xyz,fleet.ships[k-1u].hi.xyz,h.t)){continue;}
         glazing=feed==0.&&cam.cfg.w==0.;
         let h2=mainHull(there,ray,h.t);
         glazing=false;
-        if(h2.m!=0u){h=h2;o=there;d=ray;found=k;}
+        if(h2.m!=0u){h=h2;d=ray;found=k;}
     }
     deck=found;
-    let lamps=lined&&deck==0u;
-    depth=select(past+h.t,1e6,h.m==0u);
+    lined=lined&&deck==0u;
+    sliced=above&&h.t<.01;
+    h.t+=past;
+    return Seen(h,d,vec3f(0));
+}
+fn settled(s:Seen,c:vec3f)->Seen{done=true;var out=s;out.c=c;return out;}
+// What is seen, the way to it in the axes of the ship on deck, and its color if that
+// is known already.
+struct Seen {h:Hit,d:vec3f,c:vec3f}
+// Second pass: its color.
+fn render(h:Hit,d:vec3f)->vec3f{
+    let lamps=lined;
     // Material sliced by the cutaway reads as a flat plan.
-    if(above&&h.m!=0u&&h.t<.01){guide=730.;return albedo(h)*1.1+vec3f(.05,.02,.01);}
+    if(sliced&&h.m!=0u){guide=730.;return albedo(h)*1.1+vec3f(.05,.02,.01);}
     if(h.m==0u){return sky(d);}
     if((h.m>=15u&&h.m<=18u)||h.m==26u||h.m==27u){guide=600.;return panel(h);}
     if(h.m==28u||h.m==29u){
@@ -1400,47 +1503,6 @@ fn wisps(p:vec3f)->f32{
     }
     return sum;
 }
-// Air that blows out into space: a cone of frozen mist, with streaks that rush along it.
-fn jets(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
-    var c=seen;
-    for(var i=0u;i<u32(JET_ROWS)/3u;i++){
-        let a=fleet.jets[3u*i];let b=fleet.jets[3u*i+1u];let e=fleet.jets[3u*i+2u];
-        if(a.w<=0.){break;}
-        let r0=b.w;let long=e.x;
-        // Look only where the ray is in a ball around all of it.
-        let w=o-(a.xyz+b.xyz*long*.5);let ball=long*.5+r0*2.;
-        let h=dot(w,d);let q=h*h-dot(w,w)+ball*ball;
-        if(q<=0.){continue;}
-        // And no farther from its axis than it is wide.
-        let near=max(0.,-h-sqrt(q));let far=min(depth,-h+sqrt(q));
-        if(far<=near){continue;}
-        let side=normalize(select(cross(b.xyz,vec3f(0,1,0)),vec3f(1,0,0),abs(b.y)>.9));
-        let up=cross(side,b.xyz);
-        // Where it comes closest to the axis, and how far to either side to look.
-        let v=o-a.xyz;let dn=dot(d,b.xyz);let flat=max(1.-dn*dn,.02);
-        let mid=clamp((dn*dot(v,b.xyz)-dot(v,d))/flat,near,far);
-        let wide=(r0+long*.45)*1.6/sqrt(flat);
-        let first=max(near,mid-wide);
-        let pace=(min(far,mid+wide)-first)/14.;
-        var sum=0.;
-        for(var k=0;k<14;k++){
-            let p=v+d*(first+pace*(f32(k)+rand()));
-            let x=dot(p,b.xyz);
-            if(x<0.||x>long){continue;}
-            let r=r0+x*.28;let across=vec2f(dot(p,side),dot(p,up))/r;
-            let off=dot(across,across);
-            if(off>4.){continue;}
-            // Streaks widen with the cone, and are long.
-            let n=wisps(vec3f(across*3.2+7.,x*.09-e.y*9.))*wisps(vec3f(across*6.+31.,x*.16-e.y*14.));
-            let left=1.-x/long;
-            sum+=exp(-off*2.2)*left*left*(.25+2.6*n)/(1.+x*.05/r0);
-        }
-        let thick=1.-exp(-sum*pace*a.w*1.1/(r0+3.));
-        c=mix(c,vec3f(.42,.48,.56),min(thick,.8));
-        if(thick>.03){mark=0.;}
-    }
-    return c;
-}
 // What a window reflects, for looks that have no better idea.
 fn reflected(p:vec3f,r:vec3f)->vec3f{
     let room=zone(p).y;
@@ -1481,13 +1543,19 @@ fn window_glare(d0:vec3f)->vec3f{
 }
 // The lamp on the head of the one who plays, which is not where the picture is taken
 // from if they are seen from behind.
-fn headlamp(p:vec3f,n:vec3f)->f32{
+fn headlamp(p:vec3f,n:vec3f)->f32{return headlamp_at(p,n)*headlamp_clear(p,n);}
+fn headlamp_at(p:vec3f,n:vec3f)->f32{
+    let to=p-vec3f(cam.basis_x.w,cam.basis_y.w,cam.basis_z.w);
+    let t=max(length(to),.01);let way=to/t;
+    return pow(max(0.,dot(way,vec3f(cam.eye.w,cam.right.w,cam.ship.w))),22.)*max(0.,-dot(way,n))*1100./(350.+t*t);
+}
+fn headlamp_clear(p:vec3f,n:vec3f)->f32{
     let at=vec3f(cam.basis_x.w,cam.basis_y.w,cam.basis_z.w);
     let to=p-at;let t=max(length(to),.01);let way=to/t;
-    let much=pow(max(0.,dot(way,vec3f(cam.eye.w,cam.right.w,cam.ship.w))),22.)*max(0.,-dot(way,n))*1100./(350.+t*t);
-    if(much<.002||distance(at,cam.eye.xyz)<1.){return much;}
+    if(dot(way,vec3f(cam.eye.w,cam.right.w,cam.ship.w))<.7){return 0.;}
+    if(distance(at,cam.eye.xyz)<1.){return 1.;}
     // Only walls are in its way, not their own head or what they carry.
-    return select(much,0.,mainHull(p+n*.02,-way,t-.1).m!=0u);
+    return select(1.,0.,mainHull(p+n*.02,-way,t-.1).m!=0u);
 }
 // Whether a ray meets the item that a click would take.
 fn picked(o:vec3f,d:vec3f)->bool{
@@ -1527,20 +1595,126 @@ fn placement(o:vec3f,d:vec3f)->bool{
     }
     return false;
 }
-@compute @workgroup_size(8,8)
-fn main(@builtin(global_invocation_id) id:vec3u){
-    if(any(id.xy>=vec2u(cam.frame.xy))){return;}
-    let i=id.x+id.y*u32(cam.frame.x);
+const KEPT=6u;
+// A direction in one number, exact along the axes.
+fn fold(n:vec3f)->u32{
+    let p=n.xy/max(1e-9,abs(n.x)+abs(n.y)+abs(n.z));
+    return pack2x16snorm(select(p,(1.-abs(p.yx))*select(vec2f(-1.),vec2f(1.),p>=vec2f(0.)),n.z<0.));
+}
+fn unfold(k:u32)->vec3f{
+    let p=unpack2x16snorm(k);var n=vec3f(p,1.-abs(p.x)-abs(p.y));
+    let t=max(-n.z,0.);
+    n=vec3f(n.xy-select(vec2f(-t),vec2f(t),n.xy>=vec2f(0.)),n.z);
+    return normalize(n);
+}
+// For looks that have screens of glass and draw their text again, and nothing without.
+fn tube_of(h:Hit,d:vec3f)->Hit{return h;}
+fn behind_pane(c:vec3f,i:u32)->vec3f{return c;}
+fn note(i:u32){}
+fn remarked(i:u32){}
+fn index(id:vec2u)->u32{return id.x+id.y*u32(cam.frame.x);}
+fn put(i:u32,c:vec3f,far:f32,g:f32){
+    kept[i*KEPT+1u]=vec4u(pack2x16float(min(c.rg,vec2f(6e4))),pack2x16float(vec2f(min(c.b,6e4),0.)),bitcast<u32>(far),bitcast<u32>(g));
+}
+// What pixels seldom have, and only then is written and read: glass, a screen that
+// shows another place, or a window in front.
+fn put_more(i:u32){
+    let k=i*KEPT;
+    kept[k+2u]=vec4u(bitcast<vec3u>(pane_p),fold(pane_n));
+    kept[k+3u]=vec4u(bitcast<vec2u>(pane_q),bitcast<u32>(feed),bitcast<u32>(mark));
+    kept[k+4u]=vec4u(bitcast<vec3u>(ray_o),fold(ray_d));
+    kept[k+5u]=vec4u(bitcast<u32>(glazed.w),fold(glazed.xyz),pack2x16float(extra.rg),pack2x16float(vec2f(extra.b,f32(glazed_deck))));
+}
+fn get_more(i:u32){
+    let k=i*KEPT;
+    let a=kept[k+2u];pane_p=bitcast<vec3f>(a.xyz);pane_n=unfold(a.w);
+    let b=kept[k+3u];pane_q=bitcast<vec2f>(b.xy);feed=bitcast<f32>(b.z);mark=bitcast<f32>(b.w);
+    let c=kept[k+4u];
+    if(feed>0.){ray_o=bitcast<vec3f>(c.xyz);ray_d=unfold(c.w);}
+    let e=kept[k+5u];let last=unpack2x16float(e.w);
+    glazed=vec4f(unfold(e.y),bitcast<f32>(e.x));glazed_deck=u32(last.y);extra=vec3f(unpack2x16float(e.z),last.x);
+}
+var<private> uv:vec2f;
+// The ray of a pixel, the same in every pass.
+fn aim(id:vec2u,i:u32){
     seed=hash(i+u32(cam.frame.z)*198491317u);
-    let uv=(2.*(vec2f(id.xy)+select(vec2f(.5),vec2f(rand(),rand()),cam.frame.z>0.))-cam.frame.xy)/cam.frame.y;
+    uv=(2.*(vec2f(id)+select(vec2f(.5),vec2f(rand(),rand()),cam.frame.z>0.))-cam.frame.xy)/cam.frame.y;
     let seen=helmet(uv);
-    let d=normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
-    ray_o=cam.eye.xyz;ray_d=d;
-    var sample_color=render(cam.eye.xyz,d);
+    ray_o=cam.eye.xyz;
+    ray_d=normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
+}
+@compute @workgroup_size(8,8)
+fn see(@builtin(global_invocation_id) id:vec3u){
+    if(any(id.xy>=vec2u(cam.frame.xy))){return;}
+    let i=index(id.xy);
+    aim(id.xy,i);
+    let s=look_at(ray_o,ray_d);
+    let h=s.h;
+    let more=feed>0.||pane>0.||mark>0.||glazed.w<h.t;
+    if(pane>0.&&feed==0.&&!done){pane_p=h.p;}
+    let bits=deck|(held<<3u)|(u32(pane)<<9u)|select(0u,1u<<11u,lined)|select(0u,1u<<12u,done)|select(0u,1u<<13u,more)|select(0u,1u<<14u,sliced);
+    kept[i*KEPT]=vec4u(bitcast<u32>(h.t),fold(h.n),h.m|(h.own<<16u),bits);
+    put(i,s.c,select(h.t,1e6,h.m==0u&&!done),guide);
+    if(more){put_more(i);}
+}
+// For looks that cast shadows in a pass of their own.
+fn take_cast(b:vec4u){}
+// What was found for a pixel. On a screen with a picture of elsewhere the way there
+// starts at the camera.
+fn take_hit(i:u32,a:vec4u)->Hit{
+    var h=Hit(vec3f(0),unfold(a.y),a.z&65535u,bitcast<f32>(a.x),a.z>>16u);
+    pane=f32((a.w>>9u)&3u);held=(a.w>>3u)&63u;lined=(a.w&(1u<<11u))!=0u;sliced=(a.w&(1u<<14u))!=0u;
+    if((a.w&(1u<<13u))!=0u){get_more(i);}
+    depth=select(h.t,1e6,h.m==0u&&(a.w&(1u<<12u))==0u);pixel=clamp(h.t*.0014,.02,.4);
+    deck=a.w&7u;
+    var o=ray_o;var d=ray_d;
+    if(deck>0u){o=over(o);d=along(d);}
+    h.p=o+d*h.t;
+    if(pane>0.&&feed==0.&&(a.w&(1u<<12u))==0u){let q=h.p;h.p=pane_p;pane_p=q;}
+    return h;
+}
+@compute @workgroup_size(8,8)
+fn light(@builtin(global_invocation_id) id:vec3u){
+    if(any(id.xy>=vec2u(cam.frame.xy))){return;}
+    let i=index(id.xy);
+    aim(id.xy,i);seed=hash(seed);
+    let a=kept[i*KEPT];let b=kept[i*KEPT+1u];
+    var h=take_hit(i,a);
+    let more=(a.w&(1u<<13u))!=0u;
+    var c=vec3f(unpack2x16float(b.x),unpack2x16float(b.y).x);
+    if((a.w&(1u<<12u))==0u){
+        take_cast(b);
+        guide=0.;
+        var d=ray_d;
+        if(deck>0u){d=along(d);}
+        c=render(h,d);
+    }else{guide=bitcast<f32>(b.w);}
     deck=0u;
+    if(feed>0.){
+        let grey=dot(c,vec3f(.3,.6,.1));
+        c=(mix(vec3f(grey),c,.8)*vec3f(.86,1.02,1.06)+vec3f(.004,.013,.016))*feed;
+        mark=0.;
+    }
+    c=behind_pane(c,i);
+    let still=mark>0.&&!more;
+    if(more||still){put_more(i);if(still){kept[i*KEPT].w=a.w|(1u<<13u);}}
+    put(i,c,depth,guide);
+    note(i);
+}
+@compute @workgroup_size(8,8)
+fn air(@builtin(global_invocation_id) id:vec3u){
+    if(any(id.xy>=vec2u(cam.frame.xy))){return;}
+    let i=index(id.xy);
+    aim(id.xy,i);seed=hash(seed+7u);
+    let d=ray_d;
+    let a=kept[i*KEPT];let b=kept[i*KEPT+1u];
+    if((a.w&(1u<<13u))!=0u){get_more(i);}
+    guide=bitcast<f32>(b.w);depth=bitcast<f32>(b.z);
+    var sample_color=vec3f(unpack2x16float(b.x),unpack2x16float(b.y).x);
+    let marked=mark;
     sample_color=visors(sample_color,ray_o,ray_d);
-    sample_color=jets(hazy(sample_color,ray_o,ray_d),ray_o,ray_d);
-    // Fire and tracers are drawn as soft lines in front of whatever is behind.
+    sample_color=hazy(sample_color,ray_o,ray_d);
+    // Dust and gates are drawn as soft lines in front of whatever is behind.
     for(var k=0u;k<u32(cam.glow.x);k++){
         let a=cam.sparks[2u*k];let b=cam.sparks[2u*k+1u];
         let u=b.xyz-a.xyz;let w=ray_o-a.xyz;
@@ -1576,10 +1750,6 @@ fn main(@builtin(global_invocation_id) id:vec3u){
     if(cam.tool.x>0. && uv.y>0. && uv.y<.98 && abs(uv.x-uv.y*.78)<.005){
         guide=710.;sample_color=select(vec3f(5.,.2,.012),vec3f(.01,1.9,.83),cam.tool.y>0.);
     }
-    if(feed>0.){
-        let grey=dot(sample_color,vec3f(.3,.6,.1));
-        sample_color=(mix(vec3f(grey),sample_color,.8)*vec3f(.86,1.02,1.06)+vec3f(.004,.013,.016))*feed;
-    }
     if(cam.num.w>0.){
         // Television picture from a torpedo.
         let line=.86+.14*f32((id.y*448u/u32(cam.frame.y))%2u);
@@ -1587,12 +1757,13 @@ fn main(@builtin(global_invocation_id) id:vec3u){
         sample_color=vec3f(.78,1.,.84)*level*line*(1.-.22*dot(uv,uv)*.4);
         guide=690.;
     }
-    // Seen on another screen, or behind a flame.
-    if(feed>0.||(guide>=690.&&guide<=720.)){mark=0.;}
+    // Behind a flame.
+    if(guide>=690.&&guide<=720.){mark=0.;}
     let gleam=window_glare(d);
     sample_color+=gleam;
     // Screens behind it are drawn again later, without this.
     if(mark>0.&&mark<100.){extra+=gleam;}
+    if(mark!=marked||(mark>0.&&mark<100.)){remarked(i);}
     let linear=mix(history[i].rgb,sample_color,1./(1.+cam.frame.z));
     history[i]=vec4f(linear,guide);
 }

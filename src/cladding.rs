@@ -1,4 +1,4 @@
-//! The outside of the cassette look. Modules that lie side by side get one skin
+//! The outside of a ship. Modules that lie side by side get one skin
 //! over the gap between them, whether or not a door joins them. That skin is then
 //! divided into areas of one to four tiles, and each has a layout of its own: plain
 //! panels, thermal blankets, radiators, pipes, hatches and rails, as on a real
@@ -8,6 +8,7 @@
 //! mouth of a hangar stay as they are, nor where there is equipment.
 use crate::{
     modules::{Class, Shape},
+    style::Set,
     parts::{middle, Basis, Design, Part, GRID, TILE},
     plumbing::{Grid, Line},
     Volume,
@@ -221,6 +222,8 @@ struct Area<'a> {
     /// Half its size in cells.
     size: [i32; 2],
     dice: u32,
+    /// Cells that were empty before.
+    new: Vec<IVec3>,
 }
 /// Half the size of a grating and where it is.
 type Grate = ([i32; 2], (i32, i32));
@@ -236,7 +239,26 @@ impl Area<'_> {
     }
     fn put(&mut self, a: i32, b: i32, h: i32, m: u8) {
         let p = self.at(a, b, h);
+        if h > 0 && m != 0 && self.v.get(p) == 0 {
+            self.new.push(p);
+        }
         self.v.set(p, m);
+    }
+    /// Take out what is not held by anything, which would drift off with the first hit.
+    fn hold(&mut self) {
+        let mut loose: HashSet<IVec3> = self.new.drain(..).filter(|p| self.v.get(*p) != 0).collect();
+        let sides = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
+        let mut held: Vec<IVec3> = loose.iter().copied().collect();
+        held.retain(|p| sides.iter().any(|s| self.v.get(*p + *s) != 0 && !loose.contains(&(*p + *s))));
+        held.iter().for_each(|p| {
+            loose.remove(p);
+        });
+        while let Some(p) = held.pop() {
+            held.extend(sides.iter().map(|s| p + *s).filter(|q| loose.remove(q)));
+        }
+        for p in loose {
+            self.v.set(p, 0);
+        }
     }
     fn free(&self, [a0, b0, a1, b1]: Rect, tall: i32) -> bool {
         (a0..=a1).all(|a| {
@@ -415,10 +437,17 @@ impl Area<'_> {
         let sizes = [half, [40, 13], [26, 12], [18, 11], [13, 8]];
         sizes.iter().any(|s| s[0] <= half[0] && self.radiator(a, b, *s))
     }
-    fn finish(&mut self) {
-        self.dress();
+    fn finish(&mut self, set: Set) {
+        match set {
+            Set::Ship => self.dress(),
+            Set::Junk => self.cobble(),
+            Set::Works => self.works(),
+        }
         let [x, y] = self.size;
         self.detail([-x + 4, -y + 4, x - 5, y - 5]);
+        if set != Set::Ship {
+            self.hold();
+        }
     }
     /// Small fittings in whatever space is left. An area is cut up again and again,
     /// so they come in all sizes and stand in rows with those beside them.
@@ -592,6 +621,162 @@ impl Area<'_> {
         }
     }
 }
+impl Area<'_> {
+    /// A box of metal over whatever is there but equipment, from one height to another.
+    fn over(&mut self, [a0, b0, a1, b1]: Rect, low: i32, high: i32, m: u8) {
+        for a in a0..=a1 {
+            for b in b0..=b1 {
+                for h in low..=high {
+                    if self.v.get(self.at(a, b, h)) == 0 {
+                        self.put(a, b, h, m);
+                    }
+                }
+            }
+        }
+    }
+    /// A straight beam between two places above the area, `r` cells to either side.
+    fn beam(&mut self, from: [i32; 3], to: [i32; 3], r: i32, m: u8) {
+        let n = (0..3).map(|k| (to[k] - from[k]).abs()).max().unwrap_or(0).max(1);
+        for i in 0..=n {
+            let p = [0, 1, 2].map(|k| from[k] + (to[k] - from[k]) * i / n);
+            self.over([p[0] - r, p[1] - r, p[0] + r, p[1] + r], p[2], p[2] + r, m);
+        }
+    }
+    /// Raiders weld on what they find, wherever there is space: odd plates over one
+    /// another, struts, cages of bars, loose cables and now and then a crooked mast.
+    fn cobble(&mut self) {
+        let [x, y] = self.size;
+        self.outline();
+        match self.roll(6) {
+            0 | 1 => {
+                self.pipes(9, 2);
+            }
+            2 => self.hatch(0, 0, [9, 11]),
+            3 => self.blanket(),
+            4 => {
+                self.cooler(-x / 3, 0, [18, 11]);
+            }
+            _ => {}
+        }
+        // Plates that do not match, some of them over the edge of the last.
+        let n = 2 + x * y / 700;
+        for _ in 0..n {
+            let half = [6 + self.roll(12) as i32, 5 + self.roll(9) as i32];
+            let (a, b) = (self.roll(2 * x as u32) as i32 - x, self.roll(2 * y as u32) as i32 - y);
+            let Some((a, b)) = self.find(a, b, half, 1) else { continue };
+            let m = [SKIN, SKIN, PLATE, RADIATOR, 1, 2][self.roll(6) as usize];
+            let [i, j] = half;
+            self.slab([a - i, b - j, a + i, b + j], 1, 1, m);
+            // Beads of weld along two sides, and a corner that was cut off.
+            for k in (-i..=i).step_by(3) {
+                self.put(a + k, b - j - 1, 1, DARK);
+            }
+            let cut = self.roll(6) as i32;
+            for p in 0..cut {
+                for q in 0..cut - p {
+                    self.put(a + i - p, b + j - q, 1, 0);
+                }
+            }
+        }
+        // Bars in front of it, against what flies in.
+        if self.roll(3) == 0 {
+            let half = [10 + self.roll(9) as i32, 9 + self.roll(5) as i32];
+            if let Some((a, b)) = self.find(self.size[0] / 3, 0, half, 6) {
+                let [i, j] = half;
+                for (p, q) in [(-i, -j), (-i, j), (i, -j), (i, j)] {
+                    self.slab([a + p, b + q, a + p, b + q], 1, 5, DARK);
+                }
+                for q in (-j..=j).step_by(4) {
+                    self.slab([a - i, b + q, a + i, b + q], 5, 5, TUBING);
+                }
+                for p in [-i, 0, i] {
+                    self.slab([a + p, b - j, a + p, b + j], 6, 6, RAIL);
+                }
+            }
+        }
+        // Struts across, and a cable that sags.
+        for _ in 0..1 + x / 32 {
+            let (a, b) = (self.roll(2 * x as u32 - 24) as i32 - x + 12, self.roll(2 * y as u32 - 24) as i32 - y + 12);
+            let (c, d) = (a + self.roll(41) as i32 - 20, b + self.roll(41) as i32 - 20);
+            let (c, d) = (c.clamp(6 - x, x - 7), d.clamp(6 - y, y - 7));
+            if self.free([a - 1, b - 1, a + 1, b + 1], 3) && self.free([c - 1, d - 1, c + 1, d + 1], 3) {
+                self.slab([a - 1, b - 1, a + 1, b + 1], 1, 2, PLATE);
+                self.slab([c - 1, d - 1, c + 1, d + 1], 1, 2, PLATE);
+                let m = [RAIL, TUBING, 5][self.roll(3) as usize];
+                self.beam([a, b, 3], [c, d, 3], 0, m);
+            }
+        }
+        if self.roll(4) == 0 {
+            self.boom();
+        }
+    }
+    /// A lattice that leans out from the hull, with something on the end.
+    fn boom(&mut self) {
+        let (a, b) = (self.roll(31) as i32 - 15, self.roll(31) as i32 - 15);
+        let Some((a, b)) = self.find(a, b, [5, 5], 24) else { return };
+        self.slab([a - 4, b - 4, a + 4, b + 4], 1, 2, PLATE);
+        let (da, db) = (self.roll(9) as i32 - 4, self.roll(9) as i32 - 4);
+        let tall = 14 + self.roll(9) as i32;
+        let feet = [(-3, -3), (3, -3), (3, 3), (-3, 3)];
+        // It gets narrower on the way.
+        let at = |(p, q): (i32, i32), h: i32| [a + p * (tall + 6 - h) / (tall + 6) + da * h / tall, b + q * (tall + 6 - h) / (tall + 6) + db * h / tall, h];
+        for k in 0..4 {
+            self.beam(at(feet[k], 2), at(feet[k], tall), 0, RAIL);
+            for h in (2..tall - 3).step_by(4) {
+                self.beam(at(feet[k], h), at(feet[(k + 1) % 4], h + 4), 0, TUBING);
+            }
+        }
+        let [p, q, _] = at((0, 0), tall);
+        self.over([p - 3, q - 3, p + 3, q + 3], tall, tall + 1, PLATE);
+        self.over([p, q, p, q], tall + 2, tall + 8, RAIL);
+    }
+    /// The skin of a station: large panels, trusses that stand off it, and bundles of
+    /// pipes of several sizes.
+    fn works(&mut self) {
+        let [x, y] = self.size;
+        self.outline();
+        match self.roll(4) {
+            0 => {
+                self.pipes(12, 4);
+                self.pipes(-20, 3);
+            }
+            1 => self.girder(self.size[1] / 2 - 6),
+            2 => {
+                self.cooler(0, 0, [x - 10, 15]);
+            }
+            _ => {
+                self.hatch(-x / 2, 0, [11, 10]);
+                self.pipes(-14, 3);
+            }
+        }
+        if y > 40 {
+            self.girder(-y / 2);
+        }
+    }
+    /// A truss along the area, held off it by posts.
+    fn girder(&mut self, b: i32) {
+        let x = self.size[0];
+        let Some((a0, a1)) = self.run(b, 3) else { return };
+        let (a0, a1) = (a0.max(4 - x), a1.min(x - 5));
+        for (q, h) in [(0, 3), (8, 3), (4, 9)] {
+            self.beam([a0, b + q, h], [a1, b + q, h], 0, RAIL);
+        }
+        let mut a = a0;
+        while a + 8 <= a1 {
+            self.beam([a, b, 3], [a + 4, b + 4, 9], 0, PLATE);
+            self.beam([a, b + 8, 3], [a + 4, b + 4, 9], 0, PLATE);
+            self.beam([a + 4, b + 4, 9], [a + 8, b, 3], 0, PLATE);
+            self.beam([a + 4, b + 4, 9], [a + 8, b + 8, 3], 0, PLATE);
+            self.beam([a, b, 3], [a, b + 8, 3], 0, PLATE);
+            a += 8;
+        }
+        for a in [a0, (a0 + a1) / 2, a1] {
+            for q in [0, 8] {
+                self.over([a, b + q, a, b + q], 1, 2, DARK);
+            }
+        }
+    }
+}
 /// A grating: the area it is in, and where it went.
 struct Vent {
     mid: IVec3,
@@ -604,7 +789,7 @@ struct Vent {
 }
 /// The modules, how far they are moved, and which of the doors between them are open.
 /// Equipment can stand in front of one, and then there is only wall.
-type Key = (Vec<Part>, IVec3, Vec<(IVec3, IVec3, bool, Class)>);
+type Key = (Vec<Part>, IVec3, Vec<(IVec3, IVec3, bool, Class)>, u8);
 /// Everything that depends on the modules alone. It is worked out once for a hull, on
 /// its bare skin, so that equipment moves nothing but what it stands on, and
 /// building stays quick.
@@ -625,7 +810,7 @@ pub(crate) fn layout(v: &Volume, design: &Design, shift: IVec3) -> Arc<Layout> {
     // The run and what is in store make no difference to the hull.
     let parts = design.parts.iter().map(|p| Part { run: 0, stock: None, ..*p }).collect();
     let doors = design.joints().iter().map(|j| (j.tile, j.dir, j.open, j.class)).collect();
-    let key = (parts, shift, doors);
+    let key = (parts, shift, doors, design.style);
     let mut kept = LAYOUTS.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(i) = kept.iter().position(|l| l.key == key) {
         let l = kept.remove(i);
@@ -775,7 +960,7 @@ pub(crate) fn clad(v: &mut Volume, design: &Design, shift: IVec3, layout: &Layou
     armor(v, plan, design, shift);
     for g in &layout.vents {
         let (half, (a, b)) = g.at;
-        let mut area = Area { v, mid: g.mid, u: g.u, w: g.w, out: g.out, size: g.size, dice: g.dice };
+        let mut area = Area { v, mid: g.mid, u: g.u, w: g.w, out: g.out, size: g.size, dice: g.dice, new: Vec::new() };
         if area.free([a - half[0] - 1, b - half[1] - 1, a + half[0] + 1, b + half[1] + 1], 3) {
             area.grating(half, (a, b));
         } else {
@@ -816,7 +1001,8 @@ pub(crate) fn clad(v: &mut Volume, design: &Design, shift: IVec3, layout: &Layou
                     let dice = seed.iter().fold(0x811C9DC5u32, |h, n| (h ^ *n as u32).wrapping_mul(0x01000193) ^ h >> 15);
                     // The seam between two tiles is at the first cell of the second.
                     let mid = middle(t) + far * (TILE / 2) + out * HALF;
-                    Area { v, mid, u, w, out, size: [long * 32, high * 32], dice }.finish();
+                    let set = crate::style::all()[design.style as usize].set;
+                    Area { v, mid, u, w, out, size: [long * 32, high * 32], dice, new: Vec::new() }.finish(set);
                 }
             }
         }
@@ -856,7 +1042,7 @@ fn gratings(v: &mut Volume, plan: &Plan, faces: &[(IVec3, IVec3)], seed: u32) ->
         let long = own.len() as i32;
         let mid = middle(own[0]) + u * ((long - 1) * (TILE / 2)) + out * HALF;
         let size = [long * 32, 32];
-        if let Some(at) = (Area { v, mid, u, w, out, size, dice }).grate() {
+        if let Some(at) = (Area { v, mid, u, w, out, size, dice, new: Vec::new() }).grate() {
             used.extend(own.iter().map(|o| (*o, out)));
             *count += 1;
             done.push(Vent { mid, u, w, out, size, dice, at });

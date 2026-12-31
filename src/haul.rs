@@ -6,7 +6,7 @@ use crate::{
     fracture::Body,
     modules::Shape,
     sim::{Mode, Sim, Tool, DT},
-    Volume, DIM,
+    Volume,
 };
 use glam::{IVec3, Quat, Vec3};
 /// Arm's length, in cells.
@@ -27,6 +27,8 @@ pub const MOUTH: i32 = 56;
 /// seconds that takes.
 const CATCH: f32 = 1.2;
 const SETTLE: f32 = 0.5;
+/// Contacts to look into that are worth several threads.
+const CROWD: usize = 96;
 /// How a crew member has hold of a piece: which one, and where its middle is and
 /// how it is turned as they see it.
 #[derive(Clone, Copy, Debug)]
@@ -119,7 +121,8 @@ fn touch(
 ) -> Option<(Vec3, Vec3, f32)> {
     let (mut sum, mut n, mut out) = (Vec3::ZERO, 0, Vec3::ZERO);
     for p in points {
-        let c = p.floor().as_ivec3();
+        // Exact everywhere, and unlike the one in glam a single instruction.
+        let c = IVec3::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
         if !solid(c) {
             continue;
         }
@@ -150,13 +153,17 @@ fn touch(
         .unwrap_or(8);
     Some((at, out, deep as f32))
 }
+/// The same as `share`, but only on several threads if there is enough to do to make up
+/// for starting them. The results are the same either way.
+fn spread<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    match all.len() < CROWD {
+        true => all.iter().map(work).collect(),
+        false => crate::cladding::share(all, work),
+    }
+}
 /// A piece against a hull.
 fn against(b: &Body, hull: &Volume, f: &Flight) -> Option<Touch> {
     let (center, turn) = b.seen(f);
-    let far = b.radius() * 20.;
-    if center.cmplt(Vec3::splat(-far)).any() || center.cmpgt(DIM.as_vec3() + far).any() {
-        return None;
-    }
     let points = b.skin.iter().map(|s| center + turn * *s);
     let (at, out, deep) = touch(points, |c| hull.get(c) != 0, center)?;
     Some(Touch {
@@ -202,6 +209,45 @@ impl Sim {
         }
         let f = &mut self.flight;
         f.omega += f.attitude * (inverse * (f.attitude.inverse() * twist));
+    }
+    /// Loose pieces on a line from one place in space to another, nearest first: how far
+    /// along in cells, which one, and where and which way in its own axes. Pieces that are
+    /// clamped to a ship and drones do not count.
+    pub(crate) fn pieces_on(&self, from: Vec3, to: Vec3) -> Vec<(f32, u32, Vec3, Vec3)> {
+        let (far, d) = (from.distance(to), (to - from).normalize_or_zero());
+        let mut all = Vec::new();
+        for b in self.debris.bodies.iter().filter(|b| b.rest.is_none() && !b.drone) {
+            let off = b.pos - from;
+            if (off - d * off.dot(d).clamp(0., far)).length() > b.radius() {
+                continue;
+            }
+            let (o, way) = (b.back(from), b.rotation.inverse() * d);
+            if let Some(at) = self.debris.pick(b, o, way, far * 20.) {
+                all.push((at.distance(o), b.id, at, way));
+            }
+        }
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all
+    }
+    /// Something hits a loose piece at a place in space, in kN s. It turns if that is off
+    /// its middle. Small ones are torn through rather than taken along.
+    pub(crate) fn knock(&mut self, id: u32, at: Vec3, kick: Vec3) {
+        let Some(i) = self.debris.find(id) else { return };
+        let b = &mut self.debris.bodies[i];
+        let kick = kick.clamp_length_max(b.mass() * 12.);
+        b.push(kick, (at - b.pos).cross(kick));
+    }
+    /// An explosion pushes the loose pieces around it, by the side that faces it. `most` is
+    /// the change of speed close by in m/s, and `heavy` the most push in kN s.
+    pub(crate) fn blow(&mut self, at: Vec3, most: f32, heavy: f32) {
+        for b in self.debris.bodies.iter_mut().filter(|b| b.rest.is_none()) {
+            let off = b.pos - at;
+            let way = off.normalize_or_zero();
+            let speed = most / (1. + off.length_squared() * 0.1);
+            let kick = way * (speed * b.mass()).min(heavy);
+            let side = b.rotation * (b.size.as_vec3() * 0.025 * (b.rotation.inverse() * -way));
+            b.push(kick, side.cross(kick));
+        }
     }
     /// First thing a cutter or a gripper meets: either ship, or a loose piece.
     pub fn reach(&self, o: Vec3, d: Vec3, far: f32) -> Option<Strike> {
@@ -546,14 +592,22 @@ impl Sim {
     }
     /// Pieces against this ship.
     fn bump_hull(&mut self) {
-        for i in 0..self.debris.bodies.len() {
+        let (lo, hi) = self.girth;
+        let f = &self.flight;
+        let back = f.attitude.inverse();
+        let close = |b: &Body| {
+            let center = f.pivot + back * (b.pos - f.pos) * 20.;
+            let far = b.radius() * 20.;
+            b.rest.is_none() && center.distance_squared(center.clamp(lo, hi.max(lo))) <= far * far
+        };
+        let all = self.debris.bodies.iter().enumerate();
+        let near: Vec<usize> = all.filter(|(_, b)| close(b)).map(|(i, _)| i).collect();
+        // Where each of them touches depends on none of the others.
+        let bodies = &self.debris.bodies;
+        let met = spread(&near, |i| against(&bodies[*i], &self.hull, f));
+        for (i, t) in near.into_iter().zip(met) {
+            let Some(t) = t else { continue };
             let b = &self.debris.bodies[i];
-            if b.rest.is_some() {
-                continue;
-            }
-            let Some(t) = against(b, &self.hull, &self.flight) else {
-                continue;
-            };
             let rush = b.drift(t.at) - self.drift(t.at);
             let (mass, inertia) = (b.mass().max(0.01), b.inertia());
             let arm = t.at - b.pos;
@@ -569,25 +623,23 @@ impl Sim {
     }
     /// Pieces against each other.
     fn bump_pieces(&mut self) {
-        let n = self.debris.bodies.len();
-        for i in 0..n {
-            for j in i + 1..n {
-                let (a, b) = (&self.debris.bodies[i], &self.debris.bodies[j]);
-                let fixed = (a.rest.is_some(), b.rest.is_some());
-                if fixed == (true, true) || a.pos.distance(b.pos) > a.radius() + b.radius() {
-                    continue;
-                }
-                // The smaller one's points against the larger one's cells.
-                let (k, m) = if a.cells < b.cells { (i, j) } else { (j, i) };
+        let debris = &self.debris;
+        let near = debris.near();
+        // All of them as they are now, so that it makes no difference who is first.
+        let met = spread(&near, |&(i, j)| {
+            let (a, b) = (&debris.bodies[i], &debris.bodies[j]);
+            // The smaller one's points against the larger one's cells.
+            let (k, m) = if a.cells < b.cells { (i, j) } else { (j, i) };
+            let (a, b) = (&debris.bodies[k], &debris.bodies[m]);
+            let turn = (b.rotation.inverse() * a.rotation).normalize();
+            let center = b.back(a.pos);
+            let points = a.skin.iter().map(|s| center + turn * *s);
+            let (at, out, deep) = touch(points, |c| debris.cell(b, c) != 0, center)?;
+            Some((k, m, b.point(at), b.rotation * out, deep))
+        });
+        {
+            for (k, m, at, out, deep) in met.into_iter().flatten() {
                 let (a, b) = (&self.debris.bodies[k], &self.debris.bodies[m]);
-                let turn = (b.rotation.inverse() * a.rotation).normalize();
-                let center = b.back(a.pos);
-                let points = a.skin.iter().map(|s| center + turn * *s);
-                let solid = |c: IVec3| self.debris.cell(b, c) != 0;
-                let Some((at, out, deep)) = touch(points, solid, center) else {
-                    continue;
-                };
-                let (at, out) = (b.point(at), b.rotation * out);
                 let give = |b: &Body| {
                     if b.rest.is_some() {
                         return 0.;

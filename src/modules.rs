@@ -598,6 +598,8 @@ pub struct ItemSpec {
     /// A suit tool, which goes on the belt when taken.
     pub tool: Option<crate::sim::Tool>,
 }
+/// The group of parts that only stations have. Just the workshop offers them.
+pub const STATION: &str = "STATION";
 /// What a magazine can be stocked with, by item id.
 pub const CASES: [&str; KINDS] = ["SLUGS", "SHELLS", "TORPEDO", "HEAVY_SHELL"];
 pub const KINDS: usize = 4;
@@ -786,17 +788,16 @@ fn stats(table: &HashMap<String, f32>, start: Stats) -> Result<Stats, String> {
 }
 fn build(raw: Raw) -> Result<Spec, String> {
     let size = IVec3::from(raw.size);
-    if size.cmplt(IVec3::ONE).any() || size.element_product() > 32 {
+    if size.cmplt(IVec3::ONE).any() || size.element_product() > 48 {
         return Err("size must be 1 or more each way".into());
     }
     let hangar = raw.shape == Shape::Hangar;
     if size != IVec3::ONE && !hangar && !matches!(raw.shape, Shape::Room | Shape::Tube | Shape::Works) {
         return Err("only rooms, tubes, hangars and works can cover several tiles".into());
     }
-    // The edges of a tall room have a gallery, so there has to be a middle.
-    let hall = raw.shape == Shape::Room && size.y == 2 && size.x > 2 && size.z > 2;
+    let hall = raw.shape == Shape::Room && (2..=4).contains(&size.y) && size.x > 2 && size.z > 2;
     if size.y != 1 && !hangar && !hall && raw.shape != Shape::Works {
-        return Err("modules are one deck high, or two for rooms of 3 by 3 and up".into());
+        return Err("modules are one tile high, or up to four for rooms of 3 by 3 and up".into());
     }
     if raw.id.is_empty()
         || raw
@@ -1250,7 +1251,7 @@ impl Catalog {
                 Err(e) => errors.push(format!("{file}: {id}: {e}")),
             }
         }
-        groups.retain(|g| specs.iter().any(|s: &Spec| s.group == *g && !s.retired));
+        groups.retain(|g| specs.iter().any(|s: &Spec| s.group == *g && (!s.retired || *g == STATION)));
         Self {
             specs,
             items,

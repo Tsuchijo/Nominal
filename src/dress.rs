@@ -15,13 +15,13 @@ use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Look {
     Classic,
-    Cassette,
+    Main,
 }
 pub const LOOKS: [(&str, Look); 2] = [
     ("classic", Look::Classic),
-    ("cassette", Look::Cassette),
+    ("main", Look::Main),
 ];
-static CHOSEN: AtomicU8 = AtomicU8::new(Look::Cassette as u8);
+static CHOSEN: AtomicU8 = AtomicU8::new(Look::Main as u8);
 /// Before any ship is built. Everybody in a game needs the same one, since the
 /// relief is made of real cells.
 pub fn choose(name: &str) -> bool {
@@ -144,11 +144,11 @@ impl Dresser<'_> {
         }
         match self.look {
             Look::Classic => {}
-            Look::Cassette => self.cassette(&s, old),
+            Look::Main => self.fit_out(&s, old),
         }
     }
     /// Padded walls, and boxes on the ceiling.
-    fn cassette(&mut self, s: &Wide, old: u8) {
+    fn fit_out(&mut self, s: &Wide, old: u8) {
         let v = &mut *self.v;
         if s.side != Side::Skin {
             let edge = s.a.abs() >= 27;
@@ -186,9 +186,9 @@ pub(crate) fn dress(v: &mut Volume, design: &Design, shift: IVec3, layout: Optio
         _ => paint(v, &shell(design, shift)),
     }
 }
-/// What the cassette look plans ahead, once the modules of a hull are done.
+/// What the main look plans ahead, once the modules of a hull are done.
 pub(crate) fn layout(v: &Volume, design: &Design, shift: IVec3) -> Option<Arc<Layout>> {
-    (look() == Look::Cassette).then(|| crate::cladding::layout(v, design, shift))
+    (look() == Look::Main).then(|| crate::cladding::layout(v, design, shift))
 }
 pub(crate) fn paint(v: &mut Volume, spots: &[Spot]) {
     let mut d = Dresser { v, look: look() };

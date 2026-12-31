@@ -389,11 +389,8 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         let (style, text) = match *line {
             Line::Group(g) => {
                 let name = catalog().groups[g];
-                let n = catalog()
-                    .specs
-                    .iter()
-                    .filter(|m| m.group == name && !m.retired)
-                    .count();
+                let all = &catalog().specs;
+                let n = (0..all.len()).filter(|&i| all[i].group == name && e.offers(i)).count();
                 let open = e.search.is_empty() && g == e.open;
                 let mark = if open { '-' } else { '+' };
                 (1, format!(" {mark} {name:15}{n:>4} "))
@@ -668,7 +665,8 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
         }
     }
     let ready = ready.is_ok();
-    for (x, y, label, act) in editor::BUTTONS {
+    let more = editor::LOOKS.into_iter().filter(|_| e.workshop);
+    for (x, y, label, act) in editor::BUTTONS.into_iter().chain(more) {
         let style = match act {
             editor::Act::Launch if ready => 3,
             editor::Act::Inspect if e.inspect => 3,

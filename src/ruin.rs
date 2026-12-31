@@ -5,7 +5,7 @@ use crate::{
     modules::System,
     parts::TILE,
     sim::Sim,
-    torpedo::{noise, Flash, Frag},
+    torpedo::{noise, Frag},
     tune::*,
 };
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -99,13 +99,16 @@ impl Sim {
     }
     /// Blow apart whatever is due without waiting.
     pub fn fracture_now(&mut self) {
-        self.fall_apart();
+        self.fall_apart(usize::MAX);
+        self.falling.clear();
         self.fracture();
     }
-    /// Blow apart every module that has had enough. Runs with the search for
-    /// loose pieces.
-    pub(crate) fn fall_apart(&mut self) -> Vec<&'static str> {
-        let mut names = Vec::new();
+    /// Blow apart modules that have had enough, up to so many rooms with all that is in
+    /// them. Runs before the search for loose pieces. True once none are left. What went
+    /// is in Sim::falling.
+    pub(crate) fn fall_apart(&mut self, most: usize) -> bool {
+        let _t = crate::watch::time(crate::watch::Part::Ruin);
+        let mut rooms = 0;
         // Equipment goes along with the room it is bolted to.
         for i in 0..self.ship.pods.len() {
             let host = self.ship.pods[i].host;
@@ -114,14 +117,27 @@ impl Sim {
             p.doomed = (p.doomed || gone) && !p.wrecked;
         }
         for i in 0..self.ship.pods.len() {
-            if self.ship.pods[i].doomed {
-                if self.ship.pods[i].bounds.is_none() {
-                    names.push(self.ship.pods[i].spec.name);
+            if !self.ship.pods[i].doomed || self.ship.pods[i].bounds.is_some() {
+                continue;
+            }
+            if rooms == most {
+                return false;
+            }
+            rooms += 1;
+            self.falling.push(self.ship.pods[i].spec.name);
+            self.demolish(i);
+            for g in 0..self.ship.pods.len() {
+                if self.ship.pods[g].host == Some(i) && self.ship.pods[g].doomed {
+                    self.demolish(g);
                 }
+            }
+        }
+        for i in 0..self.ship.pods.len() {
+            if self.ship.pods[i].doomed {
                 self.demolish(i);
             }
         }
-        names
+        true
     }
     fn demolish(&mut self, i: usize) {
         let p = &mut self.ship.pods[i];
@@ -174,6 +190,10 @@ impl Sim {
             }
         }
         self.unhinge(&whole);
+        let last = self.newest();
+        if gear.is_none() {
+            self.reeling = self.reeling.max(3.);
+        }
         for (k, (lo, hi, out)) in boxes.into_iter().enumerate() {
             let slot = self.slot;
             let free =
@@ -188,32 +208,35 @@ impl Sim {
                 b.spin += loose.yzx() * 0.9;
                 // Furniture comes apart by itself.
                 b.cracked = crate::sim::DT;
+                b.apart = crate::fracture::BURST;
             }
             if !free {
-                self.hull.rect(lo.into(), hi.into(), 0);
+                self.hull.clear(lo, hi);
             }
         }
+        self.recoil(last);
         // There is nothing left to rebuild it from.
         for (lo, hi) in whole {
             for z in lo.z..=hi.z {
                 for y in lo.y..=hi.y {
-                    for x in lo.x..=hi.x {
-                        self.blueprint[crate::index(IVec3::new(x, y, z))] = 0;
+                    let mut x = lo.x;
+                    while x <= hi.x {
+                        // To the end of the brick, since cells are in order that far.
+                        let end = (x | 7).min(hi.x);
+                        let at = crate::index(IVec3::new(x, y, z));
+                        let row = &mut self.blueprint[at..=at + (end - x) as usize];
+                        // Writing to what is empty would only take up memory.
+                        if row.iter().any(|m| *m != 0) {
+                            row.fill(0);
+                        }
+                        x = end + 1;
                     }
                 }
             }
         }
         let at = self.global(center);
-        for (life, size, hot) in [(0.9, 2.6, true), (0.2, 5., false)] {
-            self.ordnance.flashes.push(Flash {
-                a: at,
-                b: at,
-                age: 0.,
-                life,
-                size: size * bang.min(1.3),
-                hot,
-            });
-        }
+        let by = if gear.is_none() { "ROOM" } else { "GEAR" };
+        self.burst("blast", by, at, self.flight.attitude * normal.as_vec3(), self.drift(at), bang.min(1.3));
         self.concuss(center, 45. * bang, 1.5 * bang, "AN EXPLODING SHIP");
         if gear.is_none() {
             for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
