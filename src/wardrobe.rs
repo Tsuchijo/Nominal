@@ -11,8 +11,12 @@ const FUR: [&str; FURS as usize] = ["RED", "ORANGE", "BROWN", "GREY", "BLACK", "
 const SHADES: [&str; 3] = ["DARK", "MEDIUM", "LIGHT"];
 pub const HAIR: [&str; crate::figure::HAIRS as usize] =
     ["CREST", "MOHAWK", "SWEPT", "PONYTAIL", "TOPKNOT", "MANE", "CURLS", "SHORT"];
-/// What kind of animal somebody is.
-pub const KINDS: [&str; 2] = ["FOX", "CAT"];
+/// What synths have for fur, and for hair.
+const SCALES: [&str; FURS as usize] = ["GREEN", "TEAL", "BROWN", "GREY", "BLACK", "WHITE"];
+const CRESTS: [&str; crate::figure::CRESTS as usize] = ["FINS", "SPINES", "ANTENNA", "BARE"];
+/// What kind of animal somebody is, or a synth, who is only partly one.
+pub const KINDS: [&str; 3] = ["FOX", "CAT", "SYNTH"];
+const SYNTH: u8 = crate::figure::SYNTH / crate::figure::CAT;
 pub const EYES: [&str; 8] = ["YELLOW", "AMBER", "GREEN", "BLUE", "BROWN", "PINK", "VIOLET", "GREY"];
 pub const SUITS: [&str; 8] = ["ORANGE", "BLUE", "GREEN", "YELLOW", "RED", "PURPLE", "PINK", "WHITE"];
 /// Farthest that somebody sees themselves from, in cells, and what is close.
@@ -42,7 +46,8 @@ impl Look {
             eyes: 0,
             suit: (crate::figure::fur(seed, 1) as usize % SUITS.len()) as u8,
             hair: crate::figure::hair_of(seed, 0),
-            kind: (crate::figure::fur(seed, 2) as usize % KINDS.len()) as u8,
+            // Nobody has to look after a battery without having asked for it.
+            kind: (crate::figure::fur(seed, 2) % 2) as u8,
         }
     }
     /// The hair together with the kind of head it is on, as figure.rs has it.
@@ -60,17 +65,28 @@ impl Look {
             && (eyes as usize) < EYES.len()
             && (suit as usize) < SUITS.len()
             && (hair as usize) < HAIR.len()
-            && (kind as usize) < KINDS.len();
+            && (kind as usize) < KINDS.len()
+            && (kind != SYNTH || (hair as usize) < CRESTS.len());
         good.then_some(Self { fur, eyes, suit, hair, kind })
+    }
+    pub fn synth(self) -> bool {
+        self.kind == SYNTH
+    }
+    /// The number of the fur in trace.wgsl, which has more colors for scales.
+    pub fn coat(self) -> u32 {
+        let more = self.synth() && self.fur < 6;
+        self.fur as u32 + if more { 3 * FURS } else { 0 }
     }
     /// What there is to choose, and what is chosen.
     pub fn rows(self) -> [(&'static str, &'static str); 6] {
+        let (color, hair) = (self.fur as usize / 3, self.hair as usize);
+        let synth = self.synth();
         [
             ("KIND", KINDS[self.kind as usize]),
-            ("FUR", FUR[self.fur as usize / 3]),
+            if synth { ("SCALES", SCALES[color]) } else { ("FUR", FUR[color]) },
             ("SHADE", SHADES[self.fur as usize % 3]),
-            ("HAIR", HAIR[self.hair as usize]),
-            ("EYES", EYES[self.eyes as usize]),
+            if synth { ("CREST", CRESTS[hair]) } else { ("HAIR", HAIR[hair]) },
+            (if synth { "SCREEN" } else { "EYES" }, EYES[self.eyes as usize]),
             ("SUIT", SUITS[self.suit as usize]),
         ]
     }
@@ -78,10 +94,15 @@ impl Look {
         let around = |n: u8, all: usize| (n + 1) % all as u8;
         let (color, shade) = (self.fur / 3, self.fur % 3);
         match row {
-            0 => self.kind = around(self.kind, KINDS.len()),
+            0 => {
+                self.kind = around(self.kind, KINDS.len());
+                if self.synth() {
+                    self.hair %= CRESTS.len() as u8;
+                }
+            }
             1 => self.fur = 3 * around(color, FUR.len()) + shade,
             2 => self.fur = 3 * color + around(shade, 3),
-            3 => self.hair = around(self.hair, HAIR.len()),
+            3 => self.hair = around(self.hair, if self.synth() { CRESTS.len() } else { HAIR.len() }),
             4 => self.eyes = around(self.eyes, EYES.len()),
             5 => self.suit = around(self.suit, SUITS.len()),
             _ => {}

@@ -1622,7 +1622,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let low = p < 0.15;
                 h.line(2, 51, if low { 2 } else { 4 }, &format!(" AIR {p:.2} ATM   {} % ", s.air_share(p)));
             }
-            if s.crew.suited {
+            if s.synth() {
+                let (left, all) = (s.crew.charge, nominal::locker::CHARGE);
+                let filling = s.powered();
+                if left < all || !filling {
+                    let t = left.ceil() as u32;
+                    let style = if filling { 3 } else if left <= nominal::locker::RESERVE { 2 } else { 4 };
+                    let more = if filling { "  CHARGING " } else { "" };
+                    h.line(2, 47, style, &format!(" BATTERY {}:{:02} {more}", t / 60, t % 60));
+                }
+            } else if s.crew.suited {
                 let t = s.crew.tank.ceil() as u32;
                 let low = s.crew.tank <= nominal::locker::RESERVE;
                 let filling = s.at_oxygen() && s.crew.tank < nominal::locker::TANK;
@@ -1965,7 +1974,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.bar(what, w.t / all, Some(all - w.t));
     }
     if let Some(left) = s.crew.left() {
-        let what = if s.breathable() || s.crew.suited && s.crew.tank > 0. {
+        let what = if s.synth() {
+            if s.crew.charge > 0. { "STARTING UP" } else { "NO POWER" }
+        } else if s.breathable() || s.crew.suited && s.crew.tank > 0. {
             "CATCHING YOUR BREATH"
         } else {
             "NO AIR"

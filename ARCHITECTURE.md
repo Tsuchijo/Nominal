@@ -78,7 +78,7 @@ Ship::step_drives starts the engines and turns their generators. Pod::start and 
 
 airlock.rs runs the pressure switch in every pod with an airlock or cargo door fixture, and the others that yard.rs finds a place for outside each of its hatches. Its state sits in Cabin::locks, and Cabin::held keeps life support out while it is in use. Cabin::blows says when a lock empties straight into space. That goes by Settings::rush and blast instead of the sizes of holes, and Cabin::blast is the push on whatever is in the way, inside and out. Sim::step_lamps paints the lamps on hatches, materials 247 and 248, and Cabin::airy has the switches show the same.
 
-locker.rs holds the crew member's suit, the change timer, its oxygen and the time spent without air. This belongs to the crew rather than a ship, so it is not swapped when boarding. Suits that nobody wears are in Pod::suits, one for each of Mount::racks, and Game::hung draws them. Sim::regenerate brings the dead back at a station.
+locker.rs holds the crew member's suit, the change timer, its oxygen and the time spent without air. This belongs to the crew rather than a ship, so it is not swapped when boarding. Suits that nobody wears are in Pod::suits, one for each of Mount::racks, and Game::hung draws them. A synth has Crew::charge in place of oxygen: Sim::step_charge fills it wherever Sim::powered says so. What somebody is comes from their Look, which is part of the shared game, so both computers go by the same rules. Sim::regenerate brings the dead back at a station.
 
 ## Combat
 

@@ -61,7 +61,7 @@ struct Game {
     /// Where the tools of the surgeons are.
     tools: std::collections::HashMap<(usize, usize), Vec3>,
     /// What everybody that was seen wears, for arms and legs that came off them.
-    coats: std::collections::HashMap<usize, (Livery, u32)>,
+    coats: std::collections::HashMap<usize, (Livery, u32, u8)>,
     /// Stand-ins for the people who are there, in test pictures.
     lineup: Vec<Posed>,
     /// The style of each piece of wreckage, by its number, from the ship it was part of.
@@ -447,7 +447,7 @@ impl Game {
                 Some((part, at, turn)) => {
                     use nominal::body::Part::{LeftArm, LeftLeg, RightArm};
                     let (arm, left) = (matches!(part, LeftArm | RightArm), matches!(part, LeftArm | LeftLeg));
-                    let all = figure::stray(arm, left, at, turn, p.act.suited, p.grain);
+                    let all = figure::stray(arm, left, at, turn, p.act.suited, p.grain, p.act.hair / figure::CAT);
                     all.into_iter().enumerate().map(|(k, p)| (p, if k == 0 { 14. } else { 3. })).collect()
                 }
                 None => whole.collect(),
@@ -471,8 +471,11 @@ impl Game {
             let visor = suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
-            let count = parts.len() as f32 + 0.9 * p.act.shut;
-            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * (p.act.hair / figure::CAT) as u32) as f32, visor, fine));
+            // All the way is for somebody who is out, which the screen of a synth shows.
+            let out = p.act.limp && p.act.shut >= 1.;
+            let count = parts.len() as f32 + 0.9 * p.act.shut + if out { 0.09 } else { 0. };
+            let kin = p.act.hair / figure::CAT;
+            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * kin as u32) as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
@@ -480,7 +483,7 @@ impl Game {
             // No face or badge goes with arms alone, so those are put out of sight.
             let face = p.frame.eye + Vec3::Y * if p.arms || p.stray.is_some() { 1e4 } else { 0. };
             put(4, face.extend(p.name.len().min(16) as f32));
-            put(6, p.act.gaze.extend((p.act.hair == figure::EMPTY) as u8 as f32));
+            put(6, p.act.gaze.extend((p.act.hair % figure::CAT == figure::EMPTY) as u8 as f32));
             for (k, b) in p.name.bytes().take(16).enumerate() {
                 a[5][k / 4] |= (b.to_ascii_uppercase() as u32) << (8 * (k % 4));
             }
@@ -498,8 +501,8 @@ impl Game {
         all.sort_by(|a, b| a.1.distance(eye).total_cmp(&b.1.distance(eye)));
         all.truncate(STRAYS);
         let one = |(b, at, turn): (&nominal::limbs::Limb, Vec3, glam::Quat)| {
-            let (livery, fur) = *self.coats.get(&b.who)?;
-            let act = Act { suited: b.suited, limp: true, ..Default::default() };
+            let (livery, fur, hair) = *self.coats.get(&b.who)?;
+            let act = Act { suited: b.suited, limp: true, hair, ..Default::default() };
             let frame = nominal::body::Frame { eye: at, trunk: turn, legs: turn };
             Some(Posed { arms: false, frame, head: turn, act, livery, grain: figure::grain(), fur, eyes: 0, name: "", stray: Some((b.part, at, turn)) })
         };
@@ -514,6 +517,7 @@ impl Game {
             let own = nominal::body::Frame { trunk: rack.turn, legs: rack.turn, ..own };
             let frame = link.map_or(own, |l| own.moved(l, true));
             let livery = Livery::Crew(suit.color);
+            let act = Act { hair: figure::EMPTY + if suit.synth { figure::SYNTH } else { 0 }, ..act };
             Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, name: "", stray: None }
         };
         let mut out = Vec::new();
@@ -985,12 +989,12 @@ impl Game {
             };
             let id = m.id as u32;
             let fur = match (known, f) {
-                _ if m.look.is_some() && f.is_none() => m.look.unwrap().fur as u32,
+                _ if m.look.is_some() && f.is_none() => m.look.unwrap().coat(),
                 (Some(name), _) => figure::fur_of_name(name),
                 (_, Some(f)) => figure::fur(seed ^ f.uid.wrapping_mul(7919), id),
                 _ => figure::fur_of_player(seed, id),
             };
-            coats.insert(m.id, (livery, fur));
+            coats.insert(m.id, (livery, fur, hair));
             let eyes = m.look.filter(|_| f.is_none()).map_or(0, |l| l.eyes as u32);
             let name = match livery {
                 Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
@@ -4545,7 +4549,7 @@ fn custom_view(
             }
             if view.ends_with("own") {
                 s.act(nominal::coop::Action::Wear([4, 2, 1, 0]));
-                s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100. });
+                s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100., synth: false });
             }
             if view.ends_with("use") {
                 let log = |s: &Sim, what| eprintln!("{what}: suited {} rack {:?} message {}", s.crew.suited, s.ship.pods[pod].suits[k], s.message);

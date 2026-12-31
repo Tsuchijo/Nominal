@@ -583,6 +583,16 @@ fn expression(i:u32,p:vec3f,m:u32)->u32{
     let mood=handles.people[i].ahead.w;
     let open=min(1.,fract(handles.people[i].info.z)/.4);
     let a=abs(p.x);let back=max(0.,4.1+p.z);
+    if(synthetic(i)){
+        // A long jaw that drops at the front, with small teeth.
+        if(p.z>-.6){return m;}
+        if(p.z<-5.95&&abs(a-.75)<.2&&abs(p.y+1.45)<.13){return 10u;}
+        let top=-2.42+.1*sin(p.z*2.1+a);let drop=.62*open*min(1.,(-.6-p.z)/3.);
+        if(p.y>top+.05||p.y<top-.06-drop){return m;}
+        if(drop<.05||p.y>top-.05){return 10u;}
+        let along=select(p.z,p.x,p.z<-5.95);
+        return select(13u,5u,top-p.y<.34*abs(fract(along*1.5)-.5)*2.);
+    }
     // The corners go back and up the cheeks when it opens or snarls.
     let far=1.35+min(1.5,1.3*open+.9*max(0.,mood));
     let cat=feline(i);
@@ -625,6 +635,7 @@ fn opening(u:vec3f,shut:f32,mood:f32,focus:f32)->vec3f{
 var<private> eye_seen:u32=0u;
 fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     var best=vec4f(0.,0.,0.,most);
+    if(synthetic(i)){return screen_at(i,o,d,most);}
     let info=handles.people[i].info;
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
     let gaze=handles.people[i].gaze;
@@ -764,6 +775,52 @@ fn clad(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
     return 2000u+64u*(k%16u)+1024u*((k/16u)%32u);
 }
+// Whether somebody is a synth.
+fn synthetic(i:u32)->bool{return (u32(handles.people[i].info.y)&8192u)!=0u;}
+// Whether they have a helmet on. No suit of a synth has one.
+fn helmeted(i:u32)->bool{return handles.people[i].info.z>.5&&!synthetic(i);}
+// What a piece is made of: `m` is the ink of figure.rs. What glows has the color of eyes.
+fn inked_as(i:u32,m:u32)->u32{return select(clad(i),gaze(i),m==26u||m==3u||m==12u)+m;}
+// Whether a pixel of the screen that a synth has for eyes is lit: 16 across and 7 up.
+fn screen_face(i:u32,at:vec2f)->bool{
+    let person=handles.people[i];
+    let shut=fract(person.info.x)/.9;let mood=person.ahead.w;
+    let open=min(1.,fract(person.info.z)/.4);
+    // A line that jumps while they speak.
+    if(at.y<.5){return open>.08&&abs(at.x-7.5)<1.+4.*open;}
+    let x=at.x-clamp(round(person.gaze.x*7.),-2.,2.);
+    let y=at.y-clamp(round(person.gaze.y*4.),-1.,1.);
+    let a=abs(x-7.5);
+    // Out: crosses.
+    if(shut>1.04){return a>2.&&a<7.&&abs(abs(a-4.5)-abs(y-3.))<.1&&y>0.;}
+    if(y<.5||y>5.5||a<2.||a>7.){return false;}
+    if(shut>.6){return y>1.5&&y<2.5&&a<6.;}
+    // Pinched together in pain.
+    if(mood<-.35){let e=a-2.5-abs(y-3.)*1.;return e>-.1&&e<1.1;}
+    if(a>6.){return false;}
+    if(shut>.2&&y>3.5){return false;}
+    // Slanted down to the middle in anger.
+    if(mood>.35){return y<=2.6+(a-2.5)*.8&&y>.5;}
+    if(person.gaze.z>.5){return y>1.5&&y<4.5;}
+    return !((a<3.||a>5.)&&(y<1.5||y>4.5));
+}
+const SCREEN_AT=vec3f(0.,.55,-2.75);
+const SCREEN=vec3f(3.5,1.6,.5);
+fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
+    let hit=slab(o-SCREEN_AT,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-SCREEN,SCREEN);
+    if(hit.w<=0.||hit.w>=most){return vec4f(0.,0.,0.,most);}
+    eye_seen=4u;
+    if(hit.z<-.5){
+        let p=(o+d*hit.w-SCREEN_AT).xy/.4125+vec2f(8.,3.5);
+        if(all(p>vec2f(0.))&&all(p<vec2f(16.,7.))){
+            // Thin gaps between the pixels, as long as one is close enough for them.
+            let f=abs(fract(p)-.5);
+            let gap=pixel<.07&&max(f.x,f.y)>.43;
+            eye_seen=select(27u,26u,screen_face(i,floor(p))&&!gap);
+        }
+    }
+    return hit;
+}
 // Whether somebody is a cat.
 fn feline(i:u32)->bool{return (u32(handles.people[i].info.y)&4096u)!=0u;}
 // The same for eyes, whose color takes the place of the fur.
@@ -797,7 +854,7 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
         if(handles.people[i].gaze.w<.5){eye=eyeballs(i,in_head(i,o),turn(vec4f(-turned.xyz,turned.w),d),h.t);}
         if(eye.w<h.t){
             let n=turn(turned,eye.xyz);
-            h=Hit(o+eye.w*d+n*.02,n,select(clad(i),gaze(i),eye_seen==3u||eye_seen==12u)+eye_seen+select(0u,32u,info.z>.5),eye.w,0u);
+            h=Hit(o+eye.w*d+n*.02,n,inked_as(i,eye_seen)+select(0u,32u,helmeted(i)),eye.w,0u);
         }
         h=plates(i,o,d,h);
         for(var j=0u;j<u32(info.x);j++){
@@ -848,9 +905,9 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                         }
                         if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
                         m=torn(m,hurt,j,p/fine,size.y/fine);
-                        let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||(m>=12u&&m<15u)));
+                        let lamp=select(0u,32u,j==0u&&helmeted(i)&&(m<8u||m==10u||(m>=12u&&m<15u)));
                         let n=turn(q,up);
-                        h=Hit(o+(start+s)*d+n*.08,n,clad(i)+m+lamp,start+s,0u);
+                        h=Hit(o+(start+s)*d+n*.08,n,inked_as(i,m)+lamp,start+s,0u);
                         break;
                     }
                     last=s;
@@ -868,8 +925,8 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                     if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
                     m=torn(m,hurt,j,(vec3f(c)+.5)/fine,size.y/fine);
                     // The helmet has a lamp for the face in it.
-                    let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||(m>=12u&&m<15u)));
-                    h=Hit(o+(start+t)*d,turn(q,n),clad(i)+m+lamp,start+t,0u);break;
+                    let lamp=select(0u,32u,j==0u&&helmeted(i)&&(m<8u||m==10u||(m>=12u&&m<15u)));
+                    h=Hit(o+(start+t)*d,turn(q,n),inked_as(i,m)+lamp,start+t,0u);break;
                 }
                 t=min(next.x,min(next.y,next.z));
                 if(start+t>=far){break;}
@@ -901,14 +958,17 @@ fn coat(m:u32)->vec3f{
     let k=m%32u;let c=(m/64u)%16u;let who=sort_of(c);
     // Red, orange, brown, grey, black and white fur: most of it, paler parts, and brows.
     // These two are var, as naga makes bad SPIR-V when a constant array is looked up twice.
-    var furs=array<vec3f,18>(
+    var furs=array<vec3f,24>(
         vec3f(.4,.1,.035),vec3f(.78,.58,.43),vec3f(.12,.027,.013),
         vec3f(.7,.27,.055),vec3f(.86,.7,.52),vec3f(.2,.065,.018),
         vec3f(.36,.21,.11),vec3f(.7,.54,.38),vec3f(.1,.05,.028),
         vec3f(.23,.235,.25),vec3f(.6,.6,.6),vec3f(.055,.055,.06),
         vec3f(.03,.027,.029),vec3f(.2,.19,.19),vec3f(.11,.1,.1),
-        vec3f(.8,.78,.74),vec3f(.9,.89,.86),vec3f(.3,.27,.25));
-    let f=min(m/3072u,5u);let tone=.72+.35*f32((m/1024u)%3u);
+        vec3f(.8,.78,.74),vec3f(.9,.89,.86),vec3f(.3,.27,.25),
+        // Green and teal, for scales.
+        vec3f(.13,.33,.07),vec3f(.6,.68,.36),vec3f(.03,.1,.03),
+        vec3f(.03,.3,.29),vec3f(.5,.7,.6),vec3f(.008,.075,.09));
+    let f=min(m/3072u,7u);let tone=.72+.35*f32((m/1024u)%3u);
     // Yellow, amber, green, blue, brown, pink, violet and grey eyes, and their rims.
     var eyes=array<vec3f,16>(
         vec3f(.98,.6,.03),vec3f(.8,.34,.015),vec3f(.85,.26,.02),vec3f(.5,.11,.01),
@@ -933,6 +993,8 @@ fn coat(m:u32)->vec3f{
         case 14u:{return furs[3u*f+2u];}
         case 11u:{return vec3f(.95,.16,.36);}
         case 13u:{return vec3f(.11,.022,.024);}
+        case 26u:{return eyes[e];}
+        case 27u:{return vec3f(.01,.013,.017);}
         case 24u:{return vec3f(.36,.012,.012);}
         case 25u:{return vec3f(.07,.012,.012);}
         case 12u:{return eyes[e+1u];}
@@ -954,7 +1016,7 @@ fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
     var c=seen;
     for(var i=0u;i<u32(handles.info.y);i++){
         let info=handles.people[i].info;
-        if(info.z<.5){continue;}
+        if(!helmeted(i)){continue;}
         let ball=handles.people[i].visor;let way=handles.people[i].ahead;
         let to=o-ball.xyz;let b=dot(to,d);
         let inside=b*b-dot(to,to)+ball.w*ball.w;
@@ -1204,6 +1266,7 @@ fn alert(p:vec3f)->f32{
 }
 fn emission(h:Hit)->vec3f{
     let m=h.m;
+    if(m>=2000u&&((m-2000u)&63u)==26u){return coat(m-2000u)*1.15;}
     if(m>=2000u&&((m-2000u)&32u)!=0u){return coat(m-2000u)*vec3f(.27,.255,.23);}
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
     if(m>=89u&&m<100u){

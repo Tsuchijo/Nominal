@@ -397,7 +397,7 @@ impl Sim {
             add(&s.pockets.each_ref().map(|p| p.as_ref().map_or(-1., |p| p.kind as f32)));
             let [a, b] = s.belt.map(|t| t.map_or(0., |t| t as u8 as f32));
             add(&[s.tool as u8 as f32, a, b]);
-            add(&[s.crew.gasping, s.crew.tank, s.crew.suited as u8 as f32]);
+            add(&[s.crew.gasping, s.crew.tank, s.crew.charge, s.crew.suited as u8 as f32]);
             add(&s.crew.health.parts);
             add(&s.crew.health.open.map(|o| o as u8 as f32));
             add(&[s.crew.sealing.map_or(-1., |w| w.t)]);

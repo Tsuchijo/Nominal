@@ -421,7 +421,7 @@ impl Sim {
         if item.spec().heals && self.patient().is_some() {
             return Some(Offer::Heal);
         }
-        if item.spec().oxygen && self.crew.mask < crate::arms::PACK * 0.5 {
+        if item.spec().oxygen && !self.synth() && self.crew.mask < crate::arms::PACK * 0.5 {
             return Some(Offer::Breathe);
         }
         if item.spec().charge && self.aimed_wall().is_some() {
