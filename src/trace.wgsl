@@ -609,8 +609,8 @@ fn jaws(i:u32,p:vec3f,m:u32)->u32{
     if(m==15u&&(p.z>-2.95||p.y>.1)){
         // Behind the muzzle: two long seams on top, one along each side and one across.
         let top=p.y>1.95;let side=!top&&p.z>-2.95;
-        if((!side&&abs(a-1.)<.045)||(p.z>0.&&abs(p.z-2.5)<.045)||(side&&abs(p.y+.45)<.045)){return 4u;}
-        let bolt=vec2f(abs(abs(p.z-2.5)-.7),select(p.y-.4,a-1.6,top));
+        if((!side&&abs(a-1.)<.045)||(p.z>0.&&abs(p.z-3.6)<.045)||(side&&abs(p.y+.62)<.045)){return 4u;}
+        let bolt=vec2f(abs(abs(p.z-3.6)-.7),select(p.y-.4,a-1.6,top));
         return select(m,4u,p.z>0.&&dot(bolt,bolt)<.028);
     }
     if((m!=1u&&m!=2u&&m!=7u&&m!=15u)||p.z>-.05||p.y>.1){return m;}
@@ -840,7 +840,7 @@ fn inked_as(i:u32,m:u32)->u32{
 fn screen_eye(i:u32,at:vec2f,s:f32)->bool{
     let person=handles.people[i];
     let shut=fract(person.info.x)/.9;let mood=person.ahead.w;
-    let x=at.x-5.-s*clamp(round(person.gaze.x*7.),-2.,2.);
+    let x=at.x-5.-s*clamp(round(person.gaze.x*5.),-1.,1.);
     let y=at.y-3.-clamp(round(person.gaze.y*4.),-1.,1.);
     let a=abs(x);let b=abs(y);
     // Out: a cross.
@@ -860,8 +860,8 @@ fn screen_eye(i:u32,at:vec2f,s:f32)->bool{
     // Longer than high, and pointed at the front and the back.
     return a+b<4.5&&a<3.5;
 }
-// The same on top of the head, counted from the middle, to the right and to the back: a line
-// from one eye to the other.
+// The same on the slope in front, counted from the middle, to the right and up: a line from
+// one eye to the other.
 fn screen_top(i:u32,at:vec2f)->bool{
     let person=handles.people[i];
     if(fract(person.info.x)/.9>1.04){return false;}
@@ -875,20 +875,24 @@ fn screen_top(i:u32,at:vec2f)->bool{
     return abs(at.y-round(line))<.1;
 }
 // Pixels are this large, with thin gaps between them for whoever is close enough.
-const SCREEN=.36;
+const SCREEN=.32;
 fn screen_gap(p:vec2f)->bool{
     let f=abs(fract(p)-.5);
     return pixel<.07&&max(f.x,f.y)>.43;
 }
-// As PANEL in figure.rs.
-const PANEL_AT=vec3f(2.5,.75,-1.5);
-const PANEL_TURN=vec2f(.8139,.581);
+// The face on the right side of the glass: its middle, the way it faces, and the ways to the
+// back and up along it. Those are turned by 45 degrees, as all of the screen leans back by
+// as much. figure.rs leaves room for it.
+const PANEL_AT=vec3f(3.18,1.05,-.21);
+const PANEL_OUT=vec3f(.857,.3856,-.3428);
+const PANEL_BACK=vec3f(.5153,-.6063,.6063);
+const PANEL_UP=vec3f(-.0261,.6957,.7178);
 // One block of glass around the head, from one eye over the top to the other: what is
 // behind both faces, below the top and between the front and the back.
 fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
-    let c=PANEL_TURN.x;let s=PANEL_TURN.y;let deep=PANEL_AT.x*c-PANEL_AT.z*s+.2;
-    var planes=array<vec4f,6>(vec4f(c,0.,-s,deep),vec4f(-c,0.,-s,deep),vec4f(0.,1.,0.,2.2),
-        vec4f(0.,-1.,0.,.58),vec4f(0.,0.,-1.,2.92),vec4f(0.,0.,1.,.2));
+    let deep=dot(PANEL_AT,PANEL_OUT);let r=.70711;
+    var planes=array<vec4f,6>(vec4f(PANEL_OUT,deep),vec4f(PANEL_OUT*vec3f(-1.,1.,1.),deep),
+        vec4f(0.,1.,0.,2.2),vec4f(0.,-1.,0.,.1),vec4f(0.,r,-r,2.19),vec4f(0.,-r,r,.41));
     var near=0.;var far=most;var side=6;
     for(var k=0;k<6;k++){
         let n=planes[k].xyz;let gap=planes[k].w-dot(n,o);let way=dot(n,d);
@@ -904,12 +908,12 @@ fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     eye_seen=27u;
     if(side<2){
         let left=select(1.,-1.,side==1);
-        let from_=at-PANEL_AT*vec3f(left,1.,1.);
-        let p=vec2f(dot(from_,vec3f(s*left,0.,c)),from_.y)/SCREEN+vec2f(5.5,3.5);
-        if(all(p>vec2f(0.))&&all(p<vec2f(11.,7.))&&!screen_gap(p)){eye_seen=select(28u,26u,screen_eye(i,floor(p),left));}
-    }else if(side==2){
-        let p=vec2f(at.x,at.z-PANEL_AT.z)/SCREEN+.5;
-        if(abs(p.x-.5)<8.&&abs(p.y-.5)<3.&&!screen_gap(p)){eye_seen=select(28u,26u,screen_top(i,floor(p)));}
+        let from_=at*vec3f(left,1.,1.)-PANEL_AT;
+        let p=vec2f(dot(from_,PANEL_BACK),dot(from_,PANEL_UP))/SCREEN+vec2f(5.5,3.5);
+        if(abs(p.x-5.5)<4.5&&abs(p.y-3.5)<4.5&&!screen_gap(p)){eye_seen=select(28u,26u,screen_eye(i,floor(p),left));}
+    }else if(side==4){
+        let p=vec2f(at.x,(at.y-1.05)/r)/SCREEN+.5;
+        if(abs(p.x-.5)<7.5&&abs(p.y-.5)<4.5&&!screen_gap(p)){eye_seen=select(28u,26u,screen_top(i,floor(p)));}
     }
     return vec4f(planes[side].xyz,near);
 }

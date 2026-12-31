@@ -808,9 +808,6 @@ fn ribbed(y: f32) -> u8 {
 /// How far the nose of a synth points down. All of the head is built at that angle, so
 /// that its long sides are smooth and not in steps.
 const SLANT: f32 = 0.36;
-/// The screen on the right side of that head, in its own axes: the middle of its face, how
-/// far it is turned to the front, and half its length and height. trace.wgsl has the same.
-const PANEL: (Vec3, f32, Vec2) = (Vec3::new(2.5, 0.75, -1.5), 0.62, Vec2::new(1.98, 1.26));
 /// The head of a synth: that of a lizard with a square muzzle. All of the skull is a
 /// machine, with a screen around it, and only the lower jaw and the neck are alive.
 fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
@@ -826,9 +823,9 @@ fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
         }
         1 => {
             let tall = if (p.z.floor() as i32) % 2 == 0 { 4. } else { 3. };
-            (a.x < 1. && (0. ..6.).contains(&p.z) && (0. ..tall).contains(&p.y)).then_some(MARK)
+            (a.x < 1. && (3. ..7.).contains(&p.z) && (0. ..tall).contains(&p.y)).then_some(MARK)
         }
-        2 => boxed(p, [3., 0., 1.], [4., 1., 9.]).then_some(if p.z > 8. { GLOW } else { DARK }),
+        2 => boxed(p, [3., 0., 2.], [4., 1., 9.]).then_some(if p.z > 8. { GLOW } else { DARK }),
         _ => None,
     };
     if there.is_some() {
@@ -839,11 +836,9 @@ fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
     if bar(up, [2.2, -2.4, 1.6], [1.4, -6.2, 3.], 0.7) {
         return Some(ribbed(p.y));
     }
-    // Room for the screens, which stand out a little.
-    let (at, turn, half) = PANEL;
-    let (out, along) = (Vec3::new(turn.cos(), 0., -turn.sin()), Vec3::new(turn.sin(), 0., turn.cos()));
-    let to = a - at;
-    if to.dot(along).abs() < half.x && to.y.abs() < half.y && to.dot(out) > -0.75 {
+    // Room for the screen of trace.wgsl, which leans back at 45 degrees from the muzzle. Its
+    // glass hides the ends of what is left behind it.
+    if p.y > 0. && p.z - p.y < -0.42 {
         return None;
     }
     // A block with a square muzzle, only narrower to the back.
