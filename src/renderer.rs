@@ -490,7 +490,7 @@ impl Gpu {
         let sparks = sparks(&device, format);
         let used = buffers(&[&params, &window, &kept, &fogs]);
         let sparks = (bind(&device, &sparks.get_bind_group_layout(0), used), sparks);
-        let pace = pace::Pace::new(&device, &queue, [width, height], fixed || screen.is_none());
+        let pace = pace::Pace::new(&device, &queue, [width, height], fixed || screen.is_none(), screen.is_some());
         Self {
             pace,
             frame: 0,
@@ -606,6 +606,7 @@ fn tracer_source(compact: bool) -> String {
     let shader = format!(
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
         (styles::file("trace.wgsl", include_str!("trace.wgsl")) + &styles::file("fog.wgsl", include_str!("fog.wgsl")) + heavens::SOURCE)
+            .replace("CLOUD_COUNT", &format!("{}u", fx::CLOUDS))
             .replace("AIR_ROWS", &format!("{}u", fx::AIR_ROWS))
             .replace("GRAIN", &fx::GRAIN.to_string())
             .replace("GUN_ROWS", &(3 * GUNS).to_string())
@@ -821,7 +822,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         let jets = game.jets();
         let Game { fx, sim, streaks, yard, .. } = &mut *game;
         fx.step(sim, still);
-        let rows = fx.rows(sim, &jets);
+        let rows = fx.rows(sim, &jets, (gpu.pace.coarse * 20.).round() / 20.);
         *streaks = rows.quads;
         if yard.is_some() {
             streaks.clear();

@@ -114,17 +114,33 @@ fn flame_color(v:f32,air:f32)->vec3f{
     let blue=select(select(vec3f(.03,.1,.75),vec3f(.12,.4,1.7),v>.3),vec3f(.7,1.3,2.6),v>.62);
     return mix(blue,mix(red,full,smoothstep(.35,.75,air)),smoothstep(.08,.25,air));
 }
+// The ball that all of one thing in `airs` is in, from its first three rows.
+fn around(a:vec4f,b:vec4f,c:vec4f)->vec4f{
+    let kind=u32(b.x);
+    // Jets and plumes are long.
+    if(kind==2u||kind==3u){return vec4f(a.xyz+c.xyz*b.z*.5,b.z*.5+b.y*2.);}
+    // Flames stand off the wall, so the middle of them does as well.
+    // Without much air there is no smoke, which needs the most room.
+    if(kind==4u){
+        if(b.z<.3){return vec4f(a.xyz-c.xyz*(1.+4.*b.y),8.+8.*b.y);}
+        return vec4f(a.xyz-c.xyz*(3.+7.*b.y),9.+10.*b.y);
+    }
+    return a;
+}
 // A fire out of cubes on the grid of the ship, and its smoke. It stands off whatever it
 // sits on, which can be a floor as well as a ceiling, and leans when the ship is pushed.
 fn flames(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
     let size=c[1].y;let air=c[1].z;let seed_=c[1].w;
     let seat=c[2].xyz;let time=c[2].w;let tilt=c[3].xyz;
-    // The ball around all of it is off the wall as well.
-    let r=11.+11.*size;let w=o-c[0].xyz+seat*(3.+7.*size);
+    let ball=around(c[0],c[1],c[2]);let r=ball.w;let w=o-ball.xyz;
     let h=dot(w,d);let q=h*h-dot(w,w)+r*r;
     if(q<=0.){return vec4f(0);}
     let near=max(0.,-h-sqrt(q));let far=min(most,-h+sqrt(q));
     if(far<=near){return vec4f(0);}
+    // Far away its cubes are 2 and then 4 cells large, and the small things are left out.
+    // All of that begins closer by when the GPU has no time, but never the largest ones. Some pixels change first.
+    let apart=length(o-c[0].xyz);let eased=apart*exp2(1.5*airs[0].w);let step_=eased*(.93+.14*rand());
+    let B=select(select(1.,2.,step_>100.),4.,step_>240.&&apart>100.);let fine=B<1.5;
     // Both noises move away from the wall.
     let own=vec3f(seed_,seed_*2.7,seed_*7.1);
     let rise=vec3i(floor(seat*time*13.+own));let drift=vec3i(floor(seat*time*5.4+own.zxy));
@@ -133,46 +149,47 @@ fn flames(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
     // Hardly there at the end. Each cube further back adds less then, so that one still
     // sees cubes and also what is behind them.
     let calm=1.-smoothstep(.05,.3,air);
-    let solid=mix(.2,1.,smoothstep(0.,.8,air));let fade=mix(.45,1.,smoothstep(.1,.85,air));var share=1.;var veil=.36*size*smoothstep(0.,.6,air);
+    let solid=mix(.2,1.,smoothstep(0.,.8,air));let fade=pow(mix(.45,1.,smoothstep(.1,.85,air)),B);var share=1.;
+    var veil=.36*min(size,1.)*smoothstep(.3,.7,air)*(1.-smoothstep(200.,290.,eased));
     let wide=mix(2.5+6.5*size,1.5+4.*size,calm);let tall=mix(3.+8.5*size,2.+6.*size,calm)*mix(.6,1.,max(calm,smoothstep(.2,.8,air)));
     let wild=mix(2.5,.6,calm);
     let dd=select(d,vec3f(1e-5),abs(d)<vec3f(1e-5));
-    let p0=o+dd*near-zero;var cell=floor(p0);let go=sign(dd);let dt=abs(1./dd);
+    let p0=(o+dd*near-zero)/B;var cell=floor(p0);let go=sign(dd);let dt=abs(B/dd);
     var side=select(p0-cell,cell+1.-p0,go>vec3f(0))*dt;var t=0.;var face=vec3f(0);
     var sum=vec3f(0);var clear=1.;
     for(var k=0;k<90;k++){
-        if(near+t>=far-.02||clear<.03){break;}
-        var m=cell+.5-mid;
+        if(near+t>=far-.02||clear<.05){break;}
+        let place=(cell+.5)*B;var m=place-mid;
         let off=3.-dot(m,seat);
-        if(off>-.5){
+        if(off>-.5*B){
             m-=tilt*max(off,0.)*.75;
             let up=3.-dot(m,seat);let flat_=m-seat*dot(m,seat);let lat=length(flat_);
-            let g=vec3i(cell);
+            let g=vec3i(floor(place));
             let dome=length(vec2f(lat/wide,up/tall));
             var v=.95-.95*dome-.12*max(up,0.)/tall;
             if(v>-.5*wild&&dome<1.6){
                 v+=(grain(g+rise).x-.53)*wild;
                 if(v>0.){
                     let j=f32(dice(g,i32(time*12.))&255u)/255.;
-                    let s=fract(o+dd*(near+t+.001)-zero);let e=min(s,1.-s)+abs(face);
+                    let s=fract((o+dd*(near+t+.001)-zero)/B);let e=min(s,1.-s)+abs(face);
                     // The edges are darker, so that one sees cubes.
-                    let rim=select(1.,.72,min(min(e.x,e.y),e.z)<.1);
-                    let a=select(.9,.6,v<.16)*solid*share;share*=fade;
+                    let rim=select(1.,.72,fine&&min(min(e.x,e.y),e.z)<.1);
+                    let a=(1.-pow(1.-select(.9,.6,v<.16)*solid,B))*share;share*=fade;
                     sum+=clear*flame_color(v+(j-.5)*.12,air)*(.82+.18*abs(face.y)-.12*abs(face.x))*rim*a;clear*=1.-a;
                 }
             }
             // Smoke goes all ways from the wall, and hangs there.
             let edge=max(0.,lat-8.)*.1+max(0.,up-17.)*.1+max(0.,9.-up)*.1;
-            if(up>3.&&edge<1.4&&size*air>.1){
+            if(up>3.&&edge<1.4&&size*air>.1&&veil>.01){
                 let v2=(grain(g+drift).y-.64)*6.-edge;
                 if(v2>0.){
                     // Never so thick that nobody finds the way out.
-                    let a=veil;veil*=.8;
+                    let a=1.-pow(1.-veil,B);veil*=pow(.8,B);
                     sum+=clear*(vec3f(.7,.28,.084)/(1.+up*.16)*size+.035)*.3*(.8+.2*abs(face.y))*a;clear*=1.-a;
                 }
             }
             // Sparks fly straight on.
-            if(up>5.&&lat<11.&&air>.4){
+            if(fine&&up>5.&&lat<11.&&air>.4){
                 let id=dice(vec3i(floor(flat_+.5)),i32(seed_));
                 if((id&127u)==0u){
                     let at=fract(time*(.25+f32((id>>8u)&63u)/200.)+f32((id>>16u)&255u)/255.)*26.;
@@ -225,8 +242,28 @@ fn shell(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32,bend:ptr<function,vec2f>)->ve
     let sun=select(.25,1.,zone(c[0].xyz).y==0.);
     return vec4f(c[3].rgb*(vec3f(.12)+vec3f(1.5,1.6,1.75)*sun)*thin,min(thin*.1,.3));
 }
+fn fog_ray(p:vec2f)->vec3f{
+    let seen=helmet((2.*p-cam.frame.xy)/cam.frame.y);
+    return normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
+}
+// Which of them are anywhere in this square of 8 by 8 looks, a bit for each. Most are not.
+const MASKS=(CLOUD_COUNT+31u)/32u;
+var<workgroup> here_:array<atomic<u32>,MASKS>;
+fn sift(square:vec2u,own:u32){
+    let lo=vec2f(square*16u);let axis=fog_ray(lo+8.);
+    var low=1.;
+    for(var k=0u;k<4u;k++){low=min(low,dot(axis,fog_ray(lo+vec2f(vec2u(k&1u,k>>1u))*18.-1.)));}
+    let wide=acos(clamp(low,-1.,1.));
+    for(var k=own;k<min(u32(airs[0].x),CLOUD_COUNT);k+=64u){
+        let at=CLOUDS_AT+4u*k;let ball=around(airs[at],airs[at+1u],airs[at+2u]);
+        let to=ball.xyz-cam.eye.xyz;let far=length(to);
+        if(far<=ball.w||acos(clamp(dot(to/far,axis),-1.,1.))<wide+asin(min(ball.w/far,1.))){atomicOr(&here_[k/32u],1u<<(k%32u));}
+    }
+}
 @compute @workgroup_size(8,8)
-fn fog(@builtin(global_invocation_id) half_:vec3u){
+fn fog(@builtin(global_invocation_id) half_:vec3u,@builtin(workgroup_id) square:vec3u,@builtin(local_invocation_index) own:u32){
+    sift(square.xy,own);
+    workgroupBarrier();
     let wide=fog_width();
     let id=min(half_.xy*2u,vec2u(cam.frame.xy)-1u);
     if(half_.x>=wide||half_.y*2u>=u32(cam.frame.y)+1u){return;}
@@ -236,19 +273,27 @@ fn fog(@builtin(global_invocation_id) half_:vec3u){
     if(airs[0].x==0.){fogs[out]=vec4f(0.,0.,0.,1.);fogs[out+1u]=vec4f(0.,0.,1e6,1e6);return;}
     seed=hash(half_.x*1973u+half_.y*9277u);
     uv=(2.*(vec2f(id)+1.)-cam.frame.xy)/cam.frame.y;
-    let seen=helmet(uv);
-    var o=cam.eye.xyz;
-    var d=normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
+    var o=cam.eye.xyz;var d=fog_ray(vec2f(id)+1.);var elsewhere=false;
     var far=how_far(kept[i]);
     // Soot is on the ship, and not on people and things.
     var hull=(kept[i].z&65535u)!=0u&&(kept[i].z>>16u)==0u;
     // A screen with a picture of elsewhere.
     if((kept[i].w&(1u<<13u))!=0u){
         let c=kept[seldom(i)+4u];let from_=bitcast<vec3f>(c.xyz);
-        if(distance(from_,o)>.01){o=from_;d=unfold(c.w);hull=false;}
+        if(distance(from_,o)>.01){o=from_;d=unfold(c.w);hull=false;elsewhere=true;}
     }
     var sum=vec3f(0);var clear=1.;var bend=vec2f(0);var first=1e6;
-    for(var k=0u;k<u32(airs[0].x);k++){
+    let count=min(u32(airs[0].x),CLOUD_COUNT);
+    // The nearest is the lowest bit.
+    var word=0u;var bits=0u;var next=0u;
+    loop{
+        while(bits==0u&&word*32u<count){
+            bits=atomicLoad(&here_[word]);
+            if(elsewhere){bits=0xffffffffu>>(32u-min(count-word*32u,32u));}
+            next=word*32u;word++;
+        }
+        if(bits==0u){break;}
+        let k=next+firstTrailingBit(bits);bits&=bits-1u;
         let at=CLOUDS_AT+4u*k;
         var c=array<vec4f,4>(airs[at],airs[at+1u],airs[at+2u],airs[at+3u]);
         let kind=u32(c[1].x);
