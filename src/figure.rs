@@ -138,6 +138,12 @@ pub enum Piece {
     SynthShin,
     SynthHock,
     SynthFoot,
+    /// And of a weasel, who is slim and has dark hands and feet.
+    WeaselTorso,
+    WeaselFore(Fist),
+    WeaselForeLeft(Fist),
+    WeaselHock,
+    WeaselFoot,
 }
 /// Nobody's head at all, for a suit on its rack.
 pub const EMPTY: u8 = HAIRS as u8;
@@ -146,10 +152,13 @@ pub const CAT: u8 = 16;
 /// And for that of a synth, which has crests in place of hair.
 pub const SYNTH: u8 = 2 * CAT;
 pub const CRESTS: u8 = 4;
-const PIECES: [Piece; 33 + 2 * HAIRS as usize] = {
+/// And for that of a weasel.
+pub const WEASEL: u8 = 3 * CAT;
+const PIECES: [Piece; 43 + 3 * HAIRS as usize] = {
     use {Fist::*, Piece::*};
     [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Head(EMPTY), Head(16), Head(17), Head(18), Head(19), Head(20), Head(21), Head(22), Head(23), Torso, Tail(0), Tail(1), Upper, Fore(Loose), Fore(Round), Fore(Flat), ForeLeft(Loose), ForeLeft(Round), ForeLeft(Flat), Thigh, Shin, Hock, Foot,
-        Head(32), Head(33), Head(34), Head(35), Head(SYNTH + EMPTY), Tail(2), SynthTorso, SynthUpper, SynthFore(Loose), SynthFore(Round), SynthFore(Flat), SynthForeLeft(Loose), SynthForeLeft(Round), SynthForeLeft(Flat), SynthThigh, SynthShin, SynthHock, SynthFoot]
+        Head(32), Head(33), Head(34), Head(35), Head(SYNTH + EMPTY), Tail(2), SynthTorso, SynthUpper, SynthFore(Loose), SynthFore(Round), SynthFore(Flat), SynthForeLeft(Loose), SynthForeLeft(Round), SynthForeLeft(Flat), SynthThigh, SynthShin, SynthHock, SynthFoot,
+        Head(48), Head(49), Head(50), Head(51), Head(52), Head(53), Head(54), Head(55), Tail(3), WeaselTorso, WeaselFore(Loose), WeaselFore(Round), WeaselFore(Flat), WeaselForeLeft(Loose), WeaselForeLeft(Round), WeaselForeLeft(Flat), WeaselHock, WeaselFoot]
 };
 /// Pieces that somebody is drawn with.
 pub const COUNT: usize = 15;
@@ -188,6 +197,11 @@ impl Piece {
     /// The same for another kind of body.
     fn of(self, kin: u8) -> Self {
         match self {
+            Piece::Torso if kin == WEASEL / CAT => Piece::WeaselTorso,
+            Piece::Fore(f) if kin == WEASEL / CAT => Piece::WeaselFore(f),
+            Piece::ForeLeft(f) if kin == WEASEL / CAT => Piece::WeaselForeLeft(f),
+            Piece::Hock if kin == WEASEL / CAT => Piece::WeaselHock,
+            Piece::Foot if kin == WEASEL / CAT => Piece::WeaselFoot,
             _ if kin != SYNTH / CAT => self,
             Piece::Torso => Piece::SynthTorso,
             Piece::Upper => Piece::SynthUpper,
@@ -205,11 +219,15 @@ impl Piece {
         let v = IVec3::new;
         let same = match self {
             Piece::Head(h) => Piece::Head(h % CAT),
+            Piece::WeaselTorso => Piece::Torso,
+            Piece::WeaselFore(f) | Piece::WeaselForeLeft(f) => Piece::Fore(f),
+            Piece::WeaselHock => Piece::Hock,
+            Piece::WeaselFoot => Piece::Foot,
             p => p,
         };
         match (self, suited) {
             (Piece::Head(h), _) if h == SYNTH + EMPTY => return (v(-1, -1, -1), v(1, 1, 1)),
-            (Piece::Head(h), _) if h >= SYNTH => return (v(-7, -8, -8), v(7, 5, 11)),
+            (Piece::Head(h), _) if (SYNTH..WEASEL).contains(&h) => return (v(-7, -8, -8), v(7, 5, 11)),
             _ => {}
         }
         match (same, suited) {
@@ -222,6 +240,7 @@ impl Piece {
             (Piece::Torso, true) => (v(-6, -15, -4), v(6, -4, 7)),
             (Piece::Tail(0), _) => (v(-2, -2, 0), v(2, 2, 6)),
             (Piece::Tail(2), _) => (v(-3, -10, -3), v(3, 4, 18)),
+            (Piece::Tail(3), _) => (v(-3, -6, -1), v(3, 4, 17)),
             (Piece::Tail(_), _) => (v(-2, -4, -1), v(2, 7, 13)),
             (Piece::Upper, _) => (v(-2, -6, -2), v(2, 2, 2)),
             (Piece::Fore(_) | Piece::ForeLeft(_), _) => (v(-3, -9, -2), v(3, 2, 3)),
@@ -235,12 +254,14 @@ impl Piece {
             (Piece::SynthThigh | Piece::SynthShin, _) => (v(-3, -8, -3), v(3, 3, 3)),
             (Piece::SynthHock, _) => (v(-2, -6, -2), v(2, 2, 2)),
             (Piece::SynthFoot, _) => (v(-3, -2, -6), v(3, 2, 3)),
+            // Those are the size of the others.
+            _ => unreachable!(),
         }
     }
     /// Voxels to a cell for somebody of this grain.
     fn grain(self, grain: i32) -> i32 {
         match self {
-            Piece::Fore(_) | Piece::ForeLeft(_) | Piece::SynthFore(_) | Piece::SynthForeLeft(_) | Piece::SynthFoot if grain != SMOOTH => FINGERS,
+            Piece::Fore(_) | Piece::ForeLeft(_) | Piece::WeaselFore(_) | Piece::WeaselForeLeft(_) | Piece::SynthFore(_) | Piece::SynthForeLeft(_) | Piece::SynthFoot if grain != SMOOTH => FINGERS,
             _ => grain,
         }
     }
@@ -248,7 +269,7 @@ impl Piece {
         let a = Vec3::new(p.x.abs(), p.y, p.z);
         match self {
             Piece::Head(h) if h == SYNTH + EMPTY => 0,
-            Piece::Head(h) if h >= SYNTH => synth_head(a, p, grain, h - SYNTH).unwrap_or(0),
+            Piece::Head(h) if (SYNTH..WEASEL).contains(&h) => synth_head(a, p, grain, h - SYNTH).unwrap_or(0),
             Piece::Head(EMPTY) => helmet(p).filter(|_| suited).unwrap_or(0),
             Piece::Head(h) if suited => helmet(p).or_else(|| face(a, p, true, grain, h)).unwrap_or(0),
             Piece::Head(h) => face(a, p, false, grain, h).unwrap_or(0),
@@ -256,6 +277,7 @@ impl Piece {
             Piece::Torso => jumpsuit(a, p),
             Piece::Tail(2) => synth_tail(p, suited),
             Piece::Tail(1) => cat_tail(p, suited),
+            Piece::Tail(3) => weasel_tail(p, suited),
             Piece::Tail(_) => {
                 // Thickest past the middle, and pale at the tip.
                 let thick = 0.75 + 0.7 * (p.z / 5. * PI).sin().max(0.);
@@ -338,6 +360,16 @@ impl Piece {
                 _ => 0,
             },
             Piece::Foot => foot(p, suited, grain),
+            Piece::WeaselTorso if suited => pack(a, p),
+            // Slim, with a pale throat.
+            Piece::WeaselTorso => match jumpsuit(Vec3::new(a.x * 1.18, a.y, a.z), Vec3::new(p.x * 1.18, p.y, p.z)) {
+                FUR if p.z < 0. => PALE,
+                ink => ink,
+            },
+            Piece::WeaselFore(f) => socks(Piece::Fore(f).look(p, suited, grain)),
+            Piece::WeaselForeLeft(f) => socks(Piece::ForeLeft(f).look(p, suited, grain)),
+            Piece::WeaselHock => socks(Piece::Hock.look(p, suited, grain)),
+            Piece::WeaselFoot => socks(Piece::Foot.look(p, suited, grain)),
             Piece::SynthTorso => synth_torso(a, p, suited),
             Piece::SynthForeLeft(f) => {
                 if claws(Vec3::new(-p.x, p.y, p.z), f, suited) {
@@ -981,7 +1013,98 @@ fn synth_foot(a: Vec3, p: Vec3, suited: bool, grain: i32) -> u8 {
     }
 }
 /// `a` is the same place with both sides folded onto one.
+/// Fur as dark as the mask of a weasel.
+fn socks(ink: u8) -> u8 {
+    match ink {
+        FUR | PALE | HAIR => MARK,
+        _ => ink,
+    }
+}
+/// Long and bushy, held low, with a dark end that comes up again.
+fn weasel_tail(p: Vec3, suited: bool) -> u8 {
+    const WAY: [Vec2; 5] = [
+        Vec2::new(0., 0.),
+        Vec2::new(4., -1.8),
+        Vec2::new(8., -2.9),
+        Vec2::new(12., -2.4),
+        Vec2::new(15.2, 0.2),
+    ];
+    let q = Vec2::new(p.z, p.y);
+    let mut best = (f32::MAX, 0.);
+    for (k, w) in WAY.windows(2).enumerate() {
+        let way = w[1] - w[0];
+        let s = ((q - w[0]).dot(way) / way.length_squared()).clamp(0., 1.);
+        let off = q.distance(w[0] + way * s);
+        if off < best.0 {
+            best = (off, k as f32 + s);
+        }
+    }
+    let (off, along) = best;
+    let thick = 1.1 + 0.85 * (along / 4. * PI * 0.9).sin().max(0.);
+    if off.hypot(p.x) > thick {
+        return 0;
+    }
+    match (suited, along > 2.75) {
+        (true, true) => BAND,
+        (true, false) => SUIT,
+        (_, true) => MARK,
+        _ => FUR,
+    }
+}
+/// The head of a weasel: long and low, with small round ears and a dark mask.
+fn weasel(a: Vec3, p: Vec3, suited: bool, grain: i32, style: u8) -> Option<u8> {
+    if suited && p.distance(BALL.0) > BALL.1 - 1.2 {
+        return None;
+    }
+    // A snout like that of a fox, and as pale as the chin.
+    let t = ((-2. - p.z) / 2.).clamp(0., 1.);
+    let q = Vec3::new(a.x / (2.1 - 0.75 * t), (p.y + 1.85) / (1.25 - 0.3 * t), 0.);
+    let snout = p.z > -4.1 && p.z < 0. && q.x.powf(2.6) + q.y.abs().powf(2.6) <= 1.;
+    if snout || round(p, [0., -2.35, -3.45], [1.15, 0.68, 0.7], 2.8) {
+        return Some(PALE);
+    }
+    let fur = if grain != SMOOTH && speck(p) > 0.82 { HAIR } else { FUR };
+    if !suited {
+        // Low on the sides and round at the top, with a pale rim.
+        let off = (a - Vec3::new(3.5, 3.5, 0.)).truncate();
+        let there = off.length() <= 1.3 || off.abs().max_element() <= 1.3 && off.y < 0.;
+        if there && (0. ..=2.).contains(&p.z) {
+            return Some(match () {
+                _ if p.z < 1. && off.length() < 0.95 => PAD,
+                _ if p.z < 1. => PALE,
+                _ => fur,
+            });
+        }
+    }
+    let q = (a - EYE.0) / EYE.1;
+    let room = if q.y > 0. { 1.09 } else { 0.98 };
+    if q.length() < room && p.z < EYE.0.z + 0.6 {
+        return None;
+    }
+    // Across the eyes and back along the sides, with a pale spot above each eye.
+    let coat = match () {
+        _ if (-1. ..2.).contains(&p.y) && p.z < 2.5 - 0.6 * (p.y - 0.5).abs() => MARK,
+        _ if (2. ..3.).contains(&p.y) && (1. ..3.).contains(&a.x) && p.z < 0. => PALE,
+        _ if p.y < -1. && p.z < 2. => PALE,
+        _ => fur,
+    };
+    // The edge of the sockets, no farther out than the forehead.
+    if round(a, [2., 1.6, -1.4], [2., 0.6, 1.4], 2.3) {
+        return Some(coat);
+    }
+    if let Some(ink) = hair(style, a, p) {
+        return Some(if ink == FUR { fur } else { ink });
+    }
+    // Short cheeks.
+    if tuft(a, [3., -1.6, 0.2], [4.7, -2.6, 0.8], 1.3) {
+        return Some(PALE);
+    }
+    round(p, [0., 0.2, 1.1], [4., 3.7, 4.4], 2.4).then_some(coat)
+}
 fn face(a: Vec3, p: Vec3, suited: bool, grain: i32, style: u8) -> Option<u8> {
+    if style >= WEASEL {
+        return weasel(a, p, suited, grain, style - WEASEL);
+    }
     if style >= CAT {
         return cat(a, p, suited, grain, style - CAT);
     }
@@ -1201,6 +1324,16 @@ pub fn hair_of(seed: u32, id: u32) -> u8 {
 /// And of somebody with one.
 pub fn hair_of_name(name: &str) -> u8 {
     (name.bytes().fold(3, |k: u32, b| mixed(k ^ b as u32)) % HAIRS) as u8
+}
+/// Any number for somebody without a name, and for somebody with one, for the rest of what
+/// they look like.
+pub fn luck(seed: u32, id: u32) -> u32 {
+    mixed(mixed(seed ^ 0x0ddba11) ^ id.wrapping_mul(104_729))
+}
+/// It begins with a number that gives the people in scenarios/ a good mix of kinds, and the
+/// Marlows the same one.
+pub fn luck_of_name(name: &str) -> u32 {
+    name.bytes().fold(112, |k: u32, b| mixed(k ^ b as u32))
 }
 /// What is on the tag of somebody called this: the last of their names.
 pub fn tag(name: &str) -> &str {

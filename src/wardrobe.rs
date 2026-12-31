@@ -15,7 +15,7 @@ pub const HAIR: [&str; crate::figure::HAIRS as usize] =
 const SCALES: [&str; FURS as usize] = ["GREEN", "TEAL", "BROWN", "GREY", "BLACK", "WHITE"];
 const CRESTS: [&str; crate::figure::CRESTS as usize] = ["FINS", "SPINES", "ANTENNA", "BARE"];
 /// What kind of animal somebody is, or a synth, who is only partly one.
-pub const KINDS: [&str; 3] = ["FOX", "CAT", "SYNTH"];
+pub const KINDS: [&str; 4] = ["FOX", "CAT", "SYNTH", "WEASEL"];
 const SYNTH: u8 = crate::figure::SYNTH / crate::figure::CAT;
 pub const EYES: [&str; 8] = ["YELLOW", "AMBER", "GREEN", "BLUE", "BROWN", "PINK", "VIOLET", "GREY"];
 pub const SUITS: [&str; 8] = ["ORANGE", "BLUE", "GREEN", "YELLOW", "RED", "PURPLE", "PINK", "WHITE"];
@@ -51,8 +51,25 @@ impl Look {
             suit: (crate::figure::fur(seed, 1) as usize % SUITS.len()) as u8,
             hair: crate::figure::hair_of(seed, 0),
             // Nobody has to look after a battery without having asked for it.
-            kind: (crate::figure::fur(seed, 2) % 2) as u8,
+            kind: [0, 1, crate::figure::WEASEL / crate::figure::CAT][crate::figure::fur(seed, 2) as usize % 3],
             skull: 0,
+        }
+    }
+    /// Everybody who is not played by anyone. Somebody with a name always looks the same.
+    pub fn npc(name: Option<&str>, seed: u32, id: u32) -> Self {
+        use crate::figure::{fur, fur_of_name, hair_of, hair_of_name, luck, luck_of_name};
+        let (fur, hair, luck) = match name {
+            Some(n) => (fur_of_name(n), hair_of_name(n), luck_of_name(n)),
+            None => (fur(seed, id), hair_of(seed, id), luck(seed, id)),
+        };
+        let kind = (luck % KINDS.len() as u32) as u8;
+        Self {
+            fur: fur as u8,
+            eyes: (luck >> 4) as u8 % EYES.len() as u8,
+            suit: 0,
+            hair: if kind == SYNTH { hair % CRESTS.len() as u8 } else { hair },
+            kind,
+            skull: (luck >> 12) as u8 % SKULLS.len() as u8,
         }
     }
     /// The hair together with the kind of head it is on, as figure.rs has it.

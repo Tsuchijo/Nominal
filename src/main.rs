@@ -815,11 +815,11 @@ impl Game {
             let tool = wield(m.pos, m.head, own.trunk, m.tool, arms).filter(|_| armed);
             let hold = tool.map_or([None; 2], |t| t.3);
             let known = f.and_then(|f| s.name_of(f));
-            let hair = match (known, f) {
-                (Some(name), _) => figure::hair_of_name(name),
-                (_, Some(f)) => figure::hair_of(seed ^ f.uid.wrapping_mul(7919), m.id as u32),
-                _ => m.look.map_or(0, |l| l.style()),
+            let look = match f {
+                Some(f) => Some(nominal::wardrobe::Look::npc(known, seed ^ f.uid.wrapping_mul(7919), m.id as u32)),
+                None => m.look,
             };
+            let hair = look.map_or(0, |l| l.style());
             // At a desk the eyes go from one thing to the next and the head comes after,
             // unless they really turn it.
             let works = post.is_some() && !limp && m.mode != Mode::Console(Role::Passenger);
@@ -998,15 +998,10 @@ impl Game {
                 suited: m.crew.suited,
             };
             let id = m.id as u32;
-            let fur = match (known, f) {
-                _ if m.look.is_some() && f.is_none() => m.look.unwrap().coat(),
-                (Some(name), _) => figure::fur_of_name(name),
-                (_, Some(f)) => figure::fur(seed ^ f.uid.wrapping_mul(7919), id),
-                _ => figure::fur_of_player(seed, id),
-            };
+            let fur = look.map_or_else(|| figure::fur_of_player(seed, id), |l| l.coat());
             coats.insert(m.id, (livery, fur, hair));
-            let eyes = m.look.filter(|_| f.is_none()).map_or(0, |l| l.eyes as u32);
-            let skull = m.look.filter(|_| f.is_none()).map_or(0, |l| l.skull as u32);
+            let eyes = look.map_or(0, |l| l.eyes as u32);
+            let skull = look.map_or(0, |l| l.skull as u32);
             let name = match livery {
                 Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
                 _ => "",

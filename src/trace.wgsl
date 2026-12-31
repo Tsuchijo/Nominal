@@ -698,9 +698,9 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
     let gaze=handles.people[i].gaze;
     // The nose, smaller than whole cells could make it.
-    let cat=feline(i);
+    let cat=feline(i);let masked=kin(i)==3u;
     let n0=o-vec3f(0.,-1.32,select(-4.1,-4.,cat));
-    let small=select(vec3f(1.),vec3f(.72,.6,.7),cat);
+    let small=select(select(vec3f(1.),vec3f(.82,.8,.9),masked),vec3f(.72,.6,.7),cat);
     var nose=vec4f(0.,0.,0.,-1.);
     if(info.w<2.5){
         nose=slab(n0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(.6,.4,.5)*small,vec3f(.6,.4,.5)*small);
@@ -709,10 +709,10 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         let tn=into_ball(n0/half,d/half,1.);
         if(tn>0.){nose=vec4f(normalize((n0+d*tn)/(half*half)),tn);}
     }
-    if(nose.w>0.&&nose.w<best.w){eye_seen=select(4u,6u,cat);best=nose;}
-    if(cat){
-        // Whiskers, three on each side, as long as there is room for.
-        let long=select(5.6,4.1,info.z>.5);
+    if(nose.w>0.&&nose.w<best.w){eye_seen=select(4u,6u,cat||masked);best=nose;}
+    if(cat||masked){
+        // Whiskers, three on each side, as long as there is room for. Those of a weasel are short.
+        let long=select(select(5.6,3.9,masked),4.1,info.z>.5&&cat);
         for(var k=0;k<6;k++){
             let s=select(-1.,1.,k>2);let tilt=.16*f32(k%3-1);
             let along=normalize(vec3f(s,tilt,.22));let up=normalize(cross(along,vec3f(0.,0.,-s)));let out=cross(along,up);
@@ -752,7 +752,8 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
             if(tb>0.){brow=vec4f(normalize((b1+b2*tb)/(half*half)),tb);}
         }
         if(brow.w>0.&&brow.w<best.w){
-            eye_seen=14u;
+            // Pale on a mask.
+            eye_seen=select(14u,2u,masked);
             best=vec4f(long*brow.x+over*brow.y+way*brow.z,brow.w);
         }
         let from_=o-EYE_AT*vec3f(s,1.,1.);
@@ -762,7 +763,7 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         if(t<=0.||t>=best.w){continue;}
         var u=e+r*t;
         var gap=opening(u,shut,mood,gaze.z);
-        var m=1u;
+        let lid=select(1u,14u,masked);var m=lid;
         if(gap.x>0.&&gap.y>0.){
             // Between the lids.
             t=into_ball(e,r,1.);
@@ -772,7 +773,7 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
             m=3u;
             // Large round pupils, or upright ones.
             let q=(u.xy-vec2f(gaze.x*s,gaze.y-.04))/select(vec2f(.47,.58),vec2f(.23,.66),cat);
-            if(u.z<.12){m=1u;}
+            if(u.z<.12){m=lid;}
             else if(dot(q,q)<1.){m=4u;}
             else if(dot(u.xy,u.xy)>.72||gap.x<.12){m=12u;}
             // Below the edge of a lid.
@@ -833,8 +834,10 @@ fn clad(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
     return 2000u+64u*(k%16u)+1024u*((k/16u)%32u);
 }
+// What kind of animal somebody is: a fox, a cat, a synth or a weasel.
+fn kin(i:u32)->u32{return (u32(handles.people[i].info.y)/4096u)%4u;}
 // Whether somebody is a synth.
-fn synthetic(i:u32)->bool{return (u32(handles.people[i].info.y)&8192u)!=0u;}
+fn synthetic(i:u32)->bool{return kin(i)==2u;}
 // Whether they have a helmet on. No suit of a synth has one.
 fn helmeted(i:u32)->bool{return handles.people[i].info.z>.5&&!synthetic(i);}
 // What a piece is made of: `m` is the ink of figure.rs. What glows has the color of eyes.
@@ -951,7 +954,7 @@ fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     return vec4f(planes[side].xyz,near);
 }
 // Whether somebody is a cat.
-fn feline(i:u32)->bool{return (u32(handles.people[i].info.y)&4096u)!=0u;}
+fn feline(i:u32)->bool{return kin(i)==1u;}
 // The same for eyes, whose color takes the place of the fur.
 fn gaze(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
