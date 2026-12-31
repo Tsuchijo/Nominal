@@ -36,6 +36,10 @@ impl Part {
             Part::RightLeg => "RIGHT LEG",
         }
     }
+    /// An arm or a leg.
+    pub fn limb(self) -> bool {
+        !matches!(self, Part::Head | Part::Torso)
+    }
     /// How much worse a hit is here than on the torso.
     fn frail(self) -> f32 {
         match self {
@@ -82,6 +86,8 @@ pub struct Health {
     pub parts: [f32; 6],
     /// Share of the torso lost each second.
     pub bleed: f32,
+    /// Arms and legs that are gone and bleed until somebody sees to them.
+    pub open: [bool; 6],
     /// Stunned by a blast. At 1 they are out.
     pub daze: f32,
     /// Blood kept from the head by a hard turn.
@@ -92,6 +98,8 @@ pub struct Health {
     /// What hurts now, for the visor.
     pub bare: bool,
     pub burning: bool,
+    /// The part that a surgeon is at work on.
+    pub mending: Option<Part>,
     /// What did it, in the end.
     pub cause: &'static str,
 }
@@ -100,12 +108,14 @@ impl Default for Health {
         Self {
             parts: [1.; 6],
             bleed: 0.,
+            open: [false; 6],
             daze: 0.,
             strain: 0.,
             dark: false,
             pain: 0.,
             bare: false,
             burning: false,
+            mending: None,
             cause: "",
         }
     }
@@ -116,6 +126,19 @@ impl Health {
     }
     pub fn works(&self, p: Part) -> bool {
         self.part(p) >= PEOPLE_CRIPPLED.get()
+    }
+    /// Gone. There is nothing left of it to heal.
+    pub fn severed(&self, p: Part) -> bool {
+        p.limb() && self.part(p) <= 0.
+    }
+    /// Whether it bleeds where it came off.
+    pub fn gushing(&self, p: Part) -> bool {
+        self.open[p as usize]
+    }
+    /// Whether there is something that a medkit would do.
+    pub fn treatable(&self) -> bool {
+        let sore = |p: &Part| self.part(*p) < 1. && !self.severed(*p);
+        self.bleed > 0. || self.open.contains(&true) || PARTS.iter().any(sore)
     }
     pub fn dead(&self) -> bool {
         self.part(Part::Head) <= 0. || self.part(Part::Torso) <= 0.
@@ -132,6 +155,14 @@ impl Health {
             .into_iter()
             .filter(|p| self.works(*p))
             .count()
+    }
+    /// Whether an arm is out of action that can still be healed.
+    pub(crate) fn sore_hand(&self) -> bool {
+        [Part::LeftArm, Part::RightArm].iter().any(|p| !self.works(*p) && !self.severed(*p))
+    }
+    /// Whether neither leg is left to stand on.
+    pub fn legless(&self) -> bool {
+        self.severed(Part::LeftLeg) && self.severed(Part::RightLeg)
     }
     pub fn feet(&self) -> usize {
         [Part::LeftLeg, Part::RightLeg]
@@ -156,6 +187,9 @@ impl Health {
         if amount <= 0. {
             return;
         }
+        if self.severed(p) {
+            return;
+        }
         let was = self.dead();
         let old = self.parts[p as usize];
         self.parts[p as usize] = (old - amount * p.frail()).max(0.);
@@ -165,6 +199,7 @@ impl Health {
             let t = &mut self.parts[Part::Torso as usize];
             *t = (*t - rest * 0.4).max(0.);
         }
+        self.open[p as usize] = self.severed(p);
         if cuts {
             self.bleed += amount * PEOPLE_BLEED.get();
         }
@@ -176,22 +211,39 @@ impl Health {
     /// Close every wound and get the limbs to work again, more or less.
     pub fn treat(&mut self) {
         self.bleed = 0.;
+        self.open = [false; 6];
         self.daze = 0.;
-        for p in &mut self.parts {
-            *p = (*p + 0.5).min(1.);
+        for p in PARTS.into_iter().filter(|p| !self.severed(*p)).collect::<Vec<_>>() {
+            let left = &mut self.parts[p as usize];
+            *left = (*left + 0.5).min(1.);
         }
     }
-    /// Somebody looks after them, on the station.
+    /// Heal the first part that needs it, after closing every wound, and tell which it was.
+    pub(crate) fn mend(&mut self, amount: f32) -> Option<Part> {
+        let sore = |p: &Part| self.part(*p) < 1. && !self.severed(*p);
+        let part = PARTS.into_iter().find(sore).or(self.treatable().then_some(Part::Torso))?;
+        self.bleed = 0.;
+        self.open = [false; 6];
+        let left = &mut self.parts[part as usize];
+        *left = (*left + amount).min(1.);
+        self.mending = Some(part);
+        Some(part)
+    }
+    /// Somebody looks after them, on the station. They have new arms and legs there too.
     pub(crate) fn rest(&mut self) {
         self.bleed = 0.;
+        self.open = [false; 6];
         for p in &mut self.parts {
             *p = (*p + 0.1 * DT).min(1.);
         }
     }
     fn all(&mut self, amount: f32, cause: &'static str) {
         let was = self.dead();
-        for p in &mut self.parts {
-            *p = (*p - amount).max(0.);
+        for p in PARTS {
+            // It takes a blow to lose an arm or a leg.
+            let left = &mut self.parts[p as usize];
+            let least = if p.limb() { left.min(0.05) } else { 0. };
+            *left = (*left - amount).max(least);
         }
         if self.dead() && !was {
             self.cause = cause;
@@ -199,12 +251,14 @@ impl Health {
     }
     /// One tick of everything that is not a hit.
     pub fn suffer(&mut self, a: Around, suited: bool) {
+        self.mending = None;
         self.pain = (self.pain - DT / ACHE).max(0.);
         self.daze = (self.daze - self.daze.clamp(0.2, 1.) * CLEAR * DT).max(0.);
-        if self.bleed > 0. {
+        let stumps = self.open.iter().filter(|o| **o).count() as f32;
+        if self.bleed > 0. || stumps > 0. {
             let was = self.dead();
             let t = &mut self.parts[Part::Torso as usize];
-            *t = (*t - self.bleed * DT).max(0.);
+            *t = (*t - (self.bleed + stumps * PEOPLE_STUMP.get()) * DT).max(0.);
             self.bleed = (self.bleed - PEOPLE_CLOT.get() * DT).max(0.);
             if self.dead() && !was {
                 self.cause = "BLED OUT";
@@ -324,7 +378,8 @@ impl Frame {
     }
     /// First part that something of radius `r` going from `a` to `b` touches, and
     /// how far along that is, 0 to 1.
-    pub fn meet(&self, a: Vec3, b: Vec3, r: f32) -> Option<(Part, f32)> {
+    /// `there` tells which parts they still have.
+    pub fn meet(&self, a: Vec3, b: Vec3, r: f32, there: impl Fn(Part) -> bool) -> Option<(Part, f32)> {
         let way = b - a;
         let mid = self.eye + self.trunk * Vec3::NEG_Y * 11.;
         let t = ((mid - a).dot(way) / way.length_squared().max(1e-6)).clamp(0., 1.);
@@ -333,6 +388,7 @@ impl Frame {
         }
         self.bones()
             .into_iter()
+            .filter(|b| there(b.0))
             .filter_map(|(part, p, q, thick)| {
                 let (t, gap) = closest(a, way, p, q - p);
                 (gap < thick + r).then_some((part, t))
@@ -408,11 +464,15 @@ impl Sim {
             return;
         }
         let worked = c.health.works(part);
+        let had = !c.health.severed(part);
         c.health.hit(part, amount, cuts, cause);
         c.lost |= c.health.dead();
         let lost = worked && !c.health.works(part) && !c.lost;
-        let limb = !matches!(part, Part::Head | Part::Torso);
-        if who < FOE && lost && limb {
+        let gone = had && c.health.severed(part);
+        if gone {
+            self.sever(who, part);
+            self.tell(who, format!("{} LOST   /   STOP THE BLEEDING WITH A MEDKIT", part.name()));
+        } else if who < FOE && lost && part.limb() {
             self.tell(who, format!("{} OUT OF ACTION", part.name()));
         }
     }
@@ -426,8 +486,11 @@ impl Sim {
         cause: &'static str,
     ) {
         let suited = self.body_of(who).is_some_and(|c| c.suited);
+        // The suit of a synth has no helmet.
+        let own = if who == self.id { self.look } else { self.mate.as_ref().filter(|m| m.id == who).and_then(|m| m.look) };
+        let open = part == Part::Head && own.is_some_and(|l| l.synth());
         let share = match part {
-            _ if !small || !suited => 1.,
+            _ if !small || !suited || open => 1.,
             Part::Head => PEOPLE_HELMET.get(),
             _ => PEOPLE_ARMOR.get(),
         };
@@ -446,7 +509,7 @@ impl Sim {
         let mut out: Vec<_> = self
             .folk()
             .into_iter()
-            .filter_map(|(who, f)| f.meet(a, b, r).map(|(p, t)| (who, p, t)))
+            .filter_map(|(who, f)| f.meet(a, b, r, |p| !self.lacks(who, p)).map(|(p, t)| (who, p, t)))
             .collect();
         out.sort_by(|a, b| a.2.total_cmp(&b.2));
         out

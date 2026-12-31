@@ -222,7 +222,11 @@ impl Sim {
             self.footing.grounded = false;
             return;
         }
-        let stand = if i.axes.y < 0. { CROUCH } else { STAND };
+        let stand = match i.axes.y < 0. {
+            true => CROUCH,
+            false if self.crew.health.legless() => crate::limbs::LEGLESS,
+            false => STAND,
+        };
         let mut pace = ((stand - height) * 8.).clamp(-60., 60.);
         if pace > 0. && self.hull.solid_at(self.pos + up * 1.5, RADIUS) {
             pace = 0.;

@@ -3,9 +3,10 @@
 //! missing back in, with the same globs and cells as the sprayer and the repair tool.
 //! What they use comes off the shelves: a bot takes one canister or one hull plate at
 //! a time, and puts back what is left. They get everywhere that there is a way to
-//! through the ship. To a room without air one at a time goes through an airlock and around
-//! the outside, so that no door has to open between it and people. While there is nothing to mend they fill
-//! the shelves from the crafter. They never open a door between air and space, and keep
+//! through the ship. To a room without air, and to damage on the hull, they go around the
+//! outside, through the flaps behind their bays (flap.rs) or one at a time through an
+//! airlock. So no door has to open between vacuum and people. While there is nothing to
+//! mend they fill the shelves from the crafter. They never open a door between air and space, and keep
 //! out of airlocks that are in use. With nothing else to do they bring supplies from the
 //! storage rooms, hangars and crates to the slots that are labelled for them. They hear
 //! from their station by radio, and stay where they are without its router. One at a time goes into a hangar for metal and ice,
@@ -144,12 +145,19 @@ pub struct Bot {
     walk: Option<Walk>,
     /// Seconds until it looks for a way again.
     pause: f32,
+    /// Which way is away from the hull, while it holds on to the outside of it, and how
+    /// far it has turned that way.
+    up: Vec3,
+    cling: f32,
+    /// How far the load is turned on its edge, to fit through the flap.
+    edge: f32,
 }
 /// A trip through an airlock to a room that is open to space, or back in from there.
 #[derive(Clone, Copy)]
 struct Walk {
     to: Vec3,
-    lock: BayLock,
+    /// None if it goes through the flap behind its own bay.
+    lock: Option<BayLock>,
     out: bool,
 }
 /// Something that is missing.
@@ -162,8 +170,10 @@ struct Spot {
     cells: u32,
 }
 /// All the bots of a ship.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct Bots {
+    /// The ways out behind their bays.
+    pub(crate) chutes: Vec<crate::flap::Chute>,
     pub all: Vec<Bot>,
     pub orders: Orders,
     /// Sent out by hand until all is done.
@@ -184,6 +194,8 @@ pub struct Bots {
     think: f32,
     turn: usize,
     out: bool,
+    /// Whether somebody looked for a way outside in vain, in this tick.
+    lost: bool,
     /// A router is down.
     pub deaf: bool,
 }
@@ -242,12 +254,20 @@ impl Bot {
     pub fn slung(&self) -> (Vec3, Quat) {
         // Cubes are larger than what it hauls otherwise.
         let low = if self.cube.is_some() { -11. } else { -7.5 };
+        // On the hull there is no room below, so it drags its load behind it.
+        let long = if self.has(false) { pack::PLATE.z as f32 * 0.5 } else { 5. };
+        let at = Vec3::new(0., low, 1.).lerp(Vec3::new(0., -0.5, 5. + long), self.cling);
         // A plate gets shorter in front, at the tool.
         let back = match self.has(false) {
             true => Quat::from_rotation_y(std::f32::consts::PI),
             false => Quat::IDENTITY,
         };
-        (self.pos + self.turn * Vec3::new(0., low, 1.), self.turn * back)
+        let back = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 * self.edge) * back;
+        (self.pos + self.turn * at, self.turn * back)
+    }
+    /// Whether it is about to go out through its flap.
+    pub(crate) fn leaving(&self) -> bool {
+        self.walk.is_some_and(|w| w.out && w.lock.is_none())
     }
     fn stop(&mut self) {
         self.path.clear();
@@ -372,10 +392,18 @@ impl Sim {
                     doors: Vec::new(),
                     walk: None,
                     pause: 0.,
+                    up: Vec3::Y,
+                    cling: 0.,
+                    edge: 0.,
                 });
             }
         }
+        let bays: Vec<(usize, usize)> = all.iter().map(|b| (b.home, b.bay)).collect();
         self.bots.all = all;
+        self.bots.chutes.clear();
+        for (home, bay) in bays {
+            self.fit_chute(home, bay);
+        }
         let built = |b: &u32| {
             let i = *b as usize * CELLS;
             self.blueprint[i..i + CELLS].iter().any(|c| *c != 0)
@@ -455,11 +483,13 @@ impl Sim {
             self.bots.think -= DT;
         }
         let whose = (self.bots.think == 0.08).then_some(self.bots.turn);
+        self.bots.lost = false;
         for k in 0..self.bots.all.len() {
             let mut b = self.bots.all[k].clone();
             self.step_bot(k, &mut b, whose == Some(k));
             self.bots.all[k] = b;
         }
+        self.step_flaps();
         // Nobody has to hear of every trip to the crafter.
         let mends = |b: &Bot| matches!(b.task, Task::Seal(_) | Task::Weld(_) | Task::Fetch(_)) && b.aim.is_some();
         let out = match self.bots.out {
@@ -490,10 +520,15 @@ impl Sim {
         // Back in, so the next one may go.
         if let Some(w) = b.walk {
             let idle = !w.out || matches!(b.task, Task::Docked | Task::Wait);
-            if idle && !self.outdoors(b.pos) && self.room_of(b.pos) != Some(w.lock.pod) {
+            let through = match w.lock {
+                Some(l) => self.room_of(b.pos) == Some(l.pod),
+                None => b.task != Task::Docked && self.in_chute(b),
+            };
+            if idle && !through && (b.task == Task::Docked || !self.outdoors(b.pos)) {
                 b.walk = None;
             }
         }
+        self.hold_on(b);
         if !self.bots_live(b.home) {
             // Without word from the station they stay where they are.
             b.velocity = Vec3::ZERO;
@@ -857,8 +892,14 @@ impl Sim {
                     far - if s.copper && o.wires { 1e4 } else { 0. }
                 };
                 spots.sort_by(|a, b| rank(a).total_cmp(&rank(b)));
+                // Without plates there is no need to look for a way to each of them.
+                let mut dry = false;
                 for s in spots {
                     let at = s.at.as_vec3();
+                    if dry && !s.copper || self.bots.lost {
+                        wait |= leaking;
+                        continue;
+                    }
                     // Not where foam is still on its way, or somebody else is at it.
                     let foam = |t: &Task| matches!(t, Task::Seal(p) if p.distance(at) < 2. * SAME);
                     if others.iter().any(foam) || taken.iter().any(|p| p.distance(at) < SAME) {
@@ -886,7 +927,9 @@ impl Sim {
                         wait = true;
                         continue;
                     }
-                    match self.supplied(k, b, false, at) {
+                    let got = self.supplied(k, b, false, at);
+                    dry = got.is_none() && !self.bots.closed(at) && !self.bots.lost;
+                    match got {
                         Some(Task::Wait) => return Task::Weld(s.at),
                         Some(t) => return t,
                         None if leaking => wait = true,
@@ -1273,7 +1316,17 @@ impl Sim {
             }),
         };
         // Damage in a room without air can be got at from outside.
-        let there = there || !bay && self.outing(b, at).is_some();
+        if !there && !bay {
+            // Looking for a way around the ship takes long, so the rest has to wait for
+            // its next turn once that was in vain.
+            if self.bots.lost {
+                return false;
+            }
+            if self.outing(b, at).is_some() {
+                return true;
+            }
+            self.bots.lost = true;
+        }
         if !there {
             self.bots.cut_off.push((at, RETRY));
         }
@@ -1311,7 +1364,7 @@ impl Sim {
                 Task::Fetch(id) => self.items.iter().any(|i| i.id == id && self.in_bay(i.pos)),
                 _ => false,
             };
-            there || o.walk.is_some() || self.in_bay(o.pos) || lock.is_some() && self.ship.tile_pod(o.pos) == lock
+            there || o.walk.is_some_and(|w| w.lock.is_some()) || self.in_bay(o.pos) || lock.is_some() && self.ship.tile_pod(o.pos) == lock
         };
         self.in_bay(b.pos) || b.walk.is_some() || !self.bots.all.iter().enumerate().any(|(n, o)| n != k && out(o))
     }
@@ -1374,7 +1427,8 @@ impl Sim {
     /// None if there is nothing of the kind to do now.
     fn pass_lock(&mut self, k: usize, b: &mut Bot, to: Vec3) -> Option<Trip> {
         let (l, within, out, bay) = match b.walk {
-            Some(w) => (w.lock, self.room_of(b.pos) == Some(w.lock.pod), self.outdoors(b.pos), w.out),
+            Some(Walk { lock: None, out, .. }) => return self.pass_flap(k, b, out),
+            Some(Walk { lock: Some(l), out, .. }) => (l, self.room_of(b.pos) == Some(l.pod), self.outdoors(b.pos), out),
             None => {
                 let l = self.bay_lock(b.pos)?;
                 (l, self.ship.tile_pod(b.pos) == Some(l.pod), self.in_bay(b.pos), self.in_bay(to))
@@ -1450,53 +1504,75 @@ impl Sim {
     /// How to get around the outside to a place that there is no way to through the rooms,
     /// or back in from there.
     fn outing(&self, b: &Bot, to: Vec3) -> Option<Walk> {
-        if !self.bots.orders.vacuum || self.in_bay(to) {
+        if !self.bots.orders.vacuum {
             return None;
         }
         let c = self.cabin.as_ref()?;
         let from = self.start(b);
-        let out = self.ship.tile_pod(to).is_some_and(|p| self.airless(p) || c.grade(p) == Air::Critical);
-        let away = self.outdoors(from);
-        if !away && !out {
+        let away = self.outdoors(from) && !self.at_home(b, from);
+        let bare = !self.in_bay(to) && self.ship.tile_pod(to).is_some_and(|p| self.airless(p) || c.grade(p) == Air::Critical);
+        // Its own flap comes first. From there it also mends what cannot be reached inside.
+        if let Some(c) = self.clear_chute(b.home, b.bay) {
+            let out = bare || b.aim.is_some_and(|a| a.distance(to) < SAME);
+            let near = if out { REACH } else { 0. };
+            let inside = |a: Vec3, z: Vec3| a.distance(z) < 20. || !self.bot_way(a, z).is_empty();
+            let there = match (away, out) {
+                (true, true) => !self.outer_way(from, to, near, None).is_empty(),
+                (true, false) => !self.outer_way(from, c.mouth(), 0., None).is_empty() && inside(c.front(), to),
+                (false, true) => inside(from, c.front()) && !self.outer_way(c.mouth(), to, near, None).is_empty(),
+                _ => false,
+            };
+            if there {
+                return Some(Walk { to, lock: None, out });
+            }
+            // An airlock leads to the same outside, unless its room cannot be left.
+            if away || inside(from, c.front()) {
+                return None;
+            }
+        }
+        let out = bare;
+        if !away && !out || self.in_bay(to) {
             return None;
         }
         let near = if out { REACH } else { 0. };
         let mid = |l: &BayLock| self.ship.pods[l.pod].center;
         // The way back may be a long one, but there has to be one.
         self.hull_locks(if away { from } else { to }).into_iter().take(3).find_map(|lock| {
+            let l = Some(lock);
             let there = match (away, out) {
-                (true, true) => !self.outer_way(from, to, near, lock).is_empty(),
-                (true, false) => !self.outer_way(from, mid(&lock), 0., lock).is_empty() && !self.lock_way(to, mid(&lock), lock).is_empty(),
-                _ => !self.lock_way(from, mid(&lock), lock).is_empty() && !self.outer_way(mid(&lock), to, near, lock).is_empty(),
+                (true, true) => !self.outer_way(from, to, near, l).is_empty(),
+                (true, false) => !self.outer_way(from, mid(&lock), 0., l).is_empty() && !self.lock_way(to, mid(&lock), lock).is_empty(),
+                _ => !self.lock_way(from, mid(&lock), lock).is_empty() && !self.outer_way(mid(&lock), to, near, l).is_empty(),
             };
-            there.then_some(Walk { to, lock, out })
+            there.then_some(Walk { to, lock: l, out })
         })
     }
     /// A way from an airlock over the hull and through holes in it, up to where there is a
     /// clear view of `to` from `near` cells away, or right there with 0.
-    fn outer_way(&self, from: Vec3, to: Vec3, near: f32, l: BayLock) -> Vec<Vec3> {
+    fn outer_way(&self, from: Vec3, to: Vec3, near: f32, l: Option<BayLock>) -> Vec<Vec3> {
         const STEP: i32 = 8;
         let _t = crate::watch::time(crate::watch::Part::Routes);
         let spot = |c: IVec3| (c * STEP + STEP / 2).as_vec3();
-        let door = self.hatches[l.outer].center.as_vec3() + 0.5;
-        let axis = self.hatches[l.outer].axis;
+        let door = l.map(|l| &self.hatches[l.outer]).map(|h| (h.center.as_vec3() + 0.5, h.axis));
         // No farther from the ship than it takes to get around it.
         let ends = self.bots.bricks.iter().map(|b| crate::brick_origin(*b as usize));
         let (lo, hi) = ends.fold((IVec3::MAX, IVec3::MIN), |(lo, hi), b| (lo.min(b), hi.max(b)));
         let (lo, hi) = (lo / STEP - 3, hi / STEP + 4);
         let open = |c: IVec3| {
             let p = spot(c);
-            let d = (p - door).abs();
-            let gate = d[axis] < 9. && d.max_element() < 12.;
+            let gate = door.is_some_and(|(door, axis)| {
+                let d = (p - door).abs();
+                d[axis] < 9. && d.max_element() < 12.
+            });
             // A bot in the middle of a brick stays within it.
             c.cmpge(lo).all() && c.cmple(hi).all()
                 && (gate || !crate::inside(c * STEP) || self.hull.counts[index(c * STEP) / CELLS] == 0 || !self.hull.solid_at(p, GIRTH + 1.))
-                && self.room_of(p).is_none_or(|r| r == l.pod || self.airless(r))
+                && self.room_of(p).is_none_or(|r| l.is_some_and(|l| l.pod == r) || self.airless(r))
         };
         let there = |p: Vec3| {
             let (off, far) = (to - p, p.distance(to));
             match near > 0. {
-                true => far < near - 3. && self.hull.pick_within(p, off, (far - WALL).max(0.)).is_none() && self.room_of(p) != Some(l.pod),
+                true => far < near - 3. && self.hull.pick_within(p, off, (far - WALL).max(0.)).is_none() && l.is_none_or(|l| self.room_of(p) != Some(l.pod)),
                 false => far < 9.,
             }
         };
@@ -1507,7 +1583,9 @@ impl Sim {
             .filter(|c| open(*c) && self.hull.pick_within(from, spot(*c) - from, spot(*c).distance(from)).is_none())
             .min_by(|a, b| spot(*a).distance(from).total_cmp(&spot(*b).distance(from)));
         let Some(start) = start else { return Vec::new() };
-        // Where each was reached from, and in how many steps.
+        let full = |c: IVec3| crate::inside(c * STEP) && self.hull.counts[index(c * STEP) / CELLS] > 0;
+        let grip = |c: IVec3| full(c) || IVec3::AXES.into_iter().any(|a| full(c + a) || full(c - a));
+        // Where each was reached from, and at what cost.
         let wide = hi - lo + 1;
         let place = |c: IVec3| {
             let c = c - lo;
@@ -1517,8 +1595,14 @@ impl Sim {
         came[place(start)] = (start, 0);
         // The most promising first. Numbers break ties, the same on every computer.
         let mut queue = std::collections::BinaryHeap::from([std::cmp::Reverse((left(start), 0, start.to_array()))]);
+        let mut looked = 0;
         while let Some(std::cmp::Reverse((_, gone, c))) = queue.pop() {
             let c = IVec3::from(c);
+            // Where there is a way it takes a few thousand. All of it would take too long.
+            looked += 1;
+            if looked > 30000 {
+                break;
+            }
             if came[place(c)].1 < gone {
                 continue;
             }
@@ -1537,9 +1621,11 @@ impl Sim {
             for d in IVec3::AXES.into_iter().flat_map(|a| [a, -a]) {
                 let q = c + d;
                 let within = q.cmpge(lo).all() && q.cmple(hi).all();
-                if within && came[place(q)].1 > gone + 1 && open(q) {
-                    came[place(q)] = (c, gone + 1);
-                    queue.push(std::cmp::Reverse((gone + 1 + left(q), gone + 1, q.to_array())));
+                // They would rather have hold of the hull than fly.
+                let next = gone + if within && grip(q) { 1 } else { 2 };
+                if within && came[place(q)].1 > next && open(q) {
+                    came[place(q)] = (c, next);
+                    queue.push(std::cmp::Reverse((next + left(q), next, q.to_array())));
                 }
             }
         }
@@ -1548,8 +1634,9 @@ impl Sim {
     /// The next part of a trip.
     fn bot_trip(&self, b: &Bot, from: Vec3, to: Vec3, near: f32) -> Vec<Vec3> {
         if let Some(w) = b.walk {
-            let within = self.room_of(from) == Some(w.lock.pod);
-            if if within { w.out } else { self.outdoors(from) } {
+            let within = w.lock.is_some_and(|l| self.room_of(from) == Some(l.pod));
+            let away = self.outdoors(from) && !(w.lock.is_none() && self.at_home(b, from));
+            if if within { w.out } else { away } {
                 return self.outer_way(from, to, near, w.lock);
             }
         }
@@ -1584,6 +1671,7 @@ impl Sim {
         let bad = |p: &&usize| c.grade(**p) == Air::Critical;
         let safe = || match sides.iter().any(|p| c.open(*p)) || !self.hull_locks(Vec3::ZERO).is_empty() {
             true => false,
+            false if self.bots.all.iter().any(|b| self.clear_chute(b.home, b.bay).is_some()) => false,
             false => {
                 let shares: Vec<usize> = sides.iter().filter(|p| !bad(p)).flat_map(|p| [vec![*p], c.reach(*p)].concat()).collect();
                 self.crowd().all(|p| self.ship.tile_pod(p).is_none_or(|p| !shares.contains(&p)))
@@ -1603,13 +1691,22 @@ impl Sim {
             self.hover(k, b);
             return Trip::Going;
         }
+        // To the outside of a hangar as well.
+        if b.walk.is_none() && self.in_bay(to) && !self.in_bay(b.pos) && b.aim.is_some_and(|a| a.distance(to) < SAME) && b.goal.is_none() {
+            b.walk = self.outing(b, to).filter(|w| w.lock.is_none());
+        }
         if let Some(w) = b.walk {
             // It goes somewhere else now, or there is air again.
             let aired = self.ship.tile_pod(to).is_some_and(|p| self.cabin.as_ref().is_some_and(|c| c.grade(p) != Air::Critical));
-            if w.to.distance(to) > 12. || w.out && aired {
+            // Through its flap it also goes to mend what is on the outside.
+            let mends = w.lock.is_none() && b.aim.is_some_and(|a| a.distance(to) < SAME);
+            if w.to.distance(to) > 12. || w.out && aired && !mends {
                 // One that is in the lock right now has to get out of there either way.
-                let within = self.room_of(b.pos) == Some(w.lock.pod);
-                b.walk = within.then_some(Walk { to, out: !aired && !self.in_bay(to), ..w });
+                let within = match w.lock {
+                    Some(l) => self.room_of(b.pos) == Some(l.pod),
+                    None => self.in_chute(b),
+                };
+                b.walk = within.then_some(Walk { to, out: mends || !aired && !self.in_bay(to), ..w });
                 b.stop();
             }
         }
@@ -1626,7 +1723,7 @@ impl Sim {
         // Not through the rooms, but maybe around the outside. One at a time, as for hangars.
         let Some(walk) = self.outing(b, to) else { return trip };
         b.stop();
-        match self.may_leave(k, b) {
+        match walk.lock.is_none() || self.may_leave(k, b) {
             true => b.walk = Some(walk),
             false => b.pause = 1.,
         }
@@ -1689,6 +1786,77 @@ impl Sim {
         Trip::Going
     }
     /// Stay about here.
+    /// Whether a place is in the room with its dock.
+    fn at_home(&self, b: &Bot, at: Vec3) -> bool {
+        let front = self.bot_bay(b.home, b.bay).map(|(at, into)| at + into * 16.);
+        front.is_some_and(|f| self.room_of(f).is_some() && self.room_of(f) == self.room_of(at)) && !self.in_chute(b)
+    }
+    /// Whether it is on its way through the wall behind its bay.
+    fn in_chute(&self, b: &Bot) -> bool {
+        self.chute(b.home, b.bay).and_then(|c| c.along(b.pos)).is_some_and(|d| d > 0.2)
+    }
+    /// The part of a trip that leads through its flap: None if it is on the right side.
+    fn pass_flap(&mut self, k: usize, b: &mut Bot, out: bool) -> Option<Trip> {
+        let c = self.chute(b.home, b.bay)?;
+        let (mouth, front, exit, up) = (c.mouth(), c.front(), c.exit, c.up());
+        let along = c.along(b.pos);
+        // Once it knows its way along the hull, that may lead past close to the flap.
+        let (to, ready) = match (out, along) {
+            (true, Some(d)) if d < exit + 1. || b.path.is_empty() && d < exit + 5.5 => (mouth, up.0 || !(-0.5..2.).contains(&d)),
+            (false, Some(d)) if d > -15.5 => (front, up.1 || d < exit + 4.),
+            _ => {
+                let away = self.outdoors(b.pos) && !self.at_home(b, b.pos);
+                if away == out {
+                    if !out {
+                        b.walk = None;
+                    }
+                    return None;
+                }
+                let to = if out { front } else { mouth };
+                return Some(match self.fly_to(k, b, to, 0.) {
+                    // The last bit in a straight line.
+                    Trip::There if b.pos.distance(to) < 20. => {
+                        b.pos += (to - b.pos).clamp_length_max(18. * DT);
+                        Trip::Going
+                    }
+                    Trip::Going => Trip::Going,
+                    _ => Trip::NoWay,
+                });
+            }
+        };
+        b.stop();
+        b.velocity = Vec3::ZERO;
+        // Head first, both ways.
+        b.turn = b.turn.slerp(crate::camera::level((mouth - front).normalize() * if out { 1. } else { -1. }), 0.12).normalize();
+        if ready {
+            b.pos += (to - b.pos).clamp_length_max(22. * DT);
+        }
+        Some(Trip::Going)
+    }
+    /// Outside it holds on to the hull with magnets, belly down.
+    fn hold_on(&mut self, b: &mut Bot) {
+        let outside = b.walk.is_some() && self.room_of(b.pos).is_none() && !self.in_bay(b.pos) && !self.in_chute(b);
+        let mut near: Option<(f32, Vec3)> = None;
+        if outside {
+            for a in Vec3::AXES.into_iter().flat_map(|a| [a, -a]) {
+                let hit = self.hull.pick_within(b.pos, a, 20.);
+                let far = hit.map(|p| (p - b.pos).dot(a).abs());
+                if let Some(far) = far.filter(|f| near.is_none_or(|n| *f < n.0 - 0.5)) {
+                    near = Some((far, -a));
+                }
+            }
+        }
+        if let Some((_, up)) = near {
+            b.up = up;
+        }
+        let within = b.walk.is_some() && b.task != Task::Docked && self.in_chute(b);
+        let toward = |v: f32, on: bool| (v + if on { DT } else { -DT } * 3.).clamp(0., 1.);
+        if within {
+            b.up = Vec3::Y;
+        }
+        b.cling = toward(b.cling, outside || within);
+        b.edge = toward(b.edge, within);
+    }
     fn hover(&mut self, k: usize, b: &mut Bot) {
         self.push_bot(k, b, Vec3::ZERO);
     }
@@ -1724,6 +1892,17 @@ impl Sim {
     /// Turn toward something. This is only for the looks of it.
     fn face(&self, b: &mut Bot, at: Vec3) {
         let way = at - b.pos;
+        if b.cling > 0. {
+            // Belly to the hull.
+            let way = way.normalize_or(b.turn * Vec3::NEG_Z);
+            let rise = way.dot(b.up);
+            let way = (way - b.up * rise).try_normalize().unwrap_or_else(|| (b.turn * Vec3::NEG_Z).reject_from(b.up).normalize_or(b.up.any_orthonormal_vector()));
+            let way = (way + b.up * rise.clamp(-0.7, 0.7)).normalize();
+            let right = way.cross(b.up).normalize();
+            let goal = Quat::from_mat3(&glam::Mat3::from_cols(right, right.cross(way), -way));
+            b.turn = b.turn.slerp(goal, 0.09).normalize();
+            return;
+        }
         if way.length() > 1. {
             let flat = way.with_y(way.y.clamp(-0.7 * way.length(), 0.7 * way.length()));
             let goal = crate::camera::level(flat.normalize());
@@ -1754,7 +1933,7 @@ impl Sim {
     }
     /// Whether a door is that of a lock without air to a hangar, on its way through there.
     fn lets_out(&self, b: &Bot, i: usize) -> bool {
-        let l = b.walk.map(|w| w.lock).or_else(|| self.bay_lock(b.pos)).filter(|l| l.outer == i);
+        let l = b.walk.and_then(|w| w.lock).or_else(|| self.bay_lock(b.pos)).filter(|l| l.outer == i);
         let here = self.ship.tile_pod(b.pos);
         l.is_some_and(|l| self.lock_dry(l) && (here == Some(l.pod) || self.in_bay(b.pos) || b.walk.is_some() && self.outdoors(b.pos)))
     }

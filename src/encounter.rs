@@ -64,6 +64,8 @@ vessel! {
     coolant: f32,
     rejecting: f32,
     items: Vec<crate::items::Item>,
+    limbs: Vec<crate::limbs::Limb>,
+    care: Vec<crate::medbay::Care>,
     units: Vec<crate::backup::Unit>,
     slots: Vec<crate::items::Slot>,
     foam: crate::foam::Foam,

@@ -122,6 +122,8 @@ pub enum Device {
     Drones,
     /// The station of the repair bots.
     Bots,
+    /// The surgeon of a medbay.
+    Medbay,
 }
 pub struct Circuit {
     pub device: Device,
@@ -193,6 +195,8 @@ pub struct Mount {
     pub breaker: Option<Plate>,
     /// Where suits hang.
     pub racks: [Option<crate::locker::Rack>; 4],
+    /// Between the shoulders of the surgeon of a medbay.
+    pub surgeon: Option<Plate>,
     /// Corner cells of the bunks on either side.
     pub beds: [Option<(IVec3, IVec3)>; 2],
     /// The pressure switch.

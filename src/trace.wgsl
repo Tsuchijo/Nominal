@@ -483,9 +483,37 @@ fn trackball(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
     return Hit(o+d*t,basis*n,select(93u,92u,line),t,0u);
 }
 const BALL=vec2f(.55,1.9);
+// A bar with square sides from one place to another.
+fn strut(h:Hit,o:vec3f,d:vec3f,a:vec3f,b:vec3f,half:f32,m:u32)->Hit{
+    let long=length(b-a);let z=(b-a)/max(long,1e-3);
+    let x=normalize(cross(select(vec3f(0.,1.,0.),vec3f(1.,0.,0.),abs(z.y)>.9),z));
+    let basis=mat3x3f(x,cross(z,x),z);
+    let ray=transpose(basis)*d;let eye=transpose(basis)*(o-a);
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    let hit=slab(eye,inv,vec3f(-half,-half,0.),vec3f(half,half,long));
+    if(hit.w>=h.t){return h;}
+    return Hit(o+d*hit.w,basis*hit.xyz,m,hit.w,0u);
+}
+// An arm of the surgeon in a medbay: its shoulder, elbow, wrist and the end of its tool.
+fn surgeon(nearest:Hit,o:vec3f,d:vec3f,w:Handle)->Hit{
+    var h=nearest;
+    let a=w.at.xyz;let b=w.right.xyz;let c=w.up.xyz;let e=w.size.xyz;
+    let to=.5*(a+c)-o;let along=dot(to,d);
+    if(dot(to,to)-along*along>900.||along<-30.){return h;}
+    let z=vec3f(0.,1.6,0.);
+    h=strut(h,o,d,a-z,a+z,1.7,93u);
+    h=strut(h,o,d,a,b,1.05,99u);
+    h=strut(h,o,d,b-z*.9,b+z*.9,1.45,92u);
+    h=strut(h,o,d,b,c,.8,99u);
+    let way=normalize(e-c);
+    h=strut(h,o,d,c-way*.9,c+way*.9,1.15,93u);
+    h=strut(h,o,d,c,e-way*.7,.3,94u);
+    return strut(h,o,d,e-way*.7,e,.36,select(94u,96u,w.right.w>.5));
+}
 fn handle_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
         let w=handles.list[i];
+        if(w.at.w>6.5){return surgeon(h,o,d,w);}
         if(w.at.w>5.5){return button(h,o,d,w,i);}
         if(w.at.w>4.5){return trackball(h,o,d,w);}
         if(w.at.w>3.5){return paper(h,o,d,w,i);}
@@ -577,19 +605,58 @@ fn in_head(i:u32,at:vec3f)->vec3f{
     let q=handles.people[i].parts[1u];
     return turn(vec4f(-q.xyz,q.w),at-handles.people[i].eyes.xyz);
 }
+// The skull of a synth is made of metal plates, with vents for a nose, and its lower jaw
+// drops at the front.
+fn jaws(i:u32,p:vec3f,m:u32)->u32{
+    let a=abs(p.x);let front=p.z<-6.95;
+    if(m==15u&&(p.z>-2.95||p.y>.1)){
+        // Behind the muzzle: two long seams on top, one along each side and one across.
+        let top=p.y>1.95;let side=!top&&p.z>-2.95;
+        if((!side&&abs(a-1.)<.045)||(p.z>0.&&abs(p.z-2.5)<.045)||(side&&abs(p.y+.45)<.045)){return 4u;}
+        let bolt=vec2f(abs(abs(p.z-2.5)-.7),select(p.y-.4,a-1.6,top));
+        return select(m,4u,p.z>0.&&dot(bolt,bolt)<.028);
+    }
+    if((m!=1u&&m!=2u&&m!=7u&&m!=15u)||p.z>-.05||p.y>.1){return m;}
+    if(m==15u&&p.y>-1.93){
+        if(front){
+            // Three slits on each side.
+            let slit=abs(p.y+.95+.36*round((-.95-p.y)/.36));
+            return select(m,4u,abs(a-1.)<.42&&p.y>-1.5&&p.y<-.4&&slit<.085);
+        }
+        // Seams between the plates, and a bolt in each.
+        let along=p.z+7.;
+        if(abs(along-1.6)<.045||abs(along-3.05)<.045||(p.y<-.03&&abs(p.y+.62)<.045&&along>1.6)){return 4u;}
+        let bolt=vec2f(abs(along-2.3),select(p.y+1.3,a-1.2,p.y>-.03));
+        return select(m,4u,dot(bolt,bolt)<.028);
+    }
+    let open=min(1.,fract(handles.people[i].info.z)/.4);
+    let top=-1.98;let drop=.72*open*min(1.,-p.z/3.);
+    if(p.y>top+.05||p.y<top-.07-drop){return m;}
+    if(drop<.05||p.y>top-.04){return 10u;}
+    // Slim teeth of steel with gaps in between, counted from the corner in front along both
+    // sides of it: a fang there, another farther back, and short ones for the rest.
+    let c=9.-(a-p.z);let n=round((c-.32)/.56);let e=abs(c-.32-.56*n);
+    let fang=n==0.||n==4.;
+    let long=select(.25,.56,fang)*(1.-e/select(.13,.19,fang));
+    return select(4u,9u,c<4.4&&top-p.y<long);
+}
 // The mouth is drawn on whatever the head is made of, as sharp as the picture is.
 // `p` is where the ray met it, and `m` what is there.
 fn expression(i:u32,p:vec3f,m:u32)->u32{
+    if(synthetic(i)){return jaws(i,p,m);}
     if((m!=1u&&m!=2u&&m!=7u)||p.z>0.||p.y>-.6||p.y<-3.2){return m;}
     let mood=handles.people[i].ahead.w;
     let open=min(1.,fract(handles.people[i].info.z)/.4);
     let a=abs(p.x);let back=max(0.,4.1+p.z);
-    // The corners go back and up the cheeks when it opens or snarls.
     let far=1.35+min(1.5,1.3*open+.9*max(0.,mood));
-    if(a<.08&&back<.6&&p.y<-1.6&&p.y>-2.){return 10u;}
+    let cat=feline(i);
+    if(a<.08&&back<.6&&p.y<-1.4&&p.y>-2.){return 10u;}
+    // That of a cat goes down and up again on both sides, and is not as wide.
+    if(cat&&a>1.15+.5*max(open,max(0.,mood))){return m;}
     if(back>far){return m;}
     let up=max(0.,back-.9);
-    let top=-2.02+up*up*select(.17+.1*mood,.17+.27*mood,mood<0.);
+    var top=-2.02+up*up*select(.17+.1*mood,.17+.27*mood,mood<0.);
+    if(cat){top-=.3*(1.-.6*open)*sin(3.14159*min(1.,a/1.2));}
     let front=smoothstep(1.3,.3,back);
     let low=top-.62*open*sqrt(1.-back/far);
     if(p.y>top+.08){return m;}
@@ -622,20 +689,39 @@ fn opening(u:vec3f,shut:f32,mood:f32,focus:f32)->vec3f{
 var<private> eye_seen:u32=0u;
 fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     var best=vec4f(0.,0.,0.,most);
+    if(synthetic(i)){return screen_at(i,o,d,most);}
     let info=handles.people[i].info;
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
     let gaze=handles.people[i].gaze;
     // The nose, smaller than whole cells could make it.
-    let n0=o-vec3f(0.,-1.32,-4.1);
+    let cat=feline(i);
+    let n0=o-vec3f(0.,-1.32,select(-4.1,-4.,cat));
+    let small=select(vec3f(1.),vec3f(.72,.6,.7),cat);
     var nose=vec4f(0.,0.,0.,-1.);
     if(info.w<2.5){
-        nose=slab(n0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(.6,.4,.5),vec3f(.6,.4,.5));
+        nose=slab(n0,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-vec3f(.6,.4,.5)*small,vec3f(.6,.4,.5)*small);
     }else{
-        let half=vec3f(.66,.46,.55);
+        let half=vec3f(.66,.46,.55)*small;
         let tn=into_ball(n0/half,d/half,1.);
         if(tn>0.){nose=vec4f(normalize((n0+d*tn)/(half*half)),tn);}
     }
-    if(nose.w>0.&&nose.w<best.w){eye_seen=4u;best=nose;}
+    if(nose.w>0.&&nose.w<best.w){eye_seen=select(4u,6u,cat);best=nose;}
+    if(cat){
+        // Whiskers, three on each side, as long as there is room for.
+        let long=select(5.6,4.1,info.z>.5);
+        for(var k=0;k<6;k++){
+            let s=select(-1.,1.,k>2);let tilt=.16*f32(k%3-1);
+            let along=normalize(vec3f(s,tilt,.22));let up=normalize(cross(along,vec3f(0.,0.,-s)));let out=cross(along,up);
+            let w0=o-vec3f(1.6*s,-1.75+.28*f32(k%3-1),-3.75);
+            let w1=vec3f(dot(w0,along),dot(w0,up),dot(w0,out));
+            let w2=vec3f(dot(d,along),dot(d,up),dot(d,out));
+            let hit=slab(w1,1./select(w2,vec3f(1e-6),abs(w2)<vec3f(1e-6)),vec3f(0.,-.045,-.045),vec3f(long-1.6,.045,.045));
+            if(hit.w>0.&&hit.w<best.w){
+                eye_seen=5u;
+                best=vec4f(along*hit.x+up*hit.y+out*hit.z,hit.w);
+            }
+        }
+    }
     // Whole cells go with thick lashes.
     let lash=select(.1,.2,info.w<1.5);
     for(var k=0;k<2;k++){
@@ -680,8 +766,8 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
             u=e+r*t;
             gap=opening(u,shut,mood,gaze.z);
             m=3u;
-            // Large round pupils.
-            let q=(u.xy-vec2f(gaze.x*s,gaze.y-.04))/vec2f(.47,.58);
+            // Large round pupils, or upright ones.
+            let q=(u.xy-vec2f(gaze.x*s,gaze.y-.04))/select(vec2f(.47,.58),vec2f(.23,.66),cat);
             if(u.z<.12){m=1u;}
             else if(dot(q,q)<1.){m=4u;}
             else if(dot(u.xy,u.xy)>.72||gap.x<.12){m=12u;}
@@ -743,10 +829,112 @@ fn clad(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
     return 2000u+64u*(k%16u)+1024u*((k/16u)%32u);
 }
+// Whether somebody is a synth.
+fn synthetic(i:u32)->bool{return (u32(handles.people[i].info.y)&8192u)!=0u;}
+// Whether they have a helmet on. No suit of a synth has one.
+fn helmeted(i:u32)->bool{return handles.people[i].info.z>.5&&!synthetic(i);}
+// What a piece is made of: `m` is the ink of figure.rs. What glows has the color of eyes.
+fn inked_as(i:u32,m:u32)->u32{
+    if(m==15u){return 2015u+1024u*(u32(handles.people[i].info.y)/16384u);}
+    return select(clad(i),gaze(i),m==26u||m==3u||m==12u)+m;
+}
+// Whether a pixel of a screen that a synth has for an eye is lit: 11 long from the front to
+// the back, and 7 high. `s` is the side of the head it is on.
+fn screen_eye(i:u32,at:vec2f,s:f32)->bool{
+    let person=handles.people[i];
+    let shut=fract(person.info.x)/.9;let mood=person.ahead.w;
+    let x=at.x-5.-s*clamp(round(person.gaze.x*7.),-2.,2.);
+    let y=at.y-3.-clamp(round(person.gaze.y*4.),-1.,1.);
+    let a=abs(x);let b=abs(y);
+    // Out: a cross.
+    if(shut>1.04){return a<2.5&&abs(a-b)<.1;}
+    if(b>2.5){return false;}
+    // Pinched together in pain.
+    if(mood<-.35){let e=x+2.-b;return e>-.1&&e<1.1;}
+    if(shut>.6){return a<2.5&&abs(y+1.)<.1;}
+    if(shut>.2&&y>.5){return false;}
+    // The pupil is an upright slit of pixels that are off. It goes farther than the eye.
+    let px=abs(x-s*clamp(round(person.gaze.x*4.),-1.,1.));
+    let py=select(b,abs(y+1.),mood>.35);
+    if(px<.5&&py<select(1.5,.5,person.gaze.z>.5||mood>.35)){return false;}
+    // Slanted down to the front in anger.
+    if(mood>.35){return a<3.5&&y<=-.9+(x+3.)*.5;}
+    if(person.gaze.z>.5){return a<2.5&&b<1.5;}
+    // Longer than high, and pointed at the front and the back.
+    return a+b<4.5&&a<3.5;
+}
+// The same on top of the head, counted from the middle, to the right and to the back: a line
+// from one eye to the other.
+fn screen_top(i:u32,at:vec2f)->bool{
+    let person=handles.people[i];
+    if(fract(person.info.x)/.9>1.04){return false;}
+    let open=min(1.,fract(person.info.z)/.4);let mood=person.ahead.w;
+    // It stays where it is at both ends, and swings in between while they speak. In anger
+    // it points ahead, and in pain it is jagged.
+    let middle=max(0.,1.-abs(at.x)/7.);
+    var line=min(1.,open*2.)*3.4*middle*sin(at.x*1.25+open*7.);
+    if(mood>.35){line-=3.4*middle;}
+    if(mood<-.35){line+=(abs(at.x)%2.*3.-1.5)*min(1.,middle*3.);}
+    return abs(at.y-round(line))<.1;
+}
+// Pixels are this large, with thin gaps between them for whoever is close enough.
+const SCREEN=.36;
+fn screen_gap(p:vec2f)->bool{
+    let f=abs(fract(p)-.5);
+    return pixel<.07&&max(f.x,f.y)>.43;
+}
+// As PANEL in figure.rs.
+const PANEL_AT=vec3f(2.5,.75,-1.5);
+const PANEL_TURN=vec2f(.8139,.581);
+// One block of glass around the head, from one eye over the top to the other: what is
+// behind both faces, below the top and between the front and the back.
+fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
+    let c=PANEL_TURN.x;let s=PANEL_TURN.y;let deep=PANEL_AT.x*c-PANEL_AT.z*s+.2;
+    var planes=array<vec4f,6>(vec4f(c,0.,-s,deep),vec4f(-c,0.,-s,deep),vec4f(0.,1.,0.,2.2),
+        vec4f(0.,-1.,0.,.58),vec4f(0.,0.,-1.,2.92),vec4f(0.,0.,1.,.2));
+    var near=0.;var far=most;var side=6;
+    for(var k=0;k<6;k++){
+        let n=planes[k].xyz;let gap=planes[k].w-dot(n,o);let way=dot(n,d);
+        if(abs(way)<1e-6){
+            if(gap<0.){return vec4f(0.,0.,0.,most);}
+            continue;
+        }
+        let t=gap/way;
+        if(way<0.){if(t>near){near=t;side=k;}}else{far=min(far,t);}
+    }
+    if(side==6||near>=far){return vec4f(0.,0.,0.,most);}
+    let at=o+d*near;
+    eye_seen=27u;
+    if(side<2){
+        let left=select(1.,-1.,side==1);
+        let from_=at-PANEL_AT*vec3f(left,1.,1.);
+        let p=vec2f(dot(from_,vec3f(s*left,0.,c)),from_.y)/SCREEN+vec2f(5.5,3.5);
+        if(all(p>vec2f(0.))&&all(p<vec2f(11.,7.))&&screen_eye(i,floor(p),left)&&!screen_gap(p)){eye_seen=26u;}
+    }else if(side==2){
+        let p=vec2f(at.x,at.z-PANEL_AT.z)/SCREEN+.5;
+        if(screen_top(i,floor(p))&&!screen_gap(p)){eye_seen=26u;}
+    }
+    return vec4f(planes[side].xyz,near);
+}
+// Whether somebody is a cat.
+fn feline(i:u32)->bool{return (u32(handles.people[i].info.y)&4096u)!=0u;}
 // The same for eyes, whose color takes the place of the fur.
 fn gaze(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
-    return 2000u+64u*(k%16u)+1024u*(k/512u);
+    return 2000u+64u*(k%16u)+1024u*((k/512u)%8u);
+}
+// Blood and torn cloth on a piece, the more the worse it is hurt: 1 to 13, 14 for one that
+// came off at its upper end and 15 for what is left there. `p` is in cells from its corner.
+fn torn(m:u32,hurt:u32,j:u32,p:vec3f,tall:f32)->u32{
+    if(hurt==0u||m==0u){return m;}
+    let c=vec3u(vec3i(floor(p))+64);let b=c/2u;
+    let fine=f32(hash(c.x+131u*c.y+17161u*c.z+977u*j)&1023u)/1023.;
+    let wide=f32(hash(b.x+131u*b.y+17161u*b.z+577u*j)&1023u)/1023.;
+    let much=.55*wide+.45*fine;
+    if((hurt==15u&&p.y<2.6+fine)||(hurt==14u&&p.y>tall-3.4-fine)){return select(24u,25u,fine>.8);}
+    let most=.036*f32(min(hurt,9u));
+    if(much>most){return m;}
+    return select(25u,24u,much<.6*most);
 }
 // People, in voxels that are finer than cells. See figure.rs.
 fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
@@ -761,14 +949,15 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
         if(handles.people[i].gaze.w<.5){eye=eyeballs(i,in_head(i,o),turn(vec4f(-turned.xyz,turned.w),d),h.t);}
         if(eye.w<h.t){
             let n=turn(turned,eye.xyz);
-            h=Hit(o+eye.w*d+n*.02,n,select(clad(i),gaze(i),eye_seen==3u||eye_seen==12u)+eye_seen+select(0u,32u,info.z>.5),eye.w,0u);
+            h=Hit(o+eye.w*d+n*.02,n,inked_as(i,eye_seen)+select(0u,32u,helmeted(i)),eye.w,0u);
         }
         h=plates(i,o,d,h);
         for(var j=0u;j<u32(info.x);j++){
             let at=handles.people[i].parts[3u*j];let q=handles.people[i].parts[3u*j+1u];
             let size=handles.people[i].parts[3u*j+2u].xyz;
             // Hands have finer voxels than the rest.
-            let own=handles.people[i].parts[3u*j+2u].w;let fine=select(info.w,own,own>1.5);
+            let sort=handles.people[i].parts[3u*j+2u].w;let own=sort%100.;let hurt=u32(sort)/100u;
+            let fine=select(info.w,own,own>1.5);
             let back=vec4f(-q.xyz,q.w);
             // The ray in voxels, with distances still in cells.
             let ray=turn(back,d)*fine;
@@ -810,9 +999,10 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                             m=(pieces[first+v/4u]>>((v%4u)*8u))&255u;
                         }
                         if(j==0u){m=expression(i,in_head(i,o+(start+s)*d),m);}
-                        let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
+                        m=torn(m,hurt,j,p/fine,size.y/fine);
+                        let lamp=select(0u,32u,j==0u&&helmeted(i)&&(m<8u||m==10u||(m>=12u&&m<15u)));
                         let n=turn(q,up);
-                        h=Hit(o+(start+s)*d+n*.08,n,clad(i)+m+lamp,start+s,0u);
+                        h=Hit(o+(start+s)*d+n*.08,n,inked_as(i,m)+lamp,start+s,0u);
                         break;
                     }
                     last=s;
@@ -828,9 +1018,10 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
                 var m=(pieces[FOLK_BASE+u32(at.w)+v/4u]>>((v%4u)*8u))&255u;
                 if(m!=0u){
                     if(j==0u){m=expression(i,in_head(i,o+(start+t)*d),m);}
+                    m=torn(m,hurt,j,(vec3f(c)+.5)/fine,size.y/fine);
                     // The helmet has a lamp for the face in it.
-                    let lamp=select(0u,32u,j==0u&&info.z>.5&&(m<8u||m==10u||m==12u||m==13u));
-                    h=Hit(o+(start+t)*d,turn(q,n),clad(i)+m+lamp,start+t,0u);break;
+                    let lamp=select(0u,32u,j==0u&&helmeted(i)&&(m<8u||m==10u||(m>=12u&&m<15u)));
+                    h=Hit(o+(start+t)*d,turn(q,n),inked_as(i,m)+lamp,start+t,0u);break;
                 }
                 t=min(next.x,min(next.y,next.z));
                 if(start+t>=far){break;}
@@ -862,14 +1053,17 @@ fn coat(m:u32)->vec3f{
     let k=m%32u;let c=(m/64u)%16u;let who=sort_of(c);
     // Red, orange, brown, grey, black and white fur: most of it, paler parts, and brows.
     // These two are var, as naga makes bad SPIR-V when a constant array is looked up twice.
-    var furs=array<vec3f,18>(
+    var furs=array<vec3f,24>(
         vec3f(.4,.1,.035),vec3f(.78,.58,.43),vec3f(.12,.027,.013),
         vec3f(.7,.27,.055),vec3f(.86,.7,.52),vec3f(.2,.065,.018),
         vec3f(.36,.21,.11),vec3f(.7,.54,.38),vec3f(.1,.05,.028),
         vec3f(.23,.235,.25),vec3f(.6,.6,.6),vec3f(.055,.055,.06),
         vec3f(.03,.027,.029),vec3f(.2,.19,.19),vec3f(.11,.1,.1),
-        vec3f(.8,.78,.74),vec3f(.9,.89,.86),vec3f(.3,.27,.25));
-    let f=min(m/3072u,5u);let tone=.72+.35*f32((m/1024u)%3u);
+        vec3f(.8,.78,.74),vec3f(.9,.89,.86),vec3f(.3,.27,.25),
+        // Green and teal, for scales.
+        vec3f(.13,.33,.07),vec3f(.6,.68,.36),vec3f(.03,.1,.03),
+        vec3f(.03,.3,.29),vec3f(.5,.7,.6),vec3f(.008,.075,.09));
+    let f=min(m/3072u,7u);let tone=.72+.35*f32((m/1024u)%3u);
     // Yellow, amber, green, blue, brown, pink, violet and grey eyes, and their rims.
     var eyes=array<vec3f,16>(
         vec3f(.98,.6,.03),vec3f(.8,.34,.015),vec3f(.85,.26,.02),vec3f(.5,.11,.01),
@@ -877,6 +1071,10 @@ fn coat(m:u32)->vec3f{
         vec3f(.32,.14,.045),vec3f(.16,.06,.02),vec3f(.95,.26,.43),vec3f(.62,.1,.22),
         vec3f(.44,.19,.82),vec3f(.21,.07,.47),vec3f(.5,.56,.6),vec3f(.25,.29,.33));
     let e=2u*min(m/1024u,7u);
+    // Gunmetal, steel, white, black, brass, red, blue and green skulls.
+    var skulls=array<vec3f,8>(
+        vec3f(.15,.158,.175),vec3f(.42,.44,.47),vec3f(.82,.82,.79),vec3f(.03,.031,.035),
+        vec3f(.56,.34,.09),vec3f(.5,.04,.025),vec3f(.04,.17,.46),vec3f(.06,.27,.12));
     // Accents, suits, and bands on those, of both players, raiders and station staff.
     let trims=array<vec3f,4>(vec3f(.95,.3,.02),vec3f(.02,.5,.72),vec3f(.5,.03,.02),vec3f(.03,.42,.27));
     let suits=array<vec3f,4>(vec3f(.92,.27,.015),vec3f(.02,.4,.68),vec3f(.06,.058,.06),vec3f(.03,.45,.3));
@@ -894,6 +1092,11 @@ fn coat(m:u32)->vec3f{
         case 14u:{return furs[3u*f+2u];}
         case 11u:{return vec3f(.95,.16,.36);}
         case 13u:{return vec3f(.11,.022,.024);}
+        case 15u:{return skulls[min(m/1024u,7u)];}
+        case 26u:{return eyes[e];}
+        case 27u:{return vec3f(.01,.013,.017);}
+        case 24u:{return vec3f(.36,.012,.012);}
+        case 25u:{return vec3f(.07,.012,.012);}
         case 12u:{return eyes[e+1u];}
         case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
         case 17u:{return select(suit_of(c),select(vec3f(.5,.03,.02),vec3f(.03,.42,.27),who==3u),who>=2u);}
@@ -913,7 +1116,7 @@ fn visors(seen:vec3f,o:vec3f,d:vec3f)->vec3f{
     var c=seen;
     for(var i=0u;i<u32(handles.info.y);i++){
         let info=handles.people[i].info;
-        if(info.z<.5){continue;}
+        if(!helmeted(i)){continue;}
         let ball=handles.people[i].visor;let way=handles.people[i].ahead;
         let to=o-ball.xyz;let b=dot(to,d);
         let inside=b*b-dot(to,to)+ball.w*ball.w;
@@ -1152,6 +1355,7 @@ fn alert(p:vec3f)->f32{
 }
 fn emission(h:Hit)->vec3f{
     let m=h.m;
+    if(m>=2000u&&((m-2000u)&63u)==26u){return coat(m-2000u)*1.15;}
     if(m>=2000u&&((m-2000u)&32u)!=0u){return coat(m-2000u)*vec3f(.27,.255,.23);}
     if(m==12u){return vec3f(9.,.3,.12)*alert(h.p);}
     if(m>=89u&&m<100u){

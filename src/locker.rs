@@ -19,6 +19,10 @@ const STATION: f32 = 60.;
 const NEAR: f32 = 60.;
 /// Seconds left when the suit gives a warning.
 pub const RESERVE: f32 = 60.;
+/// Seconds that a synth runs on its battery, and how much quicker that fills up again
+/// where there is power.
+pub const CHARGE: f32 = 300.;
+const PLUGGED: f32 = 15.;
 /// Pressure needed to stay awake without a suit, in atmospheres.
 pub const THIN: f32 = 0.1;
 /// Getting your breath back is this much quicker than losing it.
@@ -82,10 +86,12 @@ pub struct Suit {
     pub color: u8,
     /// Seconds of oxygen in it.
     pub tank: f32,
+    /// It was last worn by a synth, and is still the shape of one: without a helmet.
+    pub synth: bool,
 }
 impl Default for Suit {
     fn default() -> Self {
-        Self { color: 0, tank: TANK }
+        Self { color: 0, tank: TANK, synth: false }
     }
 }
 #[derive(Clone)]
@@ -93,6 +99,8 @@ pub struct Crew {
     pub suited: bool,
     /// Seconds of oxygen left in the suit.
     pub tank: f32,
+    /// Seconds left in the battery of a synth.
+    pub charge: f32,
     /// Seconds spent changing, and the middle of the rack being used.
     pub changing: Option<(f32, Vec3)>,
     /// The doorway they are boarding up.
@@ -116,6 +124,7 @@ impl Default for Crew {
         Self {
             suited: false,
             tank: TANK,
+            charge: CHARGE,
             changing: None,
             sealing: None,
             gasping: 0.,
@@ -209,7 +218,7 @@ impl Sim {
             let color = self.look.map_or(self.id as u8 % 2, |l| l.suit);
             let place = &mut self.ship.pods[pod].suits[k];
             if self.crew.suited {
-                *place = Some(Suit { color, tank: self.crew.tank });
+                *place = Some(Suit { color, tank: self.crew.tank, synth: self.look.is_some_and(|l| l.synth()) });
             } else if let Some(suit) = place.take() {
                 self.crew.tank = suit.tank;
             }
@@ -247,6 +256,24 @@ impl Sim {
             // The stock ship has no air model. Indoors is good enough.
             None => self.bay().is_some(),
         }
+    }
+    /// Whether whoever is in front runs on power, and does not breathe.
+    pub fn synth(&self) -> bool {
+        self.look.is_some_and(|l| l.synth())
+    }
+    /// Whether a synth charges here: in any room with power, or beside an oxygen station
+    /// that has some.
+    pub fn powered(&self) -> bool {
+        let live = |i: usize| {
+            let p = &self.ship.pods[i];
+            self.ship.supply && !self.ship.tripped && p.connected || p.pack && p.charge > 0.
+        };
+        self.on_station_deck() || self.bay().is_some_and(live) || self.near_oxygen().is_some_and(live)
+    }
+    /// Whether somebody is inside their own ship, or on the way from it to whatever it is
+    /// docked to. The battery of a synth does not run down there, power or not.
+    fn at_ease(&self) -> bool {
+        self.slot == 0 && self.bay().is_some() || self.on_bridge()
     }
     /// Near enough to an oxygen station for its hose. Suits fill up there by
     /// themselves.
@@ -294,6 +321,29 @@ impl Sim {
         let r = self.pos - self.flight.pivot;
         ((v - ship.carry(r, v, DT).1) / DT).length() / 196.2
     }
+    /// What a synth has in place of breath.
+    fn step_charge(&mut self) {
+        let old = self.crew.charge;
+        let ease = self.at_ease();
+        let gain = match self.powered() {
+            true => PLUGGED,
+            false if ease => 0.,
+            false => -1.,
+        };
+        self.crew.charge = (old + DT * gain).clamp(0., CHARGE);
+        if old > RESERVE && self.crew.charge <= RESERVE {
+            self.notify("BATTERY LOW   /   FIND A ROOM WITH POWER");
+        }
+        if self.crew.charge > 0. || ease {
+            self.crew.gasping = (self.crew.gasping - DT * RECOVER).max(0.);
+        } else {
+            self.crew.gasping += DT;
+            if self.crew.gasping >= BREATH {
+                self.crew.lost = true;
+                self.crew.health.cause = "BATTERY EMPTY";
+            }
+        }
+    }
     pub(crate) fn step_crew(&mut self, ship: &crate::flight::Motion) {
         self.step_seal();
         if let Some((t, at)) = self.crew.changing {
@@ -316,12 +366,16 @@ impl Sim {
         let around = self.around(self.pos, self.crew.load);
         let suited = self.crew.suited;
         self.crew.health.suffer(around, suited);
+        self.drip();
         if self.on_station_deck() {
             self.crew.health.rest();
         }
         if self.crew.health.dead() {
             self.crew.lost = true;
             return;
+        }
+        if self.synth() {
+            return self.step_charge();
         }
         let air = self.breathable();
         if air {

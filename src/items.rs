@@ -190,7 +190,7 @@ pub enum Offer {
     LetGo,
 }
 /// Whether the leading face of a box at `p` would touch the hull.
-fn bump(v: &Volume, p: Vec3, half: f32, axis: usize, forward: bool) -> bool {
+pub(crate) fn bump(v: &Volume, p: Vec3, half: f32, axis: usize, forward: bool) -> bool {
     let mut lo = (p - half + 0.05).floor().as_ivec3();
     let mut hi = (p + half - 0.05).floor().as_ivec3();
     if forward {
@@ -421,7 +421,7 @@ impl Sim {
         if item.spec().heals && self.patient().is_some() {
             return Some(Offer::Heal);
         }
-        if item.spec().oxygen && self.crew.mask < crate::arms::PACK * 0.5 {
+        if item.spec().oxygen && !self.synth() && self.crew.mask < crate::arms::PACK * 0.5 {
             return Some(Offer::Breathe);
         }
         if item.spec().charge && self.aimed_wall().is_some() {
