@@ -8,7 +8,7 @@ use crate::{
     pack::Pack,
     sim::{Mode, Sim, DT},
 };
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 /// Seconds that a full tank lasts for one room. Several rooms share it.
 pub const TANK: f32 = 600.;
 /// Its output compared with a life support plant.
@@ -101,6 +101,16 @@ impl Sim {
     pub fn free_socket(&self) -> Option<usize> {
         let port = self.aimed_socket()?;
         self.units.iter().all(|u| u.port != port).then_some(port)
+    }
+    /// The corners of the space that a unit on a port takes up, if that is free.
+    pub(crate) fn unit_space(&self, port: usize) -> Option<(Vec3, Vec3)> {
+        let cells = self.unit_cells(port, true);
+        if cells.iter().any(|(c, _)| self.hull.get(*c) != 0) {
+            return None;
+        }
+        let lo = cells.iter().map(|c| c.0).reduce(IVec3::min)?;
+        let hi = cells.iter().map(|c| c.0).reduce(IVec3::max)?;
+        Some((lo.as_vec3(), (hi + 1).as_vec3()))
     }
     /// Hang a unit on a port. False if something is in the way.
     pub fn fit_unit(&mut self, port: usize, left: f32) -> bool {

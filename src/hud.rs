@@ -124,6 +124,11 @@ impl Hud {
             self.tags.push(Tag { at: place(p), style, text, kind: kind(scale) });
         }
     }
+    /// The row for a hatch: higher up if there is something about what is in hand already.
+    fn spot(&self) -> usize {
+        let used = (48..=49).any(|y| (20..80).any(|x| self.grid[256 + y * 100 + x] != 0));
+        if used { 44 } else { 49 }
+    }
     fn center(&mut self, y: usize, c: u32, t: &str) {
         self.line(100usize.saturating_sub(t.len()) / 2, y, c, t)
     }
@@ -1656,20 +1661,20 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let act = if hatch.closing { "OPEN" } else { "CLOSE" };
                 if s.crew.sealing.is_some() {
                 } else if hatch.sealed() {
-                    h.center(49, 5, " G   TAKE DOWN THE DOOR SEAL ")
+                    h.center(h.spot(), 5, " G   TAKE DOWN THE DOOR SEAL ")
                 } else if hatch.dead {
                     let ready = s.back.is_some_and(|p| p.spec().seal);
                     let text = match ready && s.aimed_doorway().is_some() {
                         true => " 4   BOARD UP THE DOORWAY ",
                         false => " DOOR LOST   /   A DOOR SEAL CLOSES IT ",
                     };
-                    h.center(49, 5, text)
+                    h.center(h.spot(), 5, text)
                 } else if s.barred(i) {
-                    h.center(49, 5, " LOCKED ")
+                    h.center(h.spot(), 5, " LOCKED ")
                 } else if hatch.outer {
-                    h.center(49, 2, &format!(" G   {act} OUTER HATCH "))
+                    h.center(h.spot(), 2, &format!(" G   {act} OUTER HATCH "))
                 } else {
-                    h.center(49, 4, &format!(" G   {act} HATCH "))
+                    h.center(h.spot(), 4, &format!(" G   {act} HATCH "))
                 }
             }
         }

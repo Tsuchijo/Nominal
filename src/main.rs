@@ -5,8 +5,8 @@ use nominal::{
     editor::{self, Editor},
     encounter::Link,
     figure::{self, Act, Clasp, Livery},
-    items::Offer,
-    modules::{slot_half, System},
+    items::Place,
+    modules::System,
     ship::{Device, Role},
     sim::{Mode, Sim},
 };
@@ -1476,20 +1476,16 @@ impl Game {
         ];
         a[1] = s.flight.pivot.extend(0.).into();
         let picked = s.item_box().filter(|_| edit.is_none() && s.offer().is_none());
+        let place = if edit.is_none() && picked.is_none() { s.place_ahead() } else { None };
         let frame = match edit {
             Some(e) => e.frame(),
-            // Outline the place an item in hand would go.
-            None => match s.offer() {
-                Some(Offer::Stow(i)) => {
-                    let half = slot_half(s.slots[i].size) as f32 + 0.5;
-                    Some((s.slots[i].pos - half, s.slots[i].pos + half, true))
+            // What a click or R would take, or else where what they hold would go.
+            None => match (&picked, &place) {
+                (Some((lo, hi, _)), _) | (_, Some(Place::Space(lo, hi))) => Some((*lo, *hi, true)),
+                (_, Some(Place::Slot(item))) => {
+                    let (lo, hi) = item.space(&s.slots);
+                    Some((lo, hi, true))
                 }
-                Some(Offer::Stack(pile, i)) => {
-                    let (lo, hi) = s.piles[pile].place(i);
-                    Some((lo.as_vec3(), (hi + 1).as_vec3(), true))
-                }
-                // And what a click or R would take.
-                None => picked.map(|(lo, hi, _)| (lo, hi, true)),
                 _ => None,
             },
         };
@@ -1647,7 +1643,12 @@ impl Game {
         });
         // Foam in flight borrows places from the farthest items.
         let globs = s.foam.globs.len().min(ITEMS / 2 - 8);
-        let room = ITEMS - globs - chips.len();
+        // One row is for something that is not there, only a line around where it would be.
+        let ghost = place.as_ref().and_then(|p| match p {
+            Place::Slot(i) => Some((i.seen(&s.slots), i.rotation, i.spec(), i.half(), i.boxed(&s.slots))),
+            Place::Space(..) => None,
+        });
+        let room = ITEMS - globs - chips.len() - ghost.is_some() as usize;
         // What a click would take has a line around its own shape instead of a box.
         if let Some((.., i)) = picked {
             fixed[10][3] = match i {
@@ -1657,6 +1658,13 @@ impl Game {
                     near.iter().take(room).position(|n| n.0 == at).map_or(0., |n| n as f32 + 1.)
                 }
             };
+        }
+        // It comes after everything that is drawn.
+        let count = near.len().min(room) + globs + chips.len();
+        match &place {
+            Some(Place::Slot(_)) => fixed[10][3] = count as f32 + 1.,
+            Some(Place::Space(..)) => fixed[10][3] = -1.,
+            None => {}
         }
         let lit = s.ship.live(Device::Floodlight) as u8 as f32;
         // A room cut off from the trunk runs its lights off its own battery. One
@@ -1669,12 +1677,13 @@ impl Game {
         };
         a[0] = [
             glow(s.coolant),
-            (near.len().min(room) + globs + chips.len()) as f32,
+            count as f32,
             lit,
             bright,
         ];
         let props = nominal::torpedo::model().len() + nominal::arm::boom().len() + nominal::arm::hand().len();
-        for (i, item) in near.iter().take(room).enumerate() {
+        let drawn = near.iter().take(room).enumerate();
+        for (i, item) in drawn.chain(ghost.iter().map(|g| (count, g))) {
             let (pos, rotation, spec, half, boxed) = item;
             a[1 + 3 * i] = pos.extend(*half).into();
             a[2 + 3 * i] = (*rotation).into();
