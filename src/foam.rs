@@ -41,6 +41,8 @@ pub struct Glob {
     /// Seconds left.
     life: f32,
     pub missed: bool,
+    /// The hole a bot threw it at, and how far around that it looks for a gap.
+    pub(crate) aim: Option<(Vec3, i32)>,
 }
 impl Glob {
     /// Half width in cells, for drawing.
@@ -189,6 +191,7 @@ impl Sim {
             velocity: way * FOAM_SPEED.get(),
             life: LIFE,
             missed: false,
+            aim: Some((hole, reach)),
         });
         true
     }
@@ -223,6 +226,7 @@ impl Sim {
             velocity: self.velocity + aim * FOAM_SPEED.get(),
             life: LIFE,
             missed: false,
+            aim: None,
         });
     }
     pub(crate) fn step_foam(&mut self, ship: &Motion) {
@@ -273,7 +277,10 @@ impl Sim {
             let through = !hit && self.missing(g.pos.floor().as_ivec3());
             if hit || through {
                 let reach = if hit { CREEP } else { RIM };
-                if let Some(c) = self.foothold(g.pos, reach) {
+                // That of a bot creeps on over foam in front of the gap it is meant for.
+                let near = |c: &IVec3| c.as_vec3().distance(g.pos) < 30.;
+                let on = || g.aim.filter(|_| hit).and_then(|a| self.foothold(a.0, a.1)).filter(near);
+                if let Some(c) = self.foothold(g.pos, reach).or_else(on) {
                     self.foam.shots += 1;
                     self.foam.swells.push(Swell {
                         at: c.as_vec3() + 0.5,

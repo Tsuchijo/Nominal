@@ -15,6 +15,23 @@ use crate::{
 };
 /// Below this a pod gives a warning, in atmospheres.
 pub const LOW: f32 = 0.15;
+/// How the air is somewhere, as the lights on doors tell it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Air {
+    Good,
+    /// Low, but one can still breathe.
+    Bad,
+    Critical,
+}
+impl Air {
+    pub fn of(pressure: f32) -> Self {
+        match pressure {
+            p if p >= LOW => Air::Good,
+            p if p >= crate::locker::THIN => Air::Bad,
+            _ => Air::Critical,
+        }
+    }
+}
 /// Valves on one page of the panel, and the row they start on.
 pub const PAGE: usize = 17;
 pub const TOP: usize = 5;

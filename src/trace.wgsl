@@ -965,6 +965,15 @@ fn hemisphere(n:vec3f)->vec3f{
     let z=rand()*2.-1.;let a=rand()*6.283185;
     return normalize(n+vec3f(sqrt(1.-z*z)*vec2f(cos(a),sin(a)),z));
 }
+// The light on a door, for the air on its other side: good, bad or critical. Any brighter
+// and they turn white.
+fn beyond(h:Hit)->vec3f{
+    let n=home(h).n;let k=h.m-231u;
+    let grade=select(k/3u,k%3u,n.x+n.y+n.z>0.);
+    if(grade==0u){return vec3f(.02,.95,.12);}
+    if(grade==1u){return vec3f(1.2,.62,.01);}
+    return vec3f(1.5,.03,.015);
+}
 fn albedo(h:Hit)->vec3f{
     let at=home(h);let c=vec3u(at.p-at.n*0.01);
     if(h.m>=2000u){return coat(h.m-2000u);}
@@ -984,8 +993,7 @@ fn albedo(h:Hit)->vec3f{
             vec3f(.42,.44,.46),vec3f(.05),vec3f(.02,.5,.2),vec3f(.6,.15,.005),vec3f(.6,.03,.02));
         return tint[min(h.m-90u,8u)];
     }
-    if(h.m==247u){return vec3f(.01,.06,.3);}
-    if(h.m==248u){return vec3f(.3,.05,.002);}
+    if(h.m>=231u&&h.m<240u){return beyond(h)*.2;}
     if(h.m==246u){return vec3f(.07,.22,.035)*(.55+.9*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=100u){return paint(h.m-100u)*(0.94+0.12*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
     if(h.m>=32u){
@@ -1061,9 +1069,7 @@ fn emission(h:Hit)->vec3f{
         if(m==89u){return vec3f(.01,.12,1.4);}
         return vec3f(0.);
     }
-    // Lamps of airlocks: air inside, and none. Any brighter and they turn white.
-    if(m==247u){return vec3f(.01,.1,1.3);}
-    if(m==248u){return vec3f(1.3,.09,.003);}
+    if(m>=231u&&m<240u){return beyond(h);}
     if(m>=30u||m==25u){return vec3f(0);}
     if(m==24u){return vec3f(1.5,.26,.03)*plant().x;}
     if(m==23u){return vec3f(6.,5.8,5.2)*plant().z;}

@@ -140,7 +140,7 @@ fn texture_of(h:Hit,at:Hit)->Surf{
         default:{}
     }
     var a=albedo0(h);
-    if(h.m>=32u&&h.m<88u||h.m>=100u&&h.m<247u){a=mix(vec3f(dot(a,vec3f(.3,.6,.1))),a,.75)*vec3f(.86,.84,.8)*(.7+.5*noise3(p*1.5));}
+    if(h.m>=32u&&h.m<88u||h.m>=100u&&h.m<231u){a=mix(vec3f(dot(a,vec3f(.3,.6,.1))),a,.75)*vec3f(.86,.84,.8)*(.7+.5*noise3(p*1.5));}
     return Surf(a,.6,0.,emission(h),n);
 }
 fn compose(h:Hit,s:Surf,l:Light,fill:vec3f,gap:f32,mirror:vec3f)->vec3f{

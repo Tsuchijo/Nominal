@@ -12,10 +12,10 @@ pub fn opening(class: Class, a: i32, b: i32) -> bool {
         Class::Cargo => a.abs() <= 19 && b.abs() <= 19 && a.abs() + b.abs() <= 36,
     }
 }
-/// A lamp for a room with air behind the door, which is blue, and for an empty one, which
-/// is orange.
-pub const AIR: u8 = 247;
-pub const VACUUM: u8 = 248;
+/// The first of nine colors of the light on a door. Each side of it shows how the air is
+/// on the other: the grade on the side that the axis comes from, and three times the one
+/// on the side it leads to. The shader picks green, yellow or red.
+pub const LAMP: u8 = 231;
 /// The strip on a door that is free to open, and on a locked one.
 const FREE: u8 = 11;
 const LOCKED: u8 = 5;
@@ -28,7 +28,7 @@ struct LeafCell {
     actual: u8,
     /// Part of the strip that shows whether it is locked.
     strip: bool,
-    /// Part of the lamp for the pressure behind it.
+    /// Part of the light for the pressure behind it.
     lamp: bool,
 }
 pub struct Hatch {
@@ -47,7 +47,7 @@ pub struct Hatch {
     pub(crate) idle: f32,
     /// Whether the strip is orange.
     lit: bool,
-    /// What the lamp shows, on doors that have one.
+    /// What the light shows, on ships with air.
     lamp: u8,
     cells: Vec<LeafCell>,
     /// Cells of the seal that boards it up, if there is one.
@@ -176,7 +176,7 @@ impl Hatch {
         let color = if lit { LOCKED } else { FREE };
         self.paint(color, |c| c.strip, hull, original);
     }
-    /// Show whether there is air in the lock behind this door.
+    /// Show how the air is on both sides.
     pub(crate) fn signal(&mut self, color: u8, hull: &mut Volume, original: &mut [u8]) {
         if self.lamp != color && !self.dead {
             self.lamp = color;
