@@ -69,16 +69,41 @@ fn along(d:vec3f)->vec3f{return turn(fleet.ships[deck-1u].turn,d);}
 // src/works.rs: they are eight times as large, and have the last place in the store.
 var<private> grand:bool=false;
 const WORKS=4000u;
-fn has_works()->bool{return select(cam.fleet.w,fleet.ships[max(deck,1u)-1u].lo.w,deck>0u)>0.;}
+// The ring among them turns, and has a place of its own after that.
+var<private> on_ring:bool=false;
+const RING=4001u;
+fn works_state()->f32{return select(cam.fleet.w,fleet.ships[max(deck,1u)-1u].lo.w,deck>0u);}
+fn has_works()->bool{return works_state()>0.;}
+// Into the axes of the ring, and back out with `way` -1.
+fn reel(v:vec3f,way:f32)->vec3f{
+    let a=works_state()-2.;let c=cos(a);let s=sin(a)*way;
+    return vec3f(c*v.x+s*v.y,c*v.y-s*v.x,v.z);
+}
+// A hit on the ring where it would be if that had not turned.
+fn unturned(h:Hit)->Hit{
+    var at=h;let mid=vec3f(DIM)*.5;
+    at.p=reel(h.p-mid,1.)+mid;at.n=round(reel(h.n,1.));
+    return at;
+}
 fn blocks_at(p:vec3f)->vec3f{let mid=vec3f(DIM)*.5;return (p-mid)/8.+mid;}
 fn scaffold(o:vec3f,d:vec3f,most:f32)->Hit{
     grand=true;
     var h=mainHull(blocks_at(o),d/8.,most);
+    if(h.m!=0u){h.own=WORKS;}
+    if(works_state()>=2.){
+        let mid=vec3f(DIM)*.5;
+        on_ring=true;
+        let r=mainHull(reel(blocks_at(o)-mid,1.)+mid,reel(d/8.,1.),select(most,h.t,h.m!=0u));
+        on_ring=false;
+        if(r.m!=0u){h=r;h.own=RING;h.n=reel(r.n,-1.);}
+    }
     grand=false;
-    if(h.m!=0u){h.m+=1200u;h.own=WORKS;h.p=o+d*h.t;}
+    // A brick is looked through to its end, which may be behind what is in the way.
+    if(h.t>=most){h.m=0u;}
+    if(h.m!=0u){h.m+=1200u;h.p=o+d*h.t;}
     return h;
 }
-fn slot()->u32{if(grand){return 8u;}if(deck==0u){return u32(cam.fleet.y);}return u32(fleet.ships[deck-1u].at.w);}
+fn slot()->u32{if(grand){return select(8u,9u,on_ring);}if(deck==0u){return u32(cam.fleet.y);}return u32(fleet.ships[deck-1u].at.w);}
 fn sunlight()->vec3f{if(deck==0u){return cam.sun.xyz;}return fleet.ships[deck-1u].sun.xyz;}
 fn fit()->vec4f{if(deck==0u){return cam.cfg;}return fleet.ships[deck-1u].cfg;}
 fn plant()->vec4f{if(deck==0u){return cam.sys;}return fleet.ships[deck-1u].sys;}
@@ -105,6 +130,7 @@ struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32, own:u32 }
 // The axes of a moving thing.
 fn axes(own:u32)->mat3x3f{
     if(own==WORKS){return mat3x3f(1.,0.,0.,0.,1.,0.,0.,0.,1.);}
+    if(own==RING){return mat3x3f(reel(vec3f(1,0,0),-1.),reel(vec3f(0,1,0),-1.),vec3f(0,0,1));}
     if(own>2000u){
         let q=fleet.guns[3u*(own-2001u)+1u];
         return mat3x3f(turn(q,vec3f(1,0,0)),turn(q,vec3f(0,1,0)),turn(q,vec3f(0,0,1)));
@@ -119,7 +145,7 @@ fn axes(own:u32)->mat3x3f{
 // Where a hit is in the axes of what it is on, so that the texture comes along when that
 // moves. Pieces of a ship count from where they were in it, and look as they did there.
 fn home(h:Hit)->Hit{
-    if(h.own==0u||h.own==WORKS){return h;}
+    if(h.own==0u||h.own>=WORKS){return h;}
     var at=h;let back=transpose(axes(h.own));
     at.n=round(back*h.n);
     if(h.own>2000u){at.p=back*(h.p-fleet.guns[3u*(h.own-2001u)].xyz)+128.;}

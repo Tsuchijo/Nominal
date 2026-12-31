@@ -4,12 +4,17 @@ id = "CONCOURSE"
 inside = ["small port 0 -4", "small starboard@2,0,0 0 -4"]
 name = "CONCOURSE"
 group = "STATION"
-note = "THE STATION'S MAIN HALL, A NAVE WITH NO UP OR DOWN"
+note = "A MARKET HALL OF THREE DECKS WITH NO UP OR DOWN. SHOPS OPEN OFF BOTH SIDES"
 shape = "room"
-size = [3, 4, 4]
+size = [3, 3, 4]
+# A unit can dock at any of these. The top deck on starboard is glass.
 ports = [
-  "fore@1,0,0", "aft@1,0,3", "aft@2,0,3", "port@0,0,1", "port@0,0,3",
-  "starboard@2,0,1", "starboard@2,0,3", "aft@1,1,3",
+  "fore@1,0,0", "aft@1,0,3", "aft@2,0,3", "aft@1,1,3", "up@1,2,1",
+  "port@0,0,0", "port@0,0,1", "port@0,0,2", "port@0,0,3",
+  "port@0,1,0", "port@0,1,1", "port@0,1,2", "port@0,1,3",
+  "port@0,2,0", "port@0,2,1", "port@0,2,2", "port@0,2,3",
+  "starboard@2,0,1", "starboard@2,0,2", "starboard@2,0,3",
+  "starboard@2,1,0", "starboard@2,1,1", "starboard@2,1,2", "starboard@2,1,3",
 ]
 hardpoints = ["large down@1,0,2", "large down@2,0,2"]
 fixtures = ["concourse"]
@@ -18,11 +23,82 @@ stats = { mass = 12 }
 draw = [
   # Lines to pull along, on frames through the middle of the hall. They point the way:
   # orange to the ship and mint to the offices.
-  { box = [30, 20, -20, 31, 21, 212], m = "orange" },
-  { box = [97, 20, -20, 98, 21, 212], m = "mint" },
-  { box = [30, 106, -20, 31, 107, 212], m = "orange" },
-  { box = [97, 106, -20, 98, 107, 212], m = "mint" },
+  { box = [30, 32, -20, 31, 33, 212], m = "orange" },
+  { box = [97, 32, -20, 98, 33, 212], m = "mint" },
+  { box = [30, 96, -20, 31, 97, 212], m = "orange" },
+  { box = [97, 96, -20, 98, 97, 212], m = "mint" },
 ]
+
+# Units for rent. ships/station.txt says where they are, and lots.rs who moves in. Their
+# doors face the hall. `odds` is how likely one stays empty, next to the odds of the
+# modules that have it as their `lot`.
+[[module]]
+id = "LOT_SMALL"
+name = "EMPTY UNIT"
+group = "STATION"
+note = "ONE TILE FOR RENT"
+shape = "room"
+ports = ["aft"]
+hardpoints = []
+fixtures = ["vacant"]
+retired = true
+odds = 1
+stats = { mass = 1 }
+
+[[module]]
+id = "LOT_MEDIUM"
+like = "LOT_SMALL"
+note = "TWO TILES DEEP, FOR RENT"
+size = [1, 1, 2]
+ports = ["aft@0,0,1"]
+
+[[module]]
+id = "LOT_LARGE"
+like = "LOT_SMALL"
+note = "TWO BY TWO TILES, FOR RENT"
+size = [2, 1, 2]
+ports = ["aft@0,0,1"]
+
+[[module]]
+id = "LOT_HALL"
+like = "LOT_SMALL"
+name = "EMPTY HALL"
+note = "THREE BY THREE TILES AND TWO DECKS HIGH, OVER THE CONCOURSE. ROOM FOR A CASINO"
+size = [3, 2, 3]
+ports = ["down@1,0,1"]
+
+# Tenants. A shop goes here the same way, with a fixture of its own.
+[[module]]
+id = "FIT_OUT_MEDIUM"
+like = "LOT_MEDIUM"
+name = "OPENING SOON"
+note = "SOMEBODY IS MOVING IN"
+lot = "LOT_MEDIUM"
+fixtures = ["fitting out"]
+
+[[module]]
+id = "FIT_OUT_LARGE"
+like = "LOT_LARGE"
+name = "OPENING SOON"
+note = "SOMEBODY IS MOVING IN"
+lot = "LOT_LARGE"
+fixtures = ["fitting out"]
+
+[[module]]
+id = "BONDED_MEDIUM"
+like = "LOT_MEDIUM"
+name = "BONDED STORE"
+note = "FREIGHT THAT WAITS FOR ITS PAPERS"
+lot = "LOT_MEDIUM"
+fixtures = ["bonded store"]
+
+[[module]]
+id = "BONDED_LARGE"
+like = "LOT_LARGE"
+name = "BONDED STORE"
+note = "FREIGHT THAT WAITS FOR ITS PAPERS"
+lot = "LOT_LARGE"
+fixtures = ["bonded store"]
 
 # Large structures around it. They only stand there.
 [[module]]

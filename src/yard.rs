@@ -520,6 +520,12 @@ pub fn assemble(design: &Design) -> Built {
             dirs.retain(|d| roofed(t + *d));
             pipes(&mut v, t, &dirs, slim);
         }
+        for j in joints.iter().filter(|j| hall && j.open) {
+            let (t, d) = if j.parts.0 == i { (j.tile, j.dir) } else { (j.tile + j.dir, -j.dir) };
+            if (j.parts.0 == i || j.parts.1 == i) && (t.y > floor || d.y < 0) {
+                hall_ways(&mut v, own, t, d);
+            }
+        }
     }
     // Corner marks show where equipment goes and how large it may be.
     for p in &design.parts {
@@ -1276,6 +1282,53 @@ fn copper(v: &mut Volume, tile: IVec3, dirs: &[IVec3], tube: bool) {
         }
     }
 }
+/// Copper and air for a door on an upper deck of a hall. Both go up the wall from the
+/// lower deck, on either side of the doors, and over the ceiling to a door in that. A door
+/// in the floor has copper already, and gets its air across the floor.
+fn hall_ways(v: &mut Volume, own: &[IVec3], door: IVec3, d: IVec3) {
+    let out = if d.y == 0 { d } else { IVec3::NEG_X };
+    let mut wall = door;
+    while own.contains(&(wall + out)) {
+        wall += out;
+    }
+    let floor = own.iter().map(|t| t.y).min().unwrap_or(door.y);
+    let side = sideways(out).abs() * 27;
+    // How high they run above the middle of a tile, and where they go through a ceiling.
+    for (side, low, riser) in [(side, -22, IVec3::new(20, 0, 20)), (-side, CEILING, DROP)] {
+        if d.y < 0 && low < 0 {
+            continue;
+        }
+        let foot = middle(wall.with_y(floor)) + IVec3::Y * low;
+        let mut path = vec![foot, foot + out * 22, foot + out * 22 + side];
+        let mut to = |p: IVec3| path.push(p);
+        if d.y == 0 {
+            let top = middle(wall) + IVec3::Y * low;
+            to(top + out * 22 + side);
+            to(top + out * 22);
+            to(top + out * 31);
+        } else {
+            // Over the copper in the floor.
+            let top = middle(door) + IVec3::Y * if d.y > 0 { 22 } else { -18 };
+            to((middle(wall) + out * 22 + side).with_y(top.y));
+            to((top + side).with_x(top.x + riser.x));
+            to(top + riser);
+            to((top + riser).with_y(middle(door).y + d.y * 32));
+        }
+        for w in path.windows(2) {
+            if low == CEILING {
+                pipe(v, w[0], w[1]);
+                continue;
+            }
+            let (lo, hi) = (w[0].min(w[1]), w[0].max(w[1]));
+            for p in crate::ship::cells((lo - 1, hi + 1)) {
+                let core = p.cmpge(lo).all() && p.cmple(hi).all();
+                if core || v.get(p) != 13 {
+                    v.set(p, if core { 13 } else { 9 });
+                }
+            }
+        }
+    }
+}
 /// Wiring under the floor of a hangar, and up the walls to its doors.
 fn bay_copper(v: &mut Volume, own: &[IVec3], ways: impl Iterator<Item = (IVec3, IVec3)>) {
     let deck = own.iter().map(|t| t.y).min().unwrap_or(0);
@@ -1663,96 +1716,224 @@ fn room(p: &mut Pen, n: IVec3) {
         }
     }
 }
-/// Glass between ribs over the open middle of the concourse.
-fn skylight(p: &mut Pen) {
-    for z in 22..=170 {
-        for x in 22..=106 {
-            let rib = (z - 22) % 37 == 0 || (x - 22) % 42 == 0;
-            for y in 215..=222 {
-                let m = match y {
-                    _ if rib && (216..=220).contains(&y) => 3,
-                    218 => 10,
-                    _ => 0,
-                };
-                p.dot(x, y, z, m);
+/// A window of flat panes in a steel frame, in the wall that `at` leads to: along the wall,
+/// up it, and in from the outside. `half` is half its size from the middle.
+fn sash(p: &mut Pen, half: [i32; 2], at: impl Fn(i32, i32, i32) -> [i32; 3]) {
+    let [w, h] = half;
+    for (a, b) in (-w..=w).flat_map(|a| (-h..=h).map(move |b| (a, b))) {
+        let edge = (w - a.abs()).min(h - b.abs());
+        let post = (a + w) % 17 < 2;
+        let bar = (b + h) % 14 == 0;
+        for k in 0..9 {
+            let m = match k {
+                // The frame is bolted on, inside and out.
+                _ if edge < 3 => if edge == 1 && (a + b) % 6 == 0 { 2 } else { 3 },
+                8 => continue,
+                1..=5 if post => 3,
+                2..=4 if bar => 3,
+                3 => 10,
+                _ => 0,
+            };
+            let [x, y, z] = at(a, b, k);
+            p.dot(x, y, z, m);
+        }
+    }
+}
+/// The concourse: a market hall of steel frames, with doors to the units on both sides on
+/// every deck, panels of ribbed sheet in between, and pipes and cable trays along the decks.
+/// It has no up, so there is light on every side.
+fn hall(p: &mut Pen, module: Module) {
+    let n = module.size;
+    let far = (n - 1) * TILE;
+    // The inner sides of the walls.
+    let (x1, y1, z1) = (far.x + 23, far.y + 23, far.z + 23);
+    let port = |t: IVec3, d: IVec3| module.ports.iter().any(|q| (q.tile, q.dir) == (t, d));
+    for (y, z) in (0..n.y).flat_map(|y| (0..n.z).map(move |z| (y, z))) {
+        for (s, x) in [(-1, 0), (1, n.x - 1)] {
+            let (cy, cz) = (y * TILE, z * TILE);
+            // Away from the wall into the hall.
+            let at = |k: i32, b: i32, a: i32| [if s < 0 { k - 23 } else { x1 - k }, cy + b, cz + a];
+            if port(IVec3::new(x, y, z), IVec3::X * s) {
+                // A front of plate around the door, with a light over and under it.
+                for (a, b) in (-26i32..=26).flat_map(|a| (-27i32..=27).map(move |b| (a, b))) {
+                    let edge = a.abs().max(b.abs());
+                    if edge < 24 {
+                        continue;
+                    }
+                    let lamp = b.abs() == 25 && a.abs() < 17;
+                    let [x, y, z] = at(0, b, a);
+                    p.dot(x, y, z, if lamp { 6 } else if edge == 24 { 96 } else { 95 });
+                    if !lamp && edge > 24 {
+                        let [x, y, z] = at(1, b, a);
+                        p.dot(x, y, z, 95);
+                    }
+                }
+            } else if y == 0 || s < 0 {
+                // Ribs, like those of a container.
+                for a in (-26..=26).filter(|a: &i32| a.rem_euclid(6) < 3) {
+                    let [x, _, z] = at(0, 0, a);
+                    let (lo, hi) = (if y == 0 { -22 } else { cy - 32 }, y1.min(cy + 31));
+                    p.rect([x, lo, z], [x, hi, z], 95);
+                }
+            }
+        }
+    }
+    // Portal frames where the units meet, with gussets in the corners.
+    for z in (0..n.z - 1).map(|z| z * TILE + 32) {
+        for (x, y) in (-23..=x1).flat_map(|x| (-23..=y1).map(move |y| (x, y))) {
+            let (a, b) = ((x + 23).min(x1 - x), (y + 23).min(y1 - y));
+            let deep = a.min(b).min((a + b - 20).max(0));
+            if deep > 7 {
+                continue;
+            }
+            for d in -4i32..=4 {
+                // The section of a beam: a web, and a flange on the inside.
+                if d.abs() > 1 && deep != 7 && deep != 0 {
+                    continue;
+                }
+                p.dot(x, y, z + d, match deep {
+                    7 if d.abs() == 4 => 96,
+                    7 if d == 0 && (x + y) % 32 > 8 => 6,
+                    _ => 3,
+                });
+            }
+        }
+        // Holes to save weight, and to clip things to.
+        for y in (0..=y1).step_by(16) {
+            for x in [-20, x1 - 3] {
+                p.rect([x, y, z - 1], [x + 3, y + 5, z + 1], 0);
+            }
+        }
+    }
+    // Along the edges of the decks: trays of cables and pipes, and a beam to hold on to.
+    for y in (0..n.y - 1).map(|y| y * TILE + 32) {
+        for (s, x) in [(1, -23), (-1, x1)] {
+            p.rect([x, y - 3, -23], [x + s, y + 3, z1], 3);
+            for (b, m) in [(-3, 88), (-1, 30), (1, 31), (3, 5)] {
+                p.rect([x + s * 2, y + b, -23], [x + s * 3, y + b, z1], m);
+            }
+            for z in (-16..z1).step_by(16) {
+                p.rect([x, y - 4, z], [x + s * 4, y + 4, z + 1], 95);
+            }
+            p.rect([x + s * 8, y - 1, -23], [x + s * 9, y, z1], 96);
+            for z in (0..z1).step_by(32) {
+                p.rect([x, y - 1, z], [x + s * 8, y, z + 1], 3);
+            }
+        }
+    }
+    // Ducts along the corners, square like everything else.
+    for (x, y) in [(-22, -22), (x1 - 13, -22), (-22, y1 - 13), (x1 - 13, y1 - 13)] {
+        let up = y < 0;
+        for z in -23..=z1 {
+            let seam = (z + 23) % 24 < 2;
+            let slot = (z + 23) % 24 > 15 && (z + 23) % 2 == 0;
+            // Only the two sides that are seen.
+            for k in 0..=12 {
+                let (top, side) = (if up { y + 12 } else { y }, if x < 0 { x + 12 } else { x });
+                p.dot(x + k, top, z, if seam { 3 } else { 89 });
+                p.dot(side, y + k, z, if seam { 3 } else if slot && (3..10).contains(&k) { 4 } else { 89 });
+            }
+        }
+    }
+    // Glass at the end over the way to the ship, high up on starboard, and at the aft end
+    // of the ceiling: wherever no unit is.
+    for (x, y) in (0..n.x).flat_map(|x| (1..n.y).map(move |y| (x, y))) {
+        if !port(IVec3::new(x, y, 0), IVec3::NEG_Z) {
+            sash(p, [23, 22], |a, b, k| [x * TILE + a, y * TILE + b, k - 31]);
+        }
+    }
+    for (y, z) in (1..n.y).flat_map(|y| (0..n.z).map(move |z| (y, z))) {
+        if !port(IVec3::new(n.x - 1, y, z), IVec3::X) {
+            sash(p, [23, 22], |a, b, k| [far.x + 31 - k, y * TILE + b, z * TILE + a]);
+        }
+    }
+    for x in 0..n.x {
+        if !port(IVec3::new(x, n.y - 1, n.z - 1), IVec3::Y) {
+            sash(p, [23, 22], |a, b, k| [x * TILE + a, far.y + 31 - k, far.z + b]);
+        }
+    }
+    // Stubs that carry the lines through the middle.
+    for z in (0..n.z - 1).map(|z| z * TILE + 32) {
+        for (x, y) in [(30, 32), (97, 32), (30, 96), (97, 96)] {
+            let out = if x < 64 { -16..=x } else { x..=x1 - 7 };
+            for x in out {
+                p.rect([x, y, z], [x, y + 1, z + 1], 3);
             }
         }
     }
 }
-/// The concourse: rings around it that people push off from, tall windows between them,
-/// pipes along all four edges, and lights on every side, since there is no up in it.
-fn nave(p: &mut Pen) {
-    // The middle, and half its size inside.
-    let (mx, my) = (64, 96);
-    let (hx, hy) = (87, 118);
-    for z in [32, 96, 160] {
-        for y in -23..=214 {
-            for x in -23..=151i32 {
-                // An oval, thicker in the corners.
-                let (a, b) = ((x - mx) as f32 / hx as f32, (y - my) as f32 / hy as f32);
-                let f = (a.powi(4) + b.powi(4)).powf(0.25);
-                if f < 0.9 {
-                    continue;
-                }
-                let inner = f < 0.915;
-                // Doors are left alone.
-                let door = y < 32 && ((x - mx).abs() > 76 || y < -18);
-                for d in -3i32..=3 {
-                    if !door && (d.abs() < 3 || f > 0.93) {
-                        p.dot(x, y, z + d, if inner && d.abs() == 2 { 5 } else { 3 });
-                    }
-                }
-                // A strip of light all the way around.
-                if !door && inner {
-                    p.dot(x, y, z, 6);
-                }
+/// A unit that nobody has moved into: studs, capped pipes, and cables that end in the air.
+/// The middle stays free in all of them. `busy` ones have work going on, and `full` ones
+/// have cages with freight along the walls.
+fn unit(p: &mut Pen, module: Module, busy: bool, full: bool) {
+    let n = module.size;
+    let far = (n - 1) * TILE;
+    let hi = far + 23;
+    let door = |t: IVec3, d: IVec3| module.ports.iter().any(|q| (q.tile, q.dir) == (t, d));
+    let blind = |z: i32, s: i32| !door(IVec3::new(if s < 0 { 0 } else { n.x - 1 }, 0, z), IVec3::X * s);
+    for (z, s) in (0..n.z).flat_map(|z| [(z, -1), (z, 1)]).filter(|(z, s)| blind(*z, *s)) {
+        let c = z * TILE;
+        let at = |k: i32| if s < 0 { k - 23 } else { hi.x - k };
+        let mut wall = |k0: i32, k1: i32, y0: i32, y1: i32, z0: i32, z1: i32, m: u8| {
+            let (a, b) = (at(k0), at(k1));
+            p.rect([a.min(b), y0, c + z0], [a.max(b), y1, c + z1], m);
+        };
+        if full {
+            // A cage from end to end, with boxes strapped in it.
+            for y in [-20, 0, 20] {
+                wall(12, 13, y, y, -22, 22, 96);
             }
-        }
-    }
-    // Tall windows, round at both ends, in both long walls and at the fore end.
-    for bay in 0..4 {
-        let mid = bay * TILE;
-        for a in -19i32..=19 {
-            let rise = ((19.5f32).powi(2) - (a as f32).powi(2)).max(0.).sqrt() as i32;
-            for y in 72 - rise..=176 + rise {
-                let edge = a.abs() >= 18 || y <= 74 - rise || y >= 174 + rise;
-                let bar = a.rem_euclid(13) == 0 || (y - 72).rem_euclid(26) == 13;
-                for k in 0..8 {
-                    let m = match k {
-                        _ if edge => 3,
-                        2..=4 if bar => 3,
-                        3 => 10,
-                        _ => 0,
-                    };
-                    p.dot(-31 + k, y, mid + a, m);
-                    p.dot(158 - k, y, mid + a, m);
-                    if bay < 3 {
-                        p.dot(mid + a, y, -31 + k, m);
+            for (k, a) in [-22, -8, 7, 22].into_iter().enumerate() {
+                wall(0, 13, -20, -20, a, a, 3);
+                wall(0, 13, 20, 20, a, a, 3);
+                wall(13, 13, -20, 20, a, a, 3);
+                if k < 3 {
+                    for (j, y) in [-18, 2].into_iter().enumerate() {
+                        let pick = (k * 2 + j * 3 + z as usize + (s + 1) as usize) % 6;
+                        if pick != 5 {
+                            wall(0, 10, y, y + 15, a + 2, a + 12, [89, 95, 88, 94, 5][pick]);
+                            wall(11, 11, y + 7, y + 8, a + 2, a + 12, 4);
+                        }
                     }
                 }
             }
+            continue;
         }
-    }
-    // Pipes, with collars where they are held.
-    for (y, r, m) in [(205, 4, 30), (194, 3, 88), (186, 2, 31), (44, 3, 88), (36, 2, 30)] {
-        for z in -24..=216 {
-            let ring = (z + 24) % 32 < 3;
-            let r = if ring { r + 1 } else { r };
-            for (a, b) in (-r..=r).flat_map(|a| (-r..=r).map(move |b| (a, b))) {
-                if a * a + b * b <= r * r + 1 {
-                    for x in [-18 + a, 146 - a] {
-                        p.dot(x, y + b, z, if ring { 3 } else { m });
-                    }
-                }
+        for a in [-20, -7, 6, 19] {
+            wall(0, 2, -23, 23, a, a + 1, 3);
+        }
+        wall(0, 1, -10, -9, -22, 22, 30);
+        wall(0, 1, 9, 10, -22, 22, 88);
+        // A junction box with its lid off.
+        wall(0, 3, -4, 5, -5, 4, 95);
+        wall(3, 3, -2, 3, -3, 2, 4);
+        for (k, m) in [(0, 5), (1, 11), (2, 9)] {
+            wall(3 + k, 3 + k, -2 + 2 * k, -2 + 2 * k, -3, 3 + 2 * k, m);
+        }
+        if busy {
+            // Half of it is lined already, and a frame stands off the wall for the rest.
+            wall(2, 3, -21, 21, -21, -8, 89);
+            wall(2, 3, -21, 21, -6, -5, 5);
+            for (y, a) in [(-18, 6), (-18, 21), (18, 6), (18, 21)] {
+                wall(0, 11, y, y, a, a, 96);
+            }
+            for y in [-18, 18] {
+                wall(11, 11, y, y, 6, 21, 96);
+            }
+            for a in [6, 21] {
+                wall(11, 11, -18, 18, a, a, 96);
             }
         }
     }
-    // Pads along the lines, to stop at.
-    for z in [32, 96, 160] {
-        for (x, y) in [(30, 20), (97, 20), (30, 106), (97, 106)] {
-            let out = if x < mx { -23..=x } else { x..=151 };
-            for x in out {
-                p.rect([x, y, z], [x, y + 1, z + 1], 2);
+    // Tape where a counter would go, and a lamp that somebody left on.
+    for t in crate::ship::cells((IVec3::ZERO, IVec3::new(n.x - 1, 0, n.z - 1))) {
+        let c = t * TILE;
+        for k in -12i32..=12 {
+            if (k + 12) % 6 < 4 {
+                for s in [-12, 12] {
+                    p.dot(c.x + k, -24, c.z + s, 5);
+                    p.dot(c.x + s, -24, c.z + k, 5);
+                }
             }
         }
     }
@@ -2137,7 +2318,7 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
         ..Default::default()
     };
     for f in &module.fixtures {
-        fixture(p, f, &mut m);
+        fixture(p, module, f, &mut m);
     }
     if module.shape == Shape::Hangar && presses(module) {
         // The compactor against the back wall, for whatever has been cut small.
@@ -2222,7 +2403,7 @@ fn fit(p: &mut Pen, module: Module) -> Mount {
     }
     m
 }
-fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
+fn fixture(p: &mut Pen, module: Module, name: &str, m: &mut Mount) {
     let turned = |p: &Pen, v: IVec3| p.basis.apply(v).abs().as_vec3();
     match name {
         "helm" | "railgun" | "tubes" => {
@@ -2669,9 +2850,11 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
         "concourse" => {
             // In from the aft end, looking down the hall.
             m.spawn = Some(p.point(Vec3::new(64.5, 2.5, 172.5)));
-            skylight(p);
-            nave(p);
+            hall(p, module);
         }
+        "vacant" => unit(p, module, false, false),
+        "fitting out" => unit(p, module, true, false),
+        "bonded store" => unit(p, module, false, true),
         "fuel sphere" => sphere(p),
         "solar array" => array(p),
         "comms dish" => dish(p),

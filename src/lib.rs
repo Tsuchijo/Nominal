@@ -408,6 +408,7 @@ pub mod station;
 pub mod story;
 pub mod stress;
 pub mod style;
+pub mod lots;
 pub mod works;
 pub mod burst;
 pub mod suit;

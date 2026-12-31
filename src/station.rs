@@ -158,8 +158,9 @@ fn berth(port: Side, own: Side) -> (Vec3, Quat) {
     (pos, turn)
 }
 /// A place that stays where it is, with everything running.
-pub(crate) fn installation(text: &str, name: &'static str) -> Sim {
-    let design = Design::read(text).expect("a place to build");
+pub(crate) fn installation(text: &str, name: &'static str, seed: u32) -> Sim {
+    let mut design = Design::read(text).expect("a place to build");
+    crate::lots::let_out(&mut design, seed);
     let mut s = Sim::furnish(&design, false);
     s.name = name;
     s.mine = false;
@@ -358,7 +359,7 @@ impl Sim {
             Kind::Gate => (include_str!("../ships/station.txt"), "WARP GATE STATION"),
             _ => (include_str!("../ships/waystation.txt"), "STATION"),
         };
-        let mut next = Vessel::from(installation(text, name));
+        let mut next = Vessel::from(installation(text, name, job.run.place()));
         if let Some(items) = job.locker.take() {
             next.items = items;
         }
@@ -1040,8 +1041,10 @@ impl Sim {
         let named = pods.filter(|(i, p)| {
             let doors = ["SCRAP BUYER", "AIRLOCK"];
             let offices = ["CONTRACTS", "SHIPYARD", crate::shop::ROOM];
+            // A tenant that has something in it to use.
+            let shop = |p: &crate::ship::Pod| p.mount.console.is_some() && crate::lots::tenant(p.spec.name);
             let known =
-                doors.contains(&p.spec.name) || here.is_some() && offices.contains(&p.spec.name);
+                doors.contains(&p.spec.name) || here.is_some() && (offices.contains(&p.spec.name) || shop(p));
             Some(*i) != here && known
         });
         named.map(|(_, p)| (p.spec.name, p.center)).collect()

@@ -53,8 +53,27 @@ Hull modules also have:
 | `fixed` | `true` if it may not be turned or tipped |
 | `open` | `true` if crew cannot pass through |
 | `retired` | `true` to hide it from the parts list while old ships can still use it |
-| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, and for the station `concourse`, `contract board`, `shipyard desk`, `buyer`, `fuel sphere`, `solar array`, `comms dish` |
+| `lot` | The empty unit of a station that this can move into, such as `"LOT_MEDIUM"`. See below |
+| `odds` | How likely it is to be the one that does, next to the others with that `lot` and the unit itself |
+| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, and for the station `concourse`, `vacant`, `fitting out`, `bonded store`, `contract board`, `shipyard desk`, `buyer`, `fuel sphere`, `solar array`, `comms dish` |
 | `pack` | Position of the wall battery as `[x, z]` |
+
+### Shops on stations
+
+Stations have empty units for rent off the concourse: `LOT_SMALL` (1 by 1 tile), `LOT_MEDIUM` (1 by 2), `LOT_LARGE` (2 by 2) and `LOT_HALL` (3 by 3 and two decks high, over the hall). `ships/station.txt` and `ships/waystation.txt` say where. When a station is made, each unit may go to a module that has it as its `lot`. The seed of the place decides, so a station always has the same shops, and no shop is there twice. A new one needs nothing but its module:
+
+```toml
+[[module]]
+id = "GUN_SHOP"
+like = "LOT_MEDIUM"
+name = "GUN SHOP"
+note = "WEAPONS NOBODY ELSE HAS"
+lot = "LOT_MEDIUM"
+odds = 0.05
+fixtures = ["shop counter"]
+```
+
+The odds are weighed against `odds = 1` of a unit staying empty, and against the other modules for that unit, once for every unit. A gate station has ten medium ones, so 0.05 puts a shop on about one station in three, and 0.5 on nearly all of them. It keeps the size and the ports of the unit, or it is never chosen. For a shop that is always there, put its module in the ship file in place of the unit. What a counter does when somebody uses it is still up to the program: `shop counter` shows the price list of `shop.rs`. Give it a fixture of its own in `yard.rs` for something else. To look at one, render `unit-` and its name, such as `--render shop.png 1120 4 "unit-GUN SHOP" --ship 0`.
 
 Equipment that goes inside rooms, in `interior.toml`, also has:
 
