@@ -59,18 +59,21 @@ impl Sim {
         }
         Some(item)
     }
-    /// Hang item `i`, a tool, on the belt. If that is full, one takes the place of the
-    /// other. Hands stay free until it is drawn.
-    pub(crate) fn take_tool(&mut self, i: usize, t: Tool) {
-        let place = self.loop_for(t);
-        let item = self.remove_item(i);
-        let old = self.unhang(place);
+    fn hang(&mut self, place: usize, t: Tool, item: &Item) {
         self.belt[place] = Some(t);
         match t {
             Tool::Foam => self.foam.left = item.fill.unwrap_or(crate::foam::FULL),
             Tool::Weld => self.weld.wire = item.wire.unwrap_or(crate::weld::SPOOL),
             _ => self.arms.take(t, item.fill),
         }
+    }
+    /// Hang item `i`, a tool, on the belt. If that is full, one takes the place of the
+    /// other. Hands stay free until it is drawn.
+    pub(crate) fn take_tool(&mut self, i: usize, t: Tool) {
+        let place = self.loop_for(t);
+        let item = self.remove_item(i);
+        let old = self.unhang(place);
+        self.hang(place, t, &item);
         let name = item.spec().name.as_str();
         let Some(mut old) = old else {
             return self.notify(format!("{name} ON YOUR BELT   /   {} TO USE IT", place + 2));
@@ -93,53 +96,186 @@ impl Sim {
             false => format!("{name} INSTEAD OF {was}   /   {} TO USE IT", place + 2),
         });
     }
-    /// The tool ahead that R trades the one in hand for.
-    pub fn trade_ahead(&self) -> Option<(usize, Tool)> {
-        if self.tool == Tool::Hands || self.mode != Mode::Suit {
+    /// The place that is in use: 1 for hands, and 2 or 3 for the tool that is out.
+    fn in_use(&self) -> usize {
+        let out = |b: &Option<Tool>| self.tool != Tool::Hands && *b == Some(self.tool);
+        self.belt.iter().position(out).map_or(1, |b| b + 2)
+    }
+    /// The item ahead that goes in one of the places on them, and the place where it ends
+    /// up. Places have the numbers of their keys. The error says why it does not.
+    fn trade_for(&self, place: usize) -> Result<(usize, usize), String> {
+        let Some(i) = self.aimed_item() else {
+            return Err("LOOK AT SOMETHING WITHIN REACH TO SWAP".into());
+        };
+        let spec = self.items[i].spec();
+        let name = spec.name.as_str();
+        if let Some(t) = spec.tool {
+            // Nobody has two of a kind, so the one they have is changed for it.
+            let same = self.belt.iter().position(|b| *b == Some(t));
+            let free = || self.belt.iter().position(Option::is_none);
+            return match (place, same) {
+                (1..=3, Some(b)) => Ok((i, b + 2)),
+                (2..=3, None) => Ok((i, place)),
+                (1, None) if self.in_use() > 1 => Ok((i, self.in_use())),
+                (1, None) => match free() {
+                    Some(b) => Ok((i, b + 2)),
+                    None => Err("YOUR BELT IS FULL   /   HOLD 2 OR 3 TO SWAP ONE".into()),
+                },
+                _ => Err(format!("{name}   /   GOES ON YOUR BELT")),
+            };
+        }
+        match place {
+            1 => Ok((i, 1)),
+            4 if spec.plate || spec.charge || spec.seal || spec.breather => Ok((i, 4)),
+            4 => Err(format!("{name}   /   DOES NOT GO ON YOUR BACK")),
+            5..=6 if spec.pocket => Ok((i, place)),
+            5..=6 => Err(format!("{name}   /   TOO LARGE FOR A POCKET")),
+            _ => Err(format!("{name}   /   NOT A TOOL")),
+        }
+    }
+    /// The item that R would change what is in hand for.
+    pub fn trade_ahead(&self) -> Option<usize> {
+        if self.mode != Mode::Suit || self.grab.is_some() {
             return None;
         }
-        let i = self.aimed_item()?;
-        Some((i, self.items[i].spec().tool?))
+        self.trade_for(1).ok().map(|t| t.0)
     }
-    /// Put down what is in hand, or else what is on the back.
-    pub(crate) fn put_down(&mut self) {
+    /// Take off or out what is in one of the places.
+    fn take_from(&mut self, place: usize) -> Option<Item> {
+        match place {
+            1 => self.carry.map(|i| self.remove_item(i)),
+            2..=3 => self.unhang(place - 2),
+            4 => self.unpack(),
+            _ => self.pockets.get_mut(place - FIRST)?.take(),
+        }
+    }
+    /// Change what is in one of the places on them for the item ahead. The old one goes
+    /// where the new one was if it fits there, and is let go of otherwise.
+    pub(crate) fn trade_place(&mut self, place: usize) {
         if self.mode != Mode::Suit || self.maimed() {
             return;
         }
-        if let Some((i, t)) = self.trade_ahead() {
-            // One of the same kind is changed, and otherwise the one in hand.
-            let hand = self.belt.iter().position(|b| *b == Some(self.tool));
-            self.grip = hand.unwrap_or(self.grip);
-            self.take_tool(i, t);
-            self.draw_tool(self.loop_for(t));
+        if self.grab.is_some() {
+            return self.notify("YOUR HANDS ARE FULL");
+        }
+        let (i, to) = match self.trade_for(place) {
+            Ok(t) => t,
+            Err(why) => return self.notify(why),
+        };
+        let mut new = self.remove_item(i);
+        let slot = new.slot.take();
+        // What leaves the hand is not always in the place that the new one goes to.
+        let hand = self.in_use();
+        let from = if place == 1 && (hand == 1 || to == 1) { hand } else { to };
+        let mut olds = vec![self.take_from(from)];
+        if to != from {
+            olds.push(self.take_from(to));
+        }
+        let name = new.spec().name.as_str();
+        let drawn = place == 1 || hand == to;
+        match to {
+            1 => {
+                self.tool = Tool::Hands;
+                (new.pos, new.velocity) = (self.pos, self.velocity);
+                self.items.push(new);
+                self.carry = Some(self.items.len() - 1);
+            }
+            2..=3 => {
+                let t = new.spec().tool.expect("a tool");
+                self.hang(to - 2, t, &new);
+                if drawn {
+                    self.draw_tool(to - 2);
+                }
+            }
+            4 => {
+                self.items.push(new);
+                self.wear(self.items.len() - 1);
+            }
+            _ => self.pockets[to - FIRST] = Some(new),
+        }
+        let mut free = slot;
+        let mut text = name.to_owned();
+        for mut old in olds.into_iter().flatten() {
+            let was = old.spec().name.as_str();
+            match free.filter(|s| self.slots[*s].takes(old.kind)) {
+                Some(s) => {
+                    free = None;
+                    old.secure(s, &self.slots[s]);
+                    self.items.push(old);
+                    text += &format!("   /   {was} PUT IN ITS PLACE");
+                }
+                None => {
+                    self.drop_item(old);
+                    text += &format!("   /   {was} LET GO");
+                }
+            }
+        }
+        self.notify(text);
+    }
+    /// What is in hand, or else on the back.
+    fn give(&mut self) -> Option<Item> {
+        match self.in_use() {
+            1 if self.carry.is_none() => self.unpack(),
+            place => self.take_from(place),
+        }
+    }
+    /// Let go of what is in hand, or else of what is on the back, wherever they look.
+    pub(crate) fn drop_held(&mut self) {
+        if self.mode != Mode::Suit || self.maimed() {
+            return;
+        }
+        let Some(item) = self.give() else {
+            return self.notify("NOTHING TO DROP");
+        };
+        let name = item.spec().name.as_str();
+        self.drop_item(item);
+        self.notify(format!("{name}   /   LET GO"));
+    }
+    /// Change what is in hand for the item ahead, or put it into the free place there.
+    pub(crate) fn put_down(&mut self) {
+        if self.mode != Mode::Suit || self.maimed() {
             return;
         }
         // A crate in hand is unpacked, and one ahead is there to take from.
         if self.unpack_crate() || self.take_out() {
             return;
         }
-        let item = if self.tool != Tool::Hands {
-            let place = self.belt.iter().position(|b| *b == Some(self.tool));
-            place.and_then(|p| self.unhang(p))
-        } else if let Some(i) = self.carry {
-            Some(self.remove_item(i))
-        } else {
-            self.unpack()
+        let tool = |t: Tool| catalog().items.iter().position(|i| i.tool == Some(t));
+        let kind = match self.tool {
+            Tool::Hands => self.carry.map(|i| self.items[i].kind).or(self.back.map(|p| p.kind)),
+            t => tool(t),
         };
-        let Some(item) = item else {
+        if let Some(at) = kind.and_then(|k| self.crate_for(k)) {
+            if let Some(item) = self.give() {
+                let name = item.spec().name.as_str();
+                self.put_in(at, item);
+                self.notify(format!("{name}   /   IN THE CRATE"));
+            }
+            return;
+        }
+        if self.aimed_item().is_some() {
+            return self.trade_place(1);
+        }
+        let Some(kind) = kind else {
             return self.notify("NOTHING TO PUT DOWN");
         };
-        let name = item.spec().name.as_str();
-        if let Some(at) = self.crate_for(item.kind) {
-            self.put_in(at, item);
-            return self.notify(format!("{name}   /   IN THE CRATE"));
+        if !self.room_ahead(kind) {
+            return self.notify("NO FREE SLOT THERE   /   HOLD R TO DROP IT");
         }
+        let Some(item) = self.give() else { return };
+        let name = item.spec().name.as_str();
         let how = match self.set_down(item) {
             Put::Stowed => "STOWED",
             Put::Stacked => "STACKED",
             Put::Loose => "LET GO",
         };
         self.notify(format!("{name}   /   {how}"));
+    }
+    /// Whether there is a slot or a stack ahead for a kind of item.
+    fn room_ahead(&self, kind: usize) -> bool {
+        let small = catalog().items[kind].width <= crate::press::CUBE;
+        let stack = || self.stack_ahead().is_some_and(|(pile, at)| self.vacant(self.piles[pile].place(at)));
+        self.free_slot(kind).is_some() || small && stack()
     }
     /// Into the slot ahead, onto the stack ahead, or let go of.
     fn set_down(&mut self, mut item: Item) -> Put {
@@ -158,6 +294,10 @@ impl Sim {
             self.items.push(item);
             return Put::Stowed;
         }
+        self.drop_item(item);
+        Put::Loose
+    }
+    fn drop_item(&mut self, mut item: Item) {
         let ahead = self.basis()[0];
         // Nose against a wall there is still room where whoever holds it is.
         let clear = |p: &Vec3| !self.hull.solid_at(*p, item.half() * 1.5);
@@ -167,7 +307,6 @@ impl Sim {
         item.velocity = self.velocity + ahead * PUSH;
         item.spin = Vec3::new(0.3, 0.2, -0.25);
         self.items.push(item);
-        Put::Loose
     }
     /// Swap what is in hand with what is in a pocket. Either may be nothing.
     pub(crate) fn pocket(&mut self, n: usize) {

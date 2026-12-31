@@ -152,7 +152,9 @@ pub const KEYS: [Keys; 3] = [
         ("2 / 3", "TOOLS ON BELT"),
         ("4", "USE YOUR BACK"),
         ("5 / 6", "POCKETS"),
-        ("R", "PUT DOWN"),
+        ("R", "SWAP, OR STOW"),
+        ("HOLD R", "DROP"),
+        ("HOLD 1 TO 6", "SWAP THAT ONE"),
         ("T", "LOCK A SLOT"),
         ("H", "GRAPPLE"),
     ]),
@@ -1269,7 +1271,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if s.tool != Tool::Hands {
                 let mut all = nominal::modules::catalog().items.iter();
                 let kind = all.position(|i| i.tool == Some(s.tool));
-                if let Some((i, _)) = s.trade_ahead() {
+                if let Some(i) = s.trade_ahead() {
                     h.center(48, 4, &format!(" R   TAKE {} INSTEAD ", s.items[i].spec().name));
                 } else if kind.is_some_and(|k| s.free_slot(k).is_some()) {
                     h.center(48, 4, " R   STOW TOOL HERE ");
@@ -1310,6 +1312,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     let style = if n < 20. { 2 } else { 4 };
                     h.line(78, 53, style, &format!(" SPRAY {n:.0} % "));
                     h.center(51, 4, " HOLD ON THE BASE OF A FIRE ");
+                } else if s.tool == Tool::Drill {
+                    match (s.drilled(), s.aimed_stone()) {
+                        (Some((t, true)), _) => h.center(51, 3, &format!(" CRACKING THE ROCK   {:.0} % ", t * 100.)),
+                        (Some(_), _) | (_, Some((_, false))) => h.center(51, 4, " THE DRILL HARDLY GETS INTO SCRAP "),
+                        (_, Some(_)) => h.center(51, 3, " HOLD TO CRACK THE ROCK "),
+                        _ => h.center(51, 4, " THE DRILL BREAKS UP ROCK, FROM UP CLOSE "),
+                    }
                 } else if s.tool != Tool::Saw {
                     h.line(78, 53, 4, &format!(" {:.0} CM WIDE ", s.radius * 10.));
                     if s.scrap_ahead(s.torch()).is_some() {
@@ -2786,6 +2795,7 @@ pub fn tool_name(t: nominal::sim::Tool) -> &'static str {
         Tool::Laser => "LASER",
         Tool::Foam => "FOAM",
         Tool::Saw => "SAW",
+        Tool::Drill => "DRILL",
         Tool::Weld => "REPAIR TOOL",
         Tool::Pistol => "PISTOL",
         Tool::Shotgun => "SHOTGUN",

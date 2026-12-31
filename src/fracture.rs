@@ -333,7 +333,7 @@ impl Debris {
     /// Take a capsule out of a piece. Places are in cells of the ship it came
     /// from. Returns how many cells went.
     pub fn cut(&mut self, i: usize, start: Vec3, end: Vec3, r: f32) -> usize {
-        let b = &mut self.bodies[i];
+        let b = &self.bodies[i];
         let d = end - start;
         let lo = (start.min(end) - r).floor().as_ivec3().max(b.origin);
         let hi = (start.max(end) + r)
@@ -359,12 +359,31 @@ impl Debris {
                 }
             }
         }
+        self.changed(i, n, lo.z, hi.z);
+        n
+    }
+    /// Take some cells out of a piece. All of them have to be in its box.
+    pub(crate) fn clear(&mut self, i: usize, cells: &[IVec3]) {
+        let b = &self.bodies[i];
+        let (mut n, mut lo, mut hi) = (0, i32::MAX, i32::MIN);
+        for c in cells {
+            let a = *c - b.origin;
+            let k = b.offset + (a.x + b.size.x * (a.y + b.size.y * a.z)) as usize;
+            if std::mem::take(&mut self.packed[k]) != 0 {
+                (n, lo, hi) = (n + 1, lo.min(c.z), hi.max(c.z));
+            }
+        }
+        self.changed(i, n, lo, hi);
+    }
+    /// After `n` cells of a piece are gone, between two of its layers.
+    fn changed(&mut self, i: usize, n: usize, lo: i32, hi: i32) {
+        let b = &mut self.bodies[i];
         if n > 0 {
             // Only the layers that were cut. The atlas can be tens of megabytes,
             // and a beam cuts every tick.
             let layer = (b.size.x * b.size.y) as usize;
-            let from = b.offset + (lo.z - b.origin.z) as usize * layer;
-            let to = b.offset + (hi.z - b.origin.z + 1) as usize * layer;
+            let from = b.offset + (lo - b.origin.z) as usize * layer;
+            let to = b.offset + (hi - b.origin.z + 1) as usize * layer;
             let (x, y) = self.touched.unwrap_or((from, to));
             self.touched = Some((x.min(from), y.max(to)));
             b.cells -= n;
@@ -373,7 +392,6 @@ impl Debris {
                 b.cracked = PAUSE;
             }
         }
-        n
     }
     /// Look for pieces that recent cuts have parted.
     pub(crate) fn settle(&mut self, dt: f32) {

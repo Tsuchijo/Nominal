@@ -194,19 +194,19 @@ impl Sim {
         self.aimed_past(None)
     }
     /// The space around the item that hands would take, or that the tool in hand would be
-    /// changed for.
-    pub fn item_box(&self) -> Option<(Vec3, Vec3)> {
+    /// changed for, and which one it is unless it is on a stack.
+    pub fn item_box(&self) -> Option<(Vec3, Vec3, Option<usize>)> {
         if self.mode != Mode::Suit || self.carry.is_some() || self.grab.is_some() {
             return None;
         }
         let i = match self.tool {
             Tool::Hands => self.aimed_item(),
-            _ => self.trade_ahead().map(|t| t.0),
+            _ => self.trade_ahead(),
         };
-        let Some(item) = i.map(|i| &self.items[i]) else {
+        let Some((i, item)) = i.map(|i| (i, &self.items[i])) else {
             let (pile, i) = self.aimed_stored().filter(|_| self.tool == Tool::Hands)?;
             let (lo, hi) = self.piles[pile].place(i);
-            return Some((lo.as_vec3(), (hi + 1).as_vec3()));
+            return Some((lo.as_vec3(), (hi + 1).as_vec3(), None));
         };
         let half = match crate::arms::model(item.spec(), item.boxed(&self.slots)) {
             Some((size, _, fine)) => size.as_vec3() * 0.5 / fine,
@@ -216,7 +216,7 @@ impl Sim {
         let turn = glam::Mat3::from_quat(item.rotation);
         let far = turn.x_axis.abs() * half.x + turn.y_axis.abs() * half.y + turn.z_axis.abs() * half.z + 0.3;
         let at = item.seen(&self.slots);
-        Some((at - far, at + far))
+        Some((at - far, at + far, Some(i)))
     }
     /// The same, except for one of them.
     pub(crate) fn aimed_past(&self, not: Option<usize>) -> Option<usize> {

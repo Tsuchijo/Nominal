@@ -63,6 +63,7 @@ pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool, open: Open
         held: false,
         loose: false,
         tapped: None,
+        pressed: None,
         mouse: [0.; 2],
         drag: None,
         wheel: 0.,
@@ -156,6 +157,8 @@ struct Client {
     /// Hands off the stick at the helm: a short press of Alt turns that on and off,
     /// and a long one only lasts as long as it is held.
     loose: bool,
+    /// A key that does something else when it is held, since when, and both of those.
+    pressed: Option<(K, Instant, [Action; 2])>,
     tapped: Option<Instant>,
 }
 /// Position in the letterboxed 16:9 image, 0 to 1 each way.
@@ -494,6 +497,11 @@ impl Client {
         let together = self.net.as_ref().is_some_and(Net::playing);
         let queue = together.then_some(&mut self.actions);
         wear(s, &mut self.look, &mut self.sent, queue);
+        // Keys that were let go of while the game was not in front do nothing.
+        self.pressed.take_if(|p| !self.keys.contains(&p.0));
+        if let Some((.., [_, held])) = self.pressed.take_if(|p| p.1.elapsed().as_secs_f32() > 0.35) {
+            act_on(s, held, together.then_some(&mut self.actions));
+        }
         let begun = Instant::now();
         let (ticks, waited) = run(
             &mut self.net,
@@ -1120,6 +1128,11 @@ impl ApplicationHandler for Client {
                     }
                     if !event.state.is_pressed() {
                         self.keys.remove(&k);
+                        if let Some((.., [tap, _])) = self.pressed.take_if(|p| p.0 == k) {
+                            if self.grab {
+                                act_on(&mut game.sim, tap, together.then_some(&mut self.actions));
+                            }
+                        }
                         return;
                     }
                     if event.repeat {
@@ -1186,6 +1199,20 @@ impl ApplicationHandler for Client {
                                     K::Digit6 => Action::Draw(6),
                                     _ => return,
                                 };
+                                // On foot these wait for what the finger does.
+                                let held = match action {
+                                    _ if s.mode != Mode::Suit || s.mirror.is_some() || s.talk.is_some() => None,
+                                    Action::Spin => Some(Action::Drop),
+                                    Action::Draw(n) if s.aimed_item().is_some() => Some(Action::Trade(n)),
+                                    _ => None,
+                                };
+                                if let Some(held) = held {
+                                    let was = self.pressed.replace((k, Instant::now(), [action, held]));
+                                    if let Some((.., [tap, _])) = was {
+                                        act_on(s, tap, together.then_some(&mut self.actions));
+                                    }
+                                    return;
+                                }
                                 act_on(s, action, together.then_some(&mut self.actions));
                             }
                         }

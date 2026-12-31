@@ -41,6 +41,7 @@ pub enum Tool {
     Laser,
     Foam,
     Saw,
+    Drill,
     Weld,
     Pistol,
     Shotgun,
@@ -59,6 +60,8 @@ pub struct Sim {
     pub hook: Option<crate::grapple::Hook>,
     /// Seconds the saw has been held on one spot.
     pub(crate) sawing: f32,
+    /// What the drill is at work on.
+    pub(crate) bite: Option<crate::drill::Bite>,
     /// Set while a drone's tools are used in place of the crew's own.
     pub(crate) remote: bool,
     /// The robot arm, if the ship has one.
@@ -325,6 +328,7 @@ impl Sim {
             grab: None,
             hook: None,
             sawing: 0.,
+            bite: None,
             remote: false,
             arm: None,
             press: Default::default(),
@@ -1178,6 +1182,7 @@ impl Sim {
             s.step_weld(i);
             s.step_torch(s.input);
             s.step_saw(s.input);
+            s.step_drill(s.input);
             s.step_arms(s.input);
             s.work_drone();
             s.step_crew(&motion);

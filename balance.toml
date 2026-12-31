@@ -170,6 +170,12 @@ depth = 50              # Cells into whatever it hits
 reach = 60              # Cells
 time = 0.8              # Seconds to free a piece of equipment
 
+[drill]
+reach = 50              # Cells
+time = 1.8              # Seconds until the rock cracks
+radius = 22             # Cells around the bit in which it does
+chunk = 14              # Cells across a chunk, more or less
+
 [extinguisher]
 time = 14               # Seconds of spray in a full one
 reach = 75              # Cells

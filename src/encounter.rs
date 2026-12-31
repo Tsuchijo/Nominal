@@ -135,6 +135,7 @@ crew! {
     /// Their grapple, while it is out.
     hook: Option<crate::grapple::Hook>,
     sawing: f32,
+    bite: Option<crate::drill::Bite>,
     assist: bool,
     footing: crate::suit::Footing,
     arms: crate::arms::Arms,
