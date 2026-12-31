@@ -201,11 +201,12 @@ impl Sim {
             return Vec::new();
         }
         let offer = self.label_offer().filter(|o| o.1 != self.label(o.0) && o.1.is_some());
+        let eye = self.eye().0;
         let mut out = Vec::new();
         for (s, slot) in self.slots.iter().enumerate() {
             let front = self.depot.fronts[s].as_vec3();
-            let to = self.pos - slot.pos;
-            if slot.only.is_some() || to.length() > 110. || to.dot(front) < 0. || matches!(self.hull.get(slot.root), 0 | 14) {
+            let to = eye - slot.pos;
+            if slot.only.is_some() || to.length() > 220. || matches!(self.hull.get(slot.root), 0 | 14) {
                 continue;
             }
             let h = slot_half(slot.size) as f32;
@@ -219,6 +220,10 @@ impl Sim {
                 let lip = (0..4).take_while(edge).count() as f32;
                 (tray + front * (h + 0.55 + lip) - Vec3::Y * 0.2, 0.6)
             };
+            // Not from behind it. Those of a shelf are farther back than what they are for.
+            if (eye - at).dot(front) < 0. {
+                continue;
+            }
             // Whatever is in hand shows on the tag ahead.
             let offered = offer.filter(|o| o.0 == s).and_then(|o| o.1);
             let locked = offered.is_none() && self.label(s).is_some();
@@ -233,7 +238,7 @@ impl Sim {
                 locked,
             });
         }
-        out.sort_by(|a, b| a.plate.at.distance(self.pos).total_cmp(&b.plate.at.distance(self.pos)));
+        out.sort_by(|a, b| a.plate.at.distance(eye).total_cmp(&b.plate.at.distance(eye)));
         out
     }
 }

@@ -19,8 +19,13 @@ pub enum Action {
     Hatch,
     /// Z: drift damping at the helm, suit assist elsewhere.
     Assist,
-    /// R: free spin at the helm, or put away the tool or what is on the back.
+    /// R: free spin at the helm. On foot, change what is in hand for what is ahead, or put
+    /// it there.
     Spin,
+    /// R held: let go of what is in hand.
+    Drop,
+    /// The key of a place on them held: change what is there for what is ahead.
+    Trade(u8),
     /// T: lock on, or the next contact or room at the sensor station.
     Lock,
     Follow,
@@ -96,6 +101,8 @@ impl Frame {
                 Action::Order => (15, 0.),
                 Action::Reload => (17, 0.),
                 Action::Path => (18, 0.),
+                Action::Drop => (20, 0.),
+                Action::Trade(n) => (21, n as f32),
                 Action::Paper(_) | Action::Wear(_) => unreachable!(),
             };
             out.push(tag);
@@ -168,6 +175,8 @@ impl Frame {
                 15 => Action::Order,
                 17 => Action::Reload,
                 18 => Action::Path,
+                20 => Action::Drop,
+                21 => Action::Trade(v as u8),
                 _ => return None,
             })
         });
@@ -248,6 +257,9 @@ impl Sim {
             Action::Hatch => self.hatch(),
             Action::Assist if helm => self.toggle_damping(),
             Action::Assist => self.assist = !self.assist,
+            Action::Drop if on_foot => self.drop_held(),
+            Action::Trade(n @ 1..=6) if on_foot => self.trade_place(n as usize),
+            Action::Drop | Action::Trade(_) => {}
             Action::Spin if helm => self.toggle_spin(),
             Action::Path if helm => self.toggle_path(),
             Action::Path => {}
@@ -395,6 +407,7 @@ impl Sim {
             let look = s.look.map_or([255; 4], |l| l.bytes());
             add(&look.map(f32::from));
             add(&[s.mirror.is_some() as u8 as f32]);
+            add(&s.pointer);
         });
         let own = (
             (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),

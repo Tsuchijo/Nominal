@@ -367,6 +367,7 @@ pub mod coop;
 pub mod craft;
 pub mod crt;
 pub mod dress;
+pub mod drill;
 pub mod drone;
 pub mod editor;
 pub mod encounter;

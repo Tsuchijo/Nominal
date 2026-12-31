@@ -369,7 +369,7 @@ at = [0, 7, 0]
 id = "TOOL_RACK"
 name = "TOOL RACK"
 group = "STORAGE"
-note = "TWO LASERS AND TWO SAWS. GOES INSIDE A HANGAR TOO"
+note = "TWO LASERS, A SAW AND A DRILL. GOES INSIDE A HANGAR TOO"
 mount = "medium"
 stats = { mass = 0.3 }
 draw = [
@@ -384,7 +384,7 @@ size = "small"
 at = [-6, 7, -6]
 count = [2, 1, 2]
 step = [12, 0, 12]
-holds = ["CUTTER", "SAW", "CUTTER", "SAW"]
+holds = ["CUTTER", "SAW", "CUTTER", "DRILL"]
 
 [[module]]
 id = "SCRAP_CAGE"

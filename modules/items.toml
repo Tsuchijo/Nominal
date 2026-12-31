@@ -282,6 +282,16 @@ mass = 0.03
 color = [0.8, 0.3, 0.03]
 tank = true
 
+[[item]]
+id = "DRILL"
+name = "ROCK DRILL"
+size = "small"
+width = 7
+mass = 0.01
+color = [0.75, 0.5, 0.03]
+tool = "drill"
+keep = 1
+
 # Found on raiders. Picking it up begins scenarios/pirate_outpost.toml.
 [[item]]
 id = "PIRATE_BEACON"

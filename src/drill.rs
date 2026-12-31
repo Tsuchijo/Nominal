@@ -1,0 +1,203 @@
+//! The hand drill, for asteroids. It cracks the stone around a place into clean chunks
+//! and leaves whatever metal and ice is in there whole. Scrap it hardly gets into.
+use crate::{
+    asteroid::{ore_of, ROCK},
+    flight::Input,
+    fracture::Body,
+    sim::{Mode, Sim, Tool, DT},
+    tune::*,
+    Volume,
+};
+use glam::{IVec3, Vec3};
+/// Steps in which cracks spread over the surface before the stone gives way.
+const STEPS: f32 = 6.;
+/// Radius of the hole it leaves in scrap, in cells.
+const HOLE: f32 = 1.6;
+/// Where the drill is held, in cells of the ship or of the one the piece is from, and
+/// for how many seconds.
+#[derive(Clone, Copy)]
+pub struct Bite {
+    ship: usize,
+    body: Option<u32>,
+    at: Vec3,
+    stone: bool,
+    time: f32,
+}
+/// The middle of the chunk that belongs to a box of the grid. Every rock has the same
+/// ones, so cracks meet wherever somebody drills next to an older place.
+fn seed(g: IVec3, wide: f32) -> Vec3 {
+    let mut h = (g.x as u32).wrapping_mul(0x8da6_b343)
+        ^ (g.y as u32).wrapping_mul(0xd816_3841)
+        ^ (g.z as u32).wrapping_mul(0xcb1a_b31f);
+    let mut roll = || {
+        h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
+        h ^= h >> 12;
+        (h & 0xffff) as f32 / 65536.
+    };
+    (g.as_vec3() + Vec3::new(roll(), roll(), roll()) * 0.7 + 0.15) * wide
+}
+/// The cells of stone between chunks around a place, and between stone and ore. On the
+/// surface only, those from one distance to another, or otherwise all of them.
+fn cracks(get: impl Fn(IVec3) -> u8, at: Vec3, ring: Option<(f32, f32)>) -> Vec<IVec3> {
+    let (radius, wide) = (DRILL_RADIUS.get(), DRILL_CHUNK.get());
+    let far = radius + wide;
+    let (lo, hi) = ((at - far).floor().as_ivec3(), (at + far).ceil().as_ivec3());
+    // The middles of all chunks there, and which one each cell belongs to.
+    let first = (lo.as_vec3() / wide).floor().as_ivec3() - 1;
+    let n = (hi.as_vec3() / wide).floor().as_ivec3() + 2 - first + 1;
+    let spot = |g: IVec3| (g.x + n.x * (g.y + n.y * g.z)) as usize;
+    let seeds: Vec<Vec3> = (0..n.element_product())
+        .map(|k| seed(first + IVec3::new(k % n.x, k / n.x % n.y, k / n.x / n.y), wide))
+        .collect();
+    // Worked out once for each cell that matters.
+    let size = hi - lo + 2;
+    let mut known = vec![u16::MAX; size.element_product() as usize];
+    let mut owner = |c: IVec3| {
+        let a = c - lo;
+        let slot = &mut known[(a.x + size.x * (a.y + size.y * a.z)) as usize];
+        if *slot != u16::MAX {
+            return *slot as usize;
+        }
+        let p = c.as_vec3() + 0.5;
+        let g = (p / wide).floor().as_ivec3() - first;
+        let around = (0..27).map(|k| spot(g + IVec3::new(k % 3, k / 3 % 3, k / 9) - 1));
+        let mut best = (f32::INFINITY, 0);
+        for k in around {
+            let d = seeds[k].distance_squared(p);
+            if d < best.0 {
+                best = (d, k);
+            }
+        }
+        *slot = best.1 as u16;
+        best.1
+    };
+    let within = |k: usize| seeds[k].distance(at) < radius;
+    let sides = IVec3::AXES.into_iter().flat_map(|a| [a, -a]);
+    let mut out = Vec::new();
+    for z in lo.z..=hi.z {
+        for y in lo.y..=hi.y {
+            for x in lo.x..=hi.x {
+                let c = IVec3::new(x, y, z);
+                let off = (c.as_vec3() + 0.5).distance(at);
+                if off > far || ring.is_some_and(|(a, b)| off <= a || off > b) || get(c) != ROCK {
+                    continue;
+                }
+                if ring.is_some() && sides.clone().all(|d| get(c + d) != 0) {
+                    continue;
+                }
+                // One layer of cells on one side of the border closes it everywhere.
+                let own = owner(c);
+                let next = |k: usize| k != own && (within(own) || within(k));
+                let parted = || sides.clone().any(|d| ore_of(get(c + d)).is_some());
+                if IVec3::AXES.into_iter().any(|d| next(owner(c + d))) || within(own) && parted() {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out
+}
+fn inside(b: &Body, c: IVec3) -> bool {
+    let a = c - b.origin;
+    a.cmpge(IVec3::ZERO).all() && a.cmplt(b.size).all()
+}
+fn cell(v: &Volume, c: IVec3) -> u8 {
+    if crate::inside(c) { v.get(c) } else { 0 }
+}
+impl Sim {
+    /// Share of the work done, and whether it is on stone.
+    pub fn drilled(&self) -> Option<(f32, bool)> {
+        self.bite.map(|b| (b.time / DRILL_TIME.get(), b.stone))
+    }
+    /// What the drill is held against, if it reaches anything: the hit, and whether that
+    /// is stone or something in it.
+    pub fn aimed_stone(&self) -> Option<(crate::encounter::Strike, bool)> {
+        let hit = self.scrap_ahead(DRILL_REACH.get())?;
+        let c = hit.at.floor().as_ivec3();
+        let m = match hit.body.map(|id| self.debris.find(id)) {
+            Some(Some(i)) => {
+                let b = &self.debris.bodies[i];
+                if inside(b, c) { self.debris.cell(b, c) } else { 0 }
+            }
+            Some(None) => 0,
+            None if hit.ship == self.slot => cell(&self.hull, c),
+            None => self.vessel(hit.ship).map_or(0, |o| cell(&o.hull, c)),
+        };
+        Some((hit, m == ROCK || ore_of(m).is_some()))
+    }
+    /// Hold the drill on stone until it cracks.
+    pub(crate) fn step_drill(&mut self, i: Input) {
+        let last = self.bite.take();
+        if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Drill {
+            return;
+        }
+        let Some((hit, stone)) = self.aimed_stone() else {
+            if self.remaining <= 0. {
+                self.notify(format!("GET CLOSER TO ROCK   /   THE DRILL REACHES {:.1} M", DRILL_REACH.get() * 0.05));
+            }
+            return;
+        };
+        let same = |b: &Bite| {
+            (b.ship, b.body) == (hit.ship, hit.body) && b.at.distance(hit.at) < DRILL_RADIUS.get() * 0.5
+        };
+        let new = Bite { ship: hit.ship, body: hit.body, at: hit.at, stone, time: 0. };
+        let mut b = last.filter(same).unwrap_or(new);
+        let step = |t: f32| (t / DRILL_TIME.get() * STEPS).floor() / STEPS;
+        let from = step(b.time);
+        b.time += DT;
+        let to = step(b.time);
+        let [d, right, up] = self.basis();
+        let (s, c) = (crate::maths::sin(b.time * 40.), crate::maths::cos(b.time * 40.));
+        self.sparkle(self.pos + d * (hit.range - 0.6) + (right * c + up * s) * 1.2, 0.05);
+        let done = b.time >= DRILL_TIME.get();
+        if !done {
+            self.bite = Some(b);
+        }
+        if !b.stone {
+            if done {
+                self.chip(&hit);
+                self.notify("THE DRILL IS MADE FOR ROCK   /   USE A LASER ON SCRAP");
+            }
+            return;
+        }
+        if !done && from == to {
+            return;
+        }
+        let ring = (!done).then(|| (from * DRILL_RADIUS.get(), to * DRILL_RADIUS.get()));
+        let n = if let Some(id) = b.body {
+            let Some(k) = self.debris.find(id) else { return };
+            let body = &self.debris.bodies[k];
+            let get = |c: IVec3| if inside(body, c) { self.debris.cell(body, c) } else { 0 };
+            let all = cracks(get, b.at, ring);
+            self.debris.clear(k, &all);
+            all.len()
+        } else {
+            self.aboard(b.ship, |s| {
+                let all = cracks(|c| cell(&s.hull, c), b.at, ring);
+                for c in &all {
+                    s.hull.set(*c, 0);
+                }
+                if done && !all.is_empty() {
+                    s.crack();
+                }
+                all.len()
+            })
+        };
+        if done && n == 0 {
+            self.notify("NOTHING LEFT TO CRACK HERE   /   TAKE THE PIECES");
+        }
+    }
+    /// A small hole in scrap.
+    fn chip(&mut self, hit: &crate::encounter::Strike) {
+        let (a, b) = (hit.at, hit.at + hit.dir * HOLE);
+        if let Some(i) = hit.body.and_then(|id| self.debris.find(id)) {
+            self.debris.cut(i, a, b, HOLE);
+        } else {
+            self.aboard(hit.ship, |s| {
+                if s.hull.cut(a, b, HOLE) > 0 {
+                    s.crack();
+                }
+            });
+        }
+    }
+}

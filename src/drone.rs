@@ -93,6 +93,7 @@ pub struct Kit {
     pub foam: u32,
     pub grab: Option<Grab>,
     sawing: f32,
+    bite: Option<crate::drill::Bite>,
     beam: f32,
     burn: Option<Burn>,
 }
@@ -224,6 +225,7 @@ fn fitted(f: Fit, p: IVec3) -> u8 {
         Fit::Tool(Tool::Laser) => (3, 5, 0, 1),
         Fit::Tool(Tool::Foam) => (11, 4, 1, 2),
         Fit::Tool(Tool::Saw) => (4, 3, 0, 1),
+        Fit::Tool(Tool::Drill) => (5, 4, 0, 1),
         Fit::Tool(Tool::Weld) => (1, 13, 0, 1),
         Fit::Tool(Tool::Pistol) => (4, 8, 2, 1),
         Fit::Tool(Tool::Shotgun) => (4, 8, 0, 1),
@@ -263,6 +265,7 @@ impl Default for Kit {
             foam: 0,
             grab: None,
             sawing: 0.,
+            bite: None,
             beam: 0.,
             burn: None,
         }
@@ -491,6 +494,7 @@ impl Sim {
         swap(&mut self.foam.left, &mut kit.foam);
         swap(&mut self.grab, &mut kit.grab);
         swap(&mut self.sawing, &mut kit.sawing);
+        swap(&mut self.bite, &mut kit.bite);
         swap(&mut self.beam, &mut kit.beam);
         swap(&mut self.burn, &mut kit.burn);
     }
@@ -547,6 +551,7 @@ impl Sim {
             s.step_weld(i);
             s.step_torch(s.input);
             s.step_saw(s.input);
+            s.step_drill(s.input);
             s.step_arms(s.input);
             s.spray(s.input);
         });

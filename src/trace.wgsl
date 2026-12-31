@@ -286,41 +286,42 @@ fn gun_at(g:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit {
 fn turn(q:vec4f,v:vec3f)->vec3f{return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
 // Loose objects are plain cubes, or models with a negative last number. The material of
 // a cube is 32 plus its number.
-fn item_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
+// One of the loose items, if it is nearer than what was hit before.
+fn thing(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
     var h=nearest;
-        let c=cam.items[3u*i];let to=c.xyz-o;
-        let along=dot(to,d);let off=to-along*d;
-        if(dot(off,off)>3.*c.w*c.w||along<-2.*c.w){return h;}
-        let q=cam.items[3u*i+1u];let back=vec4f(-q.xyz,q.w);
-        let ray=turn(back,d);let eye=turn(back,-to);
-        let make=cam.items[3u*i+2u];
-        if(make.w<0.){
-            // Size in voxels, where they begin, and how many there are to a cell.
-            let packed=u32(make.x);let sz=vec3u(packed%128u,packed/128u%128u,packed/16384u);
-            let s=vec3f(sz);let dir=select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7))*make.z;
-            let local=eye*make.z+s*.5;let inv=1./dir;
-            let a=-local*inv;let b=(s-local)*inv;let lo=min(a,b);let hi=max(a,b);
-            let near=max(lo.x,max(lo.y,lo.z));var t=max(0.,near);
-            let far=min(h.t,min(hi.x,min(hi.y,hi.z)));var n=-sign(dir)*axis(lo,near);
-            for(var k=0;k<200;k++){
-                if(t>=far){break;}
-                let p=local+dir*t+sign(dir)*.00015;let v=vec3u(p);
-                if(any(v>=sz)||any(p<vec3f(0))){break;}
-                let at=v.x+sz.x*(v.y+sz.y*v.z);
-                let m=(pieces[u32(make.y)+at/4u]>>((at%4u)*8u))&255u;
-                if(m!=0u){h=Hit(o+t*d,turn(q,n),m,t,1001u+i);break;}
-                let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
-                t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
-            }
-            return h;
+    let c=cam.items[3u*i];let to=c.xyz-o;
+    let along=dot(to,d);let off=to-along*d;
+    if(dot(off,off)>3.*c.w*c.w||along<-2.*c.w){return h;}
+    let q=cam.items[3u*i+1u];let back=vec4f(-q.xyz,q.w);
+    let ray=turn(back,d);let eye=turn(back,-to);
+    let make=cam.items[3u*i+2u];
+    if(make.w<0.){
+        // Size in voxels, where they begin, and how many there are to a cell.
+        let packed=u32(make.x);let sz=vec3u(packed%128u,packed/128u%128u,packed/16384u);
+        let s=vec3f(sz);let dir=select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7))*make.z;
+        let local=eye*make.z+s*.5;let inv=1./dir;
+        let a=-local*inv;let b=(s-local)*inv;let lo=min(a,b);let hi=max(a,b);
+        let near=max(lo.x,max(lo.y,lo.z));var t=max(0.,near);
+        let far=min(h.t,min(hi.x,min(hi.y,hi.z)));var n=-sign(dir)*axis(lo,near);
+        for(var k=0;k<200;k++){
+            if(t>=far){break;}
+            let p=local+dir*t+sign(dir)*.00015;let v=vec3u(p);
+            if(any(v>=sz)||any(p<vec3f(0))){break;}
+            let at=v.x+sz.x*(v.y+sz.y*v.z);
+            let m=(pieces[u32(make.y)+at/4u]>>((at%4u)*8u))&255u;
+            if(m!=0u){h=Hit(o+t*d,turn(q,n),m,t,1001u+i);break;}
+            let next=(floor(p)+step(vec3f(0),dir)-local)*inv;
+            t=min(next.x,min(next.y,next.z));n=-sign(dir)*axis(next,t);
         }
-        let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
-        let a=(-c.w-eye)*inv;let b=(c.w-eye)*inv;
-        let lo=min(a,b);let hi=max(a,b);
-        let t=max(lo.x,max(lo.y,lo.z));
-        if(t>0.&&t<h.t&&t<min(hi.x,min(hi.y,hi.z))){
-            h=Hit(o+d*t,turn(q,-sign(ray)*axis(lo,t)),32u+i,t,1001u+i);
-        }
+        return h;
+    }
+    let inv=1./select(ray,vec3f(1e-7),abs(ray)<vec3f(1e-7));
+    let a=(-c.w-eye)*inv;let b=(c.w-eye)*inv;
+    let lo=min(a,b);let hi=max(a,b);
+    let t=max(lo.x,max(lo.y,lo.z));
+    if(t>0.&&t<h.t&&t<min(hi.x,min(hi.y,hi.z))){
+        h=Hit(o+d*t,turn(q,-sign(ray)*axis(lo,t)),32u+i,t,1001u+i);
+    }
     return h;
 }
 @group(0) @binding(7) var<uniform> handles:Handles;
@@ -972,7 +973,7 @@ fn moving(o:vec3f,d:vec3f,nearest:Hit,switches:bool)->Hit{
         let i=leaf&4095u;
         switch leaf>>12u{
             case 1u:{h=gun_at(i,o,d,h);}
-            case 2u:{h=item_at(i,o,d,h);}
+            case 2u:{h=thing(i,o,d,h);}
             case 3u:{h=piece_at(i,o,d,h);}
             case 4u:{h=person_at(i,o,d,h);}
             default:{if(switches){let w=handle_at(i,o,d,h);if(w.t<h.t){h=renumber(w);}}}
@@ -1320,6 +1321,8 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
     glazing=false;
     // Rows of screens in view are at most 720 or so, and a cell is about a letter.
     pixel=clamp(h.t*.0014,.02,.4);
+    // Screens without a picture are as near as any wall: nothing outside shows on them.
+    out.h.t=h.t;
     h=tube_of(h,d);
     if(h.m==28u&&picture(h.p-h.n*.01)){
         // Carry on from the far side of the armor, nine cells on. That is the
@@ -1548,8 +1551,31 @@ fn headlamp_clear(p:vec3f,n:vec3f)->f32{
     // Only walls are in its way, not their own head or what they carry.
     return select(1.,0.,mainHull(p+n*.02,-way,t-.1).m!=0u);
 }
+// Whether a ray meets the item that a click would take.
+fn picked(o:vec3f,d:vec3f)->bool{
+    if(cam.box_lo.w<0.){
+        // One on a stack is part of the hull.
+        let inv=1./select(d,vec3f(1e-7),abs(d)<vec3f(1e-7));
+        return slab(o,inv,cam.box_lo.xyz,cam.box_hi.xyz).w<1e9;
+    }
+    return thing(u32(cam.box_lo.w)-1u,o,d,Hit(vec3f(0.),vec3f(0.),0u,1e5,0u)).t<1e5;
+}
+// A line around the shape of it, just outside.
+fn contour(o:vec3f,d:vec3f)->bool{
+    let mid=(cam.box_lo.xyz+cam.box_hi.xyz)*.5;
+    let to=mid-o;let far=dot(to,d);
+    let wide=max(.0032,3.*cam.forward.w/cam.frame.y);
+    let r=length(cam.box_hi.xyz-mid)+wide*max(far,0.)*2.;
+    if(far<-r||dot(to,to)-far*far>r*r||picked(o,d)){return false;}
+    for(var k=0;k<8;k++){
+        let a=f32(k)*.7853982;
+        if(picked(o,normalize(d+wide*(cos(a)*cam.right.xyz+sin(a)*cam.up.xyz)))){return true;}
+    }
+    return false;
+}
 fn placement(o:vec3f,d:vec3f)->bool{
     if(cam.num.z==0.){return false;}
+    if(cam.box_lo.w!=0.){return contour(o,d);}
     let inv=1./select(d,vec3f(1e-7),abs(d)<vec3f(1e-7));
     let a=(cam.box_lo.xyz-o)*inv;let b=(cam.box_hi.xyz-o)*inv;
     let lo=min(a,b);let hi=max(a,b);
@@ -1622,7 +1648,7 @@ fn see(@builtin(global_invocation_id) id:vec3u){
     if(pane>0.&&feed==0.&&!done){pane_p=h.p;}
     let bits=deck|(held<<3u)|(u32(pane)<<9u)|select(0u,1u<<11u,lined)|select(0u,1u<<12u,done)|select(0u,1u<<13u,more)|select(0u,1u<<14u,sliced);
     kept[i*KEPT]=vec4u(bitcast<u32>(h.t),fold(h.n),h.m|(h.own<<16u),bits);
-    put(i,s.c,select(h.t,1e6,h.m==0u),guide);
+    put(i,s.c,select(h.t,1e6,h.m==0u&&!done),guide);
     if(more){put_more(i);}
 }
 // For looks that cast shadows in a pass of their own.
@@ -1633,7 +1659,7 @@ fn take_hit(i:u32,a:vec4u)->Hit{
     var h=Hit(vec3f(0),unfold(a.y),a.z&65535u,bitcast<f32>(a.x),a.z>>16u);
     pane=f32((a.w>>9u)&3u);held=(a.w>>3u)&63u;lined=(a.w&(1u<<11u))!=0u;sliced=(a.w&(1u<<14u))!=0u;
     if((a.w&(1u<<13u))!=0u){get_more(i);}
-    depth=select(h.t,1e6,h.m==0u);pixel=clamp(h.t*.0014,.02,.4);
+    depth=select(h.t,1e6,h.m==0u&&(a.w&(1u<<12u))==0u);pixel=clamp(h.t*.0014,.02,.4);
     deck=a.w&7u;
     var o=ray_o;var d=ray_d;
     if(deck>0u){o=over(o);d=along(d);}

@@ -91,8 +91,6 @@ const NODE_ROWS: usize = 4 * (PIECES + GUNS + ITEMS + FOLK + HANDLES);
 const PEOPLE: usize = 9;
 /// Switches drawn at once, the rows of their buffer, and how far off they show.
 const HANDLES: usize = 48;
-/// Tags of shelves that there is always room for.
-const TAGS: usize = 20;
 const FOLK_AT: usize = 1 + 6 * HANDLES;
 /// People and empty suits together. More would not fit into the 16 KiB of a uniform.
 const FOLK: usize = 14;
@@ -235,6 +233,53 @@ struct Gait {
     eyes: glam::Vec2,
     neck: glam::Vec2,
     focus: f32,
+    /// The hand on the trackball: how far that was rolled, how far the hand went along
+    /// with it, how high it is lifted, where it goes to take hold again, and for how long
+    /// the ball lay still.
+    rolled: Option<[f32; 2]>,
+    stroke: glam::Vec2,
+    raised: f32,
+    again: Option<glam::Vec2>,
+    rest: f32,
+}
+impl Gait {
+    /// Move the hand along with the ball. Once that has gone as far as a wrist does, the
+    /// hand lifts, goes back and takes hold again.
+    fn stroke_ball(&mut self, now: Option<[f32; 2]>, dt: Option<f32>) {
+        use glam::Vec2;
+        const REACH: f32 = 0.6;
+        let was = std::mem::replace(&mut self.rolled, now);
+        let Some(now) = now else {
+            (self.stroke, self.raised, self.again) = (Vec2::ZERO, 0., None);
+            return;
+        };
+        let Some(dt) = dt else {
+            self.stroke = Vec2::from(now).clamp_length_max(REACH);
+            return;
+        };
+        let was = was.unwrap_or(now);
+        let by = [0, 1].map(|k| {
+            let by = now[k] - was[k];
+            by - (by / std::f32::consts::TAU).round() * std::f32::consts::TAU
+        });
+        let by = Vec2::from(by);
+        self.rest = if by == Vec2::ZERO { self.rest + dt } else { 0. };
+        if let Some(to) = self.again {
+            self.stroke += (to - self.stroke).clamp_length_max(8. * dt);
+            if self.stroke.distance(to) < 0.01 {
+                self.again = None;
+            }
+        } else {
+            self.stroke = (self.stroke + by).clamp_length_max(REACH);
+            if self.stroke.length() > REACH - 0.01 && by != Vec2::ZERO {
+                self.again = Some(-self.stroke * 0.7);
+            } else if self.rest > 0.6 && self.stroke != Vec2::ZERO {
+                self.again = Some(Vec2::ZERO);
+            }
+        }
+        let up = self.again.is_some() as u8 as f32;
+        self.raised += (up - self.raised).clamp(-9. * dt, 9. * dt);
+    }
 }
 /// Somebody as they are drawn: their body, head, what they do, clothes and voxels.
 #[derive(Clone, Copy)]
@@ -564,6 +609,11 @@ impl Game {
                 eyes: glam::Vec2::ZERO,
                 neck: glam::Vec2::ZERO,
                 focus: 0.,
+                rolled: None,
+                stroke: glam::Vec2::ZERO,
+                raised: 0.,
+                again: None,
+                rest: 0.,
                 speed: m.velocity,
                 stride: 0.,
                 haul: 0.,
@@ -763,9 +813,20 @@ impl Game {
             }
             // Or on the trackball and the keys beside it.
             let nav = post.filter(|_| seated && !limp && radar).map(|(at, ship)| ship.pods[at].mount);
+            let balls = nav.map(|_| match link {
+                None => s.balls(),
+                Some(_) => s.vessel(m.slot).map_or(Vec::new(), |o| s.far_balls(o)),
+            });
+            let ball = balls.and_then(|b| Some(b.first()?.rolled));
+            g.stroke_ball(ball, dt.map(|_| step));
             if let Some(m) = nav {
                 let keys = m.keypad.map(|b| (b.top.at - b.top.up * (b.tall + 1.6), b.top.out(), 1.3));
-                let ball = m.ball.map(|p| (p.at - p.up * 1.4, p.out(), 2.7));
+                // The palm stays on the same spot of the ball while that rolls.
+                let ball = m.ball.map(|p| {
+                    let round = glam::Quat::from_scaled_axis(p.up * g.stroke.x - p.right * g.stroke.y);
+                    let out = round * p.out();
+                    (p.at - round * p.up * 1.4 + p.out() * 0.9 * g.raised, out, 2.7)
+                });
                 for (k, on) in [ball, keys].into_iter().enumerate() {
                     let Some((at, out, over)) = on else { continue };
                     let from = figure::shoulder(&frame, 1. - 2. * k as f32);
@@ -940,8 +1001,25 @@ impl Game {
         balls.truncate(2);
         let fixed = sticks.len() + balls.len();
         let mut tags = s.tags();
-        near.truncate(HANDLES - fixed - tags.len().min(TAGS));
-        tags.truncate(HANDLES - fixed - near.len());
+        // What is in view has the first places, and then whatever is nearest. Things out of
+        // view still show in pictures of cameras.
+        let (_, head) = s.eye();
+        let rank = |p: &nominal::switches::Plate| {
+            let to = head.inverse() * (p.at - eye);
+            let ahead = (-to.z).max(0.) + 4.;
+            let shown = to.z < 4. && to.x.abs() < 2.2 * ahead && to.y.abs() < 1.1 * ahead;
+            p.at.distance(eye) + if shown { 0. } else { 1e4 }
+        };
+        near.sort_by(|a, b| rank(&a.1.plate).total_cmp(&rank(&b.1.plate)));
+        tags.sort_by(|a, b| rank(&a.plate).total_cmp(&rank(&b.plate)));
+        while near.len() + tags.len() > HANDLES - fixed {
+            let last = [near.last().map(|w| rank(&w.1.plate)), tags.last().map(|t| rank(&t.plate))];
+            if last[0] > last[1] {
+                near.pop();
+            } else {
+                tags.pop();
+            }
+        }
         let mut rows = vec![[0; 4]; HANDLE_ROWS];
         rows[0][0] = ((near.len() + fixed + tags.len()) as f32).to_bits();
         Self::papers(&tags, &mut rows[1 + 6 * (near.len() + fixed)..]);
@@ -1344,6 +1422,7 @@ impl Game {
             edit.and_then(Editor::clip).unwrap_or(0.),
         ];
         a[1] = s.flight.pivot.extend(0.).into();
+        let picked = s.item_box().filter(|_| edit.is_none() && s.offer().is_none());
         let frame = match edit {
             Some(e) => e.frame(),
             // Outline the place an item in hand would go.
@@ -1357,7 +1436,7 @@ impl Game {
                     Some((lo.as_vec3(), (hi + 1).as_vec3(), true))
                 }
                 // And what a click or R would take.
-                None => s.item_box().map(|(lo, hi)| (lo, hi, true)),
+                None => picked.map(|(lo, hi, _)| (lo, hi, true)),
                 _ => None,
             },
         };
@@ -1397,7 +1476,7 @@ impl Game {
             a[FIXED + 1 + 3 * i] = p.across.extend(*page as f32).into();
             a[FIXED + 2 + 3 * i] = p.down.extend(p.tall + 100. * (32. - p.wide)).into();
         }
-        let a = &mut a[SYSTEMS - BODIES..];
+        let (fixed, a) = a.split_at_mut(SYSTEMS - BODIES);
         let mut near: Vec<_> = s
             .items
             .iter()
@@ -1516,6 +1595,16 @@ impl Game {
         // Foam in flight borrows places from the farthest items.
         let globs = s.foam.globs.len().min(ITEMS / 2 - 8);
         let room = ITEMS - globs - chips.len();
+        // What a click would take has a line around its own shape instead of a box.
+        if let Some((.., i)) = picked {
+            fixed[10][3] = match i {
+                None => -1.,
+                Some(i) => {
+                    let at = s.items[i].seen(&s.slots);
+                    near.iter().take(room).position(|n| n.0 == at).map_or(0., |n| n as f32 + 1.)
+                }
+            };
+        }
         let lit = s.ship.live(Device::Floodlight) as u8 as f32;
         // A room cut off from the trunk runs its lights off its own battery. One
         // value serves the whole ship, so go by the room this person is in.
@@ -2456,8 +2545,8 @@ fn job_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         _ if view.starts_with("hold-") || view.starts_with("mate-hold-") => {
             use nominal::sim::Tool::*;
             let name = view.rsplit('-').next().unwrap();
-            let all = [Laser, Foam, Saw, Weld, Pistol, Shotgun, Extinguisher];
-            let names = ["laser", "foam", "saw", "weld", "pistol", "shotgun", "extinguisher"];
+            let all = [Laser, Foam, Saw, Drill, Weld, Pistol, Shotgun, Extinguisher];
+            let names = ["laser", "foam", "saw", "drill", "weld", "pistol", "shotgun", "extinguisher"];
             let tool = all[names.iter().position(|n| *n == name).expect("a tool")];
             let deck = s.ship.pods[0].center;
             let suited = view.contains("eva");

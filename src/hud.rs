@@ -152,7 +152,9 @@ pub const KEYS: [Keys; 3] = [
         ("2 / 3", "TOOLS ON BELT"),
         ("4", "USE YOUR BACK"),
         ("5 / 6", "POCKETS"),
-        ("R", "PUT DOWN"),
+        ("R", "SWAP, OR STOW"),
+        ("HOLD R", "DROP"),
+        ("HOLD 1 TO 6", "SWAP THAT ONE"),
         ("T", "LOCK A SLOT"),
         ("H", "GRAPPLE"),
     ]),
@@ -1157,13 +1159,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         range(&mut h, r);
     }
     h.grid[256] = 1;
-    if s.onlooking() {
+    if s.onlooking() || s.pointing().is_some() {
         let (eye, turn) = s.eye();
         h.grid[256] = 2;
         let at = crate::radar::project(s.lens(), turn, s.onlook_aim() - eye).map(place);
         h.aim = Some(at.map_or([-1.; 2], |p| [p.x / 100., p.y / 56.]));
     }
-    if s.design.is_some() && !s.on_station_deck() {
+    // At the sensor station nothing goes over the tabs on its glass.
+    if s.design.is_some() && !s.on_station_deck() && s.pointing().is_none() {
         let glass = on_glass(s);
         if !glass {
             h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
@@ -1266,7 +1269,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             if s.tool != Tool::Hands {
                 let mut all = nominal::modules::catalog().items.iter();
                 let kind = all.position(|i| i.tool == Some(s.tool));
-                if let Some((i, _)) = s.trade_ahead() {
+                if let Some(i) = s.trade_ahead() {
                     h.center(48, 4, &format!(" R   TAKE {} INSTEAD ", s.items[i].spec().name));
                 } else if kind.is_some_and(|k| s.free_slot(k).is_some()) {
                     h.center(48, 4, " R   STOW TOOL HERE ");
@@ -1307,6 +1310,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     let style = if n < 20. { 2 } else { 4 };
                     h.line(78, 53, style, &format!(" SPRAY {n:.0} % "));
                     h.center(51, 4, " HOLD ON THE BASE OF A FIRE ");
+                } else if s.tool == Tool::Drill {
+                    match (s.drilled(), s.aimed_stone()) {
+                        (Some((t, true)), _) => h.center(51, 3, &format!(" CRACKING THE ROCK   {:.0} % ", t * 100.)),
+                        (Some(_), _) | (_, Some((_, false))) => h.center(51, 4, " THE DRILL HARDLY GETS INTO SCRAP "),
+                        (_, Some(_)) => h.center(51, 3, " HOLD TO CRACK THE ROCK "),
+                        _ => h.center(51, 4, " THE DRILL BREAKS UP ROCK, FROM UP CLOSE "),
+                    }
                 } else if s.tool != Tool::Saw {
                     h.line(78, 53, 4, &format!(" {:.0} CM WIDE ", s.radius * 10.));
                     if s.scrap_ahead(s.torch()).is_some() {
@@ -1786,15 +1796,15 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 53,
                 3,
                 if s.nav.page == nominal::sensors::Page::Radar && s.nav.close {
-                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT LINE    1 TO 5 PAGES    F RELEASE "
+                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT LINE    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Radar {
-                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT CONTACT    1 TO 5 PAGES    F RELEASE "
+                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT CONTACT    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Rooms {
-                    " WASD TURN    ALT ROLL BALL    SPACE / C ZOOM    T NEXT ROOM    1 TO 5 PAGES    F RELEASE "
+                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT ROOM    1 TO 5 PAGES    F RELEASE "
                 } else if s.nav.page == nominal::sensors::Page::Comms && s.call().is_some() {
                     " 1 TO 4 OR CLICK   ANSWER    F RELEASE "
                 } else {
-                    " SENSORS    1 TO 5 PAGES    T NEXT    F RELEASE "
+                    " ALT LOOK AROUND    1 TO 5 PAGES    T NEXT    F RELEASE "
                 },
             );
             use nominal::sensors::Key;
@@ -2105,7 +2115,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     let bank = format!(" BANK {:.0} CR ", j.bank);
     h.line(98 - bank.len(), 8, 4, &bank);
     // A long one goes over several lines.
-    for (k, l) in s.task().iter().flat_map(|t| wrap(t, 48)).enumerate() {
+    for (k, l) in s.task().iter().filter(|_| s.pointing().is_none()).flat_map(|t| wrap(t, 48)).enumerate() {
         h.line(2, 8 + 2 * k, 3, &format!(" {l} "));
     }
     if let Some(who) = s.caller().filter(|_| s.call().is_some_and(|c| !c.open)) {
@@ -2783,6 +2793,7 @@ pub fn tool_name(t: nominal::sim::Tool) -> &'static str {
         Tool::Laser => "LASER",
         Tool::Foam => "FOAM",
         Tool::Saw => "SAW",
+        Tool::Drill => "DRILL",
         Tool::Weld => "REPAIR TOOL",
         Tool::Pistol => "PISTOL",
         Tool::Shotgun => "SHOTGUN",

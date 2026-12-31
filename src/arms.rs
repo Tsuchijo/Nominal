@@ -382,7 +382,7 @@ pub const FINE: i32 = 3;
 /// The muzzle is toward -Z. A closed hand takes up what is within 1.4 of that, so the
 /// rest of a tool is above or below.
 /// Without a tool it is a canister of foam, around its middle.
-const PROPS: [(Option<Tool>, [f32; 3], [f32; 3]); 8] = [
+const PROPS: [(Option<Tool>, [f32; 3], [f32; 3]); 9] = [
     (Some(Tool::Pistol), [-0.5, -2., -4.], [0.5, 3., 1.]),
     (Some(Tool::Shotgun), [-0.5, -2., -13.], [0.5, 3., 6.]),
     (Some(Tool::Extinguisher), [-1.5, -8., -3.], [1.5, 3., 2.]),
@@ -390,6 +390,7 @@ const PROPS: [(Option<Tool>, [f32; 3], [f32; 3]); 8] = [
     (Some(Tool::Foam), [-1.5, -2., -7.], [1.5, 4., 2.]),
     (Some(Tool::Saw), [-1.5, -2., -9.], [1.5, 5., 2.]),
     (Some(Tool::Weld), [-1.5, -2., -7.], [1.5, 5., 2.]),
+    (Some(Tool::Drill), [-1.5, -2., -10.], [1.5, 4., 2.]),
     (None, [-2.5, -4., -2.5], [2.5, 4., 2.5]),
 ];
 /// Where the other hand goes, from the handle, on tools that take both.
@@ -501,6 +502,20 @@ fn made(tool: Option<Tool>, p: Vec3) -> u8 {
                 _ if p.x.abs() < 0.5 && disk(y, z, 3.2) && !disk(y, z, 2.75) && p.y > 1.8 && p.z > -7.6 => 5,
                 _ if on(0.8, [1.4, 2.4], [-3.4, -2.]) || on(0.5, [1.4, 2.2], [-5.6, -3.]) && p.x > 0.17 => 3,
                 _ if on(1.2, [1.4, 3.4], [-2.4, 2.]) => if p.z > 1.3 || p.z < -1.7 { 4 } else { 5 },
+                _ => 0,
+            }
+        }
+        // A steel bit with a groove around it, in a heavy orange motor.
+        Tool::Drill => {
+            let r = (0.35 + (p.z + 10.) * 0.24).min(1.35);
+            let groove = ((p.x.atan2(p.y - 2.4) / std::f32::consts::TAU) + p.z * 0.55).rem_euclid(1.) < 0.3;
+            match () {
+                _ if along(2.4, r, [-10., -5.]) => if groove && p.x.hypot(p.y - 2.4) > r - 0.4 { 4 } else { 2 },
+                _ if along(2.4, 0.9, [-5., -4.3]) => 4,
+                _ if along(2.4, 1.45, [-4.3, -3.3]) => 3,
+                _ if on(1.2, [1.4, 3.4], [-3.3, 1.4]) => if (-1.6..-0.9).contains(&p.z) { 3 } else { 5 },
+                _ if on(0.8, [3.4, 3.9], [-2.6, 0.7]) => 4,
+                _ if on(1.2, [1.7, 3.1], [1.4, 2.]) => 4,
                 _ => 0,
             }
         }

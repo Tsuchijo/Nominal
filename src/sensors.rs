@@ -863,6 +863,12 @@ impl Sim {
         }
     }
     /// Roll the trackball to the right and away, which turns whatever is on the glass.
+    /// Whether they point at a model on the glass, with nothing there to choose.
+    pub fn aimed_model(&self) -> bool {
+        !matches!(self.nav.page, Page::Camera | Page::Tasks | Page::Comms)
+            && self.point().is_some_and(|p| p.0 == 26)
+            && self.nav_aim().is_none()
+    }
     pub(crate) fn roll_ball(&mut self, by: [f32; 2]) {
         for (b, by) in self.nav.ball.iter_mut().zip(by) {
             *b = crate::maths::wrap(*b + by);
