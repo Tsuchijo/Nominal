@@ -330,10 +330,15 @@ impl Painter {
         }
     }
     /// Consoles that have changed.
-    pub fn consoles(&mut self, hud: &[u32], graph: Option<&Graph>) -> Vec<Page> {
+    /// `chart` is whether the glass of a sensor station is aboard, which chart.rs draws. The
+    /// shop has a list there.
+    pub fn consoles(&mut self, hud: &[u32], graph: Option<&Graph>, chart: bool) -> Vec<Page> {
+        if chart {
+            self.old[4].clear();
+        }
         let mut changed = Vec::new();
         // Those between are pages of the sensor station. See chart.rs.
-        for k in (0..PAGES).filter(|k| *k != 4 && !(6..10).contains(k)) {
+        for k in (0..PAGES).filter(|k| !(chart && *k == 4 || (6..10).contains(k))) {
             let at = if k < 6 { 5856 + k * 768 } else { 13816 + (k - 10) * 768 };
             let Some(text) = hud.get(at..at + 768) else { continue };
             let graph = graph.filter(|_| k == 1);

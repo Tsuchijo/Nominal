@@ -20,7 +20,8 @@ struct View {
     glow:vec4f, // lines, and whether anything is in the air. Sparks are in sparks.wgsl
     sparks:array<vec4f,128>, // start and radius, end and strength (negative is blue)
     feeds:array<vec4f,7>, // working screens, one bit per tile
-    monitors:array<vec4f,35>, // screens at the desk in use, five rows each. See main.rs
+    monitors:array<vec4f,40>, // screens at the desk in use, five rows each, and the glass of
+        // the sensor station while it looks outside. See main.rs
     beacons:array<vec4f,7>, // emergency lights that are lit, one bit per tile
     space:array<vec4f,78>, // what the system looks like, see space.wgsl
     place:vec4f, // where in the system this is, and how far off everything begins to show
@@ -1574,12 +1575,8 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
         past=(cam.cfg.w-eye.y)/d.y;
         o+=d*past;
     }
-    let cut=cam.place.w>0.;
-    if(cut){
-        past=cam.place.w/max(dot(d,cam.forward.xyz),.05);
-        o+=d*past;
-    }
-    glazing=cam.cfg.w==0.&&!cut;
+    var cut=false;
+    glazing=cam.cfg.w==0.;
     var h=trace_all(o,d,1e5,true);
     glazing=false;
     // Rows of screens in view are at most 720 or so, and a cell is about a letter.
@@ -1635,6 +1632,18 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
             ray_o=o;ray_d=d;
             h=trace(o,d,1e5);
         }
+    }else if(h.m==26u&&cam.monitors[35].w>1.5){
+        // Tactical is the world itself, from outside. What is written on it goes on later.
+        let at=monitor(h.p,7u,8u);
+        if(at.z<0.){return settled(out,vec3f(.004));}
+        remark(27.,h.p,cam.monitors[35].xyz,cam.monitors[36].xyz,cam.monitors[37].xyz);
+        feed=raster(h,d);
+        d=through(at);o=cam.monitors[38].xyz;
+        // Nothing nearer than this is there.
+        cut=cam.place.w>0.;
+        if(cut){o+=d*cam.place.w/max(dot(d,turn(cam.monitors[39],vec3f(0.,0.,-1.))),.05);}
+        ray_o=o;ray_d=d;
+        h=trace(o,d,1e5);
     }
     // The other hulls, each in its own axes. Lighting there works the same way.
     var found=0u;let start=o;let toward=d;
@@ -1949,12 +1958,14 @@ fn on_screen(c:vec3f)->vec3f{
     let grey=dot(c,vec3f(.3,.6,.1));
     return (mix(vec3f(grey),c,.8)*vec3f(.86,1.02,1.06)+vec3f(.004,.013,.016))*feed;
 }
+// The glass of the sensor station, where a page lies over a picture of outside.
+fn scoped(m:f32)->bool{return m>=27.&&m<28.;}
 fn light_one(id:vec2u){
     let i=index(id);
     aim(id,i);seed=hash(seed);
     let a=kept[i];let b=kept[next_row(i)];
     var h=take_hit(i,a);
-    let more=(a.w&(1u<<13u))!=0u;
+    let more=(a.w&(1u<<13u))!=0u;let over_=mark;
     var c=vec3f(unpack2x16float(b.x),unpack2x16float(b.y).x);
     if((a.w&(1u<<12u))==0u){
         take_cast(b);
@@ -1966,13 +1977,14 @@ fn light_one(id:vec2u){
     deck=0u;
     if(feed>0.){
         c=on_screen(c);
-        mark=0.;
+        // Only the page over it is left.
+        mark=select(0.,over_,scoped(over_));
     }
     c=behind_pane(c,i);
     let still=mark>0.&&!more&&is_airy(a);
     if(more||still){put_more(i);if(still){kept[i].w=a.w|(1u<<13u);}}
     note(i);
-    if(is_airy(kept[i])){put(i,c,depth,guide);}else{keep_sample(i,c,select(guide,-1.,mark>0.));}
+    if(is_airy(kept[i])){put(i,c,depth,guide);}else{keep_sample(i,c,select(guide,-1.,mark>0.&&!scoped(mark)));}
 }
 @compute @workgroup_size(8,8)
 fn air(@builtin(global_invocation_id) id:vec3u){

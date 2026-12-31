@@ -113,6 +113,11 @@ impl Hatch {
             .filter(move |&(x, y)| opening(class, x, y))
             .map(|(x, y)| self.center + Self::map(self.axis, x, y))
     }
+    /// Whether a cell is in the doorway, up to `deep` cells in front of the leaf or behind it.
+    pub(crate) fn covers(&self, c: IVec3, deep: i32) -> bool {
+        let off = c - self.center;
+        off[self.axis].abs() <= deep && Self::visible(self.center, self.axis, self.class, c)
+    }
     fn anchor(&self) -> IVec3 {
         self.center + Self::map(self.axis, 0, self.stroke() - self.travel)
     }

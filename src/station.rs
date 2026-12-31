@@ -105,8 +105,8 @@ const GAP: f32 = 2.5;
 /// beside it from which the clamps bring it in.
 const LEFT: f32 = 45.;
 const NEAR: f32 = 30.;
-const ASIDE: Vec3 = Vec3::new(14., 0., 0.);
-const SLOW: f32 = 8.;
+pub(crate) const ASIDE: Vec3 = Vec3::new(14., 0., 0.);
+const SLOW: f32 = 12.;
 const PULL: f32 = 6.;
 /// Seconds that each leg takes, and the seconds before a trip that was called
 /// off can start again.
@@ -480,6 +480,16 @@ impl Sim {
         }
         let Some(f) = self.own_flight() else { return };
         let (pos, attitude, speed) = (f.pos, f.attitude, f.velocity.length());
+        let off = berth.0 + ASIDE - pos;
+        // On the way back in, for whatever reason.
+        let returns = off.length() > 4. && f.velocity.dot(off.normalize_or_zero()) > 0.3;
+        if dock == Dock::Away && off.length() < NEAR && speed >= SLOW {
+            self.each_crew(|s| {
+                if s.remaining <= 0. {
+                    s.notify(format!("TOO FAST FOR THE CLAMPS   /   SLOW DOWN TO {SLOW:.0} M/S"));
+                }
+            });
+        }
         let next = match dock {
             Dock::Held if clear => {
                 self.each_crew(|s| s.notify("CLAMPS RELEASED   /   FLY OUT TO THE EXIT"));
@@ -491,8 +501,14 @@ impl Sim {
             }
             Dock::Free if pos.distance(berth.0) > LEFT => Dock::Away,
             // Somebody thought better of it.
-            Dock::Free if !manned && speed < SLOW => Dock::Pull(0., pos, attitude),
+            Dock::Free if speed < SLOW && (!manned || returns && off.length() < NEAR) => {
+                self.aboard(0, |s| s.shut_out());
+                Dock::Pull(0., pos, attitude)
+            }
             Dock::Away if pos.distance(berth.0 + ASIDE) < NEAR && speed < SLOW => {
+                // Another airlock may be the best one by now.
+                self.find_berth();
+                self.aboard(0, |s| s.shut_out());
                 self.each_crew(|s| s.notify("THE CLAMPS HAVE YOU   /   BRINGING YOU IN"));
                 Dock::Pull(0., pos, attitude)
             }
@@ -511,7 +527,10 @@ impl Sim {
                     Dock::Pull(t, from, turn)
                 } else {
                     self.place_ship(berth.0, berth.1);
-                    self.aboard(0, |s| s.service());
+                    self.aboard(0, |s| {
+                        s.shut_out();
+                        s.service();
+                    });
                     let before = self.tanks().0;
                     let bill = self.refuel();
                     let tonnes = self.tanks().0 - before;

@@ -90,8 +90,6 @@ pub struct Sim {
     pub mirror: Option<crate::wardrobe::Mirror>,
     /// The view from behind. Only for show, and not the same on both computers.
     pub onlook: Option<crate::onlook::Onlook>,
-    /// Where the picture on the tactical page is taken from. Only this computer knows.
-    pub scope: Option<(Vec3, Quat)>,
     pub(crate) guest: bool,
     /// Built into rock that no weapon gets through.
     pub stone: bool,
@@ -352,7 +350,6 @@ impl Sim {
             look: None,
             mirror: None,
             onlook: None,
-            scope: None,
             guest: false,
             stone: false,
             charges: Vec::new(),
@@ -1202,9 +1199,6 @@ impl Sim {
     }
     /// Half the height of the view at unit distance.
     pub fn lens(&self) -> f32 {
-        if self.scope.is_some() {
-            return SCOPE;
-        }
         if let Some(l) = self.free_lens() {
             return l;
         }

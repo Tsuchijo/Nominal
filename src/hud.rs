@@ -2577,6 +2577,7 @@ fn depot(h: &mut Hud, s: &Sim) {
             // Enough of it, and in the slots that are labelled for it.
             let (slots, full) = s.labelled(kind);
             let (style, state) = match () {
+                _ if have + due < keep && nominal::depot::cost(kind).is_some() && s.shop_beside() => (3, format!(" BUY {}", keep - have - due)),
                 _ if have + due < keep => (5, format!("SHORT {}", keep - have - due)),
                 _ if have < keep => (1, "ON ORDER".into()),
                 _ if full < slots && full + s.carried(kind) >= slots => (4, format!("{} CARRIED", s.carried(kind))),

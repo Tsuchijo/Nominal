@@ -782,6 +782,11 @@ impl Cabin {
         let area = holes.map(|h| h.area).sum();
         self.air.settings.classify(area) == Some(Breach::Wall)
     }
+    /// The same without the holes in the leaf of a hatch.
+    pub(crate) fn torn(&self, pod: usize, h: &crate::hatch::Hatch) -> bool {
+        let holes = self.holes.iter().filter(|q| q.pod == pod && !h.covers(q.at.floor().as_ivec3(), 3));
+        self.air.settings.classify(holes.map(|h| h.area).sum()) == Some(Breach::Wall)
+    }
     /// Whether a room is no place for the ship's own machines: it never has any air, a
     /// door out of it is open, or somebody empties it on purpose.
     pub(crate) fn shunned(&self, pod: usize) -> bool {

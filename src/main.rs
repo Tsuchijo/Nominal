@@ -70,9 +70,10 @@ struct Game {
     notes: Vec<(u32, String)>,
     /// What the key that is held down will do, and how far that is.
     held: Option<(nominal::coop::Action, f32)>,
-    /// The sensor station, for the one who sits there, and how far off its picture begins.
+    /// The sensor station, for the one who sits there, and where it looks out from: the
+    /// eye, and how far off its picture begins.
     nav: chart::Nav,
-    cut: f32,
+    scope: Option<((Vec3, glam::Quat), f32)>,
 }
 /// Rows of the View uniform: the other ships, the frame, the gun, the sight, then
 /// everything that moves by itself.
@@ -155,7 +156,9 @@ const SPACE: usize = BEACONS + 7;
 /// nothing changes on the way through a hatch or out of a hangar.
 const EXPOSURE: f32 = 1.;
 /// Emergency lights that are lit.
-const BEACONS: usize = MONITORS + 5 * nominal::camera::SCREENS;
+const BEACONS: usize = MONITORS + 5 * (SCOPE + 1);
+/// The glass of the sensor station while it looks outside is one more of them.
+const SCOPE: usize = nominal::camera::SCREENS;
 /// Screens at the helm: corner and state, two sides, camera, and its turn. The
 /// last is the picture on the sensor station.
 const MONITORS: usize = FEEDS + 7;
@@ -541,7 +544,8 @@ impl Game {
             }
         }
         let eye = s.eye().0;
-        out.retain(|p| p.frame.eye.distance(eye) < 400.);
+        let far = self.scope.map_or(eye, |s| s.0 .0);
+        out.retain(|p| p.frame.eye.distance(eye) < 400. || p.frame.eye.distance(far) < 2000.);
         out
     }
     /// Where everybody is and what they are doing.
@@ -559,7 +563,7 @@ impl Game {
             m
         });
         // Or sees themselves from behind.
-        let own = own.or_else(|| ((s.onlooking() || s.scope.is_some()) && self.yard.is_none()).then(|| nominal::encounter::Crew::from(s)));
+        let own = own.or_else(|| (s.onlooking() && self.yard.is_none()).then(|| nominal::encounter::Crew::from(s)));
         let shy = own.is_some() && s.onlook_close();
         let (eye, turn) = s.eye();
         // One sees the own hands at a desk, and with something in them.
@@ -630,7 +634,8 @@ impl Game {
             let back = link.map_or(glam::Quat::IDENTITY, |l| l.turn.inverse());
             let mut head = (back * gazes).normalize();
             let near = |p: Vec3| frame.eye.distance(p) < NEAR;
-            if !near(eye) {
+            let far = self.scope.map_or(eye, |s| s.0 .0);
+            if !near(eye) && far.distance(frame.eye) > 2000. {
                 continue;
             }
             let mood = match livery {
@@ -1789,14 +1794,14 @@ impl Game {
     fn params(&self, width: u32, height: u32) -> ([[f32; 4]; ROWS], Vec<[f32; 4]>) {
         let s = &self.sim;
         let (eye, head) = s.eye();
-        let eye = if s.scope.is_some() { eye } else { eye + self.shake() };
+        let eye = eye + self.shake();
         let [d, r, u] = [Vec3::NEG_Z, Vec3::X, Vec3::Y].map(|v| head * v);
         let q = s.flight.attitude;
         let mut a = [[0.; 4]; ROWS];
         a[0] = eye.extend(0.).into();
         a[1] = d.extend(s.lens()).into();
         a[2] = r.extend(0.).into();
-        a[3] = u.extend(if self.yard.is_some() || s.scope.is_some() { 0. } else { s.visor() }).into();
+        a[3] = u.extend(if self.yard.is_some() { 0. } else { s.visor() }).into();
         a[4] = (q.inverse() * sun()).extend(EXPOSURE).into();
         // To the axes that the stars and planets are in.
         let sky = heavens::around(s);
@@ -1805,7 +1810,7 @@ impl Game {
         }
         a[8] = s.flight.pos.extend(0.).into();
         a[SPACE..SPACE + heavens::ROWS].copy_from_slice(&sky.rows);
-        a[SPACE + heavens::ROWS] = sky.at.extend(self.cut).into();
+        a[SPACE + heavens::ROWS] = sky.at.extend(self.scope.map_or(0., |s| s.1)).into();
         let shine = if styles::styled() { sky.shine } else { Vec3::ONE };
         a[SPACE + heavens::ROWS + 1] = shine.extend(0.).into();
         // Only the stock ship is lit by zones. It may be any of them.
@@ -1854,6 +1859,15 @@ impl Game {
                 row[4] = turn.into();
             }
         }
+        let desk = s.ship.pods.get(s.station).and_then(|p| p.mount.nav);
+        if let (Some(((eye, turn), _)), Some(nav)) = (self.scope, desk) {
+            let (row, p) = (&mut a[MONITORS + 5 * SCOPE..], nav.panel);
+            row[0] = p.corner.extend(2.).into();
+            row[1] = p.across.extend(p.size().x).into();
+            row[2] = p.down.extend(p.size().y).into();
+            row[3] = eye.extend(nominal::sim::SCOPE).into();
+            row[4] = turn.into();
+        }
         if s.design.is_some() {
             mark(&s.ship, &mut a[FEEDS..], |pod| s.ship.picture(pod as usize));
         } else {
@@ -1868,7 +1882,7 @@ impl Game {
                 a[BEACONS + i / 64][i / 16 % 4] += (1 << (i % 16)) as f32;
             }
         }
-        let (behind, view) = (s.onlooking() || s.scope.is_some(), s.eye().0);
+        let (behind, view) = (s.onlooking(), s.eye().0);
         if s.flash {
             // The lamp is on the head, wherever the picture is taken from.
             let (at, way) = match behind {
@@ -2080,7 +2094,7 @@ fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> 
         notes: Vec::new(),
         held: None,
         nav: Default::default(),
-        cut: 0.,
+        scope: None,
     })
     .insert_resource(gpu)
     .add_systems(Update, renderer::draw);

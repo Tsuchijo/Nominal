@@ -99,6 +99,8 @@ pub enum Task {
     Take(usize, usize),
     /// One of a kind out of a crate.
     Unpack(crate::parcel::Spot, usize),
+    /// One of a kind that was bought, through the airbridge.
+    Cross(usize),
     /// Metal or ice into the crafter with this pod.
     Feed(usize),
     /// Back onto a shelf.
@@ -151,6 +153,9 @@ pub struct Bot {
     cling: f32,
     /// How far the load is turned on its edge, to fit through the flap.
     edge: f32,
+    /// In the airbridge: the place on this side of it that it comes back to, and whether it
+    /// is on its way there.
+    pub(crate) across: Option<(Vec3, bool)>,
 }
 /// A trip through an airlock to a room that is open to space, or back in from there.
 #[derive(Clone, Copy)]
@@ -242,7 +247,7 @@ impl Bot {
         match self.task {
             Task::Docked => "IN ITS BAY",
             Task::Home => "COMING BACK",
-            Task::Fetch(_) | Task::Take(..) | Task::Unpack(..) => "FETCHING",
+            Task::Fetch(_) | Task::Take(..) | Task::Unpack(..) | Task::Cross(_) => "FETCHING",
             Task::Feed(_) => "HAULING",
             Task::Stow(_) => "STOWING",
             Task::Seal(_) => "SEALING",
@@ -395,6 +400,7 @@ impl Sim {
                     up: Vec3::Y,
                     cling: 0.,
                     edge: 0.,
+                    across: None,
                 });
             }
         }
@@ -646,6 +652,7 @@ impl Sim {
                     }
                 }
             }
+            Task::Cross(kind) => self.fetch_across(k, b, kind),
             Task::Feed(pod) => {
                 let at = self.ship.pods[pod].center;
                 let Some(ore) = b.cube.as_ref().and_then(|w| self.press_takes(w)) else {
@@ -684,6 +691,68 @@ impl Sim {
             Task::Seal(at) => self.seal_leak(k, b, at),
             Task::Weld(at) => self.weld_spot(k, b, at),
         }
+    }
+    /// Whether they bring over what is bought.
+    pub(crate) fn bots_deliver(&self) -> bool {
+        let o = self.bots.orders;
+        o.auto && o.tidy && self.bots.all.iter().any(|b| self.bots_live(b.home))
+    }
+    /// Through the airbridge for something that was bought, and back again.
+    fn fetch_across(&mut self, k: usize, b: &mut Bot, kind: usize) {
+        let way = self.crossing();
+        let Some((gate, back)) = b.across else {
+            let Some((hatch, gate, _)) = way.filter(|_| b.load.is_none()) else { return self.done(b) };
+            return match self.fly_bot(k, b, gate, 0.) {
+                Trip::Going => {}
+                Trip::There if b.pos.distance(gate) < 24. => {
+                    self.hatches[hatch].closing = false;
+                    if self.hatches[hatch].travel == 0 {
+                        b.stop();
+                        b.across = Some((gate, false));
+                    }
+                }
+                _ => self.give_up(b, gate),
+            };
+        };
+        // In a straight line. It turns back once it has something, or the bridge comes in.
+        let out = way.filter(|_| !back);
+        b.across = Some((gate, out.is_none()));
+        if let Some((hatch, ..)) = way {
+            self.hatches[hatch].closing = false;
+        }
+        let to = out.map_or(gate, |w| w.2);
+        let left = to - b.pos;
+        let pace = if b.load.is_some() { SPEED.1 } else { SPEED.0 };
+        b.velocity = left.normalize_or_zero() * pace;
+        b.pos += left.clamp_length_max(pace * DT);
+        self.face(b, to);
+        if left.length() > 1. {
+            return;
+        }
+        if out.is_none() {
+            b.across = None;
+            return self.done(b);
+        }
+        // Somebody else may have been quicker.
+        if let Some(item) = self.pass_on(kind) {
+            b.load = Some(Pack { kind: item.kind, left: item.fill.unwrap_or(full(item.spec())) });
+            b.cube = item.worth;
+        }
+        b.across = Some((gate, true));
+    }
+    /// Something that was bought and is short aboard, if there is a place for it.
+    fn delivery(&mut self, b: &Bot, others: &[Task]) -> Option<Task> {
+        if !self.bots.orders.tidy || b.load.is_some() {
+            return None;
+        }
+        let (_, gate, _) = self.crossing()?;
+        // What a bot has already counts as aboard.
+        let coming = |kind: usize| self.bots.all.iter().filter(|o| o.task == Task::Cross(kind) && o.load.is_none()).count();
+        let kind = self.waiting().into_iter().find(|&kind| {
+            let load = Bot { load: Some(Pack { kind, left: 1 }), ..b.clone() };
+            self.in_stock(kind) + coming(kind) < self.depot.keep[kind] && self.shelf(&load, others).is_some()
+        })?;
+        self.reachable(b, gate, false).then_some(Task::Cross(kind))
     }
     /// On to the next thing.
     fn done(&mut self, b: &mut Bot) {
@@ -947,6 +1016,9 @@ impl Sim {
                 if let Some(t) = self.feeder(k, b).map(Task::Feed) {
                     return t;
                 }
+            }
+            if let Some(t) = self.delivery(b, &others) {
+                return t;
             }
             if let Some(t) = self.restock(k, b, &others) {
                 return t;

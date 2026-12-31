@@ -172,9 +172,6 @@ impl Sim {
         if let Some(view) = self.outside() {
             return view;
         }
-        if let Some(view) = self.scope {
-            return view;
-        }
         if let Some(view) = self.onlook_view().filter(|_| self.flying_free()) {
             return view;
         }

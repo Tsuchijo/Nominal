@@ -34,6 +34,8 @@ const LINE: Rgba = rgb(0xB9742A, 1.);
 /// How near the mouse has to be to something, and how far a card is from what it is about.
 const NEAR: f32 = 22.;
 const GAP: f32 = 34.;
+/// How much of the height of the window the glass takes.
+const SHARE: f32 = 0.76;
 /// How many parts of another ship are marked, besides its weapons.
 const MOST: usize = 7;
 /// Seconds without scrolling before it counts again on another page.
@@ -397,7 +399,8 @@ impl Nav {
             *far += x.abs() + y.abs();
             return if *far > 0.01 { self.orbit([x, y]) } else { [0.; 2] };
         }
-        self.mouse = [self.mouse[0] + x * 9. / 16., self.mouse[1] + y].map(|v| v.clamp(0., 1.));
+        let [w, h] = self.size.map(|n| n.max(1.));
+        self.mouse = [self.mouse[0] + x / SHARE * h / w, self.mouse[1] + y / SHARE].map(|v| v.clamp(0., 1.));
         [0.; 2]
     }
     pub fn button(&mut self, s: &Sim, down: bool) {
@@ -635,7 +638,7 @@ impl Painter {
     /// A page of the station, `u` being how large letters are. `nav` is what the one at the
     /// station looks at. Without, it is for the glass. Gives what goes behind it, if that is
     /// not the world itself.
-    pub fn station(&mut self, s: &Sim, nav: Option<&mut Nav>, page: Page, size: [f32; 2], u: f32, time: f32) -> (Canvas, Option<Scene>) {
+    pub fn station(&mut self, s: &Sim, nav: Option<&mut Nav>, page: Page, size: [f32; 2], u: f32, time: f32) -> (Canvas, Scene) {
         let mut c = Canvas::new(size[0], size[1]);
         c.loose = true;
         let own = nav.is_some();
@@ -649,7 +652,7 @@ impl Painter {
                 self.hints(&mut c, &[("ESC", "Stand up")], u);
             }
             let dark = Scene { rows: heavens::empty(), eye: Vec3::ZERO, turn: Quat::IDENTITY, lens: LENS, ghost: None };
-            return (c, Some(dark));
+            return (c, dark);
         }
         if own {
             nav.hover = nav.under(s, u);
@@ -700,7 +703,7 @@ impl Painter {
                 c.shape([x + k, y + k], r * u, 3, -0.125, 0., ink);
             }
         }
-        (c, Some(scene).filter(|_| page != Page::Tactical || !own))
+        (c, scene)
     }
     /// Text over a picture. Gives the box that it is in.
     fn label(&mut self, c: &mut Canvas, text: &str, [x, y]: [f32; 2], px: f32, ink: Rgba, solid: bool) -> Box2 {
@@ -802,7 +805,7 @@ impl Painter {
         let h = 44. * u + card.facts.len() as f32 * 24. * u + card.acts.len() as f32 * 36. * u + if card.acts.is_empty() { 4. } else { 12. } * u;
         let right = at[0] + GAP * u + w < c.w - 12. * u;
         let x = if right { at[0] + GAP * u } else { at[0] - GAP * u - w }.clamp(12. * u, c.w - w - 12. * u);
-        let y = (at[1] - 22. * u).clamp(66. * u, (c.h - h - 60. * u).max(66. * u));
+        let y = (at[1] - 22. * u).clamp(60. * u, (c.h - h - 56. * u).max(60. * u));
         let side = if right { 1. } else { -1. };
         let edge = if right { x } else { x + w };
         c.line([at[0] + side * 15. * u, at[1]], [edge, at[1].clamp(y, y + h)], 1.5 * u, PICK);
@@ -835,7 +838,7 @@ impl Painter {
     fn head(&mut self, c: &mut Canvas, nav: &mut Nav, a: &Sheet, page: Page, own: bool) {
         let (s, u) = (a.s, a.u);
         let left = 26. * u;
-        let mut y = 32. * u;
+        let mut y = if own { 76. } else { 32. } * u;
         if !a.title.is_empty() {
             c.text(&mut self.fonts, Face::Head, &a.title, 19. * u, left, y, Align::Left, TEXT);
             y += 28. * u;
@@ -846,16 +849,21 @@ impl Painter {
         }
         let map = matches!(page, Page::System | Page::Sector);
         if let Some(j) = s.job.as_ref().filter(|_| map) {
-            let ((have, most), y) = (s.tanks(), c.h - 28. * u);
+            // In the corner that the names of the pages leave free.
+            let ((have, most), y) = (s.tanks(), if own { 32. * u } else { c.h - 28. * u });
             let px = 16. * u;
-            let mut x = left + c.text(&mut self.fonts, Face::Bold, &format!("FUEL {have:.0} T"), px, left, y, Align::Left, TEXT) + 10. * u;
-            let b = Box2 { x, y: y - 3. * u, w: 90. * u, h: 6. * u };
+            let (fuel, cash) = (format!("FUEL {have:.0} T"), money(j.bank).to_uppercase());
+            let bar = 60. * u;
+            let wide = self.fonts.width(Face::Bold, &fuel, px) + bar + 10. * u;
+            let mut x = left;
+            if own {
+                x = c.w - left - wide - 16. * u - self.fonts.width(Face::Bold, &cash, px);
+                c.text(&mut self.fonts, Face::Bold, &cash, px, c.w - left, y, Align::Right, TEXT);
+            }
+            x += c.text(&mut self.fonts, Face::Bold, &fuel, px, x, y, Align::Left, TEXT) + 10. * u;
+            let b = Box2 { x, y: y - 3. * u, w: bar, h: 6. * u };
             c.rect(b, 0., faint(DIM, 0.4));
             c.rect(Box2 { w: b.w * (have / most.max(1e-3)).min(1.), ..b }, 0., ON);
-            x += b.w + 18. * u;
-            if own {
-                c.text(&mut self.fonts, Face::Bold, &money(j.bank).to_uppercase(), px, x, y, Align::Left, TEXT);
-            }
         }
         if !own {
             let name = PAGES[page as usize].1;
@@ -866,7 +874,7 @@ impl Painter {
         let px = 14. * u;
         let mouse = nav.at();
         let wide: Vec<f32> = PAGES.iter().map(|p| self.fonts.width(Face::Bold, p.1, px) + 34. * u).collect();
-        let mut x = (c.w - wide.iter().sum::<f32>()) * 0.5;
+        let mut x = left - 6. * u;
         for ((p, name), w) in PAGES.iter().zip(wide) {
             let b = Box2 { x, y: 16. * u, w, h: 32. * u };
             let hot = within(&b, mouse);
@@ -880,7 +888,7 @@ impl Painter {
             nav.buttons.push((b, "", Do::Press(Key::Page(*p))));
             x += w + 2. * u;
         }
-        self.radio(c, nav, s, [left, y.max(66. * u)], u);
+        self.radio(c, nav, s, [left, y], u);
         let back = nav.close.is_some() || page == Page::System && nav.system.is_some();
         let mut all = vec![("CLICK", "Select"), ("DRAG", "Orbit"), ("WHEEL", "Zoom")];
         all.extend(nav.close.is_some().then_some(("V", "Cutaway")));
@@ -1365,15 +1373,20 @@ pub struct Glass {
 }
 impl Glass {
     /// Those that look different now. They are looked at a few times a second.
-    pub fn fresh(&mut self, p: &mut Painter, s: &Sim) -> Vec<(usize, Canvas, Scene)> {
+    /// `glass` is whether that of the station is among them.
+    pub fn fresh(&mut self, p: &mut Painter, s: &Sim, glass: bool) -> Vec<(usize, Canvas, Scene)> {
         const EVERY: f32 = 0.25;
+        if !glass {
+            // Something else is drawn there meanwhile.
+            self.old.remove(&4);
+        }
         if self.last.is_some_and(|t| t.elapsed().as_secs_f32() < EVERY) {
             return Vec::new();
         }
         self.last = Some(Instant::now());
         let eye = s.eye().0;
         let desk = s.ship.pods.iter().find_map(|p| p.mount.nav);
-        let near = desk.is_some_and(|n| n.seat.distance(eye) < 260.);
+        let near = glass && desk.is_some_and(|n| n.seat.distance(eye) < 260.);
         let own = near.then_some((4, s.nav.page));
         let mut walls: Vec<_> = s.wall_pages().into_iter().map(|p| (6 + p as usize, p)).collect();
         walls.dedup();
@@ -1381,7 +1394,6 @@ impl Glass {
         for (k, page) in own.into_iter().chain(walls) {
             let size = [crate::styles::PAGE_W as f32, crate::styles::PAGE_H as f32];
             let (c, scene) = p.station(s, None, page, size, 2., 0.);
-            let Some(scene) = scene else { continue };
             use std::hash::{Hash, Hasher};
             let mut h = std::hash::DefaultHasher::new();
             bytemuck::cast_slice::<_, u8>(&c.quads).hash(&mut h);

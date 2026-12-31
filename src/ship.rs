@@ -244,11 +244,11 @@ pub struct Nav {
     pub area: (Vec3, Vec3),
 }
 impl Nav {
-    /// How far down the eyes look at rest, so that both the glass and the desk are in view.
-    pub const DOWN: f32 = 0.19;
+    /// How far down the eyes look at rest, so that the glass is in the middle of the view.
+    pub const DOWN: f32 = 0.08;
     /// What they see is from a little behind and above the head, which itself has to be
     /// close enough for the arms to get to the desk.
-    pub const BACK: Vec3 = Vec3::new(0., 1., 5.);
+    pub const BACK: Vec3 = Vec3::new(0., 1., 2.5);
     /// Where they look at rest. The body stays upright.
     pub fn view(&self) -> Quat {
         self.facing * Quat::from_rotation_x(-Self::DOWN)

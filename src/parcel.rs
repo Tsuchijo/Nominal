@@ -117,6 +117,24 @@ impl Sim {
         self.fold(at);
         true
     }
+    /// Kinds of things in the crates in the cargo bay of the station.
+    pub(crate) fn waiting(&self) -> Vec<usize> {
+        let piled = self.vessel(1).into_iter().flat_map(|o| o.piles.iter().flat_map(|p| p.cubes.iter().flatten()));
+        let mut kinds: Vec<usize> = piled.flat_map(|c| &c.item.pack).map(|i| i.kind).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    }
+    /// Somebody at the station hands one of them to a bot.
+    pub(crate) fn pass_on(&mut self, kind: usize) -> Option<Item> {
+        self.aboard(1, |s| {
+            let at = s.piles.iter().enumerate().find_map(|(n, p)| {
+                let has = |c: &crate::press::Stored| c.item.pack.iter().any(|i| i.kind == kind);
+                p.cubes.iter().position(|c| c.as_ref().is_some_and(has)).map(|i| Spot::Piled(n, i))
+            })?;
+            s.unpack_one(at, kind)
+        })
+    }
     /// Take one of a kind out of a crate.
     pub(crate) fn unpack_one(&mut self, at: Spot, kind: usize) -> Option<Item> {
         let c = self.crate_mut(at)?;

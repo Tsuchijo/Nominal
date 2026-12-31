@@ -1,7 +1,8 @@
 //! The depot: a screen on the wall of a room with everything that is aboard, what it is
 //! worth, and how much of it there should be. Whatever is short of that, the repair bots
 //! have a crafter make if they are allowed to, and at a station the rest can be ordered from here.
-//! It waits in crates in the cargo bay there. See parcel.rs.
+//! It waits in crates in the cargo bay there, and the bots bring it over through the
+//! airbridge. See parcel.rs and bots.rs.
 //! There may always be more than that. Nobody takes away what is over.
 use crate::{
     asteroid::{self, ORES},
@@ -210,10 +211,13 @@ impl Sim {
             return;
         }
         if row >= BUY {
-            return self.buy_short();
+            return self.buy_short(None);
         }
         let line = row.checked_sub(LIST.0).map(|r| r / LIST.1);
         let Some(kind) = line.and_then(|n| self.depot_list().nth(n)) else { return };
+        if col < LESS && self.short_of(kind) > 0 && cost(kind).is_some() && self.shop_beside() {
+            return self.buy_short(Some(kind));
+        }
         if col < LESS || (LEVEL..MORE).contains(&col) {
             return self.tell_where(kind);
         }
@@ -255,8 +259,9 @@ impl Sim {
         }
         self.notify(format!("{}   /   {}", catalog().items[kind].name, text.join("   ")));
     }
-    /// Order whatever is short from the shop, for as long as the money lasts.
-    fn buy_short(&mut self) {
+    /// Order whatever is short from the shop, or just what is of one kind, for as long as the
+    /// money lasts.
+    fn buy_short(&mut self, only: Option<usize>) {
         if self.shortage().0 == 0 {
             return self.notify("NOTHING IS SHORT");
         }
@@ -265,7 +270,7 @@ impl Sim {
         }
         let bank = self.job.as_ref().map_or(0., |j| j.bank);
         let (mut list, mut bill, mut lack) = (Vec::new(), 0., None);
-        for kind in 0..catalog().items.len() {
+        for kind in (0..catalog().items.len()).filter(|k| only.is_none_or(|o| o == *k)) {
             let Some(price) = cost(kind) else { continue };
             for _ in 0..self.short_of(kind) {
                 if bill + price > bank {
@@ -283,7 +288,11 @@ impl Sim {
             lack = Some("NO ROOM THERE FOR THE REST");
         }
         self.job.as_mut().unwrap().bank -= bill;
-        let mut text = format!("{} FOR {bill:.0} CR   /   IN CRATES IN THE CARGO BAY OF THE STATION", n - rest.len());
+        let how = match self.bots_deliver() {
+            true => "REPAIR BOTS BRING IT ABOARD",
+            false => "IN CRATES IN THE CARGO BAY OF THE STATION",
+        };
+        let mut text = format!("{} FOR {bill:.0} CR   /   {how}", n - rest.len());
         if let Some(why) = lack {
             text += &format!("   /   {why}");
         }

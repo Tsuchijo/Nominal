@@ -252,8 +252,9 @@ impl Sim {
     }
     /// Take foam that still covers a gap off the list of what to clean away.
     pub(crate) fn keep_seals(&self, foam: &mut Vec<(i32, IVec3)>) {
+        let doorless = |c: IVec3| self.hatches.iter().any(|h| h.dead && h.covers(c, 6));
         foam.retain(|&(_, c)| {
-            SIDES.iter().all(|d| {
+            !doorless(c) && SIDES.iter().all(|d| {
                 let q = c + *d;
                 !crate::inside(q)
                     || matches!(self.blueprint[index(q)], 0 | 19..=21)

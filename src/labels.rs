@@ -58,6 +58,13 @@ impl Sim {
             }
         }
         self.depot.keep_labelled();
+        // What the ship came with is what should be there, so it shows once it is used up.
+        for kind in 0..catalog().items.len() {
+            if page_of(&catalog().items[kind]).is_some() && crate::depot::cost(kind).is_some() {
+                let have = self.items.iter().filter(|i| i.slot.is_some() && i.kind == kind).count();
+                self.depot.keep[kind] = self.depot.keep[kind].max(have);
+            }
+        }
     }
     fn wall(&self, at: IVec3) -> bool {
         !matches!(self.hull.get(at), 0 | 14)

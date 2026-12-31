@@ -129,10 +129,15 @@ impl Sim {
         true
     }
     fn missing(&self, c: IVec3) -> bool {
-        // Grips swing through their own cells, and are not damage.
-        crate::inside(c)
-            && self.hull.get(c) == 0
-            && !matches!(self.blueprint[index(c)], 0 | 19..=21)
+        if !crate::inside(c) || self.hull.get(c) != 0 {
+            return false;
+        }
+        match self.blueprint[index(c)] {
+            // A doorway without a door is a hole like any other.
+            0 => self.hatches.iter().any(|h| h.dead && h.covers(c, 0)),
+            // Grips swing through their own cells, and are not damage.
+            plan => !matches!(plan, 19..=21),
+        }
     }
     /// Space that foam may take without burying anybody or jamming anything.
     fn free(&self, c: IVec3) -> bool {
@@ -145,9 +150,9 @@ impl Sim {
                 .items
                 .iter()
                 .any(|i| (p - i.pos).abs().max_element() < i.half() + 1.)
+            // In a door that works it has to stay flush with the leaf, which takes it along.
             && !self.hatches.iter().any(|h| {
-                let d = (c - h.center).abs();
-                !h.sealed() && d[h.axis] <= 1 && d.max_element() <= 20
+                !h.dead && !h.sealed() && h.covers(c, 6) && !(h.shut_now() && h.covers(c, 0))
             })
             // Keep screens and grips clear.
             && !SIDES

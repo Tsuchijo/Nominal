@@ -333,7 +333,8 @@ impl Ui {
                     view: &view,
                     resolve_target: None,
                     ops: w::Operations {
-                        load: w::LoadOp::Clear(w::Color::BLACK),
+                        // What is left empty lets a picture through.
+                        load: w::LoadOp::Clear(w::Color::TRANSPARENT),
                         store: w::StoreOp::Store,
                     },
                 })],

@@ -32,6 +32,11 @@ fn shown(id:u32,at:vec2f)->vec4f{
         let own=cam.panels[3u*(id-1u)+1u].w;
         return page(select(select(m-15u,m-22u,m>=26u),10u+u32((own-13816.)/768.+.01),own>0.),at);
     }
+    if(id==27u){
+        // Over the picture of outside, with what is written there and nothing in between.
+        let t=textureSampleLevel(sheets,even,at/vec2f(32.,24.),4,0.);
+        return vec4f(glowing(t.rgb/max(t.a,1e-3)),t.a);
+    }
     let i=5u*(id-20u);
     let state=cam.monitors[i].w;
     let q=at*select(1.,.5,state%8.>4.);
@@ -105,17 +110,19 @@ fn sharper(p:vec2f,i:vec2u,rgb:vec3f)->vec3f{
     let down=bow(on_glass(g,sight(p+vec2f(0.,1.))))-bow(q);
     let dots=max(length(across*g.size),length(down*g.size))*20.;
     let n=clamp(i32(ceil(dots*.7)),1,4);
-    var sum=vec3f(0);
+    var sum=vec3f(0);var much=0.;
     for(var a=0;a<n;a++){for(var b=0;b<n;b++){
         let c=bow(q)+across*((f32(a)+.5)/f32(n)-.5)+down*((f32(b)+.5)/f32(n)-.5);
-        if(max(abs(c.x),abs(c.y))>1.){sum+=RIM;continue;}
+        if(max(abs(c.x),abs(c.y))>1.){sum+=RIM;much+=1.;continue;}
         let one=shown(id,clamp((c+1.)*.5*g.size,vec2f(.001),g.size-.001));
         // Off the end of a name, where the picture of a camera goes on.
+        if(id==27u){sum+=one.rgb*one.a;much+=one.a;continue;}
         if(one.a==0.){return rgb;}
-        sum+=one.rgb;
+        sum+=one.rgb;much+=1.;
     }}
     let glow=f32(pixels[k]>>25u)/127.;
-    let light=sum/f32(n*n)*shadowed(q)+note.yzw+glow*glow*.1*vec3f(1.5,.85,.2);
-    return grade(i,light);
+    if(much<=.002){return rgb;}
+    let light=sum/much*shadowed(q)+note.yzw+glow*glow*.1*vec3f(1.5,.85,.2);
+    return mix(rgb,grade(i,light),min(1.,much/f32(n*n)));
 }
 fn overlay(p:vec2f,rgb:vec3f)->vec3f{return rgb;}

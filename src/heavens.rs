@@ -114,7 +114,7 @@ pub struct Scene {
 }
 type Face = [[f32; 4]; 3];
 /// How many pictures there can be at once: over the window, on the glass, and on walls.
-pub const SHOWS: usize = 6;
+pub const SHOWS: usize = 7;
 /// Boxes in one of them.
 const BOXES: usize = 64;
 struct Show {

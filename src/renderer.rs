@@ -810,8 +810,8 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         let Game { nav, sim, .. } = &mut *game;
         nav.step(sim, (!still).then_some(time - gpu.drawn));
     }
-    let scope = game.nav.scope(&game.sim).filter(|_| seated);
-    (game.sim.scope, game.cut) = (scope.map(|s| s.0), scope.map_or(0., |s| s.1));
+    let glassy = styles::styled();
+    game.scope = game.nav.scope(&game.sim).filter(|_| seated && glassy);
     {
         // The world stands still behind a card or in the yard.
         let jets = game.jets();
@@ -842,9 +842,6 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     let light = game.visor_light(time);
     let mut leaks = game.leak_params(time);
     leaks[0][2] = light;
-    if seated {
-        leaks.fill([0.; 4]);
-    }
     gpu.queue
         .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));
     // Without a screen nothing is seen to move.
@@ -878,15 +875,16 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     gpu.queue
         .write_buffer(&gpu.window, 0, bytemuck::cast_slice(&[wide, tall, 0., 0.]));
     gpu.painter.tidy();
+    let charts = game.sim.ship.pods.iter().any(|p| p.mount.nav.is_some());
     let mut pages = match styles::styled() {
-        true => gpu.painter.consoles(words, hud.graph.as_ref()),
+        true => gpu.painter.consoles(words, hud.graph.as_ref(), charts),
         false => Vec::new(),
     };
     let mut scenes = Vec::new();
-    if styles::styled() && !seated && game.yard.is_none() {
+    if styles::styled() && game.yard.is_none() {
         let Gpu { glass, painter, .. } = &mut *gpu;
-        for (k, c, scene) in glass.fresh(painter, &game.sim) {
-            let show = scenes.len() + 1;
+        for (k, c, scene) in glass.fresh(painter, &game.sim, charts && !seated) {
+            let show = scenes.len() + 2;
             if show < heavens::SHOWS {
                 pages.push(quads::Page { k, quads: c.quads, scene: Some(show) });
                 scenes.push((show, scene, [c.w, c.h]));
@@ -895,14 +893,28 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
             }
         }
     }
+    gpu.charted = seated && !glassy;
     let visor = if seated {
-        let Game { nav, sim, .. } = &mut *game;
-        let (c, scene) = gpu.painter.station(sim, Some(nav), sim.nav.page, [wide, tall], tall / 900., time);
-        gpu.charted = scene.is_some();
-        scenes.extend(scene.map(|s| (0, s, [wide, tall])));
-        c
+        let Game { nav, sim, scope, .. } = &mut *game;
+        // The page is on the glass in front of them. A look without such glass has it all
+        // over the window.
+        let (size, u) = match glassy {
+            true => ([styles::PAGE_W as f32, styles::PAGE_H as f32], styles::PAGE_H as f32 / 760.),
+            false => ([wide, tall], tall / 900.),
+        };
+        let (c, scene) = gpu.painter.station(sim, Some(nav), sim.nav.page, size, u, time);
+        let show = glassy as usize;
+        if scope.is_none() {
+            scenes.push((show, scene, size));
+        }
+        if glassy {
+            // It is laid over the picture each time, so nothing has to be traced again.
+            pages.push(quads::Page { k: 4, quads: c.quads, scene: scope.is_none().then_some(show) });
+            quads::Canvas::new(wide, tall)
+        } else {
+            c
+        }
     } else {
-        gpu.charted = false;
         gpu.painter.visor([wide, tall], &hud, &game.sim, game.yard.is_some(), game.overlay, dt)
     };
     if !game.sim.hull.dirty.is_empty() {
@@ -1110,8 +1122,6 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     } else if let Some(s) = &gpu.sheet {
         gpu.show(&mut enc, &s.create_view(&Default::default()), false);
     }
-    // Nothing but the picture may be drawn from out there.
-    lab.sim.scope = None;
     let shot = gpu.snapshot(&mut enc);
     gpu.queue.submit([enc.finish()]);
     if let Some(k) = read {

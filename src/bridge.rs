@@ -21,8 +21,10 @@ const HURRY: f32 = 2.;
 /// Seconds to fill it with air, and between looks at whether it still fits.
 const FILL: f32 = 1.;
 const LOOK: f32 = 1.;
-/// Seconds to wait for a hatch that does not shut.
+/// Seconds to wait for a hatch that does not shut, and for the air before the hatches
+/// open anyway.
 const PATIENCE: f32 = 3.;
+const ENOUGH: f32 = 8.;
 /// Half the width inside, how far the corners are cut, and the thickness.
 const HALF: f32 = 21.;
 const CORNER: f32 = 30.;
@@ -126,8 +128,9 @@ impl Side<'_> {
     pub fn fit(&self, d: &Door) -> bool {
         let h = &self.hatches[d.hatch];
         let pod = self.ship.tile_pod(d.at - d.out.as_vec3() * 12.);
+        // Holes in the door itself do not count, since it slides out of the way.
         let gone = |i: usize| {
-            self.ship.pods[i].wrecked || self.cabin.is_some_and(|c| !c.air.holds(i) || c.open(i))
+            self.ship.pods[i].wrecked || self.cabin.is_some_and(|c| !c.air.holds(i) || c.torn(i, h))
         };
         if h.dead || h.sealed() || pod.is_none_or(gone) {
             return false;
@@ -234,6 +237,19 @@ impl Sim {
             air: b.joined.then_some(b.air),
         })
     }
+    /// The way across to the station for the bots of the ship in front, while the airbridge
+    /// is open: its own hatch, a place inside of that, and one at the station's end.
+    pub(crate) fn crossing(&self) -> Option<(usize, Vec3, Vec3)> {
+        let b = self.job.as_ref().map(|j| &j.bridge)?;
+        if self.slot != 0 || !b.joined || !b.open || b.leaving || b.told {
+            return None;
+        }
+        let (link, along) = (self.link()?, |d: f32| b.start + b.dir * d);
+        Some((b.ends?.1, link.back(along(b.length + 18.)), link.back(along(12.))))
+    }
+    fn bots_across(&mut self) -> bool {
+        self.on_slot(0, |s| s.bots.all.iter().any(|b| b.across.is_some() && s.bots_live(b.home)))
+    }
     /// Whether whoever is in front is between the station and the ship, in the
     /// airbridge.
     pub fn on_bridge(&self) -> bool {
@@ -292,13 +308,24 @@ impl Sim {
         let mut shut = true;
         for (slot, i) in [(1, port), (0, own)] {
             shut &= self.on_slot(slot, |s| {
+                let near: Vec<IVec3> = s.crowd().chain(s.bots.places()).map(|p| p.floor().as_ivec3()).collect();
                 s.hatches.get_mut(i).is_none_or(|h| {
-                    h.closing = true;
+                    // Not on anybody.
+                    h.closing |= !near.iter().any(|p| h.covers(*p, 6));
                     h.dead || h.shut_now()
                 })
             });
         }
         shut
+    }
+    /// Shut whatever door of the ship in front leads outside, but for those that drones come
+    /// back through, so that no air gets lost once it is docked.
+    pub(crate) fn shut_out(&mut self) {
+        for i in 0..self.hatches.len() {
+            let bay = self.beside(i).iter().any(|p| self.ship.pods[*p].mount.cradle.is_some());
+            let h = &mut self.hatches[i];
+            h.closing |= h.outer && !h.dead && !bay;
+        }
     }
     /// Tell both ships which hatch does not lead into space for now.
     fn mark_ends(&mut self, joined: Option<(usize, usize)>, air: f32) {
@@ -382,6 +409,8 @@ impl Sim {
                 self.each_crew(|s| s.notify("SOMEBODY IS IN THE AIRBRIDGE"));
             }
             b.leaving = false;
+        } else if (b.leaving || broken) && b.joined && self.bots_across() {
+            // They turn back by themselves.
         } else if b.leaving || broken {
             if b.joined {
                 b.wait += DT;
@@ -416,6 +445,10 @@ impl Sim {
     }
     /// The station fills it, and it shares air with whatever is open to it.
     fn air_bridge(&mut self, b: &mut Bridge, ends: (usize, usize)) {
+        let coming = b.leaving || b.told;
+        if !b.open && !coming {
+            b.wait += DT;
+        }
         let room = std::f32::consts::PI * (HALF * 0.05).powi(2) * b.length * 0.05;
         let mut full = 0.2;
         for (slot, i) in [(1, ends.0), (0, ends.1)] {
@@ -426,9 +459,8 @@ impl Sim {
             });
         }
         b.air = (b.air + full * DT / FILL).min(full);
-        let coming = b.leaving || b.told;
-        if !b.open && !coming && b.air >= full * 0.95 {
-            b.open = true;
+        if !b.open && !coming && (b.air >= full * 0.95 || b.wait > ENOUGH) {
+            (b.open, b.wait) = (true, 0.);
             for (slot, i) in [(1, ends.0), (0, ends.1)] {
                 self.on_slot(slot, |s| {
                     if let Some(c) = &mut s.cabin {
