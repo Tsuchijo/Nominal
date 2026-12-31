@@ -604,7 +604,12 @@ fn jaws(i:u32,p:vec3f,m:u32)->u32{
     let top=-1.98;let drop=.72*open*min(1.,-p.z/3.);
     if(p.y>top+.05||p.y<top-.07-drop){return m;}
     if(drop<.05||p.y>top-.04){return 10u;}
-    return select(13u,5u,top-p.y<.36*abs(fract((a-p.z)*1.5)-.5)*2.);
+    // Slim teeth of steel with gaps in between, counted from the corner in front along both
+    // sides of it: a fang there, another farther back, and short ones for the rest.
+    let c=9.-(a-p.z);let n=round((c-.32)/.56);let e=abs(c-.32-.56*n);
+    let fang=n==0.||n==4.;
+    let long=select(.25,.56,fang)*(1.-e/select(.13,.19,fang));
+    return select(4u,9u,c<4.4&&top-p.y<long);
 }
 // The mouth is drawn on whatever the head is made of, as sharp as the picture is.
 // `p` is where the ray met it, and `m` what is there.
@@ -819,6 +824,10 @@ fn screen_eye(i:u32,at:vec2f,s:f32)->bool{
     if(mood<-.35){let e=x+2.-b;return e>-.1&&e<1.1;}
     if(shut>.6){return a<2.5&&abs(y+1.)<.1;}
     if(shut>.2&&y>.5){return false;}
+    // The pupil is an upright slit of pixels that are off. It goes farther than the eye.
+    let px=abs(x-s*clamp(round(person.gaze.x*4.),-1.,1.));
+    let py=select(b,abs(y+1.),mood>.35);
+    if(px<.5&&py<select(1.5,.5,person.gaze.z>.5||mood>.35)){return false;}
     // Slanted down to the front in anger.
     if(mood>.35){return a<3.5&&y<=-.9+(x+3.)*.5;}
     if(person.gaze.z>.5){return a<2.5&&b<1.5;}

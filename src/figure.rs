@@ -240,7 +240,7 @@ impl Piece {
     /// Voxels to a cell for somebody of this grain.
     fn grain(self, grain: i32) -> i32 {
         match self {
-            Piece::Fore(_) | Piece::ForeLeft(_) | Piece::SynthFore(_) | Piece::SynthForeLeft(_) if grain != SMOOTH => FINGERS,
+            Piece::Fore(_) | Piece::ForeLeft(_) | Piece::SynthFore(_) | Piece::SynthForeLeft(_) | Piece::SynthFoot if grain != SMOOTH => FINGERS,
             _ => grain,
         }
     }
@@ -340,6 +340,9 @@ impl Piece {
             Piece::Foot => foot(p, suited, grain),
             Piece::SynthTorso => synth_torso(a, p, suited),
             Piece::SynthForeLeft(f) => {
+                if claws(Vec3::new(-p.x, p.y, p.z), f, suited) {
+                    return if suited { METAL } else { DARK };
+                }
                 let ink = Piece::ForeLeft(f).look(p, suited, grain);
                 match ink {
                     _ if suited => ink,
@@ -348,9 +351,11 @@ impl Piece {
                     _ => ink,
                 }
             }
-            // Sleeves end at the shoulders.
+            Piece::SynthFore(f) if claws(p, f, suited) => if suited { METAL } else { DARK },
+            // Sleeves end at the shoulders, and there are no pads on these hands.
             Piece::SynthFore(f) => match Piece::Fore(f).look(p, suited, grain) {
                 CLOTH if !suited => FUR,
+                PAD => PALE,
                 ink => ink,
             },
             Piece::SynthUpper if suited => Piece::Upper.look(p, suited, grain),
@@ -382,7 +387,7 @@ impl Piece {
                 true => DARK,
                 false => 0,
             },
-            Piece::SynthFoot => synth_foot(a, p, suited),
+            Piece::SynthFoot => synth_foot(a, p, suited, grain),
         }
     }
 }
@@ -441,6 +446,33 @@ fn fingers(p: Vec3, fist: Fist, glove: bool) -> Option<u8> {
         _ if tip && inner && p.y < -7.01 => PAD,
         _ => FUR,
     })
+}
+/// The claws on the right hand of a synth, which take the place of the ends of the fingers
+/// and bend to the palm. They stick out of gloves as well.
+fn claws(p: Vec3, fist: Fist, glove: bool) -> bool {
+    let on = |x: [f32; 2], y: [f32; 2], z: [f32; 2]| {
+        let within = |v: f32, [lo, hi]: [f32; 2]| (lo..=hi).contains(&v);
+        within(p.x, x) && within(p.y, y) && within(p.z, z)
+    };
+    let m = if glove { 0.34 } else { 0. };
+    let fingers = [-1., 0., 1.].iter().any(|&c| {
+        // Two voxels wide, and one at the point.
+        let (x, point) = ([c - 0.34, c + 0.34], [c - 0.34, c + 0.01]);
+        let from = if c == 0. { -7.34 } else { -7.01 };
+        match fist {
+            Fist::Loose => {
+                on(x, [from - 0.67, from], [-0.34, 0.34]) || on(point, [from - 1.34, from - 0.66], [-0.01, 0.67])
+            }
+            Fist::Flat => on(x, [from - 0.67, from], [-0.01, 0.67]) || on(point, [from - 1.34, from - 0.66], [-0.01, 0.34]),
+            Fist::Round => on(x, [-6.34, -5.66], [1.66, 2.34]) || on(point, [-5.68, -5.01], [1.99, 2.34]),
+        }
+    });
+    let side = |from: f32, to: f32| [-to - m, -from - m];
+    fingers
+        || match fist {
+            Fist::Round => on([-0.34, 0.67], [-5.68, -5.34], [1.66, 2.01]),
+            _ => on(side(1.99, 2.34), [-7.34, -6.01], [0.32, 0.67]),
+        }
 }
 /// A part of a limb that hangs down from its joint, with its width at both ends.
 fn limb(p: Vec3, long: f32, top: f32, low: f32, grain: i32) -> bool {
@@ -902,27 +934,43 @@ fn synth_torso(a: Vec3, p: Vec3, suited: bool) -> u8 {
     }
 }
 /// Large feet: three long toes with claws, and a heel of metal.
-fn synth_foot(a: Vec3, p: Vec3, suited: bool) -> u8 {
+/// The foot of a large lizard: three long toes that spread, with a claw on each and one more
+/// at the heel. Boots leave room for all of them.
+fn synth_foot(a: Vec3, p: Vec3, suited: bool, grain: i32) -> u8 {
+    for outer in [false, true] {
+        // How far out the toe is, which is more toward its end.
+        let mid = if outer { 1.35 + 0.17 * (-p.z).clamp(0., 5.) } else { 0. };
+        let (off, from) = ((a.x - mid).abs(), if outer { -3.7 } else { -4.35 });
+        // Claws bend down to the ground.
+        let s = (from - p.z) / 1.65;
+        if (0. ..=1.).contains(&s) && off < 0.52 - 0.3 * s && (-0.1 - 0.9 * s * s..0.55 - 1.2 * s * s).contains(&p.y) {
+            return if suited { METAL } else { DARK };
+        }
+        let knuckle = if (from + 0.3..from + 1.4).contains(&p.z) { 0.67 } else { 0.34 };
+        if !suited && off < 0.68 && (from..-1.).contains(&p.z) && (-1. ..knuckle).contains(&p.y) {
+            return if p.y < -0.67 { PALE } else { FUR };
+        }
+    }
+    if a.x < 0.5 - 0.3 * (p.z - 2.) && (2. ..3.).contains(&p.z) && (-1. ..0.4 - 1.2 * (p.z - 2.)).contains(&p.y) {
+        return if suited { METAL } else { DARK };
+    }
+    // The rest is as coarse as the body.
+    let fine = a;
+    let g = if grain == SMOOTH { FINE } else { grain } as f32;
+    let p = ((p * g).floor() + 0.5) / g;
     if suited {
-        return match blob(p, [0., 0., -1.6], [2.8, 0.98, 4.], 0.6) {
+        // Lower and split in front, where the toes are.
+        let toes = p.z < -2.;
+        return match blob(p, [0., 0., -1.], [2.3, 0.98, 3.4], 0.6) && !(toes && p.y > 0.) {
             false => 0,
-            true if p.y < -0.6 => DARK,
-            true if p.z < -4. => METAL,
+            true if p.y < -0.6 || toes && (1. ..1.4).contains(&fine.x) => DARK,
             true => BAND,
         };
     }
-    if blob(p, [0., 0., 0.6], [2.2, 1., 2.2], 0.4) && p.z > 0. {
-        return METAL;
-    }
-    if p.z <= 0.5 && p.z > -3. && p.y.abs() < 1. && a.x < 3. && (p.y < 0. || a.x < 2.) {
-        return if p.y < -0.6 && a.x < 1. { PAD } else { FUR };
-    }
-    let long = if a.x < 1. { -6. } else { -5. };
-    let toe = a.x < 1. || a.x > 2.;
-    match toe && p.y < 0. && p.y > -1. && p.z > long && p.z <= -3. {
-        true if p.z < long + 1. => DARK,
-        true => FUR,
-        false => 0,
+    match () {
+        _ if blob(p, [0., 0., 0.6], [2.2, 1., 2.2], 0.4) && p.z > 0. => METAL,
+        _ if p.z <= 0.5 && p.z > -2. && p.y.abs() < 1. && p.x.abs() < 2. => FUR,
+        _ => 0,
     }
 }
 /// `a` is the same place with both sides folded onto one.
