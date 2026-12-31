@@ -326,6 +326,24 @@ What comes of it is a task. Its place shows up on the MAP page with an exclamati
 - **Maydays** come from ships in trouble. If they are honest, the people come over in their suits and ride along until you dock. Any station pays the reward.
 - **A red beacon** aboard some raiders shows where they come from. Pick it up if you want to go there. Their home is dug into an asteroid, and nothing you can shoot gets through the rock. Fly up to the tunnel, board it and clear it by hand.
 
+### Looks
+
+Every ship and station has a style: HAULER for yours and its friends, STATION, or RAIDER. A style is its colors, how worn it is, the size of its plates and the kind of details on its outside. Large blocks can be built around a station as well: GATE, HARBOUR, OUTPOST or DEPOT, with towers, pipes, tanks and trusses, all far larger than anything on a ship.
+
+To design ships and stations for encounters, run `cargo run --release --locked -- --workshop` and open one from there. **P** changes its style and **O** what is built around it, the list then has the parts of stations too, and the wheel zooms out far enough for all of it. Both are saved in the ship file, as lines such as `!STYLE raider` and `!WORKS outpost`.
+
+New styles go in [styles.toml](styles.toml), where the comments at the top explain everything. What is built around a station is code, in `src/works.rs`: copy one of its functions and add its name to `KINDS`.
+
+There is no gravity anywhere, so nothing in the game should need any: no cranes, legs, stairs, railings or trees, and flames and smoke spread evenly.
+
+### Effects
+
+[effects.toml](effects.toml) says what there is to see when something fires, hits or blows up, in layers: sparks, clouds, shock waves, glare and light. A new weapon needs nothing there. It gets the general effects, and a table such as `[muzzle.MY_GUN]` or `[hit.MY_GUN]` with the id of its module gives it its own. `like` and `scale` take over another one, larger or smaller. To see one without playing, render it at any moment, here 0.2 seconds in:
+
+`cargo run --release --locked -- --render blast.png 1280 1 effect-blast.TORPEDO-0.2 --ship ships/armed_raider.txt --clean`
+
+`effect-all-0.5` shows a bit of everything, and `range:CHAIN_TURRET:gun:1` a weapon on the gun range after a second of firing.
+
 ### Gun range
 
 GUN RANGE in the main menu, or `cargo run --release --locked -- --range`, opens a place to try out weapons and tools and to change how strong they are. In front of you is a ship that stays where it is, with a dummy in every room, every other one in a suit. Name a weapon and a ship to begin with those: `--range shotgun --target gunship`.
@@ -516,17 +534,19 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | F9 | Debug: refill the foam sprayer and get a new hull plate, except on a job |
 | F10 | Quit |
 
-On a Mac keyboard you may need Fn with the function keys. The optional first command-line argument selects internal render width, default 800 on Mac and 1120 elsewhere. That is only for the world: text, screens, switches and marks are always as sharp as the window. Try `cargo run --release --locked -- 800` for lower GPU cost.
+On a Mac keyboard you may need Fn with the function keys. The optional first command-line argument selects internal render width, default 800 on Mac and 1120 elsewhere. That is only for the world: text, screens, switches and marks are always as sharp as the window. Without that number, the game measures how long the graphics card takes and draws the world as finely as it can at 60 pictures a second. Try `cargo run --release --locked -- 800` for a fixed size.
 
 ## Prototype scope
 
-Suits carry two tools, one thing on the back and one object in hand. Wrecks have no crew, power or air. Loose pieces and collisions shove things about without hurting anybody. No audio or save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine caps debris at 40 pieces and 64 MiB. Tiny chips are discarded.
+Suits carry two tools, one thing on the back and one object in hand. Wrecks have no crew, power or air. Loose pieces and collisions shove things about without hurting anybody. No audio or save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine draws at most 200 pieces of debris at once. Tiny chips are discarded.
 
 ## Development
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, hall-up, hall-gallery, station, station-aft, board, desk, buyer, buyer-desk, map, map-galaxy, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, bots, bots-haul, bots-foam, bots-weld, bots-metal, stores, stores-ammo, stores-tools, stores-metals, labels, labels-offer, labels-pick, labels-router, display- and the number of a small screen, paused, haul-push, haul-pull, haul-hold, haul-box, haul-mate, haul-mate-pull, grapple, grapple-mate, carry-pockets, carry-swap, carry-drop, visor, visor-off, extinguisher, shelf- and the number of a shelf, lockers-port, lockers-starboard, mate-foam, crafter-room, hold- or mate-hold- and then laser, foam, saw, weld, pistol, shotgun or extinguisher, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, hall-up, station, station-aft, board, desk, buyer, buyer-desk, map, map-galaxy, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-magazine, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-rooms, nav-camera, nav-life, nav-locks, nav-vent, nav-ship, nav-radar, nav-gate, nav-scan, outlines, outlines-helm, outlines-room, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, bots, bots-haul, bots-foam, bots-weld, bots-metal, stores, stores-ammo, stores-tools, stores-metals, labels, labels-offer, labels-pick, labels-router, display- and the number of a small screen, paused, haul-push, haul-pull, haul-hold, haul-box, haul-mate, haul-mate-pull, grapple, grapple-mate, carry-pockets, carry-swap, carry-drop, visor, visor-off, extinguisher, shelf- and the number of a shelf, lockers-port, lockers-starboard, mate-foam, crafter-room, hold- or mate-hold- and then laser, foam, saw, weld, pistol, shotgun or extinguisher, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
 
 Add `--behind` for the view from behind, or `--free` and a place such as `60,30,120` for the free camera. That is right, up and back from the eyes, in cells.
+
+Add `--time` to see how long pictures take, with the time of each pass on the graphics card.
 
 Add `--part ENGINE` to the yard view to choose the part being placed.
 
@@ -538,4 +558,4 @@ Run them with `cargo test --locked --release`. Add `-- --include-ignored` for th
 
 ### Pictures
 
-Offscreen example: `cargo run --locked --release -- --render rail.png 1120 8 rail`. Views include spawn, helm, power, branch, rail, shot, split, cabin, stern, cut, hull and help. Append --window 2560 to stretch the picture to that width, as a window does, --clean to hide visor text while preserving physical screens, and --style classic for the look before the cassette one. See ARCHITECTURE.md for implementation details.
+Offscreen example: `cargo run --locked --release -- --render rail.png 1120 8 rail`. Views include spawn, helm, power, branch, rail, shot, split, cabin, stern, cut, hull and help. Append --window 2560 to stretch the picture to that width, as a window does, --clean to hide visor text while preserving physical screens, and --style classic for the plain look before the main one. See ARCHITECTURE.md for implementation details.

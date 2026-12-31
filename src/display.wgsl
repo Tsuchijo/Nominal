@@ -276,7 +276,12 @@ struct Output { @builtin(position) p:vec4f, @location(0) uv:vec2f }
     screen=window.xy;
     let p=in.uv*screen;
     let i=vec2u(clamp(in.uv*cam.frame.xy,vec2f(0),cam.frame.xy-1.));
-    var rgb=unpack4x8unorm(pixels[i.y*u32(cam.frame.x)+i.x]).rgb;
+    // Between the nearest pixels of the picture, a little sharper than evenly.
+    let q=clamp(in.uv*cam.frame.xy-.5,vec2f(0),cam.frame.xy-1.001);let at=vec2u(q);
+    let k=mix(1.,max(1.,screen.y/cam.frame.y),.5);
+    let f=clamp((fract(q)-.5)*k+.5,vec2f(0),vec2f(1));
+    let n=at.y*u32(cam.frame.x)+at.x;let w=u32(cam.frame.x);
+    var rgb=mix(mix(unpack4x8unorm(pixels[n]).rgb,unpack4x8unorm(pixels[n+1u]).rgb,f.x),mix(unpack4x8unorm(pixels[n+w]).rgb,unpack4x8unorm(pixels[n+w+1u]).rgb,f.x),f.y);
     rgb=sharpen(p,i,rgb);
     rgb=overlay(p,flight_marks(p,people(p,leak_vision(p,visor_glare(p,glare(p,faint(p,ache(p,rgb))))))));
     if(SRGB_TARGET){rgb=select(rgb/12.92,pow((rgb+.055)/1.055,vec3f(2.4)),rgb>vec3f(.04045));}

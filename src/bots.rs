@@ -363,7 +363,18 @@ impl Sim {
             let i = *b as usize * CELLS;
             self.blueprint[i..i + CELLS].iter().any(|c| *c != 0)
         };
-        self.bots.bricks = (0..crate::BRICKS as u32).filter(built).collect();
+        // Reading all of the blueprint takes long, and most of it is empty space. Nothing
+        // is built in a tile that has no hull at all.
+        let tile = |b: usize| {
+            let t = crate::brick_origin(b) / crate::parts::TILE;
+            (t.x + 8 * (t.y + 8 * t.z)) as usize
+        };
+        let mut used = [false; 512];
+        for b in (0..crate::BRICKS).filter(|b| self.hull.counts[*b] > 0) {
+            used[tile(b)] = true;
+        }
+        let near = (0..crate::BRICKS as u32).filter(|b| used[tile(*b as usize)]);
+        self.bots.bricks = near.filter(built).collect();
     }
     /// Compare part of the ship with how it was built.
     fn check_ship(&mut self) {

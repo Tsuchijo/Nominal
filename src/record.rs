@@ -53,7 +53,7 @@ pub struct Record {
     frames: u32,
     late: u32,
     stutters: u32,
-    parts: [f32; 4],
+    parts: watch::Spent,
     summaries: u32,
     scene: Option<Scene>,
     crew: Option<(Instant, u32)>,
@@ -69,14 +69,14 @@ impl Default for Record {
             frames: 0,
             late: 0,
             stutters: 0,
-            parts: [0.; 4],
+            parts: Default::default(),
             summaries: 0,
             scene: None,
             crew: None,
         }
     }
 }
-fn split(parts: [f32; 4]) -> String {
+fn split(parts: watch::Spent) -> String {
     let all = watch::NAMES.iter().zip(parts);
     all.map(|(n, ms)| format!(" {n} {ms:.1}")).collect()
 }

@@ -4,9 +4,9 @@ id = "CONCOURSE"
 inside = ["small port 0 -4", "small starboard@2,0,0 0 -4"]
 name = "CONCOURSE"
 group = "STATION"
-note = "THE STATION'S MAIN HALL, TWO DECKS HIGH UNDER GLASS"
+note = "THE STATION'S MAIN HALL, A NAVE WITH NO UP OR DOWN"
 shape = "room"
-size = [3, 2, 4]
+size = [3, 4, 4]
 ports = [
   "fore@1,0,0", "aft@1,0,3", "aft@2,0,3", "port@0,0,1", "port@0,0,3",
   "starboard@2,0,1", "starboard@2,0,3", "aft@1,1,3",
@@ -16,18 +16,12 @@ fixtures = ["concourse"]
 retired = true
 stats = { mass = 12 }
 draw = [
-  # The desk, and benches along the sides.
-  { box = [50, -23, 84, 78, -17, 94], m = "dark" },
-  { box = [50, -16, 84, 78, -16, 94], m = "orange" },
-  { box = [20, -23, 100, 26, -17, 150], m = "dark" },
-  { box = [20, -16, 100, 26, -16, 150], m = "mint" },
-  { box = [106, -23, 20, 112, -17, 50], m = "dark" },
-  { box = [106, -16, 20, 112, -16, 50], m = "mint" },
-  # Lanes on the deck, orange to the ship and mint to the offices.
-  { box = [94, -23, -20, 97, -23, 190], m = "orange" },
-  { box = [98, -23, 190, 146, -23, 193], m = "orange" },
-  { box = [-18, -23, 62, 93, -23, 65], m = "mint" },
-  { box = [-18, -23, 190, 93, -23, 193], m = "mint" },
+  # Lines to pull along, on frames through the middle of the hall. They point the way:
+  # orange to the ship and mint to the offices.
+  { box = [30, 20, -20, 31, 21, 212], m = "orange" },
+  { box = [97, 20, -20, 98, 21, 212], m = "mint" },
+  { box = [30, 106, -20, 31, 107, 212], m = "orange" },
+  { box = [97, 106, -20, 98, 107, 212], m = "mint" },
 ]
 
 # Large structures around it. They only stand there.

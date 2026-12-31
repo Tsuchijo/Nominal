@@ -444,6 +444,8 @@ impl Sim {
             let aim = self.scatter(aim, GUARD_SPREAD.get() + GUARD_DODGE.get() * fooled);
             let mut shot = Shot::shell(from, own + aim * GUARD_SPEED.get(), self.slot);
             shot.quiet = true;
+            shot.by = "POINT_DEFENSE";
+            self.burst("muzzle", "POINT_DEFENSE", from, aim, own, 1.);
             // Shells burst just past the target, so strays do not travel on.
             shot.life = lead.length() / GUARD_SPEED.get() * 1.1 + 2. * DT;
             self.ordnance.shots.push(shot);

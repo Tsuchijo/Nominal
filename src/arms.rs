@@ -6,7 +6,6 @@ use crate::{
     flight::Input,
     gunnery::Shot,
     sim::{Mode, Sim, Tool, DT},
-    torpedo::Flash,
     tune::*,
 };
 use glam::{IVec3, Vec3};
@@ -260,18 +259,12 @@ impl Sim {
                 harm: Some(m.harm),
                 life: m.life,
                 radius: 0.4,
+                by: "SMALL_ARMS",
                 ..Shot::shell(from, own + d * m.speed, self.slot)
             });
         }
         let tip = from + way * 0.25;
-        self.ordnance.flashes.push(Flash {
-            a: tip,
-            b: tip,
-            age: 0.,
-            life: 0.05,
-            size: 0.14,
-            hot: true,
-        });
+        self.burst("muzzle", "SMALL_ARMS", tip, way, own, 1.);
         self.velocity -= ahead * m.kick;
     }
     /// Hold the extinguisher on something.
@@ -340,16 +333,8 @@ impl Sim {
         self.gouge(c.at - c.dir * 3., c.at + c.dir * CHARGE_DEPTH.get(), CHARGE_HOLE.get());
         self.crack();
         let at = self.global(c.at);
-        for (life, size, hot) in [(0.5, 1.6, true), (0.15, 3., false)] {
-            self.ordnance.flashes.push(Flash {
-                a: at,
-                b: at,
-                age: 0.,
-                life,
-                size,
-                hot,
-            });
-        }
+        let (dir, drift) = (self.flight.attitude * -c.dir, self.drift(at));
+        self.burst("blast", "CHARGE", at, dir, drift, 1.);
         let kill = "A BREACHING CHARGE";
         self.concuss(c.at - c.dir * 4., CHARGE_SHOCK_REACH.get(), CHARGE_SHOCK.get(), kill);
         self.concuss(c.at + c.dir * (CHARGE_DEPTH.get() + 6.), 30., CHARGE_SHOCK_INSIDE.get(), kill);

@@ -302,12 +302,18 @@ pub struct Joint {
 pub struct Design {
     pub parts: Vec<Part>,
     pub gear: Vec<Gear>,
+    /// How it looks: a number in style::all().
+    pub style: u8,
+    /// What is built around it: a number from works::find(), or 0.
+    pub works: u8,
 }
 impl Default for Design {
     fn default() -> Self {
         Self {
             parts: vec![Part::new("COMMAND_DECK", [0; 3], 0)],
             gear: Vec::new(),
+            style: 0,
+            works: 0,
         }
     }
 }
@@ -883,6 +889,12 @@ impl Design {
     /// @id, tile, side, slot, quarter turns, run.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
+        if self.style > 0 {
+            out += &format!("!STYLE {}\n", crate::style::all()[self.style as usize].id);
+        }
+        if self.works > 0 {
+            out += &format!("!WORKS {}\n", crate::works::KINDS[self.works as usize - 1].0);
+        }
         for p in &self.parts {
             let t = p.at;
             out += &format!(
@@ -916,6 +928,8 @@ impl Design {
         let mut out = Self {
             parts: Vec::new(),
             gear: Vec::new(),
+            style: 0,
+            works: 0,
         };
         for line in text.lines().map(str::trim) {
             if line.is_empty() || line.starts_with('#') {
@@ -932,7 +946,11 @@ impl Design {
             let turns = |i: usize, n: u8| w.get(i)?.parse::<u8>().ok().filter(|t| *t < n);
             // Older files have no run.
             let run = |i: usize| w.get(i).map_or(Some(0), |n| n.parse::<u32>().ok());
-            if let Some(id) = w[0].strip_prefix('@') {
+            if w[0] == "!STYLE" {
+                out.style = crate::style::find(w.get(1)?)?;
+            } else if w[0] == "!WORKS" {
+                out.works = crate::works::find(w.get(1)?)?;
+            } else if let Some(id) = w[0].strip_prefix('@') {
                 let g = Gear {
                     module: find(id)?,
                     tile: tile(1)?,

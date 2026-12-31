@@ -131,8 +131,12 @@ pub struct Sim {
     pub autopilot: bool,
     /// Bricks of the hull that are not empty.
     pub shell: Vec<IVec3>,
+    pub(crate) girth: (Vec3, Vec3),
     /// Seconds until damaged parts are checked for loose pieces.
     pub(crate) cracked: f32,
+    pub(crate) falling: Vec<&'static str>,
+    pub(crate) reeling: f32,
+    pub(crate) whole: f32,
     /// Contacts between hulls: which two, the time left, and the way it pushes the
     /// ship with the lower number.
     pub(crate) touch: Vec<((usize, usize), f32, Vec3)>,
@@ -278,6 +282,8 @@ impl Sim {
         s.design = Some(crate::parts::Design {
             parts: Vec::new(),
             gear: Vec::new(),
+            style: 0,
+            works: 0,
         });
         s.flight.pivot = crate::yard::center_of_mass(&s.hull);
         s.survey();
@@ -349,8 +355,12 @@ impl Sim {
             mine: true,
             slot: 0,
             autopilot: false,
+            girth: crate::encounter::girth(&crate::encounter::shell(&hull)),
             shell: crate::encounter::shell(&hull),
             cracked: 0.,
+            falling: Vec::new(),
+            reeling: 0.,
+            whole: 0.,
             touch: Vec::new(),
             wear: Default::default(),
             other: None,
@@ -549,6 +559,7 @@ impl Sim {
         self.damaged = true;
         self.count_cubes();
         self.shell = crate::encounter::shell(&self.hull);
+        self.girth = crate::encounter::girth(&self.shell);
         self.ship.inspect(&self.hull);
         if self.design.is_some() {
             self.ship.generate(self.sun());
@@ -890,6 +901,7 @@ impl Sim {
                 self.hull.rect(a.into(), b.into(), 0);
             }
         }
+        let last = self.newest();
         self.debris.split(
             &mut self.hull,
             &self.flight,
@@ -903,6 +915,7 @@ impl Sim {
             self.derelict,
         );
         self.survey();
+        self.recoil(last);
     }
     /// How far the laser cutter in use reaches, in cells.
     pub fn torch(&self) -> f32 {
@@ -974,14 +987,8 @@ impl Sim {
     pub(crate) fn sparkle(&mut self, at: Vec3, size: f32) {
         self.beam = 0.1;
         let at = self.global(at);
-        self.ordnance.flashes.push(crate::torpedo::Flash {
-            a: at,
-            b: at,
-            age: 0.,
-            life: 0.05,
-            size,
-            hot: true,
-        });
+        let dir = (self.global(self.pos) - at).normalize_or(Vec3::Y);
+        self.burst("cut", "TOOL", at, dir, self.drift(at), size * 10.);
     }
     /// Scrap in view within reach: a loose piece, or the wreck itself. Nothing
     /// that belongs to the crew's ship counts.
@@ -1142,7 +1149,7 @@ impl Sim {
                 continue;
             }
             self.aboard(slot, |s| {
-                let motion = s.step_vessel();
+                let motion = s.step_vessel(false);
                 s.step_foes(&motion);
             });
             self.report();
@@ -1156,7 +1163,7 @@ impl Sim {
     /// One tick of a ship with people on it.
     fn step_crewed(&mut self) {
         self.all_aboard(|s| s.look_about(s.input));
-        let motion = self.step_vessel();
+        let motion = self.step_vessel(true);
         self.all_aboard(|s| {
             let i = s.weld_drone(s.input);
             s.step_weld(i);
@@ -1274,7 +1281,8 @@ impl Sim {
         self.head = (base * Quat::from_rotation_y(*x) * Quat::from_rotation_x(*y)).normalize();
     }
     /// One tick of the ship itself and of everything aboard but the crew.
-    pub(crate) fn step_vessel(&mut self) -> crate::flight::Motion {
+    /// One tick of the ship in front. `crewed` says whether a player is on it.
+    pub(crate) fn step_vessel(&mut self, crewed: bool) -> crate::flight::Motion {
         self.settle();
         self.step_station();
         let mut jam = false;
@@ -1292,6 +1300,9 @@ impl Sim {
         }
         if jam {
             self.announce("HATCH OBSTRUCTED / REVERSING")
+        }
+        if !crewed && self.lifeless() {
+            return self.drift_on();
         }
         for g in &mut self.guns {
             g.cooldown = (g.cooldown - DT).max(0.);
@@ -1332,7 +1343,13 @@ impl Sim {
                 i.brake |= self.slip().length() > 0.03 || self.flight.omega.length() > 0.004;
             }
         }
-        if let Some(i) = self.enemy_helm() {
+        // Blown apart, it drifts and turns like its pieces do. A player at the helm can
+        // still save it.
+        self.reeling = (self.reeling - DT).max(0.);
+        let reels = self.reeling > 0. && self.slot != 0 && stick.is_none();
+        if reels {
+            self.flight.goal = None;
+        } else if let Some(i) = self.enemy_helm() {
             stick = Some((i, 1., Quat::IDENTITY));
         }
         self.flight.man(stick.is_some());
@@ -1356,7 +1373,7 @@ impl Sim {
             let f = &self.flight;
             let moving = f.velocity.length() > 0.03 || f.omega.length() > 0.004;
             Input {
-                brake: self.autopilot && moving,
+                brake: self.autopilot && moving && !reels,
                 ..Default::default()
             }
         };
@@ -1374,7 +1391,11 @@ impl Sim {
             flight_input
         };
         if custom {
-            self.flight.drive(flight_input, &mut self.rig, DT);
+            if reels {
+                self.rig.idle();
+            } else {
+                self.flight.drive(flight_input, &mut self.rig, DT);
+            }
             self.run_systems();
             self.defend();
             self.supply();
@@ -1398,6 +1419,36 @@ impl Sim {
         self.step_drones();
         self.step_bots();
         self.step_arm();
+        let motion = self.flight.since(before.0, before.1, before.2);
+        self.step_items(&motion);
+        self.step_foam(&motion);
+        motion
+    }
+    /// Whether this ship is only a hull that drifts, with nothing aboard that could
+    /// still do anything and nobody there to see it.
+    fn lifeless(&self) -> bool {
+        let here = |slot: usize| slot == self.slot;
+        let empty = match &self.cabin {
+            Some(c) => c.still(&self.hatches),
+            // The rooms have to be worked out once. An asteroid has none.
+            None => self.design.as_ref().is_some_and(|d| d.parts.is_empty()),
+        };
+        empty
+            && !self.foes.iter().any(|f| here(f.person.slot))
+            && !self.fixed()
+            && self.fires.is_empty()
+            && self.fleet.all.is_empty()
+            && self.arm.is_none()
+            && (self.derelict || self.ship.pods.iter().all(|p| p.wrecked))
+    }
+    /// One tick of a ship like that. Holes are not measured until somebody comes aboard.
+    fn drift_on(&mut self) -> crate::flight::Motion {
+        let f = &mut self.flight;
+        let before = (f.attitude, f.velocity, f.omega);
+        f.man(false);
+        f.coast(DT);
+        self.cool_seams();
+        self.carry_pieces();
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);
         self.step_foam(&motion);

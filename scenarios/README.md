@@ -179,6 +179,12 @@ Hostile ships go for whoever is nearest: the crew, or a friendly ship. Friendly 
 have a gunner shoot back, and wary ones stay out of it. A friendly ship can be lost, so
 think about `{ beaten = "that ship" }`.
 
+## Looks
+
+A ship file can say how it looks with a line `!STYLE raider`, and what is built around a
+station with `!WORKS outpost`. The workshop sets both, with P and O. See Looks in the
+main README.
+
 ## Good to know
 
 - At most seven ships can be in one place besides the crew's. With `arrive` the one that

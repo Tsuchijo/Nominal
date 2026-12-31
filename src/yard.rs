@@ -488,7 +488,7 @@ pub fn assemble(design: &Design) -> Built {
         let hall = part.module.shape == Shape::Room && part.module.size.y > 1;
         let floor = own.iter().map(|t| t.y).min().unwrap_or(0);
         for (k, &t) in own.iter().enumerate() {
-            // Everything runs under the lower deck and the galleries of a hall.
+            // Everything runs under the lower deck of a hall.
             if hall && t.y > floor {
                 continue;
             }
@@ -981,7 +981,7 @@ fn buttons(
             };
             // A hull without bands may have only its cut edge there: put a block on it.
             let block = || {
-                let plain = crate::dress::look() == crate::dress::Look::Cassette;
+                let plain = crate::dress::look() == crate::dress::Look::Main;
                 let mut spots = spots.iter().filter(|_| plain);
                 spots.find_map(|&(a, b)| level(h.center + across(out, 0, a, b) + out * 24, out, 8))
             };
@@ -1608,7 +1608,7 @@ fn room(p: &mut Pen, n: IVec3) {
                 }
                 let (lx, lz) = (local(x), local(z));
                 // One skin has no bands to break it up.
-                let banded = crate::dress::look() != crate::dress::Look::Cassette;
+                let banded = crate::dress::look() != crate::dress::Look::Main;
                 let band = banded && (24..=26).contains(&lz.abs()) && e.z < -1;
                 let m = if f > 0 {
                     if !band {
@@ -1658,60 +1658,16 @@ fn room(p: &mut Pen, n: IVec3) {
             }
         }
     }
-    if n.y > 1 {
-        galleries(p, far);
-    }
-}
-/// How far the galleries of a hall reach from the middle of the outer tiles, and the
-/// height of their deck.
-const LEDGE: i32 = 16;
-const GALLERY: i32 = 29;
-/// A walk all around a hall on the height of its second deck, with a rail.
-fn galleries(p: &mut Pen, far: IVec3) {
-    let local = |q: i32| (q + 32).rem_euclid(TILE) - 32;
-    let plain = crate::dress::look() == crate::dress::Look::Classic;
-    let (deck, ceiling) = if plain { (2, 1) } else { (crate::dress::FLOOR, crate::dress::CEILING) };
-    for z in -24..=far.z + 24 {
-        for x in -24..=far.x + 24 {
-            // Cells from the open middle.
-            let d = (LEDGE - x).max(x - far.x + LEDGE).max(LEDGE - z).max(z - far.z + LEDGE);
-            if d < 0 {
-                continue;
-            }
-            for y in 24..=GALLERY {
-                let m = match (d, y) {
-                    (0, _) => 5,
-                    (_, 24) => match (local(x).abs(), local(z).abs()) {
-                        (9..=14, 0..=16) if d > 8 => 6,
-                        _ => ceiling,
-                    },
-                    (_, GALLERY) => deck,
-                    _ => 3,
-                };
-                p.dot(x, y, z, m);
-            }
-            if d == 1 {
-                let post = (x + z).rem_euclid(12) == 0;
-                for y in GALLERY + 1..=GALLERY + 19 {
-                    if post || y == GALLERY + 10 {
-                        p.dot(x, y, z, 2);
-                    } else if y >= GALLERY + 18 {
-                        p.dot(x, y, z, 5);
-                    }
-                }
-            }
-        }
-    }
 }
 /// Glass between ribs over the open middle of the concourse.
 fn skylight(p: &mut Pen) {
     for z in 22..=170 {
         for x in 22..=106 {
             let rib = (z - 22) % 37 == 0 || (x - 22) % 42 == 0;
-            for y in 87..=94 {
+            for y in 215..=222 {
                 let m = match y {
-                    _ if rib && (88..=92).contains(&y) => 3,
-                    90 => 10,
+                    _ if rib && (216..=220).contains(&y) => 3,
+                    218 => 10,
                     _ => 0,
                 };
                 p.dot(x, y, z, m);
@@ -1719,20 +1675,80 @@ fn skylight(p: &mut Pen) {
         }
     }
 }
-fn tree(p: &mut Pen, at: IVec3) {
-    let IVec3 { x, y, z } = at;
-    p.rect([x - 13, y - 7, z - 13], [x + 13, y, z + 13], 3);
-    p.rect([x - 13, y, z - 13], [x + 13, y, z + 13], 5);
-    p.rect([x - 11, y, z - 11], [x + 11, y, z + 11], 246);
-    p.rect([x - 2, y, z - 2], [x + 1, y + 44, z + 1], 24);
-    // Clumps of leaves: where each is, and how large.
-    let clumps = [(0, 52, 0, 13), (-11, 42, 4, 10), (10, 45, -6, 10), (3, 38, 11, 9), (-4, 44, -12, 9), (2, 64, 2, 8)];
-    for (a, b, c, r) in clumps {
-        for d in crate::ship::cells((IVec3::splat(-r), IVec3::splat(r))) {
-            let rough = (d * IVec3::new(7, 13, 5)).element_sum().rem_euclid(5) * r / 2;
-            let q = at + IVec3::new(a, b, c) + d;
-            if d.length_squared() < r * r - rough && p.v.get(p.cell(q)) == 0 {
-                p.dot(q.x, q.y, q.z, 246);
+/// The concourse: rings around it that people push off from, tall windows between them,
+/// pipes along all four edges, and lights on every side, since there is no up in it.
+fn nave(p: &mut Pen) {
+    // The middle, and half its size inside.
+    let (mx, my) = (64, 96);
+    let (hx, hy) = (87, 118);
+    for z in [32, 96, 160] {
+        for y in -23..=214 {
+            for x in -23..=151i32 {
+                // An oval, thicker in the corners.
+                let (a, b) = ((x - mx) as f32 / hx as f32, (y - my) as f32 / hy as f32);
+                let f = (a.powi(4) + b.powi(4)).powf(0.25);
+                if f < 0.9 {
+                    continue;
+                }
+                let inner = f < 0.915;
+                // Doors are left alone.
+                let door = y < 32 && ((x - mx).abs() > 76 || y < -18);
+                for d in -3i32..=3 {
+                    if !door && (d.abs() < 3 || f > 0.93) {
+                        p.dot(x, y, z + d, if inner && d.abs() == 2 { 5 } else { 3 });
+                    }
+                }
+                // A strip of light all the way around.
+                if !door && inner {
+                    p.dot(x, y, z, 6);
+                }
+            }
+        }
+    }
+    // Tall windows, round at both ends, in both long walls and at the fore end.
+    for bay in 0..4 {
+        let mid = bay * TILE;
+        for a in -19i32..=19 {
+            let rise = ((19.5f32).powi(2) - (a as f32).powi(2)).max(0.).sqrt() as i32;
+            for y in 72 - rise..=176 + rise {
+                let edge = a.abs() >= 18 || y <= 74 - rise || y >= 174 + rise;
+                let bar = a.rem_euclid(13) == 0 || (y - 72).rem_euclid(26) == 13;
+                for k in 0..8 {
+                    let m = match k {
+                        _ if edge => 3,
+                        2..=4 if bar => 3,
+                        3 => 10,
+                        _ => 0,
+                    };
+                    p.dot(-31 + k, y, mid + a, m);
+                    p.dot(158 - k, y, mid + a, m);
+                    if bay < 3 {
+                        p.dot(mid + a, y, -31 + k, m);
+                    }
+                }
+            }
+        }
+    }
+    // Pipes, with collars where they are held.
+    for (y, r, m) in [(205, 4, 30), (194, 3, 88), (186, 2, 31), (44, 3, 88), (36, 2, 30)] {
+        for z in -24..=216 {
+            let ring = (z + 24) % 32 < 3;
+            let r = if ring { r + 1 } else { r };
+            for (a, b) in (-r..=r).flat_map(|a| (-r..=r).map(move |b| (a, b))) {
+                if a * a + b * b <= r * r + 1 {
+                    for x in [-18 + a, 146 - a] {
+                        p.dot(x, y + b, z, if ring { 3 } else { m });
+                    }
+                }
+            }
+        }
+    }
+    // Pads along the lines, to stop at.
+    for z in [32, 96, 160] {
+        for (x, y) in [(30, 20), (97, 20), (30, 106), (97, 106)] {
+            let out = if x < mx { -23..=x } else { x..=151 };
+            for x in out {
+                p.rect([x, y, z], [x, y + 1, z + 1], 2);
             }
         }
     }
@@ -2623,7 +2639,7 @@ fn fixture(p: &mut Pen, name: &str, m: &mut Mount) {
             // In from the aft end, looking down the hall.
             m.spawn = Some(p.point(Vec3::new(64.5, 2.5, 172.5)));
             skylight(p);
-            tree(p, IVec3::new(64, -16, 44));
+            nave(p);
         }
         "fuel sphere" => sphere(p),
         "solar array" => array(p),

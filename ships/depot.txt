@@ -1,3 +1,5 @@
+!STYLE station
+!WORKS depot
 HUB 0 0 0 0
 REACTOR_HEAVY 0 0 1 0
 TRUSS 1 0 0 1

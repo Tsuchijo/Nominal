@@ -14,9 +14,15 @@ pub enum Part {
     Routes,
     /// Loose pieces bumping into things.
     Pieces,
+    /// Tearing modules apart that have had enough.
+    Ruin,
+    /// Working out the rooms of a ship that has just turned up.
+    Rooms,
 }
-pub const NAMES: [&str; 4] = ["leaks", "breaks", "routes", "pieces"];
-static SPENT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+pub const NAMES: [&str; 6] = ["leaks", "breaks", "routes", "pieces", "ruin", "rooms"];
+/// Milliseconds for each of them.
+pub type Spent = [f32; NAMES.len()];
+static SPENT: [AtomicU64; NAMES.len()] = [const { AtomicU64::new(0) }; NAMES.len()];
 /// Counts until it is dropped.
 pub struct Timer(Part, Instant);
 pub fn time(part: Part) -> Timer {
@@ -28,6 +34,6 @@ impl Drop for Timer {
     }
 }
 /// Milliseconds spent on each part since the last time this was asked.
-pub fn take() -> [f32; 4] {
+pub fn take() -> Spent {
     std::array::from_fn(|i| SPENT[i].swap(0, Relaxed) as f32 * 1e-6)
 }

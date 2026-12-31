@@ -1,4 +1,4 @@
-//! Screens of the cassette look are tubes: the glass bulges toward the crew, lies a
+//! Screens are tubes: the glass bulges toward the crew, lies a
 //! little below its bezel at the edges, and its picture bows with it. The shader does
 //! the same in `tube`, src/styles/common.wgsl, so a touch and the marks on a picture
 //! land where they are seen. Places are in cells from the top left corner.
@@ -15,7 +15,7 @@ fn deep(size: Vec2) -> f32 {
     (size.x * 0.035).min(1.6)
 }
 pub fn on() -> bool {
-    look() == Look::Cassette
+    look() == Look::Main
 }
 fn sag(q: Vec2, size: Vec2) -> f32 {
     deep(size) * 0.5 * q.length_squared()

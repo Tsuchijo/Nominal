@@ -49,7 +49,7 @@ impl Open {
 }
 /// `lobby` begins as a host, or as a guest of some address. `ready` flies the first
 /// ship as soon as the other side is there.
-pub fn launch(width: u32, lobby: Option<Option<String>>, ready: bool, open: Open) {
+pub fn launch(width: Option<u32>, lobby: Option<Option<String>>, ready: bool, open: Open) {
     let mut client = Client {
         width,
         session: None,
@@ -114,7 +114,7 @@ fn seed() -> u32 {
     clock.map_or(1, |t| t.as_millis() as u32)
 }
 struct Client {
-    width: u32,
+    width: Option<u32>,
     open: Open,
     pending: Option<Arc<Window>>,
     failed: bool,
@@ -250,6 +250,7 @@ impl Client {
             if let Some(d) = nominal::parts::Design::read(&text) {
                 e = Editor::new(d);
             }
+            e.workshop = true;
             e.message = "ENTER SAVES THIS SHIP   /   ESC CLOSES".into();
         }
         self.show(e, true);
@@ -716,6 +717,8 @@ impl Client {
                     K::KeyV => e.act(Act::Cut),
                     _ if event.repeat => {}
                     K::KeyN => e.act(Act::Preset),
+                    K::KeyP => e.act(Act::Style),
+                    K::KeyO => e.act(Act::Works),
                     K::KeyG => e.act(Act::Run),
                     K::KeyF => e.act(Act::Factory),
                     K::Digit1 => e.stock(0),

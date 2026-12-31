@@ -177,16 +177,7 @@ fn bump(v: &Volume, p: Vec3, half: f32, axis: usize, forward: bool) -> bool {
     } else {
         hi[axis] = lo[axis]
     }
-    for z in lo.z..=hi.z {
-        for y in lo.y..=hi.y {
-            for x in lo.x..=hi.x {
-                if v.get(IVec3::new(x, y, z)) != 0 {
-                    return true;
-                }
-            }
-        }
-    }
-    false
+    v.any(lo, hi)
 }
 impl Sim {
     /// Loose item under the crosshair, within reach and not behind the hull.
@@ -633,6 +624,14 @@ impl Sim {
                     ship.carry(item.pos - self.flight.pivot, item.velocity, DT);
             }
             if item.velocity.length_squared() < 0.01 && travel.length_squared() < 1e-4 {
+                continue;
+            }
+            // Most of the time there is nothing in the way, and in space it may go far.
+            let end = item.pos + travel;
+            let lo = (item.pos.min(end) - half - 1.).floor().as_ivec3();
+            let hi = (item.pos.max(end) + half + 1.).floor().as_ivec3();
+            if tube.is_none() && !self.hull.any(lo, hi) {
+                item.pos = end;
                 continue;
             }
             let n = (travel.abs().max_element() / 0.9).ceil().max(1.);
