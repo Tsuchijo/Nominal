@@ -1,5 +1,7 @@
-//! What each kind of equipment has drawn lately, for the graph on the reactor screen.
+//! What each kind of equipment has drawn lately, for the graph on the reactor screen, and
+//! how fast fuel burns, for the screen at the engine.
 use crate::{
+    modules::{Stat, System},
     ship::{Device, Ship},
     sim::DT,
 };
@@ -10,6 +12,18 @@ pub const KINDS: [&str; 8] = ["DRIVE", "WEAPONS", "THRUSTERS", "LIGHTS", "LIFE",
 pub const SPAN: usize = 60;
 /// Megawatts of every kind.
 pub type Draw = [f32; KINDS.len()];
+/// What burns fuel, each with its place in KINDS for the color.
+pub const BURNERS: [(&str, usize); 4] = [("ENGINES", 0), ("THRUSTERS", 2), ("EVAPORATOR", 5), ("LIFE SUPP", 4)];
+/// Seconds over which the burn rate settles, so that it can be read.
+const SETTLE: f32 = 0.5;
+fn burner(system: System) -> usize {
+    match system {
+        System::Engine => 0,
+        System::Rcs => 1,
+        System::Evaporator => 2,
+        _ => 3,
+    }
+}
 #[derive(Default)]
 pub struct Meter {
     /// The screen shows the graph instead of the circuits.
@@ -18,6 +32,10 @@ pub struct Meter {
     pub past: VecDeque<Draw>,
     sum: Draw,
     ticks: u32,
+    /// Kilograms a second for each of BURNERS.
+    pub burn: [f32; BURNERS.len()],
+    /// Tonnes since the last tick.
+    sips: [f32; BURNERS.len()],
 }
 impl Device {
     /// Its place in KINDS.
@@ -44,10 +62,27 @@ impl Ship {
         }
         all
     }
+    /// Fuel that pod `i` took.
+    pub(crate) fn sip(&mut self, i: usize, tonnes: f32) {
+        self.meter.sips[burner(self.pods[i].system)] += tonnes;
+    }
+    /// The most that each of BURNERS takes, in kilograms a second. Life support has no limit
+    /// of its own.
+    pub fn full_burn(&self) -> [f32; BURNERS.len()] {
+        let mut all = [0.; BURNERS.len()];
+        for p in self.pods.iter().filter(|p| p.connected) {
+            let boost = p.system == System::Engine && self.live_at(Device::Boost, p.spec.id);
+            all[burner(p.system)] += p.stats.get(Stat::Burn) * if boost { crate::systems::BOOST } else { 1. };
+        }
+        all
+    }
     /// One tick, after the load is known.
     pub(crate) fn step_meter(&mut self) {
         let now = self.drawn();
         let m = &mut self.meter;
+        for (burn, sip) in m.burn.iter_mut().zip(std::mem::take(&mut m.sips)) {
+            *burn += (sip * 1000. / DT - *burn) * DT / SETTLE;
+        }
         for (sum, mw) in m.sum.iter_mut().zip(now) {
             *sum += mw;
         }
