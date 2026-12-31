@@ -1622,7 +1622,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let low = p < 0.15;
                 h.line(2, 51, if low { 2 } else { 4 }, &format!(" AIR {p:.2} ATM   {} % ", s.air_share(p)));
             }
-            if s.crew.suited {
+            if s.synth() {
+                let (left, all) = (s.crew.charge, nominal::locker::CHARGE);
+                let filling = s.powered();
+                if left < all || !filling {
+                    let t = left.ceil() as u32;
+                    let style = if filling { 3 } else if left <= nominal::locker::RESERVE { 2 } else { 4 };
+                    let more = if filling { "  CHARGING " } else { "" };
+                    h.line(2, 47, style, &format!(" BATTERY {}:{:02} {more}", t / 60, t % 60));
+                }
+            } else if s.crew.suited {
                 let t = s.crew.tank.ceil() as u32;
                 let low = s.crew.tank <= nominal::locker::RESERVE;
                 let filling = s.at_oxygen() && s.crew.tank < nominal::locker::TANK;
@@ -1965,7 +1974,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.bar(what, w.t / all, Some(all - w.t));
     }
     if let Some(left) = s.crew.left() {
-        let what = if s.breathable() || s.crew.suited && s.crew.tank > 0. {
+        let what = if s.synth() {
+            if s.crew.charge > 0. { "STARTING UP" } else { "NO POWER" }
+        } else if s.breathable() || s.crew.suited && s.crew.tank > 0. {
             "CATCHING YOUR BREATH"
         } else {
             "NO AIR"
@@ -2009,7 +2020,13 @@ fn body(h: &mut Hud, s: &Sim) {
         );
     }
     // paint.rs shows how each part is.
-    if b.bleed > 0.0004 {
+    if let Some(p) = b.mending {
+        h.line(2, 14, 3, &format!(" HEALING   /   {} ", p.name()));
+    } else if b.open.contains(&true) {
+        if s.timer % 0.6 < 0.4 {
+            h.line(2, 14, 2, " HEAVY BLEEDING   /   USE A MEDKIT ");
+        }
+    } else if b.bleed > 0.0004 {
         h.line(2, 14, 2, " BLEEDING   /   USE A MEDKIT ");
     }
     let load = c.load;
@@ -2059,7 +2076,7 @@ fn wardrobe(h: &mut Hud, s: &Sim) {
         h.line(6, 18 + 3 * k, 4, &format!(" {}   {name:<8}", k + 1));
         h.line(20, 18 + 3 * k, 3, &format!(" {now:<7}"));
     }
-    h.center(53, 4, " 1 TO 5   CHANGE       MOUSE   TURN       F   DONE ");
+    h.center(53, 4, " 1 TO 6   CHANGE       MOUSE   TURN       F   DONE ");
 }
 /// The names of people close by, who there is to talk to, and what they say.
 fn people(h: &mut Hud, s: &Sim) {

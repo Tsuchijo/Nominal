@@ -1208,6 +1208,7 @@ impl ApplicationHandler for Client {
                                     K::Digit4 => Action::Draw(4),
                                     K::Digit5 => Action::Draw(5),
                                     K::Digit6 => Action::Draw(6),
+                                    K::Digit7 if s.mirror.is_some() => Action::Draw(7),
                                     _ => return,
                                 };
                                 // On foot these wait for what the finger does.

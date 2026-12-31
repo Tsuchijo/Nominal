@@ -363,13 +363,13 @@ impl Sim {
     }
     pub fn patient(&self) -> Option<usize> {
         let d = self.basis()[0];
-        let mate = self.mate.as_ref().filter(|m| !m.crew.health.whole());
+        let mate = self.mate.as_ref().filter(|m| m.crew.health.treatable());
         let near = mate.and_then(|m| {
             let (_, f) = self.folk().into_iter().find(|f| f.0 == m.id)?;
-            f.meet(self.pos, self.pos + d * 60., 4.)?;
+            f.meet(self.pos, self.pos + d * 60., 4., |_| true)?;
             Some(m.id)
         });
-        near.or((!self.crew.health.whole()).then_some(self.id))
+        near.or(self.crew.health.treatable().then_some(self.id))
     }
 }
 /// Damage of the heavier things that fly about, and what to call them.

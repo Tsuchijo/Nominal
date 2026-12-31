@@ -152,6 +152,8 @@ pub enum System {
     Crafter,
     /// Where the repair bots live. See bots.rs.
     RepairStation,
+    /// A surgeon in the wall. See medbay.rs.
+    Medbay,
     /// Shows what is aboard, and what should be. See depot.rs.
     Depot,
     /// A power port on an inner wall, for tools and devices.
@@ -199,7 +201,7 @@ impl System {
         match self {
             System::Helm | System::Arm | System::ArmStation => 1,
             System::WeaponsStation => 4,
-            System::DroneStation | System::RepairStation | System::Crafter | System::Depot => 2,
+            System::DroneStation | System::RepairStation | System::Crafter | System::Depot | System::Medbay => 2,
             // As many as the desk has screens for.
             System::DroneBay => crate::camera::MOST,
             System::Reactor => 3,
@@ -687,12 +689,13 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 39] = [
+pub const FIXTURES: [&str; 40] = [
     "crafter arm",
     "bay crafter arm",
     "reactor unit",
     "life unit",
     "repair station",
+    "medbay",
     "depot",
     "suit lockers",
     "weapons station",

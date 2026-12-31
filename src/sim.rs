@@ -170,6 +170,10 @@ pub struct Sim {
     pub coolant: f32,
     pub rejecting: f32,
     pub items: Vec<crate::items::Item>,
+    /// Arms and legs that came off somebody.
+    pub limbs: Vec<crate::limbs::Limb>,
+    /// Whom the surgeons in the walls are at work on.
+    pub care: Vec<crate::medbay::Care>,
     /// Emergency life support on the walls.
     pub units: Vec<crate::backup::Unit>,
     /// What the sensor station is showing.
@@ -382,6 +386,8 @@ impl Sim {
             coolant: 20.,
             rejecting: 0.,
             items: Vec::new(),
+            limbs: Vec::new(),
+            care: Vec::new(),
             units: Vec::new(),
             nav: Default::default(),
             keys: Default::default(),
@@ -1212,6 +1218,7 @@ impl Sim {
             }
             s.settle_body();
         });
+        self.step_medbay();
         self.idle_drones();
         self.step_foes(&motion);
         self.report();
@@ -1470,6 +1477,7 @@ impl Sim {
         self.step_arm();
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);
+        self.step_limbs(&motion);
         self.step_foam(&motion);
         motion
     }
@@ -1500,6 +1508,7 @@ impl Sim {
         self.carry_pieces();
         let motion = self.flight.since(before.0, before.1, before.2);
         self.step_items(&motion);
+        self.step_limbs(&motion);
         self.step_foam(&motion);
         motion
     }

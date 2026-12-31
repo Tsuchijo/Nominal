@@ -211,7 +211,12 @@ A locked door has an orange strip instead of a mint one. It opens with G for the
 - **Cut its power.** A lock lets go when the rooms on both sides have none.
 - **Take the doors over.** Click TAKE OVER twice at the ship's own sensor station. They then open for you, and the locked ones no longer open for its crew.
 
-The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: the color and shade of your fur, your hair, your eyes and your suit. The game remembers it.
+The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: a fox, a cat or a synth, the color and shade of your fur or scales, your hair or crest, your eyes or screen, and your suit. A synth can also pick the metal of its skull. The game remembers it.
+
+A SYNTH is a lizard that is partly machine, with screens for eyes on both sides of its head and a band that joins them. It plays by other rules:
+
+- It does not breathe. It runs on a battery of five minutes, shown on the visor, that charges in about 20 seconds in any room with power, and beside an oxygen station that has some. It only runs down away from your ship: outside, and aboard others without power. Empty, it has 30 seconds left.
+- Open space hurts it as much as anybody, so it needs a suit out there. The suit leaves its head free, and does not protect it from bullets. A suit from any rack will do.
 
 Ships saved with the older one-tile bridge still load and fly. They have no radar and look out through their own screen, so they need no cameras. Ships saved with a command deck before there were cameras need at least one added in the yard before they can fly.
 
@@ -256,7 +261,11 @@ The battery lasts 15 minutes, and charges in one in the cradle while the bay has
 
 REPAIR BOTS is a station that goes on a wall of a plain room, under INSIDE in the yard. All example ships but the RAIDER come with one. Three small bots live in it. They come out by themselves when the ship is damaged. Leaks come first: a bot takes a foam canister off a shelf and seals them, and none of them welds until that is done. Without foam they weld right away. Then they weld with hull plates, wiring before the rest, and take away foam that is no longer needed. What is left goes back on a shelf. They open doors on their way and shut them again. They listen to the wireless ROUTER on top of their station, which does not take much damage. Without it they are offline and stay where they are, until somebody mends it with the REPAIR TOOL.
 
-Touch a row of the screen to change a setting: whether they come out by themselves, seal leaks, weld, do wires first and go into rooms without air, and how many canisters and plates they leave on the shelves for you. With CRAFT FOR DEPOT allowed they keep up the stock that the depot asks for, of anything a crafter can make. It is off to begin with, and the depot has the same switch. They have a crafter in a room make what is missing and carry it over, as long as there is metal and ice in it and room on the shelves. If it runs out, one bot at a time goes through the bay lock into the hangar and brings metal or ice cubes from the pens, the compactor or a shelf to the nearest crafter. Gold and crates stay where they are. Without a crafter in a room they use the one in the hangar. AIRLESS ROOMS has to be on for this. The yellow row calls them back or sends them out by hand. Below that is what each one is doing and what is left in store. They never open a door between air and open space. They go through a door with a yellow light, but not from a room with air through one with a red light. Instead one bot at a time leaves through an airlock and mends the room from outside. Only on a ship without an airlock that works do they use such a door, and only if nobody is in the rooms on this side of it. Next to a leak they shut each door behind them right away. On the way to a hangar they shut the bay lock, pump it out and fill it again, and wait while somebody is in it. They stay out of airlocks that are pumped out or open. AIRLESS ROOMS has to be on for trips outside as well. A room that is gone altogether is up to you. Without power at the station they stop where they are.
+Touch a row of the screen to change a setting: whether they come out by themselves, seal leaks, weld, do wires first and go into rooms without air, and how many canisters and plates they leave on the shelves for you. With CRAFT FOR DEPOT allowed they keep up the stock that the depot asks for, of anything a crafter can make. It is off to begin with, and the depot has the same switch. They have a crafter in a room make what is missing and carry it over, as long as there is metal and ice in it and room on the shelves. If it runs out, one bot at a time goes through the bay lock into the hangar and brings metal or ice cubes from the pens, the compactor or a shelf to the nearest crafter. Gold and crates stay where they are. Without a crafter in a room they use the one in the hangar. AIRLESS ROOMS has to be on for this. The yellow row calls them back or sends them out by hand. Below that is what each one is doing and what is left in store. They never open a door between air and open space. They go through a door with a yellow light, but not from a room with air through one with a red light. Instead they go outside and mend the room from there.
+
+On an outside wall each bay of the station has a FLAP behind it, in an orange frame on the hull. A bot leaves through that, without losing any air or keeping an airlock busy, so all three can be outside at once. It holds on to the hull with magnets and drags its foam or plate behind it. That way they also mend what cannot be reached from a room, such as engines, thrusters and the outside of a hangar. All example ships with a station have flaps. In the yard, put the station on a wall with nothing but space behind it.
+
+Without flaps, one bot at a time takes an airlock. Only on a ship without flaps and without an airlock that works do they use such a door, and only if nobody is in the rooms on this side of it. Next to a leak they shut each door behind them right away. On the way to a hangar they shut the bay lock, pump it out and fill it again, and wait while somebody is in it. They stay out of airlocks that are pumped out or open. AIRLESS ROOMS has to be on for trips outside as well. A room that is gone altogether is up to you. Without power at the station they stop where they are.
 
 ### Spin
 
@@ -444,15 +453,17 @@ Deliveries come from the board, and are a box on the map. Chart a course to it. 
 
 ### Wounds
 
-Everything that flies through a ship can hit you, on whatever part of your body is in the way. A figure at the top left of the visor shows how each part is doing: it fills up with what is left, a cross means that the part is of no use, and it flashes when it is hit. The figure is there while anything is wrong with you and outside, and fades away a few seconds after all is well.
+Everything that flies through a ship can hit you, on whatever part of your body is in the way. A figure at the top left of the visor shows how each part is doing: it fills up with what is left, a cross means that the part is of no use, a stump that it is gone, and it flashes when it is hit. Wounds show on everybody's body too. The figure is there while anything is wrong with you and outside, and fades away a few seconds after all is well.
 
 | | |
 | --- | --- |
 | Head, torso | At nothing left, you die |
-| Arms | One gone: slower to reload, a shaky aim. Both gone: no tools |
+| Arms | One of no use: slower to reload, a shaky aim. Both: no tools |
 | Legs | Slower on your feet in spin gravity |
+| Lost arms and legs | At nothing left, a hit blows an arm or a leg off. It bleeds heavily and kills in about a minute, and only a MEDKIT stops that. The station gives you a new one |
 | Bleeding | Drains the torso until it stops or a MEDKIT stops it |
 | Open space | Kills in about 20 seconds without a suit, however much oxygen you have |
+| No power | Only for a synth: 30 seconds after its battery is empty, away from your ship |
 | No oxygen | A suit has four minutes. EMERGENCY OXYGEN gives two more in thin air, but it is no suit |
 | Gunfire | A suit stops half of what a pistol or a shotgun does, and its helmet more. It is no help against ship guns, splinters or the beam |
 | Heat | A burning or overheated room burns you, less so in a suit |
@@ -460,6 +471,8 @@ Everything that flies through a ship can hit you, on whatever part of your body 
 | G force | More than 4 g for long darkens your view, then knocks you out, then kills. Ease off in time |
 
 Click with a MEDKIT in hand to patch yourself up, or look at your friend to patch them up. The station's deck heals you for free.
+
+A MEDBAY is a surgeon built into the wall of a room. Stand in front of it: it stops all bleeding at once, then heals one part of the body at a time, the head and the torso first. The figure on your visor shows which. It needs power, and it cannot bring back a lost arm or leg.
 
 ### Fire
 

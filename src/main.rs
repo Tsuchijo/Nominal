@@ -58,6 +58,10 @@ struct Game {
     streaks: Vec<[f32; 4]>,
     /// How everybody moves along, by their number.
     gaits: std::collections::HashMap<usize, Gait>,
+    /// Where the tools of the surgeons are.
+    tools: std::collections::HashMap<(usize, usize), Vec3>,
+    /// What everybody that was seen wears, for arms and legs that came off them.
+    coats: std::collections::HashMap<usize, (Livery, u32, u8)>,
     /// Stand-ins for the people who are there, in test pictures.
     lineup: Vec<Posed>,
     /// The style of each piece of wreckage, by its number, from the ship it was part of.
@@ -101,6 +105,8 @@ const HANDLE_ROWS: usize = FOLK_AT + FOLK * FOLK_ROWS;
 const FOLK_ROWS: usize = 7 + 3 * figure::COUNT;
 /// How far somebody in a seat turns their head at most, in radians.
 const NECK: f32 = 1.4;
+/// Lost arms and legs that are drawn at once.
+const STRAYS: usize = 4;
 const SEEN: f32 = 220.;
 /// Seconds that a switch takes to go over.
 const THROW: f32 = 0.16;
@@ -301,8 +307,12 @@ struct Posed {
     grain: i32,
     fur: u32,
     eyes: u32,
+    /// The metal of the skull of a synth.
+    skull: u32,
     /// On their tag, if they have one.
     name: &'static str,
+    /// Nothing but this arm or leg, with its middle here.
+    stray: Option<(nominal::body::Part, Vec3, glam::Quat)>,
 }
 /// A tool in somebody's hand: the middle of its model, its size and where it begins, and
 /// what each hand has hold of.
@@ -421,6 +431,7 @@ impl Game {
         all.sort_by(|a, b| far(a).total_cmp(&far(b)));
         all.truncate(PEOPLE);
         if self.lineup.is_empty() {
+            all.extend(self.strays());
             let mut suits = self.hung();
             suits.sort_by(|a, b| far(a).total_cmp(&far(b)));
             suits.truncate(FOLK - all.len());
@@ -433,40 +444,77 @@ impl Game {
             // Arms are the last four. One that has nothing to do is not in view.
             let skip = if p.arms { parts.len() - 4 } else { 0 };
             let busy = |k: usize| !p.arms || p.act.sit.is_some() || p.act.grip[k % 2].is_some();
-            let parts: Vec<_> = parts[skip..].iter().enumerate().filter(|(k, _)| busy(*k)).map(|(_, p)| *p).collect();
+            let there = |k: usize| busy(k) && !figure::missing(k + skip, &p.act);
+            let hurt = |k: usize| match p.act.wounds[figure::wounded(k)] {
+                w if w >= 1. && k > 2 => 15.,
+                w if w < 0.08 => 0.,
+                w => (w * 13.).round(),
+            };
+            let whole = parts[skip..].iter().enumerate().filter(|(k, _)| there(*k)).map(|(k, p)| (*p, hurt(k + skip)));
+            let parts: Vec<_> = match p.stray {
+                Some((part, at, turn)) => {
+                    use nominal::body::Part::{LeftArm, LeftLeg, RightArm};
+                    let (arm, left) = (matches!(part, LeftArm | RightArm), matches!(part, LeftArm | LeftLeg));
+                    let all = figure::stray(arm, left, at, turn, p.act.suited, p.grain, p.act.hair / figure::CAT);
+                    all.into_iter().enumerate().map(|(k, p)| (p, if k == 0 { 14. } else { 3. })).collect()
+                }
+                None => whole.collect(),
+            };
             let first = figure::first(p.grain);
             let smooth = p.grain == figure::SMOOTH;
             let fine = if smooth { figure::FINE } else { p.grain } as f32;
-            let middle = p.frame.eye + p.frame.trunk * Vec3::NEG_Y * 10.;
+            let middle = p.stray.map_or(p.frame.eye + p.frame.trunk * Vec3::NEG_Y * 10., |s| s.1);
             let mut round: f32 = 0.;
-            for (k, &(at, turn, size, offset, grain)) in parts.iter().enumerate() {
+            for (k, &((at, turn, size, offset, grain), hurt)) in parts.iter().enumerate() {
                 let half = size.as_vec3().length() * 0.5 / if smooth { fine } else { grain as f32 };
                 round = round.max(at.distance(middle) + half);
                 put(7 + 3 * k, at.extend(((first + offset) / 4) as f32));
                 put(8 + 3 * k, turn.into());
                 // 1 is for smooth ones, and more for voxels of another size.
                 let kind = if smooth { 1. } else if grain != p.grain { grain as f32 } else { 0. };
-                put(9 + 3 * k, size.as_vec3().extend(kind));
+                put(9 + 3 * k, size.as_vec3().extend(kind + 100. * hurt));
             }
             // The part after the point is how far the mouth is open.
-            let suited = p.act.suited && !p.arms;
+            let suited = p.act.suited && !p.arms && p.stray.is_none();
             let visor = suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
-            let count = parts.len() as f32 + 0.9 * p.act.shut;
-            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes) as f32, visor, fine));
+            // All the way is for somebody who is out, which the screen of a synth shows.
+            let out = p.act.limp && p.act.shut >= 1.;
+            let count = parts.len() as f32 + 0.9 * p.act.shut + if out { 0.09 } else { 0. };
+            let kin = p.act.hair / figure::CAT;
+            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * kin as u32 + 16384 * p.skull) as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             put(2, (p.frame.eye + p.head * ball).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
             put(3, ahead.extend(p.act.mood));
             // No face or badge goes with arms alone, so those are put out of sight.
-            let face = p.frame.eye + Vec3::Y * if p.arms { 1e4 } else { 0. };
+            let face = p.frame.eye + Vec3::Y * if p.arms || p.stray.is_some() { 1e4 } else { 0. };
             put(4, face.extend(p.name.len().min(16) as f32));
-            put(6, p.act.gaze.extend((p.act.hair == figure::EMPTY) as u8 as f32));
+            put(6, p.act.gaze.extend((p.act.hair % figure::CAT == figure::EMPTY) as u8 as f32));
             for (k, b) in p.name.bytes().take(16).enumerate() {
                 a[5][k / 4] |= (b.to_ascii_uppercase() as u32) << (8 * (k % 4));
             }
         }
+    }
+    /// The nearest arms and legs that came off somebody.
+    fn strays(&self) -> Vec<Posed> {
+        let s = &self.sim;
+        let links = s.links();
+        let far = s.others().filter_map(|o| Some((links.iter().find(|l| l.0 == o.slot).map(|l| l.1)?, &o.limbs)));
+        let far = far.flat_map(|(l, all)| all.iter().map(move |b| (b, l.back(b.pos), (l.turn.inverse() * b.rotation).normalize())));
+        let mut all: Vec<_> = s.limbs.iter().map(|b| (b, b.pos, b.rotation)).chain(far).collect();
+        let eye = s.eye().0;
+        all.retain(|b| b.1.distance(eye) < 500.);
+        all.sort_by(|a, b| a.1.distance(eye).total_cmp(&b.1.distance(eye)));
+        all.truncate(STRAYS);
+        let one = |(b, at, turn): (&nominal::limbs::Limb, Vec3, glam::Quat)| {
+            let (livery, fur, hair) = *self.coats.get(&b.who)?;
+            let act = Act { suited: b.suited, limp: true, hair, ..Default::default() };
+            let frame = nominal::body::Frame { eye: at, trunk: turn, legs: turn };
+            Some(Posed { arms: false, frame, head: turn, act, livery, grain: figure::grain(), fur, eyes: 0, skull: 0, name: "", stray: Some((b.part, at, turn)) })
+        };
+        all.into_iter().filter_map(one).collect()
     }
     /// Suits that nobody wears, on their racks nearby.
     fn hung(&self) -> Vec<Posed> {
@@ -477,7 +525,8 @@ impl Game {
             let own = nominal::body::Frame { trunk: rack.turn, legs: rack.turn, ..own };
             let frame = link.map_or(own, |l| own.moved(l, true));
             let livery = Livery::Crew(suit.color);
-            Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, name: "" }
+            let act = Act { hair: figure::EMPTY + if suit.synth { figure::SYNTH } else { 0 }, ..act };
+            Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, skull: 0, name: "", stray: None }
         };
         let mut out = Vec::new();
         let ships = std::iter::once((None, &s.ship, &s.hull));
@@ -506,6 +555,7 @@ impl Game {
         let s = &self.sim;
         let links = s.links();
         let mut gaits = std::collections::HashMap::new();
+        let mut coats = std::mem::take(&mut self.coats);
         let mut out = Vec::new();
         // Where the picture on the sensor station is taken from.
         let watched = s.nav_view().map(|w| w.0);
@@ -709,6 +759,9 @@ impl Game {
             };
             use nominal::body::Part::{LeftArm, LeftLeg, RightArm, RightLeg};
             let hurt = [RightArm, LeftArm, RightLeg, LeftLeg].map(bad);
+            use nominal::body::Part::{Head, Torso};
+            let wounds = [Head, Torso, RightArm, LeftArm, RightLeg, LeftLeg].map(|p| 1. - m.crew.health.part(p));
+            let gone = [wounds[2] >= 1., wounds[3] >= 1.];
             for k in 0..2 {
                 let down = -((g.stride + 0.5 * k as f32) * std::f32::consts::TAU).sin();
                 dip += 1.4 * hurt[2 + k] * down.max(0.) * (pace / 3.).min(1.);
@@ -763,7 +816,7 @@ impl Game {
             let hair = match (known, f) {
                 (Some(name), _) => figure::hair_of_name(name),
                 (_, Some(f)) => figure::hair_of(seed ^ f.uid.wrapping_mul(7919), m.id as u32),
-                _ => m.look.map_or(0, |l| l.hair),
+                _ => m.look.map_or(0, |l| l.style()),
             };
             // At a desk the eyes go from one thing to the next and the head comes after,
             // unless they really turn it.
@@ -801,6 +854,8 @@ impl Game {
                 c => c,
             };
             let mut grip = [None; 2];
+            // The left hand has to do for both.
+            let hold = if gone[0] { [None, hold[0]] } else { hold };
             for (k, (at, c)) in hold.into_iter().enumerate().filter_map(|(k, h)| Some((k, h?))) {
                 (grip[k], clasp[k]) = (Some((there(at), 1.)), round(c));
             }
@@ -909,8 +964,14 @@ impl Game {
                     grip[k] = Some((at, g.grasp[k]));
                 }
             }
+            for k in 0..2 {
+                if gone[k] {
+                    grip[k] = None;
+                }
+            }
             gaits.insert(m.id, g);
             let act = Act {
+                wounds,
                 gaze: pupils.extend(g.focus),
                 grip,
                 clasp,
@@ -936,12 +997,14 @@ impl Game {
             };
             let id = m.id as u32;
             let fur = match (known, f) {
-                _ if m.look.is_some() && f.is_none() => m.look.unwrap().fur as u32,
+                _ if m.look.is_some() && f.is_none() => m.look.unwrap().coat(),
                 (Some(name), _) => figure::fur_of_name(name),
                 (_, Some(f)) => figure::fur(seed ^ f.uid.wrapping_mul(7919), id),
                 _ => figure::fur_of_player(seed, id),
             };
+            coats.insert(m.id, (livery, fur, hair));
             let eyes = m.look.filter(|_| f.is_none()).map_or(0, |l| l.eyes as u32);
+            let skull = m.look.filter(|_| f.is_none()).map_or(0, |l| l.skull as u32);
             let name = match livery {
                 Livery::Staff => known.map_or_else(|| figure::stand_in(seed, id), figure::tag),
                 _ => "",
@@ -951,9 +1014,10 @@ impl Game {
             }
             // Nor does a picture with nothing else in it have to begin again for a blink.
             let act = if arms { Act { shut: 0., open: 0., gaze: Vec3::ZERO, ..act } } else { act };
-            out.push(Posed { arms, frame, head, act, livery, grain: figure::grain(), fur, eyes, name });
+            out.push(Posed { arms, frame, head, act, livery, grain: figure::grain(), fur, eyes, skull, name, stray: None });
         }
         self.gaits = gaits;
+        self.coats = coats;
         out
     }
     fn handles(&mut self, dt: Option<f32>) -> Vec<[u32; 4]> {
@@ -1007,7 +1071,10 @@ impl Game {
         }
         balls.retain(|(_, b)| b.plate.at.distance(eye) < SEEN);
         balls.truncate(2);
-        let fixed = sticks.len() + balls.len();
+        let mut arms = s.surgeon_arms();
+        arms.retain(|a| a.root.at.distance(eye) < SEEN);
+        arms.truncate(4);
+        let fixed = sticks.len() + balls.len() + arms.len();
         let mut tags = s.tags();
         // What is in view has the first places, and then whatever is nearest. Things out of
         // view still show in pictures of cameras.
@@ -1050,6 +1117,35 @@ impl Game {
             a[3] = turn.to_array().map(f32::to_bits);
         }
         self.balls = lie;
+        let mut tools = std::collections::HashMap::new();
+        for (i, a) in arms.iter().enumerate() {
+            let was = self.tools.get(&(a.pod, a.side)).copied().unwrap_or(a.tip);
+            let share = dt.map_or(1., |dt| 1. - (-5. * dt).exp());
+            let mut tip = was + (a.tip - was) * share;
+            if tip.distance(a.tip) < 0.02 {
+                tip = a.tip;
+            }
+            tools.insert((a.pod, a.side), tip);
+            // The tool points at what it is for, and hangs down at rest.
+            let (out, up) = (a.root.out(), a.root.up);
+            let way = if a.busy { out } else { (out * 0.3 - up).normalize() };
+            let wrist = tip - way * 3.2;
+            let reach = nominal::medbay::REACH;
+            let to = wrist - a.root.at;
+            let wrist = a.root.at + to.clamp_length_max(2. * reach - 0.5);
+            let to = wrist - a.root.at;
+            let half = to.length() * 0.5;
+            // Elbows go up and to the sides.
+            let bend = up + a.root.right * (a.side as f32 * 2. - 1.) * 0.8 + out * 0.5;
+            let bend = bend.reject_from(to.normalize_or(out)).normalize_or(up);
+            let elbow = a.root.at + to * 0.5 + bend * (reach * reach - half * half).max(0.).sqrt();
+            let row = &mut rows[1 + 6 * (near.len() + sticks.len() + balls.len() + i)..];
+            row[0] = a.root.at.extend(7.).to_array().map(f32::to_bits);
+            row[1] = elbow.extend(a.busy as u8 as f32).to_array().map(f32::to_bits);
+            row[2] = wrist.extend(0.).to_array().map(f32::to_bits);
+            row[3] = (wrist + way * 3.2).extend(0.).to_array().map(f32::to_bits);
+        }
+        self.tools = tools;
         let mut leaning = std::collections::HashMap::new();
         for (i, (slot, w)) in sticks.iter().enumerate() {
             let key = (*slot, w.pod, w.turns);
@@ -1992,6 +2088,8 @@ fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> 
         fx: Default::default(),
         streaks: Vec::new(),
         gaits: Default::default(),
+        coats: Default::default(),
+        tools: Default::default(),
         lineup: Vec::new(),
         styles: Default::default(),
         notes: Vec::new(),
@@ -2936,7 +3034,7 @@ fn figures_view(game: &mut Game, view: &str) {
         let act = Act { floor: act.sit.is_none().then_some(26.), ..act };
         let frame = Frame::new(eye, head, Posture::default());
         let name = if livery == Livery::Staff { "OYELARAN" } else { "" };
-        Posed { arms: false, frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, name }
+        Posed { arms: false, frame, head, act, livery, grain, fur: figure::TAWNY, eyes: 0, skull: 0, name, stray: None }
     };
     let plain = Act { time: 1., ..Default::default() };
     let suited = Act { suited: true, ..plain };
@@ -3062,6 +3160,33 @@ fn figures_view(game: &mut Game, view: &str) {
                 out.push(p);
             }
             (at, to) = (Vec3::new(32., -4., 88.), Vec3::new(32., -7.5, 48.));
+        }
+        // Cats of several colors from all sides, and one in a suit.
+        "figures-cat" | "figures-cat-face" | "figures-cat-moods" => {
+            for k in 0..5 {
+                let x = 8. + 12. * k as f32;
+                let toward = front - ((x - 32.) / 36.).atan();
+                let turn = match view {
+                    "figures-cat" => [toward, toward - 0.7, 1.6, 0.5, toward + 0.3][k],
+                    _ => toward + 0.25,
+                };
+                let act = Act { hair: figure::CAT + [7, 0, 7, 7, 3][k], suited: view == "figures-cat" && k == 4, ..plain };
+                let act = match (view, k) {
+                    ("figures-cat-moods", 1) => Act { open: 0.6, ..act },
+                    ("figures-cat-moods", 2) => Act { shut: 1., ..act },
+                    ("figures-cat-moods", 3) => Act { mood: 1., open: 0.3, ..act },
+                    ("figures-cat-moods", 4) => Act { mood: -1., open: 0.7, ..act },
+                    _ => act,
+                };
+                let mut p = stand(x, 48., turn, act, Livery::Crew(k as u8), figure::grain());
+                p.fur = [4, 10, 7, 16, 13][k];
+                p.eyes = [2, 0, 3, 3, 1][k];
+                out.push(p);
+            }
+            (at, to) = match view {
+                "figures-cat" => (Vec3::new(32., -4., 84.), Vec3::new(32., -9., 48.)),
+                _ => (Vec3::new(32., 1., 77.), Vec3::new(32., 0., 48.)),
+            };
         }
         // A jump from start to end, and somebody afloat, still and at speed.
         "figures-jump" => {
@@ -3988,7 +4113,7 @@ fn custom_view(
             if view != "wardrobe-aim" {
                 s.act(nominal::coop::Action::Interact);
                 assert!(s.mirror.is_some(), "a bunk");
-                let row = if view == "wardrobe" { 1 } else { 5 };
+                let row = if view == "wardrobe" { 2 } else { 6 };
                 s.act(nominal::coop::Action::Draw(row));
             }
         }
@@ -4456,7 +4581,7 @@ fn custom_view(
             }
             if view.ends_with("own") {
                 s.act(nominal::coop::Action::Wear([4, 2, 1, 0]));
-                s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100. });
+                s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100., synth: false });
             }
             if view.ends_with("use") {
                 let log = |s: &Sim, what| eprintln!("{what}: suited {} rack {:?} message {}", s.crew.suited, s.ship.pods[pod].suits[k], s.message);
