@@ -310,8 +310,7 @@ impl Sim {
         if let Some(to) = self.gate_ahead().filter(|_| job.run.warp) {
             return Some(Goal::Warp(to));
         }
-        if let Some(to) = job.run.dest {
-            let hop = *self.course(to).first()?;
+        if let Some(hop) = job.run.dest {
             let task = job.run.stops[hop].task;
             return Some(task.map_or(Goal::Stop(hop), |t| Goal::Site(t.0, t.1)));
         }
@@ -935,7 +934,7 @@ impl Sim {
                 if let Some(n) = crate::quest::find(id) {
                     if self.begin(n).is_some() && quests()[n].start.kind != Kind::Always {
                         let title = &quests()[n].title;
-                        self.inform(&format!("NEW TASK   /   {title}   /   SEE THE MAP PAGE"));
+                        self.inform(&format!("NEW TASK   /   {title}   /   SEE THE MAP"));
                     }
                 }
             }
@@ -1073,7 +1072,7 @@ impl Sim {
             let begun = self.story().and_then(|s| s.begun.get(n).copied());
             let again = q.start.repeat || begun.unwrap_or(0) == 0;
             if again && self.holding(kind) && self.begin(n).is_some() {
-                self.inform(&format!("NEW TASK   /   {}   /   SEE THE MAP PAGE", q.title));
+                self.inform(&format!("NEW TASK   /   {}   /   SEE THE MAP", q.title));
             }
         }
     }
@@ -1134,7 +1133,7 @@ impl Sim {
             }
         });
     }
-    /// The task that the course leads to, or else the newest one that is not only about
+    /// The task that they go to next, or else the newest one that is not only about
     /// what is right here.
     pub fn chosen_task(&self) -> Option<u32> {
         let (run, story) = self.run().zip(self.story())?;

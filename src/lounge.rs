@@ -2,7 +2,6 @@
 //! strap into while the ship maneuvers. Two screens side by side can be used as one.
 use crate::{
     camera::{Desk, Feed, Monitor, SCREENS},
-    modules::System,
     sensors::Page,
     ship::Role,
     sim::{Mode, Sim, Tool, RADIUS},
@@ -94,21 +93,6 @@ impl Sim {
             _ => None,
         })
         .collect()
-    }
-    /// Whether a page is on the glass of the station, or on any wall of the ship.
-    pub(crate) fn page_open(&self, page: Page) -> bool {
-        let rooms = self.ship.pods.iter().enumerate();
-        let mut rooms = rooms.filter(|(_, p)| p.system == System::Viewing);
-        self.nav.page == page || {
-            let all = self.feeds(Desk::Viewing);
-            rooms.any(|(i, p)| {
-                self.wall_screens(i).iter().any(|s| {
-                    let n = p.walls.feed[2 * s.wall + s.half] as usize;
-                    let n = n.checked_rem(all.len());
-                    n.is_some_and(|n| all[n] == Feed::Page(page))
-                })
-            })
-        }
     }
     /// The screen in the middle of the view, by its number.
     pub fn aimed_screen(&self) -> Option<usize> {

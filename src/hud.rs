@@ -10,27 +10,23 @@ use nominal::{
 /// The letters, which come after all text: 128 of 32 x 32 bytes, with the distance to
 /// the outline. packaging/font.py makes them.
 pub const FONT: &[u8; 128 * 1024] = include_bytes!("font.bin");
-/// 256 words left free, visor text, six screens, labels, then the picture on the sensor station.
-/// If any of its pages are on the walls of a viewing room, all four follow.
-pub const WORDS: usize = RADAR + crate::radar::PICTURE;
-/// Words with a copy of each page, and one of those: text, then its picture.
+/// 256 words left free, visor text, six screens and labels.
+pub const WORDS: usize = LABELS + LABEL * nominal::camera::SCREENS;
+/// The same with all pages of the sensor station, for the walls of a viewing room, and
+/// everything after those.
 pub const MOST: usize = PRESS + 768;
 /// The panel of the repair bots, a page after all others.
-pub const BOTS: usize = WORDS + 4 * PAGE;
+pub const BOTS: usize = WORDS + 4 * 768;
 /// And that of the depot.
 pub const DEPOT: usize = BOTS + 768;
 /// The small screens of the crafter and the compactor use a corner of theirs.
 pub const CRAFT: usize = DEPOT + 768;
 pub const PRESS: usize = CRAFT + 768;
-const PAGE: usize = 768 + crate::radar::PICTURE;
-/// Text on the sensor station.
-const GLASS: usize = 5856 + crate::radar::ID * 768;
 /// A line of text along the top of each screen at the helm.
 const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
 // The shaders have the same numbers, and FONT in letters.wgsl comes after the last page.
-const _: () = assert!(RADAR == 10744 && WORDS == 66040 && PAGE == 56064 && BOTS == 290296 && DEPOT == 291064 && MOST == 293368);
-const RADAR: usize = LABELS + LABEL * nominal::camera::SCREENS;
+const _: () = assert!(WORDS == 10744 && BOTS == 13816 && DEPOT == 14584 && MOST == 16888);
 pub enum Kind {
     /// On a room of the plans.
     Room,
@@ -132,9 +128,6 @@ impl Hud {
     fn center(&mut self, y: usize, c: u32, t: &str) {
         self.line(100usize.saturating_sub(t.len()) / 2, y, c, t)
     }
-    pub fn picture(&mut self) -> &mut [u32] {
-        &mut self.grid[RADAR..]
-    }
     fn label(&mut self, screen: usize, style: u32, text: &str) {
         for (k, c) in text.bytes().take(LABEL).enumerate() {
             self.grid[LABELS + screen * LABEL + k] = c as u32 + style * 256;
@@ -154,6 +147,34 @@ impl Hud {
             .enumerate()
         {
             self.grid[5856 + id * 768 + 32 * row + k] = c as u32 + style * 256;
+        }
+    }
+}
+/// The sensor station in letters alone, for the classic look.
+fn pages(h: &mut Hud, s: &Sim, page: nominal::sensors::Page, at: usize) {
+    use nominal::sensors::{Page, PAGES};
+    if crate::styles::styled() || !s.nav_lit() {
+        return;
+    }
+    let mut all: Vec<(u32, String)> = vec![(3, PAGES[page as usize].1.into())];
+    match page {
+        Page::System | Page::Sector => {
+            if let Some(r) = s.run() {
+                all.push((1, r.systems[r.here].name.into()));
+                let next = r.dest.filter(|_| page == Page::System).map(|k| r.title(k));
+                let bound = r.bound.filter(|_| page == Page::Sector).map(|k| r.systems[k].name.into());
+                all.extend(next.or(bound).map(|n: String| (4, format!("NEXT  {n}"))));
+            }
+        }
+        Page::Tactical => {
+            let near = s.contacts().into_iter().filter(|_| s.sensing()).take(9);
+            all.extend(near.map(|b| (if Some(b.target) == s.lock { 3 } else { 1 }, format!("{:18.18}{:7.0} M", b.name, b.range))));
+        }
+        Page::Life => all.extend(s.valves().iter().take(9).map(|v| (1, format!("{:18.18}{:9.2}", s.room_name(v.pod), v.air)))),
+    }
+    for (k, (style, text)) in all.iter().enumerate() {
+        for (n, c) in text.bytes().chain(std::iter::repeat(b' ')).take(30).enumerate() {
+            h.grid[at + 32 * (2 * k + 1) + 1 + n] = c as u32 + style * 256;
         }
     }
 }
@@ -238,7 +259,7 @@ fn pause(h: &mut Hud, s: &Sim, notes: &[(u32, String)]) {
             &[]
         } else {
             &[
-                "CHART A COURSE, BOARD YOUR SHIP, AND FLY INTO THE EXIT RING WITH EVERYONE SEATED",
+                "BOARD YOUR SHIP, PICK THE NEXT PLACE ON THE MAP, AND FLY INTO THE EXIT RING WITH EVERYONE SEATED",
                 "CUT THE WRECK OR ROCK UP, BRING THE CHUNKS IN, AND BREAK THEM DOWN IN THE HANGAR",
                 "FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER",
                 "A BOUNTY PAYS ONCE THE CREW IS BEATEN: SHOOT THEM OUT, OR BOARD THEM",
@@ -1133,17 +1154,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     }
     station(&mut h, s);
     if grid.pods.iter().any(|p| p.mount.nav.is_some()) {
+        // The main look has pictures there. See chart.rs.
         for page in s.wall_pages() {
             h.grid.resize(MOST, 0);
-            crate::radar::draw(&mut h, s, page);
-            crate::glass::plain(&mut h, s, page);
-            let at = WORDS + page as usize * PAGE;
-            for (from, to, n) in [(GLASS, at, 768), (RADAR, at + 768, PAGE - 768)] {
-                h.grid.copy_within(from..from + n, to);
-                h.grid[from..from + n].fill(0);
-            }
+            pages(&mut h, s, page, WORDS + page as usize * 768);
         }
-        crate::radar::draw(&mut h, s, s.nav.page);
+        pages(&mut h, s, s.nav.page, 5856 + 4 * 768);
     }
     if let Some(e) = editor {
         match e.first {
@@ -1188,14 +1204,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         range(&mut h, r);
     }
     h.grid[256] = 1;
-    if s.onlooking() || s.pointing().is_some() {
+    if s.onlooking() {
         let (eye, turn) = s.eye();
         h.grid[256] = 2;
         let at = crate::radar::project(s.lens(), turn, s.onlook_aim() - eye).map(place);
         h.aim = Some(at.map_or([-1.; 2], |p| [p.x / 100., p.y / 56.]));
     }
-    // At the sensor station nothing goes over the tabs on its glass.
-    if s.design.is_some() && !s.on_station_deck() && s.pointing().is_none() {
+    if s.design.is_some() && !s.on_station_deck() {
         let glass = on_glass(s);
         if !glass {
             h.line(2, 4, if warm { 2 } else { 4 }, &format!("{service} "));
@@ -1567,8 +1582,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     18 if deck => " SELL WHAT IS IN THE BAY ",
                     16 | 27 if deck => " STATION STAFF ONLY ",
                     15 => " TAKE HELM ",
-                    26 if s.radar_aim().is_some() => " LOCK ON ",
-                    26 if s.nav_aim().is_some() => " TOUCH SCREEN ",
+                    26 => " TAKE THE SENSORS ",
                     16 | 17 => " TOUCH CIRCUIT ",
                     _ if s.point().is_some_and(|p| s.panel_at(p.0, p.1).is_some_and(|q| q.wide < 32.)) => "",
                     27 if s.point().is_some_and(|p| s.bot_panel(p.1).is_some()) => " TOUCH SETTING ",
@@ -1819,39 +1833,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.center(48, 2, " FULL REACH   /   FLY THE SHIP CLOSER ");
             }
         }
-        Mode::Console(Role::Nav) => {
-            h.center(
-                53,
-                3,
-                if s.nav.page == nominal::sensors::Page::Radar && s.nav.close {
-                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT LINE    1 TO 5 PAGES    F RELEASE "
-                } else if s.nav.page == nominal::sensors::Page::Radar {
-                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT CONTACT    1 TO 5 PAGES    F RELEASE "
-                } else if s.nav.page == nominal::sensors::Page::Rooms {
-                    " DRAG TURN    ALT LOOK    SPACE / C ZOOM    T NEXT ROOM    1 TO 5 PAGES    F RELEASE "
-                } else if s.nav.page == nominal::sensors::Page::Comms && s.call().is_some() {
-                    " 1 TO 4 OR CLICK   ANSWER    F RELEASE "
-                } else {
-                    " ALT LOOK AROUND    1 TO 5 PAGES    T NEXT    F RELEASE "
-                },
-            );
-            use nominal::sensors::Key;
-            match s.nav_aim() {
-                Some(Key::Room(r)) => h.center(50, 4, &format!(" {} ", s.room_name(r))),
-                Some(Key::Pick(i)) if s.door().is_some_and(|w| w.hatch == i) => {
-                    let act = if s.hatches[i].closing { "OPEN" } else { "SHUT" };
-                    h.center(50, 4, &format!(" {act} THIS DOOR "))
-                }
-                Some(Key::Pick(_)) => h.center(50, 4, " CHOOSE DOOR "),
-                _ => {}
-            }
-            if let Some(w) = s.aimed_handle() {
-                h.center(50, 4, &format!(" PRESS {} ", w.label));
-            } else if s.aimed_ball() {
-                h.center(50, 4, " HOLD CLICK AND ROLL ");
-            }
-            lock_line(&mut h, s);
-        }
+        // The whole window is its screen. See chart.rs.
+        Mode::Console(Role::Nav) => {}
         _ => {
             let locked = s.locked().filter(|_| s.sensing());
             let over = locked.map_or("THE STARS", |b| b.name);
@@ -2148,12 +2131,12 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     let bank = format!(" BANK {:.0} CR ", j.bank);
     h.line(98 - bank.len(), 8, 4, &bank);
     // A long one goes over several lines.
-    for (k, l) in s.task().iter().filter(|_| s.pointing().is_none()).flat_map(|t| wrap(t, 48)).enumerate() {
+    for (k, l) in s.task().iter().flat_map(|t| wrap(t, 48)).enumerate() {
         h.line(2, 8 + 2 * k, 3, &format!(" {l} "));
     }
     if let Some(who) = s.caller().filter(|_| s.call().is_some_and(|c| !c.open)) {
         if s.timer % 0.8 < 0.55 && s.mode != Mode::Console(Role::Nav) {
-            h.center(39, 2, &format!(" CALL FROM {who}   /   SEE COMM "));
+            h.center(39, 2, &format!(" CALL FROM {who}   /   ANSWER AT THE SENSORS "));
         }
     }
     for (name, at) in s.signs() {
@@ -2354,7 +2337,7 @@ fn station(h: &mut Hud, s: &Sim) {
     }
     h.screen(2, 20, 1, " TAKE AS MANY AS YOU LIKE.");
     h.screen(2, 21, 1, " THEY ARE MARKED ON THE MAP OF");
-    h.screen(2, 22, 1, " YOUR SHIP. YOU SET THE COURSE.");
+    h.screen(2, 22, 1, " YOUR SHIP.");
     shop(h, s, j.bank);
     h.screen(0, 0, 3, " SHIPYARD      /    BERTH 1");
     let (parts, mass) = s.other.as_ref().map_or((0, 0.), |o| {

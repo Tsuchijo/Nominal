@@ -3,8 +3,6 @@
 use crate::radar::{frame, project};
 use glam::{Quat, Vec2, Vec3};
 use nominal::{
-    editor::LENS,
-    sensors::VIDEO,
     ship::Role,
     sim::{Mode, Sim},
     torpedo::{open, COVER},
@@ -35,20 +33,6 @@ pub fn rows(s: &Sim) -> Option<[[f32; 4]; ROWS]> {
         let (place, scale) = frame(s)?;
         let wide = screen.size.x / screen.size.y;
         draw(s, false, (eye, turn, lens), wide, scale, place)
-    } else if s.mode == Mode::Console(Role::Nav) {
-        // The camera of a room, on the glass of the sensor station.
-        let (eye, turn) = s.nav_view()?;
-        let panel = s.ship.pods.iter().find_map(|p| p.mount.nav)?.panel;
-        let (top, size) = VIDEO;
-        let half = size * 0.5;
-        let middle = panel.corner + panel.across * half.x + panel.down * (top + half.y);
-        let place = |p: Vec2| {
-            let at = panel.place(Vec2::new(half.x, top + half.y) + p * half.y);
-            project(s.lens(), s.eye().1, at - s.eye().0)
-        };
-        let scale = half.y / (middle.distance(s.eye().0) * s.lens());
-        let view = (eye, turn, LENS);
-        draw(s, true, view, size.x / size.y, scale, place)
     } else {
         None
     }

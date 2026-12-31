@@ -461,6 +461,16 @@ impl Client {
             let t = (since.elapsed().as_secs_f32() - TAP) / (HOLD - TAP);
             (t > 0.).then_some((*held, t))
         });
+        {
+            let Game { nav, sim, .. } = &mut *game;
+            for a in nav.wants.drain(..) {
+                act_on(sim, a, self.net.as_ref().is_some_and(Net::playing).then_some(&mut self.actions));
+            }
+            // The keys work the pages there.
+            if chart::open(sim) {
+                self.keys.clear();
+            }
+        }
         let s = &mut game.sim;
         let now = Instant::now();
         let pace = self.net.as_ref().map_or(1., Net::pace);
@@ -470,7 +480,7 @@ impl Client {
         let key = |k| self.keys.contains(&k) as i32 as f32;
         let trigger = self.grab && (self.held || key(K::KeyF) > 0.);
         let button = self.grab && self.held;
-        self.loose &= matches!(s.mode, Mode::Console(Role::Bridge | Role::Nav));
+        self.loose &= matches!(s.mode, Mode::Console(Role::Bridge));
         let loose = self.loose;
         let axes = Vec3::new(
             key(K::KeyD) - key(K::KeyA),
@@ -917,6 +927,28 @@ fn stay_awake() {
         std::mem::forget(unsafe { info.beginActivityWithOptions_reason(how, &why) });
     }
 }
+/// What is written on a key of the sensor station.
+fn cap(k: K) -> Option<&'static str> {
+    Some(match k {
+        K::Enter | K::NumpadEnter => "ENTER",
+        K::Escape => "ESC",
+        K::ArrowRight | K::ArrowDown | K::Tab => "NEXT",
+        K::ArrowLeft | K::ArrowUp => "PREV",
+        K::KeyC => "C",
+        K::KeyF => "F",
+        K::KeyI => "I",
+        K::KeyO => "O",
+        K::KeyV => "V",
+        K::KeyX => "X",
+        K::Digit1 => "1",
+        K::Digit2 => "2",
+        K::Digit3 => "3",
+        K::Digit4 => "4",
+        K::Digit5 => "5",
+        K::Digit6 => "6",
+        _ => return None,
+    })
+}
 fn cursor(w: &Window, grab: bool) {
     if grab {
         let _ = w
@@ -956,6 +988,19 @@ impl ApplicationHandler for Client {
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if self.grab {
             if let DeviceEvent::MouseMotion { delta: (x, y) } = event {
+                if let Some((w, app)) = &mut self.session {
+                    let mut game = app.world_mut().resource_mut::<Game>();
+                    let Game { nav, sim, yard, .. } = &mut *game;
+                    if yard.is_none() && chart::open(sim) {
+                        // As far as any other cursor would go.
+                        let size = w.inner_size().to_logical::<f64>(w.scale_factor());
+                        let tall = size.height.min(size.width * 9. / 16.).max(1.);
+                        let turn = nav.slide([(x / tall) as f32, (y / tall) as f32]);
+                        self.turn[0] += turn[0];
+                        self.turn[1] += turn[1];
+                        return;
+                    }
+                }
                 self.turn[0] += x as f32 * 0.00225;
                 self.turn[1] += y as f32 * 0.00225;
             }
@@ -1105,6 +1150,37 @@ impl ApplicationHandler for Client {
                 }
             }
         }
+        if self.grab && chart::open(&game.sim) {
+            let Game { nav, sim, .. } = &mut *game;
+            match &event {
+                WindowEvent::KeyboardInput { event: key, .. } if key.state.is_pressed() => {
+                    let PhysicalKey::Code(k) = key.physical_key else { return };
+                    // Pictures, the help and the like are the same everywhere.
+                    if !matches!(k, K::KeyP | K::F1 | K::F5 | K::AltLeft | K::AltRight) {
+                        if let Some(name) = cap(k).filter(|_| !key.repeat) {
+                            nav.key(sim, name);
+                        }
+                        return;
+                    }
+                }
+                WindowEvent::MouseWheel { delta, .. } => {
+                    nav.zoom(sim, match delta {
+                        MouseScrollDelta::LineDelta(_, y) => *y,
+                        MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.,
+                    });
+                    return;
+                }
+                WindowEvent::MouseInput { state, button, .. } => {
+                    if *button == MouseButton::Left {
+                        nav.button(sim, state.is_pressed());
+                    }
+                    // It may have been down since before.
+                    self.held = false;
+                    return;
+                }
+                _ => {}
+            }
+        }
         let s = &mut game.sim;
         match event {
             WindowEvent::CloseRequested => e.exit(),
@@ -1237,14 +1313,6 @@ impl ApplicationHandler for Client {
                 };
                 if self.grab && s.flying_free() {
                     s.pace_free(n);
-                } else if self.grab && s.mode == Mode::Console(Role::Nav) {
-                    // Trackpads send many small steps.
-                    self.wheel += n;
-                    if self.wheel.abs() >= 1. {
-                        let by = Action::Cycle(-self.wheel.signum() as i8);
-                        act_on(s, by, together.then_some(&mut self.actions));
-                        self.wheel = 0.;
-                    }
                 } else if self.grab {
                     let by = Action::Wheel(n);
                     act_on(s, by, together.then_some(&mut self.actions));

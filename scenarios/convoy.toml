@@ -76,11 +76,11 @@ talk = ["aboard"]
 
 [[stage]]
 id = "call"
-task = "Answer the call on the COMM page of the sensor station"
+task = "Answer the call at the sensor station"
 
 [[stage]]
 id = "go"
-task = "Help the convoy. It is marked on your MAP page"
+task = "Help the convoy. It is marked on your map"
 go = "lead"
 
 [[stage]]

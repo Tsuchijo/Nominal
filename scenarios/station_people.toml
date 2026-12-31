@@ -48,7 +48,7 @@ text = "Nothing, thanks"
 [[talk]]
 id = "dock_ring"
 who = "dock"
-text = "On the MAP page of your sensor station. Click where you want to end up and the ring takes you there, stop by stop. Contracts from the board are marked on it. Watch your fuel, tankers are not cheap."
+text = "On the map at your sensor station. Pick the place you want next and the ring takes you there, one jump at a time. Contracts from the board are marked on it. Watch your fuel, tankers are not cheap."
 
 [[talk.option]]
 text = "What if somebody calls us out there?"
@@ -60,7 +60,7 @@ text = "Got it"
 [[talk]]
 id = "dock_radio"
 who = "dock"
-text = "The COMM page blinks when there is a call. Maydays are mostly honest. Mostly. If a story sounds thin, keep your guns warm."
+text = "The sensor station shows it when there is a call. Maydays are mostly honest. Mostly. If a story sounds thin, keep your guns warm."
 
 [[talk.option]]
 text = "How do I choose where to fly?"

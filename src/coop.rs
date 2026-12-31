@@ -3,6 +3,7 @@
 //! the same frames in the same order always give the same shift.
 use crate::{
     flight::Input,
+    sensors::Key,
     ship::Role,
     sim::{Mode, Sim, Tool},
     track::Target,
@@ -26,7 +27,7 @@ pub enum Action {
     Drop,
     /// The key of a place on them held: change what is there for what is ahead.
     Trade(u8),
-    /// T: lock on, or the next contact or room at the sensor station.
+    /// T: lock on.
     Lock,
     Follow,
     Lamp,
@@ -46,12 +47,15 @@ pub enum Action {
     Reload,
     /// N: the flight path on the large screen.
     Path,
+    /// Something done at the sensor station.
+    Sense(Key),
     /// The colors that somebody has picked. See wardrobe.rs.
     Wear([u8; 4]),
 }
 /// Marks the action that carries raw bytes.
 const PAPER: u8 = 16;
 const WEAR: u8 = 19;
+const SENSE: u8 = 22;
 /// The most actions that fit in one tick.
 pub const BUSY: usize = 32;
 /// What one person did during one tick.
@@ -82,6 +86,11 @@ impl Frame {
                 out.extend(bytes);
                 continue;
             }
+            if let Action::Sense(key) = *a {
+                out.push(SENSE);
+                out.extend(key.write());
+                continue;
+            }
             let (tag, value) = match *a {
                 Action::Primary => (0, 0.),
                 Action::Secondary => (1, 0.),
@@ -103,7 +112,7 @@ impl Frame {
                 Action::Path => (18, 0.),
                 Action::Drop => (20, 0.),
                 Action::Trade(n) => (21, n as f32),
-                Action::Paper(_) | Action::Wear(_) => unreachable!(),
+                Action::Paper(_) | Action::Wear(_) | Action::Sense(_) => unreachable!(),
             };
             out.push(tag);
             out.extend(f32::to_le_bytes(value));
@@ -150,6 +159,9 @@ impl Frame {
         let actions = rest.chunks(5).map(|c| {
             if c[0] == PAPER {
                 return Some(Action::Paper(c[1..].try_into().ok()?));
+            }
+            if c[0] == SENSE {
+                return Key::read(c[1..].try_into().ok()?).map(Action::Sense);
             }
             if c[0] == WEAR {
                 let bytes = c[1..].try_into().ok()?;
@@ -269,7 +281,10 @@ impl Sim {
             Action::Spin if on_foot && self.aimed_drone().is_some() => self.service_drone(),
             Action::Spin if on_foot && self.at_cart() => self.work_cart(),
             Action::Spin => self.put_down(),
-            Action::Lock if nav => self.leaf(1),
+            Action::Sense(key) if nav => self.press(key),
+            Action::Sense(_) => {}
+            // The rest of the keys there are for the page. See chart.rs.
+            Action::Lock | Action::Draw(_) | Action::Cycle(_) | Action::Wheel(_) if nav => {}
             Action::Lock if on_foot => self.relabel(),
             Action::Lock => self.lock_on(),
             Action::Follow if on_foot => self.grapple(),
@@ -277,17 +292,12 @@ impl Sim {
             Action::Lamp => self.flash = !self.flash,
             Action::Snap => self.snap_zoom(),
             Action::Draw(n) if seated && screen => self.set_channel(n.max(1) as usize - 1),
-            Action::Draw(n) if nav && self.on_radio() => {
-                self.answer_call(n.max(1) as usize - 1)
-            }
-            Action::Draw(n) if nav => self.flip(n.max(1) as usize - 1),
             Action::Draw(n) if self.on_screens() => self.watch(n.max(1) as usize - 1),
             Action::Draw(n @ 2..=3) if on_foot => self.draw_tool(n as usize - 2),
             Action::Draw(1) if on_foot => self.tool = Tool::Hands,
             Action::Draw(4) if on_foot => self.use_back(),
             Action::Draw(n @ 5..=6) if on_foot => self.pocket(n as usize - crate::carry::FIRST),
             Action::Draw(_) => {}
-            Action::Cycle(n) if nav => self.leaf(n as i32),
             Action::Cycle(_) => {}
             Action::Wheel(n) if on_foot && self.tool == Tool::Laser => {
                 self.radius = (self.radius + n).clamp(1., 4.)
@@ -336,10 +346,9 @@ impl Sim {
             }
         }
         let reach = self.scanned().unwrap_or(-1.);
-        let room = self.chosen().map_or(-1., |r| r as f32);
-        add(&[self.nav.page as u8 as f32, room, reach, self.nav.galaxy as u8 as f32]);
+        add(&[reach]);
+        add(&self.nav.digest());
         add(&[self.keys as u8 as f32]);
-        add(&self.turned());
         for h in &self.hatches {
             add(&[h.locked as u8 as f32, h.closing as u8 as f32, h.idle, h.boards.len() as f32]);
         }
@@ -407,7 +416,6 @@ impl Sim {
             let look = s.look.map_or([255; 4], |l| l.bytes());
             add(&look.map(f32::from));
             add(&[s.mirror.is_some() as u8 as f32]);
-            add(&s.pointer);
         });
         let own = (
             (&self.flight, &self.hull, &self.ship, &self.items, &self.arm),

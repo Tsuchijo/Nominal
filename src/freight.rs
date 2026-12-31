@@ -231,7 +231,7 @@ impl Sim {
         job.bank += pay;
         let left = h.crates.len() - h.paid.len();
         let text = match left {
-            0 => format!("ALL DELIVERED   /   {pay:.0} CR   /   CHART YOUR NEXT COURSE ON THE MAP"),
+            0 => format!("ALL DELIVERED   /   {pay:.0} CR   /   PICK THE NEXT PLACE ON THE MAP"),
             _ => format!("DELIVERED   /   {pay:.0} CR   /   {left} TO GO"),
         };
         self.each_crew(|s| {

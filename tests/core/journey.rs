@@ -44,7 +44,10 @@ fn run(seed: u32, way: usize) -> Vec<u64> {
             let r = s.run().unwrap();
             let gates = (0..r.stops.len()).filter(|k| r.stops[*k].on.is_some());
             let all: Vec<_> = gates.filter(|k| r.stops[*k].kind == Kind::Gate).collect();
-            s.chart(all[way % all.len()]);
+            let gate = all[way % all.len()];
+            // One jump at a time, by way of the stations in between.
+            let next = nominal::journey::path(&r.stops, r.at, gate).expect("a way")[0];
+            s.chart(next);
         }
         let from = (s.at_station(), s.timer);
         // Past the station first, and in to dock if there is not enough fuel.

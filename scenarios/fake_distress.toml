@@ -38,11 +38,11 @@ talk = ["caught"]
 
 [[stage]]
 id = "call"
-task = "Answer the mayday on the COMM page of the sensor station"
+task = "Answer the mayday at the sensor station"
 
 [[stage]]
 id = "go"
-task = "Fly to the Hollow Reed. It is marked on your MAP page"
+task = "Fly to the Hollow Reed. It is marked on your map"
 go = "decoy"
 
 [[stage]]

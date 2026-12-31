@@ -1,0 +1,248 @@
+//! What a system looks like: its star, and the planets around it. All of it follows from
+//! the number of the run, and nothing in the game depends on it but where things are. The
+//! map and the sky outside the windows are both drawn from this.
+use crate::torpedo::noise;
+use glam::{Quat, Vec3};
+/// In the order that space.wgsl has them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ground {
+    Rock,
+    Ocean,
+    Gas,
+    Ice,
+    Lava,
+    Cloud,
+    Sand,
+}
+use Ground::*;
+/// Three colors for each planet of a kind.
+fn colors(g: Ground) -> &'static [[u32; 3]] {
+    match g {
+        Rock => &[
+            [0x6b4a35, 0xa57a55, 0xd2b48c],
+            [0x4c4a4e, 0x8a868a, 0xc4bfbd],
+            [0x5a2f28, 0x94523d, 0xc98a68],
+            [0x39424a, 0x6f7f86, 0xa9b7b8],
+        ],
+        Ocean => &[
+            [0x12344a, 0x7a7040, 0xe6e0d2],
+            [0x0d3f44, 0x4d6a3c, 0xeef0ea],
+            [0x1b2a58, 0x8a5a44, 0xdfe4f0],
+            [0x3a1f4a, 0x6a4a6e, 0xecdfea],
+        ],
+        Gas => &[
+            [0xb98a5a, 0xe7cfa2, 0x8a4d2c],
+            [0x3f6379, 0xa4c4cc, 0xd9e2dd],
+            [0x7a3f52, 0xd79a8a, 0xf0d2b4],
+            [0x2f3f78, 0x6f8fd0, 0xc4d4f2],
+            [0x5f6a3c, 0xb9b878, 0xe6e2b8],
+        ],
+        Ice => &[
+            [0xa9c4cf, 0x4f7f96, 0xe9f3f5],
+            [0xc9c4cf, 0x7a6a96, 0xf5f0f8],
+            [0x9fcabd, 0x3f7a70, 0xe6f6ef],
+        ],
+        Lava => &[[0x2a1a16, 0x5a2a18, 0xff7a30], [0x1c1a1e, 0x4a2a2a, 0xff5a30]],
+        Cloud => &[
+            [0xa8783c, 0xe2c284, 0xf4e4bc],
+            [0x7a8a4a, 0xc4cc84, 0xeef0c8],
+            [0x8a5a6a, 0xd4a4a4, 0xf2d8cc],
+        ],
+        Sand => &[
+            [0x8a5a30, 0xcf9a58, 0xeccb92],
+            [0x7a3a22, 0xb8643a, 0xe09a68],
+            [0x8a8068, 0xc4b894, 0xece4cc],
+        ],
+    }
+}
+/// What is special about the middle of a system, by the number that space.wgsl knows it by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Heart {
+    Star,
+    Two,
+    Beams,
+    Hole,
+}
+/// A kind of system.
+#[derive(Debug)]
+pub struct Kind {
+    pub heart: Heart,
+    pub color: u32,
+    /// The other star of a pair.
+    pub second: u32,
+    /// Size of the star, and how far out it gets cold, in AU.
+    pub r: f32,
+    snow: f32,
+    /// Where there are belts of rocks.
+    pub belts: &'static [f32],
+    /// Dust all around the star.
+    pub disc: Option<u32>,
+    /// Clouds behind everything.
+    pub sky: [u32; 2],
+    /// What planets are made of close by, farther out, and in the cold.
+    hot: &'static [Ground],
+    mid: &'static [Ground],
+    cold: &'static [Ground],
+    /// How large the ones of gas are, and how many of those have rings.
+    big: f32,
+    rings: f32,
+    /// One of the planets fell apart.
+    pub shards: bool,
+}
+const PLAIN: Kind = Kind {
+    heart: Heart::Star,
+    color: 0xffa552,
+    second: 0,
+    r: 1.3,
+    snow: 9.,
+    belts: &[12.4],
+    disc: None,
+    sky: [0x1a0b05, 0x080f13],
+    hot: &[Lava, Rock, Cloud],
+    mid: &[Rock, Sand, Ocean, Cloud, Ocean],
+    cold: &[Ice, Gas, Gas, Rock],
+    big: 1.,
+    rings: 0.55,
+    shards: false,
+};
+pub static KINDS: [Kind; 10] = [
+    PLAIN,
+    Kind { color: 0x9fc4ff, r: 2.1, snow: 13., belts: &[], sky: [0x050d20, 0x0a1420], hot: &[Rock, Lava, Cloud], ..PLAIN },
+    Kind { color: 0xff6a3c, r: 0.85, snow: 4.5, belts: &[10.6], sky: [0x1d0508, 0x0b0710], cold: &[Ice, Ice, Rock, Gas], ..PLAIN },
+    Kind { heart: Heart::Two, color: 0xffd78a, second: 0xff8a5a, r: 1., belts: &[], sky: [0x17110a, 0x120a16], ..PLAIN },
+    Kind { color: 0xf4f1ea, r: 1.2, snow: 5., belts: &[], sky: [0x0c1414, 0x06161a], cold: &[Gas], big: 1.35, rings: 0.85, ..PLAIN },
+    Kind { color: 0x86b8ff, r: 1.5, snow: 30., belts: &[], disc: Some(0x7a5a8a), sky: [0x1a0a1c, 0x081426], hot: &[Lava, Lava, Rock], mid: &[Lava, Rock, Cloud], ..PLAIN },
+    Kind { color: 0xffbe6b, r: 1.8, snow: 11., belts: &[7.4, 9.2, 12.8], sky: [0x1c1206, 0x0c0c10], mid: &[Rock, Sand, Lava], shards: true, ..PLAIN },
+    Kind { heart: Heart::Beams, color: 0xbfe2ff, r: 0.34, snow: 3., belts: &[11.5], sky: [0x041418, 0x0a0a22], cold: &[Ice, Rock, Ice], ..PLAIN },
+    // Only the last system of a run is one of these.
+    Kind { heart: Heart::Hole, color: 0xffb070, snow: 6., belts: &[], disc: Some(0x5a3018), sky: [0x120608, 0x04080c], cold: &[Ice, Gas, Rock], ..PLAIN },
+    Kind { color: 0xff4a26, r: 3., snow: 16., belts: &[13.2], disc: Some(0x4a1408), sky: [0x200606, 0x100408], hot: &[Lava], mid: &[Lava, Rock, Sand], ..PLAIN },
+];
+/// How many of those can be anywhere.
+pub const COMMON: usize = 8;
+/// As many as a picture has room for.
+pub const MOST: usize = 18;
+#[derive(Clone, Copy, Debug)]
+pub struct Planet {
+    /// In AU from the star.
+    pub pos: Vec3,
+    pub r: f32,
+    pub ground: Ground,
+    pub colors: [u32; 3],
+    pub seed: f32,
+    pub ring: bool,
+    /// It has no way around the star of its own.
+    pub moon: bool,
+    /// The place on the map that it is beside.
+    pub by: Option<usize>,
+}
+/// Numbers that are always the same for the same seed.
+pub struct Dice(u32, u32);
+impl Dice {
+    pub fn new(seed: u32) -> Self {
+        Self(seed.wrapping_mul(0x9e37_79b1), 0)
+    }
+    /// From 0 to 1.
+    pub fn roll(&mut self) -> f32 {
+        self.1 += 1;
+        noise(self.0.wrapping_add(self.1.wrapping_mul(0x51ed_270b)))
+    }
+    /// From -n to n.
+    pub fn wobble(&mut self, n: f32) -> f32 {
+        (self.roll() - 0.5) * 2. * n
+    }
+    pub fn pick(&mut self, most: usize) -> usize {
+        ((self.roll() * most as f32) as usize).min(most.max(1) - 1)
+    }
+    pub fn turn(&mut self) -> Vec3 {
+        let a = self.roll() * std::f32::consts::TAU;
+        Vec3::new(crate::maths::cos(a), 0., crate::maths::sin(a))
+    }
+}
+/// What a planet that far out is like.
+fn world(k: &Kind, d: &mut Dice, far: f32) -> Planet {
+    let x = far / k.snow;
+    let all = if x < 0.45 { k.hot } else if x < 1. { k.mid } else { k.cold };
+    let ground = all[d.pick(all.len())];
+    let gas = ground == Gas;
+    let shades = colors(ground);
+    Planet {
+        pos: Vec3::ZERO,
+        r: if gas { (0.75 + d.roll() * 0.4) * k.big } else { 0.34 + d.roll() * 0.3 },
+        ground,
+        colors: shades[d.pick(shades.len())],
+        seed: d.roll() * 40.,
+        ring: d.roll() < if gas { k.rings } else { 0.07 },
+        moon: false,
+        by: None,
+    }
+}
+/// The planets of a system. Most of the `places` have one beside them.
+pub fn planets(k: &Kind, d: &mut Dice, places: &[(usize, Vec3)]) -> Vec<Planet> {
+    let mut out: Vec<Planet> = Vec::new();
+    // Their ways around the star are apart.
+    let free = |out: &[Planet], far: f32| out.iter().all(|p| (p.pos.length() - far).abs() > 0.55);
+    for (n, at) in places {
+        if d.roll() < 0.12 {
+            continue;
+        }
+        let mut w = world(k, d, at.length());
+        let off = w.r * if w.ring { 3.7 } else { 3.2 };
+        let inward = -at.with_y(0.).normalize_or(Vec3::X);
+        let side = if d.roll() < 0.5 { 1. } else { -1. };
+        // A little below it, so that the star lights one half of it.
+        w.pos = *at + (Vec3::new(-inward.z, 0., inward.x) * side * 0.78 + inward * 0.3 - Vec3::Y * 0.48) * off;
+        w.by = Some(*n);
+        if !free(&out, w.pos.length()) || w.pos.length() < k.r + 1.4 {
+            continue;
+        }
+        out.push(w);
+        if d.roll() < 0.5 {
+            let ground = [Rock, Ice][(d.roll() < 0.33) as usize];
+            let shades = colors(ground);
+            let way = Vec3::new(d.wobble(1.), 0.35 + d.roll() * 0.5, d.wobble(1.)).normalize();
+            out.push(Planet {
+                pos: w.pos + way * w.r * if w.ring { 2.7 } else { 1.7 },
+                r: w.r * (0.16 + d.roll() * 0.12),
+                ground,
+                colors: shades[d.pick(shades.len())],
+                seed: d.roll() * 40.,
+                ring: false,
+                moon: true,
+                by: None,
+            });
+        }
+    }
+    let heart = match k.heart {
+        Heart::Two => 2.8,
+        Heart::Hole => 3.6,
+        _ => 1.,
+    };
+    for i in 0..2 {
+        let far = k.r * heart + 1.6 + i as f32 * 1.5 + d.roll() * 0.5;
+        let (way, r) = (d.turn(), 0.2 + d.roll() * 0.16);
+        if free(&out, far) && far < 6. {
+            out.push(Planet { pos: way * far, r, ring: false, ..world(k, d, far) });
+        }
+    }
+    out.truncate(MOST);
+    out
+}
+/// The way to the sun outside, wherever they are. Everything there is lit from that side.
+pub fn sunward() -> Vec3 {
+    Vec3::new(1., 0.95, 0.35).normalize()
+}
+/// Where the planet of a place is best seen from a ship there.
+const AHEAD: Vec3 = Vec3::new(0.35, -0.27, -0.9);
+/// How the sky is turned at a place, from the axes out there to those of the map. The star
+/// is where the light comes from, and the planet nearby as close to ahead as that allows.
+pub fn turned(at: Vec3, planet: Option<Vec3>) -> Quat {
+    let axes = |a: Vec3, b: Vec3| {
+        let b = b.reject_from_normalized(a);
+        let b = b.try_normalize().unwrap_or(a.any_orthonormal_vector());
+        glam::Mat3::from_cols(a, b, a.cross(b))
+    };
+    let sun = (-at).normalize_or(Vec3::X);
+    let near = planet.map_or(Vec3::NEG_Y, |p| p - at);
+    Quat::from_mat3(&(axes(sun, near) * axes(sunward(), AHEAD).transpose())).normalize()
+}

@@ -44,7 +44,7 @@ fn puff(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
         // Bright on the side of the sun, and dark on the other.
         let side=.35+.65*clamp(.5+.8*dot(p,cam.sun.xyz)+(n-.5),0.,1.);
         let hot=heat*clamp(.12+2.3*(n-.22),0.,1.35)*(.5+.65*deep);
-        let light=c[3].rgb*(lamps+SUN*.5*max(sun,0.)*c[3].w*side*ahead(d))+blaze(hot)*.62*(.25+1.1*smoothstep(.36,.62,n));
+        let light=c[3].rgb*(lamps+sunshine()*.5*max(sun,0.)*c[3].w*side*ahead(d))+blaze(hot)*.62*(.25+1.1*smoothstep(.36,.62,n));
         sum+=clear*thick*light;clear*=1.-thick;
         if(clear<.03){break;}
     }
@@ -96,7 +96,7 @@ fn plume(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
     // Mist of ice. In the sun it is as bright as anything, and next to nothing without.
     let at=c[0].xyz+axis*(r0+2.);
     let sun=.5*in_sun(at)+.5*in_sun(at+axis*long*.35);
-    let light=vec3f(.12,.14,.17)+SUN*vec3f(.95,1.05,1.3)*sun*ahead(d)*1.5;
+    let light=vec3f(.12,.14,.17)+sunshine()*vec3f(.95,1.05,1.3)*sun*ahead(d)*1.5;
     return vec4f(light*thick,thick*.85);
 }
 // A shell of gas that has just begun to spread, and what it does to the light behind.

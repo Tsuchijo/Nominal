@@ -3,7 +3,6 @@
 use crate::{
     foe::Foe,
     quest::{Reply, Talk},
-    sensors::Page,
     sim::{Mode, Sim, DT},
     story::Call,
 };
@@ -243,9 +242,5 @@ impl Sim {
                 s.talk = None;
             }
         });
-    }
-    /// Whether the number keys answer the radio for whoever is at the glass.
-    pub(crate) fn on_radio(&self) -> bool {
-        self.nav.page == Page::Comms && self.call().is_some()
     }
 }

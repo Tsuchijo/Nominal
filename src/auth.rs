@@ -36,11 +36,6 @@ impl Sim {
         let pods = [-16., 16.].map(|k: f32| self.ship.tile_pod(c + d * k));
         pods.into_iter().flatten().collect()
     }
-    /// Whether orders along the trunk get to a door.
-    pub(crate) fn wired(&self, hatch: usize) -> bool {
-        let mut near = self.beside(hatch).into_iter();
-        near.any(|p| self.ship.pods[p].connected)
-    }
     /// Whether its lock has power, from the room on either side.
     fn energized(&self, hatch: usize) -> bool {
         let on = self.ship.supply && !self.ship.tripped;

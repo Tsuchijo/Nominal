@@ -51,7 +51,7 @@ at = [40, 8, -200]   # metres right, up and back from the crew. -200 is ahead
 
 [[stage]]            # the first one is where it begins
 id = "hail"
-task = "Answer the call on the COMM page"
+task = "Answer the call at the sensor station"
 go = "ship"          # where it goes on. The map marks it
 
 [[talk]]

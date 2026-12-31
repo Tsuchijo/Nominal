@@ -2,23 +2,13 @@
 //! window and costs next to nothing. paint.rs says what to draw. quads.wgsl fills
 //! each shape in. Consoles are drawn the same way, on sheets that the world's shader
 //! puts on their glass.
+use crate::heavens::Heavens;
 use crate::styles::{PAGES, PAGE_H, PAGE_W};
 use fontdue::Metrics;
 use wgpu as w;
 pub type Rgba = [f32; 4];
 /// Sides of the sheet with all letters in use.
 const SHEET: usize = 2048;
-/// Dots of a picture on a console, and how many consoles can have one.
-pub const CHART: [usize; 2] = [768, 576];
-const CHARTS: usize = PAGES - 6;
-/// Which picture a console has, if any.
-pub fn chart(page: usize) -> Option<usize> {
-    match page {
-        4 => Some(0),
-        6..=9 => Some(page - 5),
-        _ => None,
-    }
-}
 /// The area that it covers, what is in it, and its color.
 pub type Quad = [Rgba; 4];
 #[derive(Clone, Copy)]
@@ -74,10 +64,12 @@ impl Canvas {
         let area = [b.x, b.y, b.x + b.w, b.y + b.h];
         self.quads.push([area, [step, share, 0., 0.], [0., 0., 0., 4.], c]);
     }
-    /// One of the pictures, all over.
-    pub fn chart(&mut self, k: usize, cold: Rgba, hot: Rgba) {
-        let area = [0., 0., self.w, self.h];
-        self.quads.push([area, hot, [k as f32, 0., 0., 5.], cold]);
+    /// A shape with that many even sides, the first corner at the top. `wide` is that of its
+    /// outline, or 0 for a filled one, and `turn` goes clockwise, 1 all the way around.
+    pub fn shape(&mut self, m: [f32; 2], r: f32, sides: usize, turn: f32, wide: f32, c: Rgba) {
+        let far = r + wide;
+        let (lo, hi) = ([m[0] - far, m[1] - far], [m[0] + far, m[1] + far]);
+        self.add(lo, hi, [m[0], m[1], r, wide], [sides as f32, turn, 0.], 5, c);
     }
 }
 /// Where the letters in use are on their sheet, in rows of about the same height.
@@ -114,15 +106,14 @@ impl Sheet {
         self.at[1] + self.tall > SHEET * 3 / 4
     }
 }
-/// A console to draw again, and the picture on it.
+/// A console to draw again, and what is behind it. See heavens.rs.
 pub struct Page {
     pub k: usize,
     pub quads: Vec<Quad>,
-    pub picture: Option<Vec<u8>>,
+    pub scene: Option<usize>,
 }
 pub struct Ui {
     letters: w::Texture,
-    charts: w::Texture,
     pages: w::Texture,
     pub sheets: w::TextureView,
     pub even: w::Sampler,
@@ -168,11 +159,7 @@ impl Ui {
             })
         };
         let letters = sheet([SHEET; 2], 1, F::R8Unorm, U::COPY_DST);
-        let (page, chart) = match styled {
-            true => ([PAGE_W, PAGE_H], CHART),
-            false => ([1; 2], [1; 2]),
-        };
-        let charts = sheet(chart, CHARTS, F::R8Unorm, U::COPY_DST);
+        let page = if styled { [PAGE_W, PAGE_H] } else { [1; 2] };
         let pages = sheet(page, PAGES, F::Rgba8Unorm, U::RENDER_ATTACHMENT);
         let all = |t: &w::Texture| {
             t.create_view(&w::TextureViewDescriptor {
@@ -209,7 +196,6 @@ impl Ui {
                 ),
                 entry(1, texture(w::TextureViewDimension::D2)),
                 entry(2, w::BindingType::Sampler(w::SamplerBindingType::Filtering)),
-                entry(3, texture(w::TextureViewDimension::D2Array)),
             ],
         });
         let sizes = [(); 2].map(|_| {
@@ -220,7 +206,7 @@ impl Ui {
                 mapped_at_creation: false,
             })
         });
-        let (one, many) = (letters.create_view(&Default::default()), all(&charts));
+        let one = letters.create_view(&Default::default());
         let groups = [0, 1].map(|k: usize| {
             let entry = |binding, resource| w::BindGroupEntry { binding, resource };
             device.create_bind_group(&w::BindGroupDescriptor {
@@ -230,7 +216,6 @@ impl Ui {
                     entry(0, sizes[k].as_entire_binding()),
                     entry(1, w::BindingResource::TextureView(&one)),
                     entry(2, w::BindingResource::Sampler(&even)),
-                    entry(3, w::BindingResource::TextureView(&many)),
                 ],
             })
         });
@@ -280,7 +265,6 @@ impl Ui {
         Self {
             sheets: all(&pages),
             letters,
-            charts,
             pages,
             even,
             sizes,
@@ -300,6 +284,7 @@ impl Ui {
         enc: &mut w::CommandEncoder,
         sheet: &mut Sheet,
         pages: &[Page],
+        heavens: &Heavens,
         visor: &Canvas,
     ) {
         let send = |texture: &w::Texture, [x, y]: [u32; 2], z: u32, [width, height]: [u32; 2], bits: &[u8]| {
@@ -322,9 +307,6 @@ impl Ui {
         }
         let mut all: Vec<Quad> = Vec::new();
         for p in pages {
-            if let (Some(bits), Some(k)) = (&p.picture, chart(p.k)) {
-                send(&self.charts, [0; 2], k as u32, CHART.map(|n| n as u32), bits);
-            }
             all.extend(&p.quads);
         }
         self.first = all.len() as u32;
@@ -357,6 +339,9 @@ impl Ui {
                 })],
                 ..Default::default()
             });
+            if let Some(k) = p.scene {
+                heavens.draw(&mut pass, k, false);
+            }
             let to = from + p.quads.len() as u32;
             self.draw(&mut pass, 0, from..to);
             from = to;
