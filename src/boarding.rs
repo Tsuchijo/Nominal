@@ -19,6 +19,9 @@ const STEP_OUT: f32 = 60.;
 const GRASP: f32 = 34.;
 /// Clear space that they keep around them on the way, in cells.
 const ROOM: f32 = 13.;
+/// Stands for the task of a party that no scenario has sent, and how many go.
+const STORM: u32 = u32::MAX;
+const STORMERS: usize = 4;
 /// What somebody has been told to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Order {
@@ -169,7 +172,9 @@ impl Sim {
         all.sort();
         let members: Vec<usize> = all.into_iter().take(n).map(|m| m.1).collect();
         let none = members.is_empty();
-        self.outcome(home, |e| (e.boarded, e.returned, e.lost) = (false, false, none));
+        if uid != STORM {
+            self.outcome(home, |e| (e.boarded, e.returned, e.lost) = (false, false, none));
+        }
         if none {
             return;
         }
@@ -193,6 +198,22 @@ impl Sim {
             f.person.guest = true;
             f.order = Some(Order::Stay);
         }
+    }
+    /// Whether anyone from a ship is on another one, or on the way there.
+    pub(crate) fn boarders(&self, slot: usize) -> bool {
+        let out = |p: &Party| p.home == slot && !matches!(p.leg, Leg::Muster | Leg::Cycle);
+        self.foes.iter().any(|f| f.home == slot && f.person.slot != slot && f.able() && !f.friend)
+            || self.story().is_some_and(|s| s.parties.iter().any(out))
+    }
+    /// Those who can no longer fight with their ship come over to fight on the crew's.
+    /// False if they cannot get there.
+    pub(crate) fn storm(&mut self, slot: usize) -> bool {
+        let near = self.peek(slot).zip(self.peek(0)).is_some_and(|(a, b)| a.distance(b) < LEAP);
+        if !near || !self.aboard(slot, |s| s.way_out_there()) || !self.aboard(0, |s| s.way_out_there()) {
+            return false;
+        }
+        self.send_party(slot, STORM, STORMERS, Some(1));
+        self.story().is_some_and(|s| s.parties.iter().any(|p| p.home == slot && p.uid == STORM))
     }
     fn outcome(&mut self, slot: usize, f: impl FnOnce(&mut crate::story::Errand)) {
         self.try_aboard(slot, |s| s.errand.as_mut().map(f));
@@ -238,7 +259,9 @@ impl Sim {
     fn step_party(&mut self, mut p: Party) -> Option<Party> {
         p.members.retain(|id| self.member(*id).is_some());
         if p.members.is_empty() || self.peek(p.home).is_none() {
-            self.outcome(p.home, |e| e.lost = true);
+            if p.uid != STORM {
+                self.outcome(p.home, |e| e.lost = true);
+            }
             return None;
         }
         p.t += DT;
@@ -515,7 +538,9 @@ impl Sim {
             self.outcome(p.home, |e| e.returned = true);
             return None;
         }
-        self.outcome(p.home, |e| e.boarded = true);
+        if p.uid != STORM {
+            self.outcome(p.home, |e| e.boarded = true);
+        }
         if !peace && p.trips.is_some() {
             // They have not come to steal.
             for id in &p.members {
