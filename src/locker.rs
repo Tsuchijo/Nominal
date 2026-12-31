@@ -270,6 +270,11 @@ impl Sim {
         };
         self.on_station_deck() || self.bay().is_some_and(live) || self.near_oxygen().is_some_and(live)
     }
+    /// Whether somebody is inside their own ship, or on the way from it to whatever it is
+    /// docked to. The battery of a synth does not run down there, power or not.
+    fn at_ease(&self) -> bool {
+        self.slot == 0 && self.bay().is_some() || self.on_bridge()
+    }
     /// Near enough to an oxygen station for its hose. Suits fill up there by
     /// themselves.
     pub fn at_oxygen(&self) -> bool {
@@ -319,12 +324,17 @@ impl Sim {
     /// What a synth has in place of breath.
     fn step_charge(&mut self) {
         let old = self.crew.charge;
-        let gain = if self.powered() { PLUGGED } else { -1. };
+        let ease = self.at_ease();
+        let gain = match self.powered() {
+            true => PLUGGED,
+            false if ease => 0.,
+            false => -1.,
+        };
         self.crew.charge = (old + DT * gain).clamp(0., CHARGE);
         if old > RESERVE && self.crew.charge <= RESERVE {
             self.notify("BATTERY LOW   /   FIND A ROOM WITH POWER");
         }
-        if self.crew.charge > 0. {
+        if self.crew.charge > 0. || ease {
             self.crew.gasping = (self.crew.gasping - DT * RECOVER).max(0.);
         } else {
             self.crew.gasping += DT;
