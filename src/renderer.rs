@@ -431,7 +431,9 @@ impl Gpu {
                     .expect("Neither trace pipeline could start")
             }
         };
-        let airs = blank(fx::AIR_ROWS * 16);
+        let grain = fx::grain();
+        let airs = blank(fx::AIR_ROWS * 16 + grain.len() * 4);
+        queue.write_buffer(&airs, (fx::AIR_ROWS * 16) as u64, bytemuck::cast_slice(&grain));
         // One more says whether there is anything in it.
         let fogs = blank((width.div_ceil(2) * height.div_ceil(2)) as usize * 32 + 16);
         let streaks = device.create_buffer(&w::BufferDescriptor {
@@ -604,6 +606,8 @@ fn tracer_source(compact: bool) -> String {
     let shader = format!(
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
         (styles::file("trace.wgsl", include_str!("trace.wgsl")) + &styles::file("fog.wgsl", include_str!("fog.wgsl")) + heavens::SOURCE)
+            .replace("AIR_ROWS", &format!("{}u", fx::AIR_ROWS))
+            .replace("GRAIN", &fx::GRAIN.to_string())
             .replace("GUN_ROWS", &(3 * GUNS).to_string())
             .replace("NODE_ROWS", &NODE_ROWS.to_string())
             .replace("HAZE_ROWS", &(2 * HAZE).to_string())

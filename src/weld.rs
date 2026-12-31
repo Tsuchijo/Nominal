@@ -201,6 +201,7 @@ impl Sim {
             }
             self.hull.set(c.to, c.material);
             self.ship.mend(c.to);
+            self.scrub(c.to.as_vec3() + 0.5);
             if self.seams.len() >= 96 {
                 self.seams.remove(0);
             }

@@ -410,6 +410,7 @@ impl Sim {
         self.restock_suits();
         self.coolant = 20.;
         self.fires.clear();
+        self.soot.clear();
         for i in &mut self.items {
             (i.fill, i.wire) = (None, None);
         }

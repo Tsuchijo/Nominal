@@ -206,7 +206,7 @@ Each empty brick knows how many bricks around it are empty too, so a ray crosses
 
 burst.rs is all that the rules know of effects: Sim::burst writes down what happened, what did it and where. Only the last few are kept. They are not in the digest and never use Ordnance::roll. fx.rs belongs to the window and turns them into sparks, clouds, shock waves, glare and light, as effects.toml says. Sparks bounce off hulls, but nothing of this comes back to the rules.
 
-sparks.wgsl draws streaks as quads over the finished picture, in pixels of the window, and once more for each camera screen, through that camera. It asks `kept` whether something is in front. fog.wgsl marches through clouds, jets of air and flames at half the resolution, with one look at the sun for each. resolve.wgsl lays that over the picture, so smoke that moves does not start the light over. A shock wave bends what is behind it. The four brightest blasts are lights like any other, with shadows.
+sparks.wgsl draws streaks as quads over the finished picture, in pixels of the window, and once more for each camera screen, through that camera. It asks `kept` whether something is in front. fog.wgsl marches through clouds, jets of air and flames at half the resolution, with one look at the sun for each. Fires in it are cubes on the grid of cells, changed 12 times a second. Their noise is made once by fx::grain and sits behind the rows of clouds in `airs`. Sim::soot has the marks that they leave, which fog.wgsl lays over the hull last. resolve.wgsl lays that over the picture, so smoke that moves does not start the light over. A shock wave bends what is behind it. The four brightest blasts are lights like any other, with shadows.
 
 ## Sound
 

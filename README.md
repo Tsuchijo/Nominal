@@ -502,7 +502,7 @@ A MEDBAY is a surgeon built into the wall of a room. Stand in front of it: it st
 
 ### Fire
 
-A hit on wiring or machinery can start a fire. It uses up the room's oxygen, heats everything in it, burns through wiring and consoles, and spreads. Hold an EXTINGUISHER on it: the spray goes out in a wide cone and gets around bunks and other furniture, but not through the walls between rooms. It pushes you back quite a bit. Or take its air away: shut the valve, or open the room to space.
+A hit on wiring or machinery can start a fire. It uses up the room's oxygen, heats everything in it, burns through wiring and consoles, and spreads. Without weight no way is up, so it sits on walls and ceilings as well as on the floor. While the ship accelerates the flames lean back, and fire jumps somewhat sooner, and more to that side. Its color shows how much air it has: yellow with plenty, then red and see-through, and a faint blue ball just before it dies. Soot stays behind until the ship docks at a station or that part of the hull is welded. Hold an EXTINGUISHER on it: the spray goes out in a wide cone and gets around bunks and other furniture, but not through the walls between rooms. It pushes you back quite a bit. Or take its air away: shut the valve, or open the room to space.
 
 ### Loose objects
 

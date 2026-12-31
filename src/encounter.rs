@@ -89,6 +89,8 @@ vessel! {
     /// A wreck: no power, no air, and nobody's.
     derelict: bool,
     fires: Vec<crate::fire::Fire>,
+    soot: Vec<crate::fire::Soot>,
+    tilt: Vec3,
     nav: crate::sensors::Station,
     keys: crate::auth::Side,
     /// The drones, if the ship has a bay for them.

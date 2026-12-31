@@ -71,6 +71,9 @@ pub struct Sim {
     pub derelict: bool,
     /// What burns aboard.
     pub fires: Vec<crate::fire::Fire>,
+    /// What fires have left behind, and how far the thrust bends flames, up to 1.
+    pub soot: Vec<crate::fire::Soot>,
+    pub tilt: Vec3,
     /// The crew of a hostile ship, and the seconds until they open fire.
     pub foes: Vec<crate::foe::Foe>,
     pub truce: f32,
@@ -340,6 +343,8 @@ impl Sim {
             piles: Vec::new(),
             derelict: false,
             fires: Vec::new(),
+            soot: Vec::new(),
+            tilt: Vec3::ZERO,
             foes: Vec::new(),
             truce: 0.,
             doer: 0,
@@ -1470,6 +1475,7 @@ impl Sim {
         self.step_bots();
         self.step_arm();
         let motion = self.flight.since(before.0, before.1, before.2);
+        self.sway(motion.push());
         self.step_items(&motion);
         self.step_limbs(&motion);
         self.step_foam(&motion);

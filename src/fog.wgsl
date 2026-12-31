@@ -6,6 +6,13 @@
 // off the first of it is, and how far the picture itself.
 @group(0) @binding(19) var<storage,read_write> fogs:array<vec4f>;
 const CLOUDS_AT=9u;
+// Two noises that repeat after GRAIN cells, one number for each cell. They are made once,
+// since a fire looks at them for every cube.
+fn grain(c:vec3i)->vec2f{
+    let g=vec3u(c&vec3i(GRAIN-1));let k=g.x+GRAIN*(g.y+GRAIN*g.z);
+    let v=airs[AIR_ROWS+k/4u][k&3u];
+    return vec2f(floor(v)/1023.,fract(v));
+}
 fn fog_width()->u32{return (u32(cam.frame.x)+1u)/2u;}
 fn blaze(h:f32)->vec3f{
     let k=max(h,0.);
@@ -99,6 +106,103 @@ fn plume(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
     let light=vec3f(.12,.14,.17)+sunshine()*vec3f(.95,1.05,1.3)*sun*ahead(d)*1.5;
     return vec4f(light*thick,thick*.85);
 }
+fn dice(g:vec3i,n:i32)->u32{return hash(u32(g.x*73+g.y*5171+g.z*90001+n));}
+// Full flames are yellow and orange. They get red as the air runs out, and blue at last.
+fn flame_color(v:f32,air:f32)->vec3f{
+    let full=select(select(select(vec3f(.75,.07,.01),vec3f(2.1,.42,.04),v>.16),vec3f(3.1,1.15,.13),v>.42),vec3f(3.7,2.6,.95),v>.72);
+    let red=select(select(vec3f(.4,.035,.008),vec3f(1.1,.14,.02),v>.3),vec3f(2.,.48,.06),v>.65);
+    let blue=select(select(vec3f(.03,.1,.75),vec3f(.12,.4,1.7),v>.3),vec3f(.7,1.3,2.6),v>.62);
+    return mix(blue,mix(red,full,smoothstep(.35,.75,air)),smoothstep(.08,.25,air));
+}
+// A fire out of cubes on the grid of the ship, and its smoke. It stands off whatever it
+// sits on, which can be a floor as well as a ceiling, and leans when the ship is pushed.
+fn flames(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
+    let size=c[1].y;let air=c[1].z;let seed_=c[1].w;
+    let seat=c[2].xyz;let time=c[2].w;let tilt=c[3].xyz;
+    // The ball around all of it is off the wall as well.
+    let r=11.+11.*size;let w=o-c[0].xyz+seat*(3.+7.*size);
+    let h=dot(w,d);let q=h*h-dot(w,w)+r*r;
+    if(q<=0.){return vec4f(0);}
+    let near=max(0.,-h-sqrt(q));let far=min(most,-h+sqrt(q));
+    if(far<=near){return vec4f(0);}
+    // Both noises move away from the wall.
+    let own=vec3f(seed_,seed_*2.7,seed_*7.1);
+    let rise=vec3i(floor(seat*time*13.+own));let drift=vec3i(floor(seat*time*5.4+own.zxy));
+    // Cells of another ship are not in line with those of this one.
+    let zero=select(c[0].xyz,floor(c[0].xyz),c[3].w>.5);let mid=c[0].xyz-zero;
+    // Hardly there at the end. Each cube further back adds less then, so that one still
+    // sees cubes and also what is behind them.
+    let calm=1.-smoothstep(.05,.3,air);
+    let solid=mix(.2,1.,smoothstep(0.,.8,air));let fade=mix(.45,1.,smoothstep(.1,.85,air));var share=1.;var veil=.36*size*smoothstep(0.,.6,air);
+    let wide=mix(2.5+6.5*size,1.5+4.*size,calm);let tall=mix(3.+8.5*size,2.+6.*size,calm)*mix(.6,1.,max(calm,smoothstep(.2,.8,air)));
+    let wild=mix(2.5,.6,calm);
+    let dd=select(d,vec3f(1e-5),abs(d)<vec3f(1e-5));
+    let p0=o+dd*near-zero;var cell=floor(p0);let go=sign(dd);let dt=abs(1./dd);
+    var side=select(p0-cell,cell+1.-p0,go>vec3f(0))*dt;var t=0.;var face=vec3f(0);
+    var sum=vec3f(0);var clear=1.;
+    for(var k=0;k<90;k++){
+        if(near+t>=far-.02||clear<.03){break;}
+        var m=cell+.5-mid;
+        let off=3.-dot(m,seat);
+        if(off>-.5){
+            m-=tilt*max(off,0.)*.75;
+            let up=3.-dot(m,seat);let flat_=m-seat*dot(m,seat);let lat=length(flat_);
+            let g=vec3i(cell);
+            let dome=length(vec2f(lat/wide,up/tall));
+            var v=.95-.95*dome-.12*max(up,0.)/tall;
+            if(v>-.5*wild&&dome<1.6){
+                v+=(grain(g+rise).x-.53)*wild;
+                if(v>0.){
+                    let j=f32(dice(g,i32(time*12.))&255u)/255.;
+                    let s=fract(o+dd*(near+t+.001)-zero);let e=min(s,1.-s)+abs(face);
+                    // The edges are darker, so that one sees cubes.
+                    let rim=select(1.,.72,min(min(e.x,e.y),e.z)<.1);
+                    let a=select(.9,.6,v<.16)*solid*share;share*=fade;
+                    sum+=clear*flame_color(v+(j-.5)*.12,air)*(.82+.18*abs(face.y)-.12*abs(face.x))*rim*a;clear*=1.-a;
+                }
+            }
+            // Smoke goes all ways from the wall, and hangs there.
+            let edge=max(0.,lat-8.)*.1+max(0.,up-17.)*.1+max(0.,9.-up)*.1;
+            if(up>3.&&edge<1.4&&size*air>.1){
+                let v2=(grain(g+drift).y-.64)*6.-edge;
+                if(v2>0.){
+                    // Never so thick that nobody finds the way out.
+                    let a=veil;veil*=.8;
+                    sum+=clear*(vec3f(.7,.28,.084)/(1.+up*.16)*size+.035)*.3*(.8+.2*abs(face.y))*a;clear*=1.-a;
+                }
+            }
+            // Sparks fly straight on.
+            if(up>5.&&lat<11.&&air>.4){
+                let id=dice(vec3i(floor(flat_+.5)),i32(seed_));
+                if((id&127u)==0u){
+                    let at=fract(time*(.25+f32((id>>8u)&63u)/200.)+f32((id>>16u)&255u)/255.)*26.;
+                    if(abs(up-at)<.6){sum+=clear*vec3f(3.2,1.,.15)*(1.-at/26.)*solid;clear*=1.-.8*solid;}
+                }
+            }
+        }
+        if(side.x<side.y&&side.x<side.z){t=side.x;side.x+=dt.x;cell.x+=go.x;face=vec3f(1,0,0);}
+        else if(side.y<side.z){t=side.y;side.y+=dt.y;cell.y+=go.y;face=vec3f(0,1,0);}
+        else{t=side.z;side.z+=dt.z;cell.z+=go.z;face=vec3f(0,0,1);}
+    }
+    return vec4f(sum,1.-clear);
+}
+// What a fire leaves on the cells around it. Embers glow for a while.
+fn soot(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
+    let at=o+d*(most+.08);
+    if(distance(at,c[0].xyz)>c[0].w){return vec4f(0);}
+    let cell=floor(at);let m=cell+.5-c[0].xyz-c[2].xyz*3.;
+    let s=1.-length(m)/(4.+15.*c[1].y)+(grain(vec3i(cell)).x-.53)*1.7;
+    if(s<=0.){return vec4f(0);}
+    let a=select(select(.45,.72,s>.18),.9,s>.4);
+    var col=vec3f(.012,.01,.009);
+    let j=dice(vec3i(cell),0);
+    if(s>.12&&s<.6&&(j&15u)==0u){
+        // One after the other goes out.
+        let left=smoothstep(0.,.25,c[1].z-f32((j>>8u)&255u)/340.);
+        col+=vec3f(1.7,.3,.03)*(.6+.4*sin(c[2].w*4.+f32(j&255u)))*left;
+    }
+    return vec4f(col*a,a);
+}
 // A shell of gas that has just begun to spread, and what it does to the light behind.
 fn shell(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32,bend:ptr<function,vec2f>)->vec4f{
     let r=c[0].w;let w=c[0].xyz-o;
@@ -136,10 +240,12 @@ fn fog(@builtin(global_invocation_id) half_:vec3u){
     var o=cam.eye.xyz;
     var d=normalize(cam.forward.xyz+cam.forward.w*(seen.x*cam.right.xyz-seen.y*cam.up.xyz));
     var far=how_far(kept[i]);
+    // Soot is on the ship, and not on people and things.
+    var hull=(kept[i].z&65535u)!=0u&&(kept[i].z>>16u)==0u;
     // A screen with a picture of elsewhere.
     if((kept[i].w&(1u<<13u))!=0u){
         let c=kept[seldom(i)+4u];let from_=bitcast<vec3f>(c.xyz);
-        if(distance(from_,o)>.01){o=from_;d=unfold(c.w);}
+        if(distance(from_,o)>.01){o=from_;d=unfold(c.w);hull=false;}
     }
     var sum=vec3f(0);var clear=1.;var bend=vec2f(0);var first=1e6;
     for(var k=0u;k<u32(airs[0].x);k++){
@@ -150,6 +256,8 @@ fn fog(@builtin(global_invocation_id) half_:vec3u){
         switch kind{
             case 0u:{one=puff(c,o,d,far);}
             case 1u:{one=shell(c,o,d,far,&bend);}
+            case 4u:{one=flames(c,o,d,far);}
+            case 5u:{one=select(vec4f(0),soot(c,o,d,far),hull);}
             default:{one=plume(c,o,d,far);}
         }
         if(one.a<=0.&&all(one.rgb<=vec3f(0))){continue;}

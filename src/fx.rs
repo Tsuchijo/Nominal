@@ -19,8 +19,12 @@ pub const QUAD_ROWS: usize = 3;
 /// Lights, clouds and so on for the GPU: a row with the counts, the lights, and then the
 /// clouds. fog.wgsl has the same numbers.
 pub const LIGHTS: usize = 4;
-pub const CLOUDS: usize = 64;
+pub const CLOUDS: usize = 96;
 pub const AIR_ROWS: usize = 1 + 2 * LIGHTS + 4 * CLOUDS;
+/// How far the flames, smoke and soot of a fire reach at most, in cells, and how many
+/// seconds embers glow after it.
+const BLAZE: f32 = 26.;
+const EMBERS: f32 = 30.;
 /// Seconds that a streak is behind whatever makes it: how long an eye sees it.
 const SHUTTER: f32 = 1. / 36.;
 type Span = [f32; 2];
@@ -525,10 +529,15 @@ impl Fx {
         for t in s.ordnance.torpedoes.iter().filter(|t| !t.shell && t.age < nominal::tune::TORPEDO_MOTOR.get()) {
             lamp(s.local(t.pos + t.rotation * Vec3::Z * 1.5), 14., Vec3::new(5., 3.4, 1.8));
         }
-        // Fires flicker.
-        for (at, size) in fires(s).into_iter().filter(|f| f.0.distance(eye) < 500.) {
-            let k = 0.75 + 0.25 * (s.timer * 11. + at.x).sin() * (s.timer * 7.3 + at.z).cos();
-            lamp(at + Vec3::ONE * 1.5, 7., Vec3::new(2.4, 1.05, 0.3) * size * k);
+        // Fires flicker, as often as their flames change.
+        let beat = (s.timer * 12.).floor() / 12.;
+        let flames = flames(s);
+        for f in flames.iter().filter(|f| f.pos.distance(eye) < 500.) {
+            let k = 0.75 + 0.25 * (beat * 11. + f.seed).sin() * (beat * 7.3 + f.seed * 3.).cos();
+            // Red and then blue as the air runs out.
+            let dim = Vec3::new(1.3, 0.3, 0.05).lerp(Vec3::new(2.4, 1.05, 0.3), ((f.air - 0.35) / 0.4).clamp(0., 1.));
+            let hue = Vec3::new(0.06, 0.16, 0.6).lerp(dim, ((f.air - 0.08) / 0.17).clamp(0., 1.));
+            lamp(f.pos - f.seat * 3., 7., hue * f.size * k);
         }
         // How far each is, and its rows: the middle and how large; what it is, how thick,
         // how hot and a number of its own; an axis and more; color and how much sun.
@@ -564,11 +573,20 @@ impl Fx {
             let back = turn * t.rotation * Vec3::Z;
             clouds.push((tail.distance(eye), [tail.extend(3.).into(), [3., 1.6, 110., s.timer % 600.], back.extend(0.).into(), [1., 0.62, 0.3, 0.]]));
         }
-        for (k, (at, size)) in fires(s).into_iter().enumerate().filter(|(_, f)| f.0.distance(eye) < 700.) {
-            let lick = Vec3::new((s.timer * 5. + k as f32).sin(), (s.timer * 4.2 + k as f32 * 2.).cos(), (s.timer * 4.7).sin()) * 0.8;
-            // A flame without weight is a ball that breathes.
-            let r = (4. + 6. * size) * (1. + 0.08 * (s.timer * 9. + k as f32).sin());
-            clouds.push((at.distance(eye), [(at + lick * size).extend(r).into(), [0., 1.5, 0.85, k as f32 * 7. + s.timer * 0.8], [0., 0., 0., s.timer % 600.], [0.3, 0.28, 0.26, 0.]]));
+        for f in flames.iter().filter(|f| f.pos.distance(eye) < 700.) {
+            let grid = if f.own { 1. } else { 0. };
+            clouds.push((
+                f.pos.distance(eye),
+                [f.pos.extend(BLAZE).into(), [4., f.size, f.air, f.seed], f.seat.extend(beat % 600.).into(), f.tilt.extend(grid).into()],
+            ));
+        }
+        // On the surfaces behind all of those.
+        for m in s.soot.iter().filter(|m| m.pos.distance(eye) < 400.) {
+            let glow = (1. - m.age / EMBERS).max(0.);
+            clouds.push((
+                1e5 + m.pos.distance(eye),
+                [m.pos.extend(BLAZE).into(), [5., m.size, glow, seed(m.pos)], m.seat.extend(beat % 600.).into(), [0.; 4]],
+            ));
         }
         // The nearest matter most. They are drawn from the front to the back.
         clouds.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -612,11 +630,64 @@ impl Fx {
         Rows { quads, air }
     }
 }
-/// Fires on every ship, in cells of this one, and how large they are.
-fn fires(s: &Sim) -> Vec<(Vec3, f32)> {
+/// Cells after which the noise in flames repeats. A power of two.
+pub const GRAIN: usize = 64;
+/// That noise: one for flames, in 1023 steps, and a coarser one for smoke behind the point.
+pub fn grain() -> Vec<f32> {
+    let hash = |x: u32| {
+        let x = (x ^ (x >> 16)).wrapping_mul(0x7feb_352d);
+        let x = (x ^ (x >> 15)).wrapping_mul(0x846c_a68b);
+        x ^ (x >> 16)
+    };
+    // `n` bumps along each side, so that the ends meet.
+    let bumps = |n: u32| {
+        let each: Vec<f32> = (0..n * n * n).map(|k| (hash(k * 31 + n) & 255) as f32 / 255.).collect();
+        let axis: Vec<(u32, u32, f32)> = (0..GRAIN).map(|k| {
+            let at = (k as f32 + 0.5) * n as f32 / GRAIN as f32;
+            let f = at.fract();
+            (at as u32 % n, (at as u32 + 1) % n, f * f * (3. - 2. * f))
+        }).collect();
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let mut all = Vec::with_capacity(GRAIN * GRAIN * GRAIN);
+        for z in &axis {
+            for y in &axis {
+                let row = |x: u32| {
+                    let at = |y: u32, z: u32| each[(x + n * (y + n * z)) as usize];
+                    mix(mix(at(y.0, z.0), at(y.1, z.0), y.2), mix(at(y.0, z.1), at(y.1, z.1), y.2), z.2)
+                };
+                all.extend(axis.iter().map(|x| mix(row(x.0), row(x.1), x.2)));
+            }
+        }
+        all
+    };
+    let noise = |n: [u32; 3]| {
+        let [a, b, c] = n.map(bumps);
+        a.into_iter().zip(b).zip(c).map(|((a, b), c)| 0.62 * a + 0.26 * b + 0.12 * c).collect::<Vec<f32>>()
+    };
+    noise([13, 30, 63]).into_iter().zip(noise([8, 19, 42])).map(|(f, s)| (f * 1023.).floor() + s.min(0.99)).collect()
+}
+/// A fire as fog.wgsl wants it, in cells and axes of the ship in front.
+struct Flame {
+    pos: Vec3,
+    seat: Vec3,
+    size: f32,
+    air: f32,
+    tilt: Vec3,
+    seed: f32,
+    /// Its cubes are cells of this ship.
+    own: bool,
+}
+/// A number of its own for a place, which stays the same while others come and go.
+fn seed(at: Vec3) -> f32 {
+    (at.x * 0.731 + at.y * 1.317 + at.z * 0.519).rem_euclid(97.)
+}
+/// Fires on every ship.
+fn flames(s: &Sim) -> Vec<Flame> {
+    let flame = |f: &nominal::fire::Fire, tilt: Vec3| Flame { pos: f.pos, seat: f.seat.normalize_or(Vec3::NEG_Y), size: f.size, air: f.air, tilt, seed: seed(f.pos), own: true };
     let theirs = s.others().flat_map(|o| {
         let link = Link::new(&s.flight, &o.flight);
-        o.fires.iter().map(move |f| (link.back(f.pos), f.size)).collect::<Vec<_>>()
+        let turned = |d: Vec3| link.back(d) - link.back(Vec3::ZERO);
+        o.fires.iter().map(|f| Flame { pos: link.back(f.pos), seat: turned(f.seat).normalize_or(Vec3::NEG_Y), tilt: turned(o.tilt), own: false, ..flame(f, Vec3::ZERO) }).collect::<Vec<_>>()
     });
-    s.fires.iter().map(|f| (f.pos, f.size)).chain(theirs).collect()
+    s.fires.iter().map(|f| flame(f, s.tilt)).chain(theirs).collect()
 }

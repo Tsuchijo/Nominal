@@ -74,6 +74,10 @@ impl Motion {
     pub fn turn(&self) -> Quat {
         self.turn
     }
+    /// Change of ship velocity, in cells per second and ship axes.
+    pub fn push(&self) -> Vec3 {
+        self.push
+    }
 }
 impl Flight {
     /// Speed of a place on it, turning included.

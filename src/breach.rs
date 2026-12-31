@@ -411,6 +411,13 @@ impl Cabin {
         }
         self.before = now;
     }
+    /// A fire uses up air. That is no leak, so it makes no haze.
+    pub(crate) fn burn(&mut self, pod: usize, much: f32) {
+        let change = self.air.add(pod, -much);
+        if let Some(b) = self.before.get_mut(pod) {
+            *b += change;
+        }
+    }
     pub fn haze(&self, pod: usize) -> f32 {
         self.haze[pod]
     }
