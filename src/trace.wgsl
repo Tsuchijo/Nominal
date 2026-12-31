@@ -576,24 +576,37 @@ fn in_head(i:u32,at:vec3f)->vec3f{
     let q=handles.people[i].parts[1u];
     return turn(vec4f(-q.xyz,q.w),at-handles.people[i].eyes.xyz);
 }
+// The jaws of a synth. The upper one is made of metal plates, with vents for a nose, and
+// the lower one drops at the front.
+fn jaws(i:u32,p:vec3f,m:u32)->u32{
+    if((m!=1u&&m!=2u&&m!=7u&&m!=15u)||p.z>-.05||p.y>.1){return m;}
+    let a=abs(p.x);let front=p.z<-6.95;
+    if(m==15u&&p.y>-1.93){
+        if(front){
+            // Three slits on each side.
+            let slit=abs(p.y+.95+.36*round((-.95-p.y)/.36));
+            return select(m,4u,abs(a-1.)<.42&&p.y>-1.5&&p.y<-.4&&slit<.085);
+        }
+        // Seams between the plates, and a bolt in each.
+        let along=p.z+7.;
+        if(abs(along-1.6)<.045||abs(along-3.05)<.045||(p.y<-.03&&abs(p.y+.62)<.045&&along>1.6)){return 4u;}
+        let bolt=vec2f(abs(along-2.3),select(p.y+1.3,a-1.2,p.y>-.03));
+        return select(m,4u,dot(bolt,bolt)<.028);
+    }
+    let open=min(1.,fract(handles.people[i].info.z)/.4);
+    let top=-1.98;let drop=.72*open*min(1.,-p.z/3.);
+    if(p.y>top+.05||p.y<top-.07-drop){return m;}
+    if(drop<.05||p.y>top-.04){return 10u;}
+    return select(13u,5u,top-p.y<.36*abs(fract((a-p.z)*1.5)-.5)*2.);
+}
 // The mouth is drawn on whatever the head is made of, as sharp as the picture is.
 // `p` is where the ray met it, and `m` what is there.
 fn expression(i:u32,p:vec3f,m:u32)->u32{
+    if(synthetic(i)){return jaws(i,p,m);}
     if((m!=1u&&m!=2u&&m!=7u)||p.z>0.||p.y>-.6||p.y<-3.2){return m;}
     let mood=handles.people[i].ahead.w;
     let open=min(1.,fract(handles.people[i].info.z)/.4);
     let a=abs(p.x);let back=max(0.,4.1+p.z);
-    if(synthetic(i)){
-        // A long jaw that drops at the front, with small teeth.
-        if(p.z>-.6){return m;}
-        if(p.z<-6.95&&abs(a-.55)<.17&&abs(p.y+.75)<.11){return 10u;}
-        let top=-1.42-.11*(p.z+7.);let drop=.55*open*min(1.,(-.6-p.z)/3.);
-        if(p.y>top+.05||p.y<top-.06-drop){return m;}
-        if(drop<.05||p.y>top-.05){return 10u;}
-        let along=a-p.z;
-        return select(13u,5u,top-p.y<.34*abs(fract(along*1.5)-.5)*2.);
-    }
-    // The corners go back and up the cheeks when it opens or snarls.
     let far=1.35+min(1.5,1.3*open+.9*max(0.,mood));
     let cat=feline(i);
     if(a<.08&&back<.6&&p.y<-1.4&&p.y>-2.){return 10u;}
@@ -1021,6 +1034,7 @@ fn coat(m:u32)->vec3f{
         case 14u:{return furs[3u*f+2u];}
         case 11u:{return vec3f(.95,.16,.36);}
         case 13u:{return vec3f(.11,.022,.024);}
+        case 15u:{return vec3f(.15,.158,.175);}
         case 26u:{return eyes[e];}
         case 27u:{return vec3f(.01,.013,.017);}
         case 24u:{return vec3f(.36,.012,.012);}

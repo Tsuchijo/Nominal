@@ -36,6 +36,8 @@ mod ink {
     pub const METAL: u8 = 9;
     /// Stripes, of the same color as brows.
     pub const MARK: u8 = 14;
+    /// Darker metal, for jaws.
+    pub const STEEL: u8 = 15;
     pub const LAMP: u8 = 11;
     pub const CLOTH: u8 = 16;
     pub const TRIM: u8 = 17;
@@ -773,7 +775,7 @@ const SLANT: f32 = 0.36;
 /// The screen on the right side of that head, in its own axes: the middle of its face, how
 /// far it is turned to the front, and half its length and height. trace.wgsl has the same.
 const PANEL: (Vec3, f32, Vec2) = (Vec3::new(2.5, 0.75, -1.5), 0.62, Vec2::new(1.98, 1.26));
-/// The head of a synth: that of a lizard, a wedge from the horns to the nose, with screens
+/// The head of a synth: that of a lizard with a square muzzle and an upper jaw of metal, with screens
 /// for eyes on both sides that are joined over the top.
 fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
     // Two short horns that go on along the line of the head.
@@ -805,25 +807,24 @@ fn synth_head(a: Vec3, p: Vec3, grain: i32, style: u8) -> Option<u8> {
     if to.dot(along).abs() < half.x && to.y.abs() < half.y && to.dot(out) > -0.75 {
         return None;
     }
-    // Narrower to the nose and to the back, and flat on top.
-    let ahead = ((-1. - p.z) / 6.).clamp(0., 1.);
+    // A block with a square muzzle, only narrower to the back.
     let behind = ((p.z - 2.) / 4.).clamp(0., 1.);
-    let wide = 3.2 - 1.9 * ahead.powf(0.7) - 1.2 * behind;
-    let top = 2. - 2. * ((-2. - p.z) / 4.).clamp(0., 1.);
-    let low = -3. + 2.4 * behind + 1. * ((-4. - p.z) / 2.).clamp(0., 1.);
+    let muzzle = p.z < -3.;
+    let wide = if p.z < -4. { 2. } else { 3.2 - 1.2 * behind };
+    let (top, low) = (if muzzle { 0. } else { 2. }, -3. + 2.4 * behind);
     if !(-7. ..6.).contains(&p.z) || a.x > wide || p.y > top || p.y < low {
         return None;
     }
-    // The edges along the top are taken off.
-    if a.x > wide - 0.8 && p.y > top - 0.8 && p.z > 0. {
-        return None;
+    // The upper jaw is a machine, back to its hinge below the screens.
+    if p.y > -2. && (muzzle || p.z < 1. && p.y < 0. && a.x > 2.) {
+        return Some(if p.z > 0. { DARK } else { STEEL });
     }
     let scale = if grain != SMOOTH && speck(p) > 0.75 { HAIR } else { FUR };
     Some(match () {
         // A strip of metal from the screens to the horns, and a socket at the back.
         _ if a.x > 1.9 && (0. ..1.).contains(&p.y) && p.z > 0. => METAL,
         _ if p.z > 4. && a.x < 1.1 && p.y < 1. => METAL,
-        _ if p.y < -1.9 || p.z < -5. && p.y < -1. => PALE,
+        _ if p.y < -1.9 => PALE,
         _ if a.x < 1. && p.y > top - 1. && p.z > 0. => MARK,
         _ => scale,
     })
