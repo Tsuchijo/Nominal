@@ -151,6 +151,7 @@ impl Sim {
         if self.hull.solid_at(seat, RADIUS) {
             return self.notify("SEAT BLOCKED");
         }
+        self.clear_seat(seat);
         self.pos = seat;
         self.head = mount.facing;
         self.glance = [0.; 2];

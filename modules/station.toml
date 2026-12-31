@@ -1,6 +1,7 @@
 # Parts of the station the crew works from. The yard does not offer these.
 [[module]]
 id = "CONCOURSE"
+cost = 60000
 inside = ["small port 0 -4", "small starboard@2,0,0 0 -4"]
 name = "CONCOURSE"
 group = "STATION"
@@ -34,6 +35,7 @@ draw = [
 # modules that have it as their `lot`.
 [[module]]
 id = "LOT_SMALL"
+cost = 2000
 name = "EMPTY UNIT"
 group = "STATION"
 note = "ONE TILE FOR RENT"
@@ -47,6 +49,7 @@ stats = { mass = 1 }
 
 [[module]]
 id = "LOT_MEDIUM"
+cost = 3500
 like = "LOT_SMALL"
 note = "TWO TILES DEEP, FOR RENT"
 size = [1, 1, 2]
@@ -54,6 +57,7 @@ ports = ["aft@0,0,1"]
 
 [[module]]
 id = "LOT_LARGE"
+cost = 6000
 like = "LOT_SMALL"
 note = "TWO BY TWO TILES, FOR RENT"
 size = [2, 1, 2]
@@ -61,6 +65,7 @@ ports = ["aft@0,0,1"]
 
 [[module]]
 id = "LOT_HALL"
+cost = 20000
 like = "LOT_SMALL"
 name = "EMPTY HALL"
 note = "THREE BY THREE TILES AND TWO DECKS HIGH, OVER THE CONCOURSE. ROOM FOR A CASINO"
@@ -103,6 +108,7 @@ fixtures = ["bonded store"]
 # Large structures around it. They only stand there.
 [[module]]
 id = "FUEL_SPHERE"
+cost = 12000
 name = "FUEL SPHERE"
 group = "STATION"
 note = "FUEL FOR EVERY SHIP THAT CALLS"
@@ -117,6 +123,7 @@ stats = { mass = 30 }
 
 [[module]]
 id = "SOLAR_ARRAY"
+cost = 25000
 name = "SOLAR ARRAY"
 group = "STATION"
 note = "TWO WINGS ON A MAST"
@@ -131,6 +138,7 @@ stats = { mass = 10 }
 
 [[module]]
 id = "COMMS_DISH"
+cost = 9000
 name = "COMMS DISH"
 group = "STATION"
 note = "TALKS TO THE OTHER GATES"
@@ -145,6 +153,7 @@ stats = { mass = 6 }
 
 [[module]]
 id = "CONTRACT_OFFICE"
+cost = 8000
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "CONTRACTS"
 group = "STATION"
@@ -157,6 +166,7 @@ stats = { mass = 2 }
 
 [[module]]
 id = "SHIPYARD_OFFICE"
+cost = 8000
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "SHIPYARD"
 group = "STATION"
@@ -170,6 +180,7 @@ stats = { mass = 2 }
 
 [[module]]
 id = "SUPPLY_SHOP"
+cost = 9000
 inside = ["small port 0 -4"]
 name = "SUPPLY SHOP"
 group = "STATION"
@@ -193,6 +204,7 @@ step = [0, 20, 20]
 # Like a salvage hangar, but shorter, with a desk in place of the compactor.
 [[module]]
 id = "TRADE_BAY"
+cost = 30000
 name = "SCRAP BUYER"
 group = "STATION"
 note = "STACK SCRAP IN THE PENS AND SELL IT AT THE DESK"
@@ -211,5 +223,29 @@ draw = [
   { box = [-21, -20, -10, 20, -20, 73], m = "dark", repeat = [2, 129, 0, 0] },
   { box = [-22, -23, -11, -20, -21, -9], m = "grey", repeat = [2, 0, 0, 83] },
   { box = [148, -23, -11, 150, -21, -9], m = "grey", repeat = [2, 0, 0, 83] },
+]
+stats = { mass = 4 }
+
+# Working parts that are left here go into the crew's ship for nothing.
+[[module]]
+id = "SHIPYARD_BAY"
+cost = 30000
+name = "SHIPYARD BAY"
+group = "STATION"
+note = "BRING WORKING PARTS HERE. THEY GO INTO YOUR SHIP FOR FREE"
+shape = "hangar"
+size = [3, 2, 2]
+ports = ["aft@1,0,1"]
+clear = [
+  "fore", "fore@1,0,0", "fore@2,0,0", "fore@0,1,0", "fore@1,1,0", "fore@2,1,0",
+]
+fixtures = ["yard bay"]
+retired = true
+hold = [-24, -24, -20, 152, 88, 88]
+pile = [[-21, -19, -10, 3, 5, 6]]
+draw = [
+  { box = [-22, -20, -11, 21, -20, 74], m = "white" },
+  { box = [-21, -20, -10, 20, -20, 73], m = "dark" },
+  { box = [-22, -23, -11, -20, -21, -9], m = "grey", repeat = [2, 0, 0, 83] },
 ]
 stats = { mass = 4 }

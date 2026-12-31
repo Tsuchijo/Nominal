@@ -681,6 +681,7 @@ impl Sim {
                 self.notify("SEAT BLOCKED");
                 return;
             }
+            self.clear_seat(seat);
             self.pos = seat;
             self.head = self
                 .guns
@@ -1038,7 +1039,7 @@ impl Sim {
         let range = self.range.is_some() && hit.ship == crate::range::TARGET;
         (piece || wreck || range).then_some(hit)
     }
-    /// Equipment on the outside of the ships here that may be taken off.
+    /// Equipment of the ships here that may be taken off.
     pub fn mounts(&self) -> &[crate::salvage::Fitting] {
         match (&self.range, &self.job) {
             (Some(r), _) => &r.mounts,
@@ -1046,7 +1047,7 @@ impl Sim {
             _ => &[],
         }
     }
-    /// Equipment on the outside of the wreck, or of a piece of it, that the saw
+    /// Equipment of the wreck, inside or out, or of a piece of it, that the saw
     /// would free: what was hit and which mount.
     pub fn aimed_mount(&self) -> Option<(crate::encounter::Strike, usize)> {
         let hit = self.scrap_ahead(SAW_REACH.get())?;
@@ -1073,13 +1074,13 @@ impl Sim {
     pub fn sawn(&self) -> f32 {
         self.sawing / SAW_TIME.get()
     }
-    /// Hold the saw on something mounted outside to take it off in one piece.
+    /// Hold the saw on something that is mounted to take it off in one piece.
     pub(crate) fn step_saw(&mut self, i: Input) {
         let ready = i.trigger && self.mode == Mode::Suit && self.tool == Tool::Saw;
         let Some((hit, k)) = ready.then(|| self.aimed_mount()).flatten() else {
             self.sawing = 0.;
             if ready && self.remaining <= 0. {
-                self.notify("AIM AT EQUIPMENT ON THE OUTSIDE OF A WRECK");
+                self.notify("AIM AT EQUIPMENT OF A WRECK, INSIDE OR OUT");
             }
             return;
         };
@@ -1153,6 +1154,10 @@ impl Sim {
                     look: true,
                     ..Default::default()
                 };
+            }
+            // The dead leave their station to others.
+            if s.crew.lost && s.mode != Mode::Suit {
+                s.use_station();
             }
             s.focus_view();
             s.remaining -= DT;

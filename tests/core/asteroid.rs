@@ -95,12 +95,15 @@ fn a_rock_leads_to_metal_and_back() {
     assert!((s.takings().1 - price).abs() < 1.);
     s.board();
     s.mode = Mode::Suit;
-    let hold = s.ship.pods.iter().find_map(|p| p.hold).unwrap();
+    let bay = s.ship.pods.iter().find(|p| p.kind == nominal::station::BUYER);
+    (s.pos, s.crew.suited) = (bay.unwrap().center, true);
+    let hold = bay.and_then(|p| p.hold).unwrap();
     let i = s.debris.find(id).unwrap();
     s.debris.bodies[i].rest = Some((1, (hold.0 + hold.1).as_vec3() * 0.5, Quat::IDENTITY));
     // And a cube of it, from the pens.
     let w = only(asteroid::METAL, 0.25);
     s.place_item(0, 0, cube(w, Vec3::ZERO).unwrap());
+    rest(&mut s, 0.1);
     s.sell();
     let j = s.job.as_ref().unwrap();
     let r = j.report.as_ref().expect("a sale");

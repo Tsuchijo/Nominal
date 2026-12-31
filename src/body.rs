@@ -102,6 +102,8 @@ pub struct Health {
     pub mending: Option<Part>,
     /// What did it, in the end.
     pub cause: &'static str,
+    /// What is left of the head and torso of a dead body, 0 to 1.
+    pub remains: [f32; 2],
 }
 impl Default for Health {
     fn default() -> Self {
@@ -117,6 +119,7 @@ impl Default for Health {
             burning: false,
             mending: None,
             cause: "",
+            remains: [1.; 2],
         }
     }
 }
@@ -130,6 +133,28 @@ impl Health {
     /// Gone. There is nothing left of it to heal.
     pub fn severed(&self, p: Part) -> bool {
         p.limb() && self.part(p) <= 0.
+    }
+    /// The same for any part. The head and torso only go once somebody is dead.
+    pub fn gone(&self, p: Part) -> bool {
+        self.severed(p) || self.destroyed() || p == Part::Head && self.remains[0] <= 0.
+    }
+    /// Whether nothing is left of a dead body.
+    pub fn destroyed(&self) -> bool {
+        self.remains[1] <= 0.
+    }
+    /// A hit on a dead body.
+    fn mangle(&mut self, p: Part, amount: f32) {
+        let most = PEOPLE_CORPSE.get();
+        match p {
+            Part::Head => self.remains[0] -= amount * p.frail() / most,
+            Part::Torso => self.remains[1] -= amount / most,
+            _ => {
+                let left = &mut self.parts[p as usize];
+                let rest = amount - *left;
+                *left = (*left - amount).max(0.);
+                self.remains[1] -= rest.max(0.) * 0.4 / most;
+            }
+        }
     }
     /// Whether it bleeds where it came off.
     pub fn gushing(&self, p: Part) -> bool {
@@ -376,6 +401,11 @@ impl Frame {
             (Part::RightLeg, leg(2., 1.), leg(2., LEGS), 1.9),
         ]
     }
+    /// The middle of a part.
+    pub(crate) fn middle(&self, part: Part) -> Vec3 {
+        let bone = self.bones().into_iter().find(|b| b.0 == part);
+        bone.map_or(self.eye, |b| (b.1 + b.2) * 0.5)
+    }
     /// First part that something of radius `r` going from `a` to `b` touches, and
     /// how far along that is, 0 to 1.
     /// `there` tells which parts they still have.
@@ -416,17 +446,21 @@ pub const FOE: usize = 8;
 impl Sim {
     /// Everyone's number and body, in cells of this ship.
     pub fn folk(&self) -> Vec<(usize, Frame)> {
+        self.folk_aboard().into_iter().map(|f| (f.0, f.1)).collect()
+    }
+    /// The same with the ship that each is on.
+    pub(crate) fn folk_aboard(&self) -> Vec<(usize, Frame, usize)> {
         let links = self.links();
         let of = |m: &crate::encounter::Crew| {
             let f = Frame::new(m.pos, m.head, m.crew.posture);
             if m.slot == self.slot {
-                return Some((m.id, f));
+                return Some((m.id, f, m.slot));
             }
             let (_, l) = links.iter().find(|l| l.0 == m.slot)?;
-            Some((m.id, f.moved(*l, true)))
+            Some((m.id, f.moved(*l, true), m.slot))
         };
         let own = Frame::new(self.pos, self.head, self.crew.posture);
-        let mut out = vec![(self.id, own)];
+        let mut out = vec![(self.id, own, self.slot)];
         out.extend(self.mate.as_deref().and_then(of));
         out.extend(self.foes.iter().filter_map(|f| of(&f.person)));
         out
@@ -450,6 +484,9 @@ impl Sim {
         cuts: bool,
         cause: &'static str,
     ) {
+        if self.body_of(who).is_some_and(|c| c.lost) {
+            return self.maul(who, part, amount);
+        }
         if who >= FOE {
             // Security at the station sees to it that nobody comes to harm.
             if self.at_station() {
@@ -464,9 +501,6 @@ impl Sim {
             self.din("flesh", at, amount);
         }
         let Some(c) = self.body_of(who) else { return };
-        if c.lost {
-            return;
-        }
         let worked = c.health.works(part);
         let had = !c.health.severed(part);
         c.health.hit(part, amount, cuts, cause);
@@ -478,6 +512,20 @@ impl Sim {
             self.tell(who, format!("{} LOST   /   STOP THE BLEEDING WITH A MEDKIT", part.name()));
         } else if who < FOE && lost && part.limb() {
             self.tell(who, format!("{} OUT OF ACTION", part.name()));
+        }
+    }
+    /// Hurt a dead body, which comes apart in the end.
+    fn maul(&mut self, who: usize, part: Part, amount: f32) {
+        let Some(c) = self.body_of(who).filter(|c| amount > 0. && !c.health.gone(part)) else { return };
+        let h = &mut c.health;
+        let had = PARTS.map(|p| !h.gone(p));
+        h.mangle(part, amount);
+        let off = PARTS.into_iter().filter(|p| had[*p as usize] && h.gone(*p)).collect::<Vec<_>>();
+        if let Some(f) = self.folk().into_iter().find(|f| f.0 == who) {
+            self.din("flesh", f.1.eye, amount);
+        }
+        for p in off {
+            self.sever(who, p);
         }
     }
     /// Hit by a round. A suit takes part of what personal weapons do.

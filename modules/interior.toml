@@ -190,6 +190,7 @@ draw = [
 
 [[module]]
 id = "SUIT_LOCKERS"
+price = 800
 name = "SUIT RACKS"
 group = "INSIDE"
 note = "TWO SUITS. PUT THEM BY AN AIRLOCK"
@@ -202,6 +203,7 @@ stats = { mass = 0.4 }
 
 [[module]]
 id = "SHELF"
+cost = 300
 name = "SHELF"
 group = "INSIDE"
 note = "9 SMALL SLOTS, STOCKED WITH FOAM, PLATES, AMMO AND AIR. HOOKS FOR TWO SHOTGUNS"
@@ -239,6 +241,7 @@ hook = ["up", "starboard"]
 
 [[module]]
 id = "SHELF_SMALL"
+cost = 120
 name = "SMALL SHELF"
 group = "INSIDE"
 note = "3 SMALL SLOTS IN A ROW"
@@ -259,6 +262,7 @@ step = [12, 0, 0]
 
 [[module]]
 id = "SHELF_MEDIUM"
+cost = 150
 name = "MEDIUM SHELF"
 group = "INSIDE"
 note = "2 MEDIUM SLOTS, FOR CASES, CRATES AND CUBES. HOOKS FOR TWO SHOTGUNS"
@@ -294,14 +298,14 @@ only = "SHOTGUN"
 hook = ["up", "starboard"]
 
 [[module]]
-id = "MAGAZINE_RACK"
-name = "MAGAZINE"
+id = "SHELF_DEEP"
+cost = 250
+name = "DEEP SHELF"
 group = "INSIDE"
-note = "4 CASES FOR THE WEAPONS ABOARD. KEYS 1 TO 3 CHANGE WHAT IS IN IT"
-system = "magazine"
+note = "4 MEDIUM SLOTS, TWO DEEP. FOR CASES, CRATES AND CUBES"
 mount = "large"
 interior = true
-stats = { mass = 0.6, toughness = 1.4 }
+stats = { mass = 0.6 }
 draw = [
   { box = [-20, 0, -20, 20, 1, 20], m = "dark" },
   { box = [-20, 2, -20, -20, 14, 20], m = "white", mirror = "x" },
@@ -313,10 +317,10 @@ size = "medium"
 at = [-10, 12, -10]
 count = [2, 1, 2]
 step = [20, 0, 20]
-holds = ["SLUGS", "SLUGS", "SHELLS", "TORPEDO"]
 
 [[module]]
 id = "CARGO_STACK"
+cost = 250
 name = "CARGO STACK"
 group = "INSIDE"
 note = "STACKS 12 ITEMS OF ANY KIND. GOES ON THE FLOOR"

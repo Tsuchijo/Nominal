@@ -31,6 +31,7 @@ talk = ["busy"]
 id = "hail"
 task = "A raider is calling. Answer at the sensor station"
 go = "raider"
+mark = "Captain Rusk's raiders"
 
 [[stage]]
 id = "robbed"

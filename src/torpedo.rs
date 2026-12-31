@@ -1,6 +1,8 @@
 //! Torpedoes with a camera in the nose. Everything here lives in world space,
 //! in metres, and belongs to neither ship.
 use crate::{
+    body::Part,
+    encounter::part_of,
     ship::Device,
     sim::{Mode, Sim, DT},
     tune::*,
@@ -108,7 +110,10 @@ pub struct Ordnance {
     pub flashes: Vec<Flash>,
     pub shots: Vec<crate::gunnery::Shot>,
     pub bursts: crate::burst::Bursts,
+    pub(crate) fuses: Vec<crate::cookoff::Fuse>,
     pub dins: crate::din::Dins,
+    /// Fragments have had their move in this tick, and the ships have not.
+    pub(crate) moved: bool,
     fired: u32,
 }
 impl Ordnance {
@@ -229,7 +234,7 @@ impl Sim {
                 if g.outside {
                     "TUBES EMPTY  /  LOAD TORPEDOES BY HAND AT THE PORT"
                 } else {
-                    "TUBES EMPTY  /  NO TORPEDOES IN A MAGAZINE"
+                    "TUBES EMPTY  /  NO TORPEDOES ON THE SHELVES"
                 }
             });
             return;
@@ -333,6 +338,7 @@ impl Sim {
             }
         }
         self.step_frags();
+        self.step_fuses();
     }
     /// Move a shell along. True when that was the end of it.
     fn fly_shell(&mut self, i: usize) -> bool {
@@ -453,26 +459,28 @@ impl Sim {
         if frags.is_empty() {
             return;
         }
-        let folk = self.folk();
+        let folk = self.folk_aboard();
+        self.ordnance.moved = true;
         frags.retain_mut(|f| {
             self.doer = f.by;
             f.life -= DT;
-            let a = self.local(f.pos);
             f.pos += f.velocity * DT;
-            let b = self.local(f.pos);
-            let way = b - a;
-            let hit = self.strike(a, way.normalize_or_zero(), way.length());
-            let far = hit.map_or(1., |h| h.range / way.length().max(1e-3));
             // Drones are small, but in the open there is no cover.
             let from = f.pos - f.velocity * DT;
+            let hit = self.meets(from, f.pos);
+            let far = hit.as_ref().map_or(1., part_of);
+            let hit = hit.map(|h| h.0);
             if self.hit_drone(from, f.pos, if f.splinter { (3., 0.8) } else { (f.bite.0.min(8.), f.bite.1.min(1.8)) }) {
                 return false;
             }
-            let near = folk
-                .iter()
-                .filter_map(|(id, body)| body.meet(a, b, f.swath, |p| !self.lacks(*id, p)).map(|(p, t)| (*id, p, t)))
-                .min_by(|x, y| x.2.total_cmp(&y.2));
-            if let Some((id, part, _)) = near.filter(|n| n.2 <= far) {
+            // What passes some way off does nothing to those behind a wall.
+            let bare = |(id, part, _, at): &(usize, Part, f32, Vec3)| {
+                let body = folk.iter().find(|b| b.0 == *id).expect("one of them");
+                let to = body.1.middle(*part) - *at;
+                f.swath <= 1. || self.strike(*at, to.normalize_or_zero(), (to.length() - 2.).max(0.)).is_none()
+            };
+            let near = self.sweep_people(&folk, from, f.pos, f.swath).into_iter().find(|n| n.2 <= far && bare(n));
+            if let Some((id, part, ..)) = near {
                 self.wound(id, part, f.harm, true, "SHRAPNEL");
                 return false;
             }
@@ -500,17 +508,18 @@ impl Sim {
                 let end = h.at + h.dir * (f.bite.0 / tough);
                 s.gouge(h.at, end, f.bite.1 / tough.sqrt());
                 s.crack();
-                let inner = end + h.dir * 2.;
-                if s.indoors(inner) && !s.indoors(h.at - h.dir * 2.) {
-                    s.spall(inner, h.dir, 1);
+                if !s.indoors(h.at - h.dir * 2.) {
+                    if let Some(inner) = s.broke_through(h.at, h.dir, h.at.distance(end) + 2.) {
+                        s.spall(inner, h.dir, 1);
+                    }
                 }
-                s.global(end)
+                s.soon(s.global(end))
             });
             f.pos = end;
             f.punch -= 1;
             f.punch > 0
         });
-        self.doer = 0;
+        (self.doer, self.ordnance.moved) = (0, false);
         // Splinters that came off while the others flew.
         frags.append(&mut self.ordnance.frags);
         self.ordnance.frags = frags;

@@ -33,7 +33,8 @@ After adding one, run `cargo test --release`. It checks that every file can be r
 | `stats` | See below |
 | `spread` | How far each stat may vary, such as `{ power = 0.3 }` for 30 % either way |
 | `store` | Places for loose items |
-| `price` | What the yard pays for it in working order. Leave out for parts that are only scrap |
+| `price` | What the yard pays for it in working order, and what it asks for a new one. Leave out for parts that are only scrap |
+| `cost` | What the yard asks for a part without a `price`. Everything it offers needs one or the other |
 | `core` | Box around the part that has to survive, `[x, y, z, x, y, z]`, for hull modules. Equipment counts as a whole |
 | `hold` | Box where magnets catch loose pieces, `[x, y, z, x, y, z]` |
 | `draw` | Voxel shapes |
@@ -55,7 +56,7 @@ Hull modules also have:
 | `retired` | `true` to hide it from the parts list while old ships can still use it |
 | `lot` | The empty unit of a station that this can move into, such as `"LOT_MEDIUM"`. See below |
 | `odds` | How likely it is to be the one that does, next to the others with that `lot` and the unit itself |
-| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, and for the station `concourse`, `vacant`, `fitting out`, `bonded store`, `contract board`, `shipyard desk`, `buyer`, `fuel sphere`, `solar array`, `comms dish` |
+| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, `compactor`, `oxygen station`, and for the station `concourse`, `vacant`, `fitting out`, `bonded store`, `contract board`, `shipyard desk`, `buyer`, `yard bay`, `fuel sphere`, `solar array`, `comms dish` |
 | `pack` | Position of the wall battery as `[x, z]` |
 
 ### Shops on stations
@@ -73,7 +74,7 @@ odds = 0.05
 fixtures = ["shop counter"]
 ```
 
-The odds are weighed against `odds = 1` of a unit staying empty, and against the other modules for that unit, once for every unit. A gate station has ten medium ones, so 0.05 puts a shop on about one station in three, and 0.5 on nearly all of them. It keeps the size and the ports of the unit, or it is never chosen. For a shop that is always there, put its module in the ship file in place of the unit. What a counter does when somebody uses it is still up to the program: `shop counter` shows the price list of `shop.rs`. Give it a fixture of its own in `yard.rs` for something else. To look at one, render `unit-` and its name, such as `--render shop.png 1120 4 "unit-GUN SHOP" --ship 0`.
+The odds are weighed against `odds = 1` of a unit staying empty, and against the other modules for that unit, once for every unit. A gate station has nine medium ones, so 0.05 puts a shop on about one station in three, and 0.5 on nearly all of them. It keeps the size and the ports of the unit, or it is never chosen. For a shop that is always there, put its module in the ship file in place of the unit. What a counter does when somebody uses it is still up to the program: `shop counter` shows the price list of `shop.rs`. Give it a fixture of its own in `yard.rs` for something else. To look at one, render `unit-` and its name, such as `--render shop.png 1120 4 "unit-GUN SHOP" --ship 0`.
 
 Equipment that goes inside rooms, in `interior.toml`, also has:
 
@@ -87,7 +88,7 @@ Equipment that goes inside rooms, in `interior.toml`, also has:
 
 A room can be fitted out if it has shape `room` and no `fixtures`.
 
-Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. A face has room for one large item, two medium or four small ones. Storage, cameras and floodlights up to 22 cells either way from the middle also fit inside hangars and rooms, and so do tanks, batteries and magazines.
+Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead of `shape`. A face has room for one large item, two medium or four small ones. Storage, cameras and floodlights up to 22 cells either way from the middle also fit inside hangars and rooms, and so do tanks and batteries.
 
 ## Systems and stats
 
@@ -110,7 +111,6 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `burstrail` | `shot`, `rounds` (one for each slug), `heat` |
 | `autocannon`, `artillery`, `fragcannon` | `rounds`, `draw`, `heat`. They share a circuit, CANNONS |
 | `pulse` | `shot` (draw during a pulse), `heat` |
-| `magazine` | Its store feeds point defense on the same trunk |
 | `torpedo` | `rounds`, `draw`, `heat` |
 | `pointdefense` | `rounds`, `draw`, `heat` |
 | `floodlight` | `draw` |
@@ -168,6 +168,6 @@ holds = ["SHELLS"]       # what is there at launch
 
 A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 29 cells wide. Leave one more cell of height for the tray. A tray has to touch a wall, a shelf or another tray. Inside a room, stay within 23 cells of the middle, and keep |x| + |y| under 41 because the edges are beveled. The power trunk runs along the floor below y = -20.
 
-`pile = [[x, y, z, nx, ny, nz]]` makes a place to stack items of any kind. It gives the lower corner of the first one and how many fit along each axis. Each gets 14 cells each way, and they stand on whatever is drawn just below y. Hull modules and equipment can both have them. See `HANGAR` and `SCRAP_CAGE`.
+`pile = [[x, y, z, nx, ny, nz]]` makes a place to stack items of any kind. It gives the lower corner of the first one and how many fit along each axis. Each gets 14 cells each way, and they stand on whatever is drawn just below y. Hull modules and equipment can both have them. See `CARGO_PEN` and `SCRAP_CAGE`.
 
 Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack and `charge` a breaching charge. `pocket` lets it go into a pocket. `keep` is the least the depot asks for until the crew changes it. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.

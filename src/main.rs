@@ -401,11 +401,10 @@ impl Game {
                 add(at, at + way * long, 0.05, -1.4 * (speed / 120.).min(1.));
             }
         }
-        // The ring that leads away from here. Dim until there is somewhere to go.
-        if let Some(j) = s.job.as_ref().filter(|_| !s.under_way()) {
+        // The ring that leads away from here, once there is somewhere to go.
+        if let Some(j) = s.job.as_ref().filter(|_| !s.under_way() && s.goal().is_some()) {
             use nominal::station::RING;
             const PARTS: usize = 20;
-            let ready = s.goal().is_some();
             let way = s.gate_way();
             let (side, up) = way.any_orthonormal_pair();
             let spot = |k: usize| {
@@ -413,8 +412,7 @@ impl Game {
                 j.gate + (side * a.cos() + up * a.sin()) * RING
             };
             for k in 0..PARTS {
-                let tint = if ready { -2.5 } else { 0.5 };
-                add(spot(k), spot(k + 1), 0.3, tint);
+                add(spot(k), spot(k + 1), 0.3, -2.5);
             }
         }
         a[0][0] = n as f32;
@@ -477,6 +475,7 @@ impl Game {
                 put(9 + 3 * k, size.as_vec3().extend(kind + 100. * hurt));
             }
             // The part after the point is how far the mouth is open.
+            let headless = !p.arms && p.stray.is_none() && figure::missing(0, &p.act);
             let suited = p.act.suited && !p.arms && p.stray.is_none();
             let visor = suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
             put(0, middle.extend(round));
@@ -487,11 +486,13 @@ impl Game {
             let kin = p.act.hair / figure::CAT;
             put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * kin as u32 + 16384 * p.skull) as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
-            put(2, (p.frame.eye + p.head * ball).extend(glass));
+            // Without a head there is no glass or face either.
+            let far = Vec3::Y * if headless { 1e4 } else { 0. };
+            put(2, (p.frame.eye + p.head * ball + far).extend(glass));
             let ahead = p.head * Vec3::new(0., -figure::TIP, -1.).normalize();
             put(3, ahead.extend(p.act.mood));
             // No face or badge goes with arms alone, so those are put out of sight.
-            let face = p.frame.eye + Vec3::Y * if p.arms || p.stray.is_some() { 1e4 } else { 0. };
+            let face = p.frame.eye + Vec3::Y * if p.arms || headless || p.stray.is_some() { 1e4 } else { 0. };
             put(4, face.extend(p.name.len().min(16) as f32));
             put(6, p.act.gaze.extend((p.act.hair % figure::CAT == figure::EMPTY) as u8 as f32));
             for (k, b) in p.name.bytes().take(16).enumerate() {
@@ -587,7 +588,7 @@ impl Game {
         let seed = s.job.as_ref().map_or(0, |j| j.seed);
         for (livery, m, f) in mates.chain(foes) {
             let link = links.iter().find(|l| l.0 == m.slot).map(|l| l.1);
-            if m.slot != s.slot && link.is_none() {
+            if m.slot != s.slot && link.is_none() || m.crew.health.destroyed() {
                 continue;
             }
             let ship = if link.is_none() { Some(&s.ship) } else { s.vessel(m.slot).map(|o| &o.ship) };
@@ -762,7 +763,10 @@ impl Game {
             use nominal::body::Part::{LeftArm, LeftLeg, RightArm, RightLeg};
             let hurt = [RightArm, LeftArm, RightLeg, LeftLeg].map(bad);
             use nominal::body::Part::{Head, Torso};
-            let wounds = [Head, Torso, RightArm, LeftArm, RightLeg, LeftLeg].map(|p| 1. - m.crew.health.part(p));
+            let mut wounds = [Head, Torso, RightArm, LeftArm, RightLeg, LeftLeg].map(|p| 1. - m.crew.health.part(p));
+            if m.crew.health.gone(Head) {
+                wounds[0] = 2.;
+            }
             let gone = [wounds[2] >= 1., wounds[3] >= 1.];
             for k in 0..2 {
                 let down = -((g.stride + 0.5 * k as f32) * std::f32::consts::TAU).sin();
@@ -3743,6 +3747,14 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
         (run.stops, run.planets) = (chart.stops, chart.planets);
         run.at = n % 10 % run.stops.len();
     }
+    if matches!(view, "nav-sector" | "nav-star" | "nav-glass-sector") {
+        // Some way along.
+        let run = &mut s.job.as_mut().unwrap().run;
+        for _ in 0..3 {
+            run.here = run.systems[run.here].next[0];
+            run.systems[run.here].seen = true;
+        }
+    }
     hold(s, if view == "nav-call" { 700 } else { 5 });
     let page = match view {
         "nav-sector" | "nav-star" | "nav-glass-sector" => Page::Sector,
@@ -3754,8 +3766,6 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
     if matches!(view, "nav-next" | "nav-glass" | "nav-sector" | "nav-glass-sector") {
         let to = (0..s.run().unwrap().stops.len()).find(|k| s.reaches(*k) && *k != s.run().unwrap().at);
         to.into_iter().for_each(|k| s.press(Key::Next(k)));
-        let next = s.run().map(|r| r.systems[r.here].next[0]);
-        next.into_iter().for_each(|n| s.press(Key::Bound(n)));
     }
     if matches!(view, "nav-hull" | "nav-cut") {
         let o = s.other.as_ref().unwrap().slot;
@@ -4267,7 +4277,7 @@ fn custom_view(
             h.parts[Part::RightLeg as usize] = 0.;
             h.bleed = 0.01;
         }
-        "in-reactor" | "in-life" | "in-guns" | "in-drones" | "in-arm" | "in-magazine"
+        "in-reactor" | "in-life" | "in-guns" | "in-drones" | "in-arm"
         | "in-tank" | "in-lockers" => {
             let kind = match view {
                 "in-reactor" => System::Reactor,
@@ -4275,7 +4285,6 @@ fn custom_view(
                 "in-guns" => System::WeaponsStation,
                 "in-drones" => System::DroneStation,
                 "in-arm" => System::ArmStation,
-                "in-magazine" => System::Magazine,
                 "in-tank" => System::Tank,
                 _ => System::None,
             };

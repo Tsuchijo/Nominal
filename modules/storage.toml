@@ -2,6 +2,7 @@
 # A small slot takes small items. Larger slots also take anything smaller.
 [[module]]
 id = "LOADING_BAY"
+cost = 1500
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "LOADING BAY"
 group = "STORAGE"
@@ -14,6 +15,7 @@ stats = { mass = 2 }
 
 [[module]]
 id = "STORAGE_SMALL"
+cost = 1000
 retired = true
 name = "SMALL STORAGE"
 group = "STORAGE"
@@ -31,6 +33,7 @@ holds = ["AMMO", "AMMO", "AMMO", "PLATES", "FOAM", "PLATES", "FOAM", "BREATHER",
 
 [[module]]
 id = "STORAGE_MEDIUM"
+cost = 1400
 retired = true
 inside = ["small port 0 -4"]
 name = "MEDIUM STORAGE"
@@ -53,24 +56,8 @@ step = [0, 20, 21]
 holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "WIRE"]
 
 [[module]]
-id = "MAGAZINE"
-retired = true
-like = "STORAGE_MEDIUM"
-name = "MAGAZINE"
-group = "DEFENSE"
-note = "FEEDS EVERY WEAPON ABOARD. KEYS 1 TO 3 CHANGE WHAT IS IN IT"
-system = "magazine"
-stats = { toughness = 1.4 }
-
-[[module.store]]
-size = "medium"
-at = [12, -10, -10]
-count = [1, 2, 5]
-step = [0, 20, 21]
-holds = ["SLUGS", "SLUGS", "SLUGS", "SLUGS", "SHELLS", "SHELLS", "SHELLS", "TORPEDO", "TORPEDO", "TORPEDO"]
-
-[[module]]
 id = "HOLD"
+cost = 2500
 retired = true
 inside = ["small port 0 -4", "small starboard@1,0,0 0 -4"]
 name = "LARGE STORAGE"
@@ -100,67 +87,47 @@ count = [3, 1, 5]
 step = [12, 0, 18]
 holds = ["PLATES", "PLATES", "FOAM", "FOAM", "AMMO", "AMMO", "BREATHER", "AIR_TANK", "WIRE"]
 
-# Three wide, two high and three long, without a front wall. There is no air in
-# it, so go through a bay lock. The floor holds on to scrap that drifts in slowly.
+# Three wide, two high and four long, without a front wall. There is no air in it, so go
+# through a bay lock. The floor holds on to what drifts in slowly. What is done in it is up
+# to what is put in: a COMPACTOR, a CRAFTER, CARGO_PENs, a TOOL_RACK.
 [[module]]
 id = "HANGAR"
-name = "SALVAGE HANGAR"
+cost = 8000
+name = "HANGAR"
 group = "STORAGE"
-note = "OPEN BAY, 9 M WIDE. WITH A COMPACTOR, A CRAFTER AND PENS"
-shape = "hangar"
-size = [3, 2, 3]
-ports = ["aft@1,1,2", "aft@1,0,2"]
-clear = [
-  "fore", "fore@1,0,0", "fore@2,0,0", "fore@0,1,0", "fore@1,1,0", "fore@2,1,0",
-]
-# On the walls, clear of the light strips, the compactor and the doors.
-inside = [
-  "medium port@0,0,0 -9 -10", "medium port@0,0,0 19 -10", "large port@0,1,0 0 -21",
-  "medium port@0,0,1 -14 -10", "medium port@0,0,1 14 -10", "large port@0,1,1 0 -21",
-  "medium port@0,0,2 -17 -10", "large port@0,1,2 0 -21", "medium starboard@2,0,0 -9 -10",
-  "medium starboard@2,0,0 19 -10", "large starboard@2,1,0 0 -21", "medium starboard@2,0,1 -14 -10",
-  "medium starboard@2,0,1 14 -10", "large starboard@2,1,1 0 -21", "medium starboard@2,0,2 -17 -10",
-  "large up@0,1,0 3 0",
-  "large up@0,1,1 3 0", "large up@0,1,2 3 0", "large up@1,1,0 0 0",
-  "large up@1,1,1 0 0", "large up@1,1,2 0 0", "large up@2,1,0 -3 0",
-  "large up@2,1,1 -3 0", "large aft@0,1,2 4 0",
-  "large up@2,1,2 -3 0", "large aft@2,1,2 -4 0",
-]
-# In the corner beside the doors.
-built = ["CRAFTER aft@2,0,2 -4 0"]
-hold = [-24, -24, -20, 152, 88, 152]
-# A pen along each side: 3 items wide, 5 high and 6 long. The grating is
-# just above the power trunk.
-pile = [[-21, -19, -14, 3, 5, 6], [108, -19, -14, 3, 5, 6]]
-draw = [
-  { box = [-22, -20, -15, 21, -20, 70], m = "orange", repeat = [2, 129, 0, 0] },
-  { box = [-21, -20, -14, 20, -20, 69], m = "dark", repeat = [2, 129, 0, 0] },
-  { box = [-21, -20, -1, 20, -20, -1], m = "black", repeat = [6, 0, 0, 14] },
-  { box = [108, -20, -1, 149, -20, -1], m = "black", repeat = [6, 0, 0, 14] },
-  { box = [-22, -23, -15, -20, -21, -13], m = "grey", repeat = [2, 0, 0, 83] },
-  { box = [148, -23, -15, 150, -21, -13], m = "grey", repeat = [2, 0, 0, 83] },
-]
-stats = { mass = 4, scrap = 40 }
-
-# Like the hangar, but longer and bare, so that freight has all of it.
-[[module]]
-id = "CARGO_BAY"
-name = "CARGO BAY"
-group = "STORAGE"
-note = "OPEN BAY, 9 M WIDE AND 12 M LONG. ITS FLOOR HOLDS FREIGHT"
+note = "OPEN BAY, 9 M WIDE AND 12 M LONG. ITS FLOOR HOLDS SCRAP AND FREIGHT. FIT IT OUT AS YOU LIKE"
 shape = "hangar"
 size = [3, 2, 4]
 ports = ["aft@1,1,3", "aft@1,0,3"]
 clear = [
   "fore", "fore@1,0,0", "fore@2,0,0", "fore@0,1,0", "fore@1,1,0", "fore@2,1,0",
 ]
-inside = ["large up@1,1,1 0 0", "large up@1,1,2 0 0"]
-fixtures = ["cargo bay"]
+# On the walls and the ceiling, clear of the light strips and the doors, and on the floor.
+inside = [
+  "medium port@0,0,0 -9 -10", "medium port@0,0,0 19 -10", "large port@0,1,0 0 -21",
+  "medium starboard@2,0,0 -9 -10", "medium starboard@2,0,0 19 -10", "large starboard@2,1,0 0 -21",
+  "medium port@0,0,1 -14 -10", "medium port@0,0,1 14 -10", "large port@0,1,1 0 -21",
+  "medium starboard@2,0,1 -14 -10", "medium starboard@2,0,1 14 -10", "large starboard@2,1,1 0 -21",
+  "medium port@0,0,2 -14 -10", "medium port@0,0,2 14 -10", "large port@0,1,2 0 -21",
+  "medium starboard@2,0,2 -14 -10", "medium starboard@2,0,2 14 -10", "large starboard@2,1,2 0 -21",
+  "medium port@0,0,3 -17 -10", "large port@0,1,3 0 -21", "medium starboard@2,0,3 -17 -10",
+  "large starboard@2,1,3 0 -21", "large up@0,1,0 3 0", "large up@0,1,1 3 0",
+  "large up@0,1,2 3 0", "large up@0,1,3 3 0", "large up@1,1,0 0 0",
+  "large up@1,1,1 0 0", "large up@1,1,2 0 0", "large up@1,1,3 0 0",
+  "large up@2,1,0 -3 0", "large up@2,1,1 -3 0", "large up@2,1,2 -3 0",
+  "large up@2,1,3 -3 0", "large aft@0,1,3 4 0", "large aft@2,1,3 -4 0",
+  "large aft@0,0,3 0 0", "large aft@2,0,3 0 0", "large down@0,0,0 0 0",
+  "large down@0,0,1 0 0", "large down@0,0,2 0 0", "large down@1,0,0 0 0",
+  "large down@1,0,1 0 0", "large down@1,0,2 0 0", "large down@2,0,0 0 0",
+  "large down@2,0,1 0 0", "large down@2,0,2 0 0",
+]
+fixtures = ["oxygen station"]
 hold = [-24, -24, -20, 152, 88, 216]
 stats = { mass = 5 }
 
 [[module]]
 id = "BAY_LOCK"
+cost = 2000
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "BAY LOCK"
 group = "STORAGE"

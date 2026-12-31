@@ -35,6 +35,7 @@ at = "base"
 id = "go"
 task = "Follow the beacon to the pirates' home, when you are ready for a fight"
 go = "base"
+mark = "Pirate home beacon"
 
 [[stage]]
 id = "storm"

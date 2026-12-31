@@ -240,7 +240,7 @@ impl Sim {
                 self.debris.mend(id, SIZE, &cells);
                 return false;
             }
-            let free = n > 0 && self.aboard(slot, |s| s.free_pen(None).is_some());
+            let free = n > 0 && self.aboard(slot, |s| s.free_pen(s.cart_hold()).is_some());
             if !free {
                 return true;
             }
@@ -248,7 +248,7 @@ impl Sim {
             let (item, id) = (cart.load.pop().expect("a cube"), cart.id.expect("a cart"));
             self.debris.mend(id, SIZE, &place(n - 1, None));
             self.aboard(slot, |s| {
-                if let Some((pile, i)) = s.free_pen(None) {
+                if let Some((pile, i)) = s.free_pen(s.cart_hold()) {
                     s.place_item(pile, i, item);
                 }
             });
@@ -271,7 +271,12 @@ impl Sim {
     fn next_cube(&mut self, slot: usize) -> Option<Item> {
         let mut stored = self.piles.iter().flat_map(|p| p.cubes.iter().flatten());
         let crates = slot == 1 && (stored.any(|s| s.item.crated()) || self.cart().is_some_and(|c| c.load.iter().any(Item::crated)));
-        let (pile, i) = self.piles.iter().enumerate().find_map(|(k, p)| {
+        let hold = self.cart_hold();
+        let near = |p: &crate::press::Pile| hold.is_none_or(|(_, (a, z))| {
+            let c = p.middle(0);
+            c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all()
+        });
+        let (pile, i) = self.piles.iter().enumerate().filter(|(_, p)| near(p)).find_map(|(k, p)| {
             let tops = (0..p.cubes.len()).filter(|i| p.top(*i) == Some(*i));
             let good = |i: &usize| {
                 let s = p.cubes[*i].as_ref();
@@ -413,6 +418,23 @@ impl Sim {
     pub(crate) fn carted(&self, slot: usize) -> &[Item] {
         let here = self.cart_bay() == Some(slot);
         self.cart().filter(|_| here).map_or(&[], |c| &c.load)
+    }
+    /// The same if it is in a hold of the station of this kind.
+    pub(crate) fn carted_in(&self, kind: &str) -> &[Item] {
+        let load = self.carted(1);
+        let ship = if self.slot == 1 { Some((&self.ship, &self.flight)) } else { self.vessel(1).map(|o| (&o.ship, &o.flight)) };
+        let at = self.cart().and_then(|c| self.debris.find(c.id?)).map(|i| &self.debris.bodies[i]);
+        let here = ship.zip(at).is_some_and(|((ship, f), b)| ship.in_hold(kind, b.relative(f).0));
+        if here { load } else { &[] }
+    }
+    /// The hold of this ship that the cart is in, and where, so that at a station the
+    /// pens of the other bays are left alone.
+    fn cart_hold(&self) -> Option<(Vec3, (IVec3, IVec3))> {
+        let b = &self.debris.bodies[self.debris.find(self.cart()?.id?)?];
+        let c = b.relative(&self.flight).0;
+        let mut holds = self.ship.pods.iter().filter_map(|p| p.hold);
+        let hold = holds.find(|(a, z)| c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all())?;
+        (self.slot == 1).then_some((c, hold))
     }
     /// A few words about the cart.
     pub(crate) fn cart_tag(&self) -> String {

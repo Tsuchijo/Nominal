@@ -266,6 +266,8 @@ pub struct Pod {
     /// The suits on its racks.
     pub suits: [Option<crate::locker::Suit>; 4],
     pub spec: PodSpec,
+    /// Id of its module.
+    pub kind: &'static str,
     pub charge: f32,
     /// Generator core intact. True for everything without one.
     pub online: bool,
@@ -499,6 +501,7 @@ impl Pod {
             mount,
             suits: mount.racks.map(|r| r.map(|_| Default::default())),
             spec,
+            kind: "",
             charge: spec.capacity,
             online: true,
             connected: true,
@@ -619,6 +622,11 @@ pub(crate) fn cells((lo, hi): (IVec3, IVec3)) -> impl Iterator<Item = IVec3> {
     })
 }
 impl Ship {
+    /// Whether a point is in the hold of a module of this kind.
+    pub fn in_hold(&self, kind: &str, c: Vec3) -> bool {
+        let mut holds = self.pods.iter().filter(|p| p.kind == kind).filter_map(|p| p.hold);
+        holds.any(|(a, z)| c.cmpge(a.as_vec3()).all() && c.cmple(z.as_vec3() + 1.).all())
+    }
     /// Stations have colors of their own.
     pub fn station(&self) -> bool {
         self.pods.iter().any(|p| p.spec.name == crate::shop::ROOM)

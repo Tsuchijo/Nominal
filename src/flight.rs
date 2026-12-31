@@ -76,6 +76,10 @@ impl Motion {
     }
 }
 impl Flight {
+    /// Speed of a place on it, turning included.
+    pub fn drift(&self, at: Vec3) -> Vec3 {
+        self.velocity + self.omega.cross(at - self.pos)
+    }
     /// How it goes on without a push from anything.
     pub(crate) fn steady(&self, dt: f32) -> Motion {
         let w = self.spin();

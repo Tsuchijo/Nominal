@@ -172,6 +172,13 @@ numbers! {
     FOAM_SWELL = "foam" "swell",
     FOAM_SPEED = "foam" "speed",
     FOAM_SPREAD = "foam" "spread",
+    COOK_SHOCK = "cookoff" "shock",
+    COOK_SHOCK_REACH = "cookoff" "shock_reach",
+    COOK_HOLE = "cookoff" "hole",
+    COOK_SPLINTERS = "cookoff" "splinters",
+    COOK_FIRES = "cookoff" "fires",
+    COOK_BLAZE = "cookoff" "blaze",
+    COOK_REACH = "cookoff" "reach",
     HULL_LAYER = "hull" "layer",
     HULL_RUIN = "hull" "ruin",
     HULL_CRACKS = "hull" "cracks",
@@ -202,6 +209,7 @@ numbers! {
     PEOPLE_INSULATED = "people" "insulated",
     PEOPLE_BLAST_SUITED = "people" "blast_suited",
     PEOPLE_MUFFLED = "people" "muffled",
+    PEOPLE_CORPSE = "people" "corpse",
 }
 /// What the file says about one of them.
 struct Entry {

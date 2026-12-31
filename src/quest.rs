@@ -16,6 +16,7 @@ pub const TEXT: usize = 270;
 pub const REPLY: usize = 56;
 const TITLE: usize = 28;
 const TASK: usize = 84;
+const MARK: usize = 32;
 const SUMMARY: usize = 116;
 /// The most people who can go across at once, and the most aboard one ship.
 pub const PARTY: usize = 4;
@@ -186,6 +187,8 @@ pub struct Stage {
     pub task: String,
     /// Where it goes on, which the map marks: a site, or "station" for any of them.
     pub go: Option<String>,
+    /// What the map calls that site, from this stage on.
+    pub mark: Option<String>,
 }
 /// Something that happens by itself, once each time one of its stages begins.
 #[derive(Clone, Debug, Deserialize)]
@@ -402,6 +405,12 @@ impl Quest {
     pub fn stage(&self, id: &str) -> Option<usize> {
         self.stages.iter().position(|s| s.id == id)
     }
+    /// What the map calls the place where a stage goes on.
+    pub fn mark(&self, stage: usize) -> &str {
+        let go = &self.stages[stage].go;
+        let same = self.stages[..=stage].iter().rev().filter(|s| s.go == *go);
+        same.filter_map(|s| s.mark.as_ref()).next().unwrap_or(&self.title)
+    }
     pub fn site(&self, id: &str) -> Option<usize> {
         self.sites.iter().position(|s| s.id == id)
     }
@@ -422,6 +431,7 @@ impl Quest {
         q.sites.iter_mut().for_each(|s| plain(&mut s.name));
         q.people.iter_mut().for_each(|p| plain(&mut p.name));
         q.stages.iter_mut().for_each(|s| plain(&mut s.task));
+        q.stages.iter_mut().filter_map(|s| s.mark.as_mut()).for_each(plain);
         for t in &mut q.talks {
             plain(&mut t.text);
             if !q.people.iter().any(|p| p.id == t.who) {
@@ -680,6 +690,9 @@ impl Check<'_> {
         for s in &q.stages {
             let at = format!("stage \"{}\"", s.id);
             self.line(&at, &s.task, TASK);
+            if let Some(m) = &s.mark {
+                self.line(&at, m, MARK);
+            }
             if let Some(go) = s.go.as_ref().filter(|g| *g != STATION) {
                 self.site(&at, go);
             }

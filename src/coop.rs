@@ -311,6 +311,7 @@ impl Sim {
             Action::Refill if self.job.is_none() => self.refill(),
             Action::Refill => {}
             Action::Prick => self.prick(),
+            Action::Exit if self.job.is_some() && !on_foot && self.goal().is_none() => self.notify("NOWHERE TO GO YET   /   PICK THE NEXT PLACE ON THE MAP"),
             Action::Exit if self.job.is_some() && !on_foot => self.set_lock(Some(Target::Gate)),
             Action::Exit => {}
             Action::Paper(bytes) => self.order_part(bytes),
@@ -377,6 +378,7 @@ impl Sim {
         for f in &self.foes {
             add(&f.person.pos.to_array());
             add(&f.person.crew.health.parts);
+            add(&f.person.crew.health.remains);
             add(&f.person.crew.health.open.map(|o| o as u8 as f32));
             add(&[f.person.slot as f32, f.loot.is_some() as u8 as f32]);
         }
@@ -413,6 +415,7 @@ impl Sim {
             add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.charge, s.crew.suited as u8 as f32]);
             add(&s.crew.health.parts);
+            add(&s.crew.health.remains);
             add(&s.crew.health.open.map(|o| o as u8 as f32));
             add(&[s.crew.sealing.map_or(-1., |w| w.t)]);
             add(&[s.crew.mask, s.arms.bottle, s.arms.pistol.all() as f32]);

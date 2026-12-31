@@ -77,6 +77,7 @@ fn draw(
     let lines = match s.mode {
         Mode::Console(Role::Weapons) => cover(s),
         Mode::Console(Role::Bridge) => hoops(s).0,
+        Mode::Console(Role::Drone) => cradle(s),
         _ => Vec::new(),
     };
     {
@@ -134,6 +135,24 @@ pub fn hoops(s: &Sim) -> (Vec<(Vec3, Vec3, f32)>, Vec<(Vec3, String)>) {
         }
     }
     (lines, labels)
+}
+/// A box around the cradle that a drone would dock with. Brighter once it is near enough.
+fn cradle(s: &Sim) -> Vec<(Vec3, Vec3, f32)> {
+    let Some((at, turn, _, near)) = s.cradle_ahead() else { return Vec::new() };
+    let half = nominal::drone::SIZE.as_vec3() * 0.5 + 1.;
+    let light = if near { -1. } else { -0.6 };
+    let mut lines = Vec::new();
+    for k in 0..8 {
+        let side = |bit: i32| if k & bit == 0 { -1. } else { 1. };
+        let corner = Vec3::new(side(1), side(2), side(4)) * half;
+        for (n, axis) in Vec3::AXES.into_iter().enumerate() {
+            // Each edge once.
+            if k & (1 << n) == 0 {
+                lines.push((at + turn * corner, at + turn * (corner + axis * half[n] * 2.), light));
+            }
+        }
+    }
+    lines
 }
 /// The part of a line in camera axes that is in the picture, on the picture.
 fn trim(a: Vec3, b: Vec3, lens: f32, wide: f32) -> Option<(Vec2, Vec2)> {

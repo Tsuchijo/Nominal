@@ -5,7 +5,7 @@ use nominal::{
     flight::Input,
     parts::{Design, HULLS},
     ship::Role,
-    sim::Sim,
+    sim::{Mode, Sim},
 };
 use crate::common;
 use common::supplied;
@@ -88,4 +88,24 @@ fn a_fight_is_the_same_on_both_computers() {
     };
     let other = std::thread::spawn(run);
     assert_eq!(run(), other.join().unwrap());
+}
+/// Or nobody could fly on after the pilot died.
+#[test]
+fn a_dead_pilot_leaves_the_helm() {
+    let mut s = hunt(true);
+    s.truce = 1e9;
+    let sit = |s: &mut Sim| {
+        let (at, _) = s.ship.pods.iter().enumerate().find(|p| p.1.spec.role == Role::Bridge).unwrap();
+        let m = s.ship.pods[at].mount;
+        // Looking at the console from right behind the seat.
+        (s.pos, s.head) = (m.seat, m.facing);
+        s.use_station();
+        s.mode
+    };
+    assert_eq!(sit(&mut s), Mode::Console(Role::Bridge));
+    s.crew.lost = true;
+    step(&mut s, 2);
+    assert_eq!(s.mode, Mode::Suit);
+    s.swap_crew();
+    assert_eq!(sit(&mut s), Mode::Console(Role::Bridge), "{}", s.message);
 }

@@ -148,6 +148,7 @@ draw = [
 
 [[module]]
 id = "ARMOR"
+cost = 1200
 name = "ARMOR SLAB"
 group = "DEFENSE"
 note = "FOUR TIMES AS HARD TO CUT AS PLAIN HULL"
@@ -162,6 +163,7 @@ draw = [
 # For what is left of a side that has something else on it.
 [[module]]
 id = "ARMOR_HALF"
+cost = 700
 name = "ARMOR PLATE"
 group = "DEFENSE"
 note = "AS HARD AS A SLAB. FITS BESIDE OTHER EQUIPMENT"
@@ -176,6 +178,7 @@ draw = [
 
 [[module]]
 id = "ARMOR_SMALL"
+cost = 400
 name = "ARMOR TILE"
 group = "DEFENSE"
 note = "AS HARD AS A SLAB. FILLS A CORNER"
@@ -333,6 +336,7 @@ holds = ["EXTINGUISHER"]
 
 [[module]]
 id = "RACK"
+cost = 300
 name = "CARGO RACK"
 group = "STORAGE"
 note = "4 MEDIUM SLOTS FOR ANY ITEM, OUTSIDE OR IN A HANGAR"
@@ -351,6 +355,7 @@ step = [22, 0, 22]
 
 [[module]]
 id = "LOCKER"
+cost = 100
 name = "OUTSIDE LOCKER"
 group = "STORAGE"
 note = "1 SMALL SLOT, OUTSIDE OR IN A HANGAR"
@@ -367,6 +372,7 @@ at = [0, 7, 0]
 
 [[module]]
 id = "TOOL_RACK"
+cost = 200
 name = "TOOL RACK"
 group = "STORAGE"
 note = "TWO LASERS, A SAW AND A DRILL. GOES INSIDE A HANGAR TOO"
@@ -388,6 +394,7 @@ holds = ["CUTTER", "SAW", "CUTTER", "DRILL"]
 
 [[module]]
 id = "SCRAP_CAGE"
+cost = 400
 name = "CARGO CAGE"
 group = "STORAGE"
 note = "STACKS 27 ITEMS OF ANY KIND, OUTSIDE OR IN A HANGAR"
@@ -399,13 +406,49 @@ draw = [
   { box = [-22, 1, -22, -22, 30, -22], m = "orange", mirror = "xz" },
 ]
 
+# Takes wreckage that has been cut small and makes cubes of it. See src/press.rs.
+[[module]]
+id = "COMPACTOR"
+price = 4000
+name = "COMPACTOR"
+group = "STORAGE"
+note = "PRESSES SCRAP INTO CUBES AND PACKS UP WORKING PARTS. TAKES PIECES UP TO 2.8 M"
+mount = "large"
+fixtures = ["compactor"]
+stats = { mass = 1.5, scrap = 40 }
+pile = [[-21, 1, -22, 3, 2, 1]]
+draw = [
+  { box = [-22, 0, -22, 22, 0, -9], m = "dark" },
+  { box = [-22, 0, -8, 22, 27, 22], m = "orange" },
+  { box = [-20, 3, -5, 20, 27, 19], m = "none" },
+  { box = [-20, 2, -5, 20, 2, 19], m = "black" },
+  { box = [-8, 3, -5, -7, 4, 19], m = "black", mirror = "x" },
+  { box = [-22, 27, -8, 22, 27, -7], m = "mint" },
+]
+
+[[module]]
+id = "CARGO_PEN"
+cost = 500
+name = "CARGO PEN"
+group = "STORAGE"
+note = "STACKS 45 ITEMS OF ANY KIND. FOR A HANGAR, OR OUTSIDE"
+mount = "large"
+stats = { mass = 0.5 }
+# Just above the copper trunk in the floor.
+pile = [[-21, 5, -21, 3, 5, 3]]
+draw = [
+  { box = [-22, 4, -22, 21, 4, 21], m = "orange" },
+  { box = [-21, 4, -21, 20, 4, 20], m = "dark" },
+  { box = [-22, 0, -22, -20, 3, -20], m = "grey", mirror = "xz" },
+]
+
 # Cubes go in at the rollers. What it makes comes out on the tray beside them.
 [[module]]
 id = "CRAFTER"
-name = "CRAFTER"
+price = 5000
+name = "BAY CRAFTER"
 group = "STORAGE"
-note = "MAKES PLATES, AMMO, FUEL AND FOAM OUT OF METAL AND WATER"
-retired = true
+note = "MAKES PLATES, AMMO, FUEL AND FOAM OUT OF METAL AND WATER. FOR A HANGAR"
 system = "crafter"
 mount = "large"
 fixtures = ["bay crafter arm"]
@@ -442,6 +485,7 @@ draw = [
 
 [[module]]
 id = "SCRAP_RACK"
+cost = 300
 name = "SCRAP RACK"
 group = "STORAGE"
 note = "MAGNETS HOLD A CHUNK OF WRECK, OR STACK 27 ITEMS"
@@ -460,6 +504,7 @@ draw = [
 # what the magnets hold from being knocked off.
 [[module]]
 id = "SALVAGE_CAGE"
+cost = 500
 name = "SALVAGE CAGE"
 group = "STORAGE"
 note = "ONE TILE OUTSIDE. MAGNETS BRING HOME CHUNKS UP TO 2.5 M"

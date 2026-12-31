@@ -1,7 +1,7 @@
 //! Crewed guns, and everything they throw. Shots live in world space, in
 //! metres, and take time to arrive.
 use crate::{
-    encounter::Strike,
+    encounter::{part_of, Strike},
     modules::{Stat, System},
     ship::Device,
     sim::{Sim, DT},
@@ -304,7 +304,7 @@ impl Sim {
         } else if g.outside {
             format!("{} EMPTY  /  LOAD IT BY HAND AT ITS PORT", pod.spec.name)
         } else {
-            format!("{} EMPTY  /  NOTHING FOR IT IN A MAGAZINE", pod.spec.name)
+            format!("{} EMPTY  /  NOTHING FOR IT ON THE SHELVES", pod.spec.name)
         });
         false
     }
@@ -357,7 +357,12 @@ impl Sim {
     }
     /// Velocity of a point fixed to this ship.
     pub(crate) fn drift(&self, at: Vec3) -> Vec3 {
-        self.flight.velocity + self.flight.omega.cross(at - self.flight.pos)
+        self.flight.drift(at)
+    }
+    /// Where a place on this ship will be once the ship has moved in this tick, for what
+    /// starts out from there and has had its own move already.
+    pub(crate) fn soon(&self, at: Vec3) -> Vec3 {
+        at + self.drift(at) * DT
     }
     fn rail(&mut self, k: usize) {
         if self.guns[k].cooldown > 0. || !self.ready(k) || !self.loaded(k) {
@@ -659,23 +664,21 @@ impl Sim {
     }
     /// Move one round along, through people and hulls in the order it meets them.
     fn speed_on(&mut self, s: &mut Shot, from: Vec3) {
-        let (a, b) = (self.local(from), self.local(s.pos));
-        let way = b - a;
-        let far = way.length();
-        let mut met = self.people_on(a, b, s.radius);
+        let mut met = self.sweep_people(&self.folk_aboard(), from, s.pos, s.radius);
         met.retain(|m| m.0 != s.gunner);
         let (harm, kill) = crate::arms::wounds(s);
         let wall = match met.is_empty() {
             true => None,
-            false => self.strike(a, way.normalize_or_zero(), far),
+            false => self.meets(from, s.pos),
         };
-        let mut wall = wall.map_or(1., |h| h.range / far.max(1e-3));
+        let far = wall.as_ref().map_or(from.distance(s.pos) * 20., |w| w.1);
+        let mut wall = wall.as_ref().map_or(1., part_of);
         if !met.is_empty() && !s.slug {
-            let piece = self.pieces_on(from, s.pos).first().map(|p| p.0 / far.max(1e-3));
+            let piece = self.pieces_on(from, s.pos).first().map(|p| p.0 / (from.distance(s.pos) * 20.).max(1e-3));
             wall = piece.map_or(wall, |p| p.min(wall));
         }
         // Anything but a slug stops in the first person.
-        if let Some(&(id, part, t)) = met.first().filter(|_| !s.slug) {
+        if let Some(&(id, part, t, _)) = met.first().filter(|_| !s.slug) {
             if t <= wall {
                 self.shot(id, part, harm, s.harm.is_some(), kill);
                 if s.gunner < crate::body::FOE && s.harm.is_some() {
@@ -695,7 +698,7 @@ impl Sim {
                 true => 1.,
                 false => wall + RAIL_PUNCH.get() / far.max(1e-3),
             };
-            for (id, part, t) in met {
+            for (id, part, t, _) in met {
                 if t <= end {
                     self.shot(id, part, harm, s.harm.is_some(), kill);
                 }
@@ -734,7 +737,7 @@ impl Sim {
         let round = r(0) * std::f32::consts::TAU;
         let side = x * crate::maths::cos(round) + y * crate::maths::sin(round);
         let way = (side + out * (0.05 + 0.6 * r(1))).normalize();
-        shot.pos = self.global(at);
+        shot.pos = self.soon(self.global(at));
         let speed = shot.velocity.length() * (0.1 + 0.2 * r(2));
         shot.velocity = self.drift(shot.pos) + self.flight.attitude * way * speed;
         shot.life = 0.3 + 0.5 * r(3);
@@ -792,20 +795,16 @@ impl Sim {
         }
     }
     fn pierce(&mut self, shot: &mut Shot, from: Vec3) {
-        let a = self.local(from);
-        let way = self.local(shot.pos) - a;
-        let far = way.length();
-        let hit = self.strike(a, way.normalize_or_zero(), far);
-        self.tear(shot, from, hit.map_or(far, |h| h.range) / far.max(1e-3));
-        let Some(hit) = hit.filter(|_| shot.punch > 0.) else {
+        let hit = self.meets(from, shot.pos);
+        self.tear(shot, from, hit.as_ref().map_or(1., part_of));
+        let Some((hit, far)) = hit.filter(|_| shot.punch > 0.) else {
             return;
         };
         if shot.quiet || shot.harm.is_some() {
             shot.punch = 0.;
             if shot.harm.is_some() {
-                let at = self.global(a + way.normalize_or_zero() * (hit.range - 1.));
-                let out = self.flight.attitude * -way.normalize_or_zero();
-                self.burst("hit", if shot.by.is_empty() { "SMALL_ARMS" } else { shot.by }, at, out, self.drift(at), 1.);
+                let by = if shot.by.is_empty() { "SMALL_ARMS" } else { shot.by };
+                self.aboard(hit.ship, |s| s.burst_here("hit", by, hit.at - hit.dir, -hit.dir, 1.));
             }
             return;
         }
@@ -818,7 +817,7 @@ impl Sim {
         }
         if shot.bomb {
             shot.punch = 0.;
-            let at = self.global(a + way.normalize_or_zero() * (hit.range - 1.));
+            let at = self.aboard(hit.ship, |s| s.global(hit.at - hit.dir));
             let own = hit.ship == shot.owner;
             let name = self.aboard(hit.ship, |s| s.name_at(hit.at + hit.dir * 0.5));
             self.go_off(at, Some(hit));
@@ -874,8 +873,9 @@ impl Sim {
                     if !shot.slug && s.ship.gear_at(p.floor().as_ivec3()).is_none() {
                         shot.punch = 0.;
                         stopped = !s.wear_down(p, hit.dir);
-                        if !stopped {
-                            burst(s, p + hit.dir * 4., false);
+                        // Chips add up until one goes through.
+                        if let Some(p) = s.broke_through(p, hit.dir, 6.).filter(|_| !stopped) {
+                            burst(s, p, false);
                         }
                         last = p - hit.dir;
                         break;
@@ -905,6 +905,10 @@ impl Sim {
             }
             if let Some(begun) = run {
                 bore(s, begun, last);
+            }
+            // Whatever stood in the rooms on its way.
+            if !stopped {
+                s.set_off(hit.at, last, 1.);
             }
             if !stopped {
                 s.crack();

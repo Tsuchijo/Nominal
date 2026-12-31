@@ -4,6 +4,7 @@
 //! order of their numbers. Going aboard trades places, so everything that works on
 //! one ship works on all of them.
 use crate::{
+    body::{Frame, Part},
     brick_origin,
     flight::{Flight, Input},
     parts::Design,
@@ -439,6 +440,18 @@ impl Sim {
         let slot = self.slot;
         self.mate.as_deref_mut().filter(|m| m.slot == slot)
     }
+    /// Pull the dead out of a seat that somebody is about to take, to where that one was.
+    pub(crate) fn clear_seat(&mut self, seat: Vec3) {
+        let (slot, to) = (self.slot, self.pos);
+        let foes = self.foes.iter_mut().map(|f| &mut f.person);
+        for m in self.mate.as_deref_mut().into_iter().chain(foes) {
+            if m.slot == slot && m.crew.lost && m.pos.distance(seat) < 24. {
+                m.pos = to;
+                m.velocity = (to - seat).normalize_or_zero() * 15.;
+                m.footing.reset();
+            }
+        }
+    }
     /// Do something for each crew member, wherever they are.
     pub(crate) fn each_crew(&mut self, mut f: impl FnMut(&mut Self)) {
         f(self);
@@ -499,11 +512,12 @@ impl Sim {
     pub(crate) fn crowd(&self) -> impl Iterator<Item = Vec3> + '_ {
         // On another ship they are seldom near enough to matter, but they may be in a
         // doorway.
-        let mate = self.mate.as_ref();
+        let there = |c: &crate::locker::Crew| !c.health.destroyed();
+        let mate = self.mate.as_ref().filter(|m| there(&m.crew));
         let mate = mate.and_then(|m| self.from_ship(m.slot, m.pos));
         let foes = self.foes.iter().map(|f| &f.person);
-        let foes = foes.filter(|p| p.slot == self.slot).map(|p| p.pos);
-        std::iter::once(self.pos).chain(mate).chain(foes)
+        let foes = foes.filter(move |p| p.slot == self.slot && there(&p.crew)).map(|p| p.pos);
+        there(&self.crew).then_some(self.pos).into_iter().chain(mate).chain(foes)
     }
     /// Report damage to everyone, each in their own words.
     pub(crate) fn report(&mut self) {
@@ -643,6 +657,38 @@ impl Sim {
             best = hit(v.slot, &v.hull, l.point(o), l.turn * d, far).or(best);
         }
         best
+    }
+    /// First thing hit by something that goes from one point in space to another within this
+    /// tick, before the ships have moved, and how far it would go on that ship. The hulls move
+    /// as well, and would otherwise pass over what is right in front of them.
+    pub(crate) fn meets(&self, from: Vec3, to: Vec3) -> Option<(Strike, f32)> {
+        let hit = |ship, v: &Volume, f: &Flight| {
+            let (a, b) = passing(f, from, to);
+            let (dir, far) = ((b - a).normalize_or_zero(), a.distance(b));
+            let at = v.pick_within(a, dir, far)?;
+            Some((Strike { ship, body: None, at, dir, range: at.distance(a) }, far))
+        };
+        let own = hit(self.slot, &self.hull, &self.flight);
+        let all = own.into_iter().chain(self.others().filter_map(|v| hit(v.slot, &v.hull, &v.flight)));
+        all.min_by(|a, b| part_of(a).total_cmp(&part_of(b)))
+    }
+    /// The same for people: who, where on them, how far along from 0 to 1, and where that is
+    /// in cells of this ship. Nearest first.
+    pub(crate) fn sweep_people(&self, folk: &[(usize, Frame, usize)], from: Vec3, to: Vec3, r: f32) -> Vec<(usize, Part, f32, Vec3)> {
+        let own = passing(&self.flight, from, to);
+        let mut out = Vec::new();
+        for (who, body, slot) in folk {
+            // They go along with the ship that they are on.
+            let (a, b) = match self.vessel(*slot).filter(|_| *slot != self.slot) {
+                Some(v) => (own.0, self.local(to - v.flight.drift(from) * DT)),
+                None => own,
+            };
+            if let Some((part, t)) = body.meet(a, b, r, |p| !self.lacks(*who, p)) {
+                out.push((*who, part, t, a + (b - a) * t));
+            }
+        }
+        out.sort_by(|a, b| a.2.total_cmp(&b.2));
+        out
     }
     /// Mass in tonnes and inverse inertia in ship axes.
     pub(crate) fn heft(&self) -> (f32, Mat3) {
@@ -945,4 +991,13 @@ impl Vessel {
             ("HELM", helm && self.ship.live(Device::Guidance)),
         ]
     }
+}
+/// The way that something takes past a ship within a tick, in cells of that ship.
+fn passing(f: &Flight, from: Vec3, to: Vec3) -> (Vec3, Vec3) {
+    let place = |p: Vec3| f.pivot + f.attitude.inverse() * (p - f.pos) * 20.;
+    (place(from), place(to - f.drift(from) * DT))
+}
+/// How far along its way something hit, from 0 to 1.
+pub(crate) fn part_of((hit, far): &(Strike, f32)) -> f32 {
+    hit.range / far.max(1e-3)
 }

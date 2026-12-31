@@ -8,6 +8,7 @@ groups = [
 # It has no windows and docks on every side, so it belongs inside the ship.
 [[module]]
 id = "COMMAND_DECK"
+cost = 15000
 inside = ["small port 0 -4", "small starboard@1,0,1 0 -4"]
 name = "COMMAND DECK"
 group = "SYSTEMS"
@@ -119,6 +120,7 @@ hook = ["starboard", "aft"]
 # The one-tile bridge that ships had before. Still loads, but is not offered.
 [[module]]
 id = "BRIDGE"
+cost = 10000
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "BRIDGE"
 group = "SYSTEMS"
@@ -241,6 +243,7 @@ stats = { mass = 9, battery = 180, discharge = 6, heat = 0.6 }
 # One desk for every weapon on the hull. See src/gunnery.rs.
 [[module]]
 id = "WEAPONS_STATION"
+cost = 4500
 retired = true
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "WEAPONS STATION"
@@ -255,6 +258,7 @@ stats = { mass = 4, toughness = 1.2, battery = 90, discharge = 8 }
 
 [[module]]
 id = "DRONE_CONTROL"
+cost = 3500
 retired = true
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "DRONE CONTROL"
@@ -288,6 +292,7 @@ stats = { mass = 7 }
 # saved with them.
 [[module]]
 id = "RAILGUN"
+cost = 8000
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "RAILGUN"
 group = "SYSTEMS"
@@ -304,6 +309,7 @@ spread = { rounds = 0 }
 
 [[module]]
 id = "CHAINGUN"
+cost = 5000
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "CHAIN GUN"
 group = "SYSTEMS"
@@ -320,6 +326,7 @@ spread = { rounds = 0 }
 
 [[module]]
 id = "BEAM_CUTTER"
+cost = 9000
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "BEAM CUTTER"
 group = "SYSTEMS"
@@ -335,6 +342,7 @@ stats = { mass = 8, toughness = 1.2, shot = 22, battery = 60, discharge = 6, hea
 
 [[module]]
 id = "TORPEDO_ROOM"
+cost = 6000
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "TORPEDO ROOM"
 group = "SYSTEMS"
@@ -358,6 +366,7 @@ draw = [
 
 [[module]]
 id = "FUEL_TANK"
+cost = 2000
 retired = true
 name = "FUEL TANK"
 group = "SYSTEMS"
@@ -396,6 +405,7 @@ draw = [
 
 [[module]]
 id = "ARM_STATION"
+cost = 3500
 retired = true
 inside = ["small port 0 -4", "small starboard 0 -4"]
 name = "ARM STATION"

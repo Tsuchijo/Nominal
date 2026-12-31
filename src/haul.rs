@@ -590,6 +590,9 @@ impl Sim {
             }
         }
     }
+    pub(crate) fn in_hull(&self, b: &Body) -> bool {
+        against(b, &self.hull, &self.flight).is_some()
+    }
     /// Pieces against this ship.
     fn bump_hull(&mut self) {
         let (lo, hi) = self.girth;
@@ -598,7 +601,8 @@ impl Sim {
         let close = |b: &Body| {
             let center = f.pivot + back * (b.pos - f.pos) * 20.;
             let far = b.radius() * 20.;
-            b.rest.is_none() && center.distance_squared(center.clamp(lo, hi.max(lo))) <= far * far
+            let slips = b.drone && self.fleet.all.iter().any(|d| d.id == b.id && d.slips);
+            b.rest.is_none() && !slips && center.distance_squared(center.clamp(lo, hi.max(lo))) <= far * far
         };
         let all = self.debris.bodies.iter().enumerate();
         let near: Vec<usize> = all.filter(|(_, b)| close(b)).map(|(i, _)| i).collect();

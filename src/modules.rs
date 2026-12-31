@@ -130,7 +130,6 @@ pub enum System {
     Burstrail,
     /// A cloud of fragments for close by.
     Fragcannon,
-    Magazine,
     Tank,
     Rcs,
     Radiator,
@@ -409,6 +408,8 @@ struct Raw {
     spread: HashMap<String, f32>,
     #[serde(default)]
     price: f32,
+    #[serde(default)]
+    cost: f32,
     core: Option<[i32; 6]>,
     hold: Option<[i32; 6]>,
     #[serde(default)]
@@ -448,6 +449,8 @@ pub struct Spec {
     /// Credits a salvage yard pays for it in working order, and the cells that
     /// have to be in one piece. Equipment counts whole.
     pub price: f32,
+    /// Credits that the yard asks for a new one.
+    pub cost: f32,
     pub core: Option<(IVec3, IVec3)>,
     /// Space in which magnets catch and hold loose scrap.
     pub hold: Option<(IVec3, IVec3)>,
@@ -520,7 +523,7 @@ impl Spec {
                     | System::Bracket
                     | System::Tank
                     | System::Battery
-                    | System::Magazine
+                    | System::Crafter
             )
             && wide.x.max(wide.z) <= INDOORS
     }
@@ -611,9 +614,6 @@ pub struct ItemSpec {
 }
 /// The group of parts that only stations have. Just the workshop offers them.
 pub const STATION: &str = "STATION";
-/// What a magazine can be stocked with, by item id.
-pub const CASES: [&str; KINDS] = ["SLUGS", "SHELLS", "TORPEDO", "HEAVY_SHELL"];
-pub const KINDS: usize = 4;
 pub struct Catalog {
     pub specs: Vec<Spec>,
     pub items: Vec<ItemSpec>,
@@ -691,7 +691,7 @@ pub fn material(name: &str) -> Option<u8> {
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 40] = [
+pub const FIXTURES: [&str; 42] = [
     "crafter arm",
     "bay crafter arm",
     "reactor unit",
@@ -728,7 +728,9 @@ pub const FIXTURES: [&str; 40] = [
     "vacant",
     "fitting out",
     "bonded store",
-    "cargo bay",
+    "compactor",
+    "oxygen station",
+    "yard bay",
     "fuel sphere",
     "solar array",
     "comms dish",
@@ -1096,6 +1098,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         built,
         fixed: raw.fixed,
         price: raw.price,
+        cost: if raw.price > 0. { raw.price } else { raw.cost },
         core: raw.core.map(span),
         hold: raw.hold.map(span),
         piles,

@@ -19,14 +19,15 @@ const SPAN: (f32, f32) = (34., 2. * BOOM - 8.);
 const SHOULDER: f32 = 14.;
 /// Fastest the gripper moves, in cells per second, and turns, in radians.
 const SPEED: f32 = 64.;
-const TURN: f32 = 1.3;
+/// With an empty hand as fast as anybody can look around, and slower with a load.
+const TURN: (f32, f32) = (12., 3.);
 /// How far ahead of itself the gripper takes hold of things.
 pub const GRASP: f32 = 45.;
 /// Strongest pull, in kN, and twist, in kNm.
 const FORCE: f32 = 150.;
 const TWIST: f32 = 450.;
 /// What it holds may lag this far behind before the gripper waits for it.
-const LAG: (f32, f32) = (14., 0.3);
+const LAG: (f32, f32) = (24., 1.);
 /// Room it leaves to stop a load, in metres.
 const HALT: f32 = 1.2;
 /// Drawn like pieces of debris. Width, height and length in cells.
@@ -325,9 +326,10 @@ impl Sim {
         // Wait for a load that trails behind, but never for one that is ahead.
         let trail = -a.lag.0.dot(a.velocity.normalize_or_zero());
         let slow = (1. - trail / LAG.0).clamp(0., 1.);
-        let turn = [-i.turn[0], -i.turn[1], i.roll * DT * 1.2];
+        let turn = [-i.turn[0], -i.turn[1], i.roll * DT * 1.75];
         let ease = (1. - a.lag.1 / LAG.1).min(1. - a.lag.0.length() / LAG.0);
-        let bent = Vec3::new(turn[1], turn[0], turn[2]).clamp_length_max(TURN * DT);
+        let fast = if mass.is_some() { TURN.1 } else { TURN.0 };
+        let bent = Vec3::new(turn[1], turn[0], turn[2]).clamp_length_max(fast * DT);
         a.turn = (a.turn * Quat::from_scaled_axis(bent * ease.clamp(0., 1.))).normalize();
         // At the end of its reach the wrist slides around instead of stopping.
         let mut to = a.at + a.velocity * slow * DT;

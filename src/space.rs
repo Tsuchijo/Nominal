@@ -168,7 +168,8 @@ fn world(k: &Kind, d: &mut Dice, far: f32) -> Planet {
     let shades = colors(ground);
     Planet {
         pos: Vec3::ZERO,
-        r: if gas { (0.75 + d.roll() * 0.4) * k.big } else { 0.34 + d.roll() * 0.3 },
+        // All of them are a lot smaller than their star.
+        r: (if gas { (0.38 + d.roll() * 0.2) * k.big } else { 0.15 + d.roll() * 0.13 }).min(k.r * 0.5),
         ground,
         colors: shades[d.pick(shades.len())],
         seed: d.roll() * 40.,
@@ -177,11 +178,21 @@ fn world(k: &Kind, d: &mut Dice, far: f32) -> Planet {
         by: None,
     }
 }
+impl Planet {
+    /// How far its ring goes, or a moon.
+    fn reach(&self) -> f32 {
+        self.r * if self.ring { 3. } else { 2. }
+    }
+}
 /// The planets of a system. Most of the `places` have one beside them.
 pub fn planets(k: &Kind, d: &mut Dice, places: &[(usize, Vec3)]) -> Vec<Planet> {
     let mut out: Vec<Planet> = Vec::new();
     // Their ways around the star are apart.
-    let free = |out: &[Planet], far: f32| out.iter().all(|p| (p.pos.length() - far).abs() > 0.55);
+    let free = |out: &[Planet], w: &Planet| {
+        let far = w.pos.length();
+        let apart = |p: &Planet| (p.pos.length() - far).abs() > 0.55 && p.pos.distance(w.pos) > p.reach() + w.reach();
+        out.iter().filter(|p| !p.moon).all(apart)
+    };
     for (n, at) in places {
         if d.roll() < 0.12 {
             continue;
@@ -191,11 +202,16 @@ pub fn planets(k: &Kind, d: &mut Dice, places: &[(usize, Vec3)]) -> Vec<Planet> 
         let inward = -at.with_y(0.).normalize_or(Vec3::X);
         let side = if d.roll() < 0.5 { 1. } else { -1. };
         // A little below it, so that the star lights one half of it.
-        w.pos = *at + (Vec3::new(-inward.z, 0., inward.x) * side * 0.78 + inward * 0.3 - Vec3::Y * 0.48) * off;
+        let on = |side: f32| *at + (Vec3::new(-inward.z, 0., inward.x) * side * 0.78 + inward * 0.3 - Vec3::Y * 0.48) * off;
         w.by = Some(*n);
-        if !free(&out, w.pos.length()) || w.pos.length() < k.r + 1.4 {
-            continue;
-        }
+        // On the other side if there is no room on this one.
+        let room = [side, -side].into_iter().map(on).find(|pos| {
+            let w = Planet { pos: *pos, ..w };
+            let clear = places.iter().all(|(_, p)| p.distance(*pos) > w.reach());
+            clear && free(&out, &w) && pos.length() > k.r + 1.4
+        });
+        let Some(pos) = room else { continue };
+        w.pos = pos;
         out.push(w);
         if d.roll() < 0.5 {
             let ground = [Rock, Ice][(d.roll() < 0.33) as usize];
@@ -220,9 +236,10 @@ pub fn planets(k: &Kind, d: &mut Dice, places: &[(usize, Vec3)]) -> Vec<Planet> 
     };
     for i in 0..2 {
         let far = k.r * heart + 1.6 + i as f32 * 1.5 + d.roll() * 0.5;
-        let (way, r) = (d.turn(), 0.2 + d.roll() * 0.16);
-        if free(&out, far) && far < 6. {
-            out.push(Planet { pos: way * far, r, ring: false, ..world(k, d, far) });
+        let (way, r) = (d.turn(), (0.1 + d.roll() * 0.08).min(k.r * 0.5));
+        let w = Planet { pos: way * far, r, ring: false, ..world(k, d, far) };
+        if free(&out, &w) && far < 6. {
+            out.push(w);
         }
     }
     out.truncate(MOST);

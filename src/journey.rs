@@ -128,8 +128,6 @@ pub struct Run {
     pub at: usize,
     /// The place that is next, one jump from here. Only the crew sets it, on the map.
     pub dest: Option<usize>,
-    /// The system that they want to go to next. It only marks a gate.
-    pub bound: Option<usize>,
     /// Through the gate they are at.
     pub warp: bool,
     pub over: Option<End>,
@@ -195,7 +193,6 @@ impl Run {
             planets: Vec::new(),
             at: 0,
             dest: None,
-            bound: None,
             warp: false,
             over: None,
             jobs: 0,
@@ -260,7 +257,7 @@ impl Run {
     }
     /// Come out of the gate of another system.
     fn enter(&mut self, system: usize) {
-        (self.here, self.at, self.dest, self.bound, self.warp) = (system, 0, None, None, false);
+        (self.here, self.at, self.dest, self.warp) = (system, 0, None, false);
         self.systems[system].seen = true;
         let Chart { stops, planets } = self.survey(system);
         (self.stops, self.planets) = (stops, planets);
@@ -437,13 +434,12 @@ impl Run {
             _ => s.name.into(),
         }
     }
-    pub(crate) fn digest(&self) -> [f32; 12] {
+    pub(crate) fn digest(&self) -> [f32; 11] {
         let n = |k: Option<usize>| k.map_or(-1., |k| k as f32);
         [
             self.here as f32,
             self.at as f32,
             n(self.dest),
-            n(self.bound),
             self.warp as u8 as f32,
             self.stops.len() as f32,
             self.made as f32,
@@ -453,6 +449,26 @@ impl Run {
             self.sunk,
             self.over.map_or(0., |e| 1. + e as u8 as f32),
         ]
+    }
+}
+/// What an order at the yard comes to, in credits.
+#[derive(Clone, Copy, Debug)]
+pub struct Bill {
+    pub parts: f32,
+    pub supplies: f32,
+    pub repairs: f32,
+    pub fuel: f32,
+    pub work: f32,
+}
+impl Bill {
+    /// What it is made up of, without what costs nothing.
+    pub fn items(&self) -> String {
+        let all = [("PARTS", self.parts), ("SUPPLIES", self.supplies), ("REPAIRS", self.repairs), ("FUEL", self.fuel), ("WORK", self.work)];
+        let all = all.iter().filter(|i| i.1.abs() >= 0.5).map(|i| format!("{} {:.0}", i.0, i.1));
+        format!("BILL   {}", all.collect::<Vec<_>>().join("   "))
+    }
+    pub fn total(&self) -> f32 {
+        (self.parts + self.supplies + self.repairs + self.fuel + self.work).ceil()
     }
 }
 impl Sim {
@@ -552,28 +568,48 @@ impl Sim {
         self.job.as_mut().unwrap().bank -= bill;
         bill
     }
+    /// How many more of each module there are in a design than in the crew's ship, and
+    /// what a new one costs.
+    pub(crate) fn changes(&self, next: &Design) -> std::collections::BTreeMap<&'static str, (i32, f32)> {
+        let mut count: std::collections::BTreeMap<_, (i32, f32)> = Default::default();
+        for m in next.modules() {
+            count.entry(m.id).or_insert((0, m.cost)).0 += 1;
+        }
+        for m in self.home().0.iter().flat_map(|d| d.modules()) {
+            count.entry(m.id).or_insert((0, m.cost)).0 -= 1;
+        }
+        count
+    }
     /// What the yard wants for making the crew's ship into this one, repairs and
     /// supplies and all. Less than nothing if they get something back.
-    pub fn quote(&self, next: &Design) -> f32 {
-        let old = self.home().0;
-        let mut count: std::collections::BTreeMap<&str, (i32, f32)> = Default::default();
-        for m in next.modules() {
-            count.entry(m.id).or_insert((0, m.price)).0 += 1;
-        }
-        for m in old.iter().flat_map(|d| d.modules()) {
-            count.entry(m.id).or_insert((0, m.price)).0 -= 1;
-        }
-        let parts: f32 = count
-            .values()
-            .map(|(n, price)| *n as f32 * price * if *n > 0 { 1. } else { RUN_TRADE.get() })
-            .sum();
+    pub fn quote(&self, next: &Design) -> Bill {
+        let swap = |n: f32, price: f32| n * price * if n > 0. { 1. } else { RUN_TRADE.get() };
+        let spares = self.spares();
+        let changes = self.changes(next);
+        let parts = changes.iter().map(|(id, (n, price))| {
+            let own = spares.get(id).map_or(0, |k| *k as i32).min(*n).max(0);
+            swap((n - own) as f32, *price)
+        });
+        let parts = parts.sum();
+        // Whatever is still aboard does not have to be bought again.
+        let items = match self.slot {
+            0 => Some(&self.items),
+            _ => self.vessel(0).map(|o| &o.items),
+        };
+        let mut have = vec![0; crate::modules::catalog().items.len()];
+        items.into_iter().flatten().filter(|i| i.worth.is_none()).for_each(|i| have[i.kind] += 1);
+        let goods = next.goods().into_iter().zip(have).enumerate();
+        let supplies = goods.map(|(k, (want, have))| {
+            swap(want as f32 - have as f32, crate::depot::cost(k).unwrap_or(0.))
+        });
+        let supplies = supplies.sum();
         let hurt = |p: &crate::ship::Pod| match p.wrecked {
             true => 1.,
             false => (p.scars / (p.built as f32 * HULL_RUIN.get()).max(1.)).min(1.),
         };
         let pods = self.own_ship().into_iter().flat_map(|s| &s.pods);
-        let repairs: f32 = pods.map(|p| hurt(p) * p.price).sum::<f32>() * RUN_REPAIR.get();
-        (parts + repairs + self.fuel_bill() + RUN_FITTING.get()).ceil()
+        let repairs = pods.map(|p| hurt(p) * p.price).sum::<f32>() * RUN_REPAIR.get();
+        Bill { parts, supplies, repairs, fuel: self.fuel_bill(), work: RUN_FITTING.get() }
     }
     /// The same at any time while the clamps hold the ship.
     pub(crate) fn top_up(&mut self) -> f32 {
@@ -607,14 +643,6 @@ impl Sim {
             s.notify(format!("NEXT STOP   /   {title}"));
             s.remaining = 5.;
         });
-    }
-    /// Mark the gate to another system, or no longer.
-    pub(crate) fn bind(&mut self, system: usize) {
-        let Some(job) = &mut self.job else { return };
-        let run = &mut job.run;
-        if run.systems[run.here].next.contains(&system) {
-            run.bound = Some(system).filter(|_| run.bound != Some(system));
-        }
     }
     /// The system behind the gate that the crew is at.
     pub fn gate_ahead(&self) -> Option<usize> {
@@ -751,24 +779,26 @@ impl Sim {
         for t in job.story.listed() {
             let site = t.step().go.as_ref().and_then(|g| t.plan().site(g));
             if let Some(site) = site.filter(|s| !self.is_at(t.uid, *s)) {
-                all.push((t.uid, site));
+                all.push(((t.uid, site), t.mark()));
             }
         }
         let run = &mut self.job.as_mut().unwrap().run;
         for k in 0..run.stops.len() {
-            if run.stops[k].task.is_some_and(|t| !all.contains(&t)) {
+            if run.stops[k].task.is_some_and(|t| !all.iter().any(|a| a.0 == t)) {
                 (run.stops[k].task, run.stops[k].seen) = (None, true);
                 if run.dest == Some(k) {
                     run.dest = None;
                 }
             }
         }
-        for t in all {
-            if !run.stops.iter().any(|s| s.task == Some(t)) {
+        for (t, name) in all {
+            if let Some(s) = run.stops.iter_mut().find(|s| s.task == Some(t)) {
+                s.name = name;
+            } else {
                 let port = run.stops[run.at].kind.port();
                 let by = if port { run.at } else { run.nearest(run.at).unwrap_or(run.at) };
                 let pos = run.spot(run.stops[by].pos);
-                let mut s = stop(Kind::Task, pos, "TASK");
+                let mut s = stop(Kind::Task, pos, name);
                 s.task = Some(t);
                 run.stops.push(s);
             }
