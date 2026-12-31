@@ -1253,7 +1253,7 @@ fn glass(uv:vec2f,text:u32,picture:u32)->vec3f{
     let style=cell/256u;
     var fill=vec3f(.003,.011,.022);
     var fg=vec3f(.68,1.0,1.4);
-    if(style==2u){fg=vec3f(2.,.42,.04);}
+    if(style==2u||style==10u||style==12u){fg=vec3f(2.,.42,.04);}
     if(style==3u){fg=vec3f(.008,.016,.02);fill=vec3f(.04,.82,.58);}
     if(style==4u){fill=vec3f(.014,.095,.105);fg=vec3f(.24,1.6,1.1);}
     if(style==5u){fill=vec3f(.093,.028,.016);fg=vec3f(1.45,.32,.065);}

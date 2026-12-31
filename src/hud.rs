@@ -1,11 +1,13 @@
 use nominal::{
     editor::Editor,
+    meter::{Draw, KINDS, SPAN},
     items::Offer,
     modules::{Stat, System, STATS},
     sensors::wrap,
-    ship::{Device, Role, NAME},
-    sim::{Mode, Sim},
+    ship::{Device, Role, FOOT, NAME},
+    sim::{GridKey, Mode, Sim},
     switches::{COLUMNS, TOP},
+    systems::{Fault, COOL, HOT},
 };
 /// The letters, which come after all text: 128 of 32 x 32 bytes, with the distance to
 /// the outline. packaging/font.py makes them.
@@ -66,6 +68,7 @@ pub struct Hud {
     pub lists: [Vec<(u32, String, String)>; 2],
     pub menu: Option<Menu>,
     pub pause: Option<Pause>,
+    pub graph: Option<Graph>,
     /// Where the crosshair goes, as shares of the picture, if that is not the middle.
     pub aim: Option<[f32; 2]>,
 }
@@ -78,6 +81,7 @@ impl Hud {
             lists: Default::default(),
             menu: None,
             pause: None,
+            graph: None,
             aim: None,
         }
     }
@@ -168,6 +172,18 @@ pub struct Pause {
     /// About the crew, and what has just happened.
     pub notes: Vec<(u32, String)>,
 }
+/// What the reactor screen draws of the last minute: the draw of every kind of
+/// equipment in each second, and the most that the ship makes.
+pub struct Graph {
+    pub past: Vec<Draw>,
+    pub most: f32,
+}
+/// Styles on consoles that paint.rs draws in its own way. From KIND on there is one for
+/// each kind of equipment.
+pub const MIDDLE: u32 = 9;
+pub const BAR: u32 = 11;
+pub const DIM: u32 = 13;
+pub const KIND: u32 = 16;
 type Keys = (&'static str, &'static [(&'static str, &'static str)]);
 /// The most important keys. The README has all of them.
 pub const KEYS: [Keys; 3] = [
@@ -996,7 +1012,6 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     let warm = s.coolant > 90. || fuel < 10.;
     if s.design.is_some() {
         h.screen(0, 7, if warm { 2 } else { 1 }, &service);
-        h.screen(1, 3, if warm { 2 } else { 1 }, &service);
     }
     h.screen(
         0,
@@ -1008,21 +1023,11 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             " ENGAGE FLIGHT CONTROL      >>"
         },
     );
-    h.screen(1, 0, 3, " < CB   /   02   DISTRIBUTION");
-    h.screen(
-        1,
-        2,
-        if grid.tripped || grid.load > grid.capacity {
-            2
-        } else {
-            1
-        },
-        &power,
-    );
     h.screen(2, 0, 3, " 03   MAIN DRIVE    /    LOCAL");
     h.screen(2, 2, 1, &power);
     let mut j = 0;
     let pitch = grid.pitch();
+    let most = grid.rows().iter().map(|r| r.mw).fold(0.1, f32::max);
     for (i, c) in grid.rows().iter().enumerate() {
         // Yard ships have many small loads that would round to nothing.
         let mw = if c.gives >= 0.05 {
@@ -1045,31 +1050,32 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         let (style, state) = match (c.live, c.requested) {
             (true, _) => (6, " LIVE "),
             _ if c.broken => (8, "BROKEN"),
+            (_, false) => (7, " OFF  "),
+            _ if c.fault == Some(Fault::Hot) => (8, " HOT  "),
+            _ if c.fault == Some(Fault::Dry) => (8, "NOFUEL"),
             // Nothing is wrong with it, but there is no power.
-            (_, true) => (7, " WAIT "),
-            _ => (7, " OFF  "),
+            _ if grid.tripped || !grid.supply => (7, "NO PWR"),
+            _ => (7, " WAIT "),
         };
+        let bar = nominal::crt::on() && s.design.is_some();
         let mut line = |id: usize, row: usize| {
-            h.screen(id, row, 4, &label);
+            h.screen(id, row, if c.live { 4 } else { DIM }, &label);
+            if bar {
+                // Next to whatever takes the most when it is on.
+                let part = if c.live && c.gives < 0.05 { c.mw / most } else { 0. };
+                h.cells(id, row, 12, KIND + c.kind as u32, &meter(6, part));
+            }
             h.cells(id, row, 32 - state.len(), style, state);
         };
-        line(1, TOP + i * pitch);
+        if !grid.meter.graph && TOP + i * pitch < FOOT {
+            line(1, TOP + i * pitch);
+        }
         if c.drive {
             line(2, TOP + j * pitch);
             j += 1;
         }
     }
-    h.screen(
-        1,
-        21,
-        1,
-        &format!(
-            " PACKS   {:3.0} MJ     MAIN  {}",
-            grid.pods.iter().map(|p| p.charge).sum::<f32>(),
-            if grid.tripped { "OPEN" } else { "SHUT" }
-        ),
-    );
-    h.screen(1, 23, 3, "  A SWITCH FOR EVERY CIRCUIT");
+    reactor(&mut h, s);
     let packs: Vec<_> = grid.pods.iter().filter(|p| p.spec.capacity > 0.).collect();
     let top = 5 + j * pitch;
     let gap = if top + packs.len() * 2 > 24 { 1 } else { 2 };
@@ -1560,6 +1566,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     true => 18,
                     false => m,
                 };
+                let touch;
                 let label = match m {
                     17 if deck => " CONTRACTS ",
                     26 if deck => " BUY WHAT YOU TOUCH ",
@@ -1569,7 +1576,19 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     15 => " TAKE HELM ",
                     26 if s.radar_aim().is_some() => " LOCK ON ",
                     26 if s.nav_aim().is_some() => " TOUCH SCREEN ",
-                    16 | 17 => " TOUCH CIRCUIT ",
+                    16 | 17 => match s.point().and_then(|p| s.grid_key(p.0, p.1)) {
+                        Some(GridKey::Page) if grid.meter.graph => " SHOW CIRCUITS ",
+                        Some(GridKey::Page) => " SHOW GRAPH ",
+                        Some(GridKey::Circuit(n)) => {
+                            let rows = grid.rows();
+                            let row = rows.iter().filter(|r| m == 16 || r.drive).nth(n);
+                            touch = row.map_or(String::new(), |r| {
+                                format!(" {}   /   TURN {} ", r.label, if r.requested { "OFF" } else { "ON" })
+                            });
+                            &touch
+                        }
+                        None => "",
+                    },
                     _ if s.point().is_some_and(|p| s.panel_at(p.0, p.1).is_some_and(|q| q.wide < 32.)) => "",
                     27 if s.point().is_some_and(|p| s.bot_panel(p.1).is_some()) => " TOUCH SETTING ",
                     27 if s.point().is_some_and(|p| s.depot_panel(p.1).is_some()) => {
@@ -2644,6 +2663,97 @@ fn machines(h: &mut Hud, s: &Sim) {
     put(PRESS, 7, 0, 1, &format!(" PENS {:>8}", format!("{n}/{room}")));
 }
 /// The valve panel.
+/// A bar for paint.rs to draw: full cells, tenths of the next one, and empty ones.
+fn meter(wide: usize, part: f32) -> String {
+    let tenths = (part.clamp(0., 1.) * wide as f32 * 10.).round() as usize;
+    let mut out = "=".repeat(tenths / 10);
+    if tenths % 10 > 0 {
+        out += &(tenths % 10).to_string();
+    }
+    format!("{out:-<wide$}")
+}
+/// The screen at the reactor, but for the list of circuits.
+fn reactor(h: &mut Hud, s: &Sim) {
+    let grid = &s.ship;
+    let main = if grid.tripped { "MAIN OFF" } else { "MAIN ON" };
+    let (style, text) = advice(s);
+    h.screen(1, FOOT, style, &format!(" {text}"));
+    if grid.meter.graph {
+        h.screen(1, 0, 3, &format!(" 02   POWER USE   /   {main}"));
+        h.screen(1, 1, 1, &format!(" LAST {SPAN} S"));
+        let now = grid.drawn();
+        for (k, (name, mw)) in KINDS.iter().zip(now).enumerate() {
+            let (row, col) = (18 + k % 4, 1 + 16 * (k / 4));
+            h.cells(1, row, col, KIND + k as u32, "#");
+            h.cells(1, row, col + 1, 1, &format!(" {name}"));
+            h.cells(1, row, col + 11, MIDDLE, &format!("{mw:4.1}"));
+        }
+        h.screen(1, 23, 3, &format!("{:<30}>", " TOUCH FOR CIRCUITS"));
+        let past = grid.meter.past.iter().copied().collect();
+        h.graph = Some(Graph { past, most: if grid.supply { grid.capacity } else { 0. } });
+        return;
+    }
+    h.screen(1, 0, 3, &format!(" 02   REACTOR   /   {main}"));
+    let packs = || grid.pods.iter().filter(|p| p.spec.capacity > 0.);
+    let (charge, room) = packs().fold((0., 0.), |a, p| (a.0 + p.charge, a.1 + p.spec.capacity));
+    let reactors = || grid.pods.iter().filter(|p| p.system == System::Reactor);
+    let hot = reactors().map(|p| p.temp).fold(0., f32::max);
+    let down = reactors().any(|p| p.fault.is_some());
+    let share = grid.load / grid.capacity.max(0.1);
+    let mut all = vec![
+        ("POWER", format!("{:.0}/{:.0} MW", grid.load, grid.capacity), share, grid.tripped || !grid.supply || share > 1.),
+        ("BATTERY", format!("{charge:.0} MJ"), charge / room.max(0.1), charge < 0.15 * room),
+    ];
+    if s.design.is_some() {
+        let text = if down { "SHUT DOWN".to_owned() } else { format!("{hot:.0} C") };
+        all.insert(1, ("CORE", text, hot / HOT, down || hot > COOL));
+    }
+    for (k, (name, value, part, bad)) in all.into_iter().enumerate() {
+        // Something has to stay empty between them.
+        let (col, off) = ([1, 12, 22][k], bad as u32);
+        h.cells(1, 1, col, MIDDLE, &format!("{name:^9}"));
+        h.cells(1, 2, col, MIDDLE + off, &format!("{value:^9}"));
+        h.cells(1, 3, col, BAR + off, &format!("{} ", meter(8, part)));
+    }
+    if nominal::crt::on() {
+        h.screen(1, 23, 3, &format!("{:<30}>", " TOUCH FOR GRAPH"));
+    }
+}
+/// How the power is doing, and what to do about it.
+fn advice(s: &Sim) -> (u32, String) {
+    let grid = &s.ship;
+    let packs = || grid.pods.iter().filter(|p| p.connected && p.pack && p.charge > 0.);
+    let over = grid.load - grid.capacity;
+    let reactors = || grid.pods.iter().filter(|p| p.system == System::Reactor);
+    let rows = grid.rows();
+    let broken = rows.iter().filter(|r| r.broken).count();
+    if !grid.supply {
+        return match reactors().any(|p| p.fault == Some(Fault::Hot)) {
+            true => (5, format!("CORE TOO HOT / WAIT FOR {COOL:.0} C")),
+            false => (5, "NO REACTOR RUNS / REPAIR IT".into()),
+        };
+    }
+    if grid.tripped {
+        return match over > packs().map(|p| p.spec.discharge).sum::<f32>() {
+            true => (5, format!("TURN {:.0} MW OFF, THEN MAIN ON", over.ceil())),
+            false => (5, "NO POWER / TURN MAIN BREAKER ON".into()),
+        };
+    }
+    if reactors().any(|p| p.fault == Some(Fault::Hot)) {
+        return (5, "A REACTOR IS TOO HOT".into());
+    }
+    if reactors().any(|p| p.temp > COOL) {
+        return (5, "CORE RUNS HOT / TURN LOADS OFF".into());
+    }
+    if over > 0. {
+        let left = packs().map(|p| p.charge).sum::<f32>() / over;
+        return (5, format!("ON BATTERY / {left:.0} S LEFT"));
+    }
+    if broken > 0 {
+        return (2, format!("{broken} BROKEN / {:.0} MW TO SPARE", -over));
+    }
+    (1, format!("ALL GOOD / {:.0} MW TO SPARE", -over))
+}
 fn valves(h: &mut Hud, s: &Sim) {
     use nominal::life::{Supply, LOW, PAGE, TOP};
     h.screen(5, 0, 3, " 06   LIFE SUPPORT");

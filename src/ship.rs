@@ -137,6 +137,8 @@ pub struct Circuit {
 }
 /// Longest name of a circuit that fits on the screen next to its switch.
 pub const NAME: usize = 10;
+/// Row of the reactor screen that says what to do. The one below turns the page.
+pub const FOOT: usize = 22;
 /// Materials that show a screen.
 pub fn screen(m: u8) -> bool {
     matches!(m, 15..=18 | 26 | 27)
@@ -350,6 +352,7 @@ pub struct Ship {
     pub overload: f32,
     /// Share of the power that guns are drawing, smoothed for the lights.
     pub sag: f32,
+    pub meter: crate::meter::Meter,
 }
 /// Back of the suit rack on the stock bridge, against the port wall.
 const RACK: (IVec3, IVec3) = (IVec3::new(62, 53, 60), IVec3::new(63, 75, 70));
@@ -561,6 +564,10 @@ pub struct Row {
     pub starting: bool,
     /// Everything on it is wrecked or cut off from the trunk.
     pub broken: bool,
+    /// Something on it has shut down.
+    pub fault: Option<Fault>,
+    /// Its place in meter::KINDS.
+    pub kind: usize,
 }
 /// Conductor cells reachable through copper from `feed`.
 fn energize(v: &Volume, feed: (IVec3, IVec3)) -> Cells {
@@ -713,6 +720,7 @@ impl Ship {
             tripped: false,
             overload: 0.,
             sag: 0.,
+            meter: Default::default(),
         }
     }
     pub fn rows(&self) -> Vec<Row> {
@@ -728,6 +736,8 @@ impl Ship {
                     gives: 0.,
                     starting: false,
                     broken: true,
+                    fault: None,
+                    kind: c.device.kind(),
                 });
             }
             let r = &mut out[c.row];
@@ -738,6 +748,7 @@ impl Ship {
             r.broken &= pod.is_none_or(|p| {
                 p.wrecked || console && !p.terminal || self.supply && !p.connected
             });
+            r.fault = r.fault.or(pod.and_then(|p| p.fault).filter(|_| console));
             r.mw += c.mw;
             if c.device == Device::Propulsion && c.live {
                 let engine = self.pods.iter().find(|p| p.spec.id == c.pod);

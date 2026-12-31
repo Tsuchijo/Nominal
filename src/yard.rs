@@ -2694,9 +2694,10 @@ fn fixture(p: &mut Pen, module: Module, name: &str, m: &mut Mount) {
                 m.breaker = Some(plate(p, [13., -9.1, -17.], Vec3::Z));
                 if crate::crt::on() {
                     // Switches in rows under the screen, next to the breaker.
-                    p.rect([-18, -13, -17], [9, -6, -17], 3);
-                    let top = plate(p, [-4., -5., -16.], Vec3::Z);
-                    m.board = Some(Board { top, wide: 27., tall: 8., columns: 5 });
+                    p.rect([-18, -14, -17], [9, -6, -17], 3);
+                    // Low enough for the frame of the screen not to hide the names.
+                    let top = plate(p, [-4., -6., -16.], Vec3::Z);
+                    m.board = Some(Board { top, wide: 27., tall: 7.8, columns: 5 });
                 }
             }
         }

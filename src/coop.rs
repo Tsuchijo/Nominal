@@ -338,7 +338,7 @@ impl Sim {
         let reach = self.scanned().unwrap_or(-1.);
         let room = self.chosen().map_or(-1., |r| r as f32);
         add(&[self.nav.page as u8 as f32, room, reach, self.nav.galaxy as u8 as f32]);
-        add(&[self.keys as u8 as f32]);
+        add(&[self.keys as u8 as f32, self.ship.meter.graph as u8 as f32]);
         add(&self.turned());
         for h in &self.hatches {
             add(&[h.locked as u8 as f32, h.closing as u8 as f32, h.idle, h.boards.len() as f32]);

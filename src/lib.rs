@@ -390,6 +390,7 @@ pub mod locker;
 pub mod lounge;
 mod maths;
 pub mod medbay;
+pub mod meter;
 pub mod modules;
 pub mod onlook;
 pub mod net;

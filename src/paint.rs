@@ -3,13 +3,14 @@
 //! with plates, key caps, gauges and a belt of their own. Consoles on the walls are
 //! done the same way, a row to a row, so a touch still lands where it should.
 use crate::{
-    hud::{Hud, Kind, Menu, Pause, Tag, KEYS},
+    hud::{Graph, Hud, Kind, Menu, Pause, Tag, BAR, DIM, KEYS, KIND, MIDDLE},
     quads::{chart, Box2, Canvas, Page, Rgba, Sheet, CHART},
     styles::{LETTER, PAGES, PAGE_H, PAGE_W},
 };
 use fontdue::{Font, FontSettings, Metrics};
 use nominal::{
     body::{self, Part},
+    meter::{KINDS, SPAN},
     sim::{Mode, Sim, Tool},
 };
 use std::collections::HashMap;
@@ -179,6 +180,10 @@ fn theme() -> Theme {
         row: rgb(0x241304, 1.),
     }
 }
+/// For nominal::meter::KINDS. They are darker than they look, since the glass glows.
+fn kinds() -> [Rgba; KINDS.len()] {
+    [0x2A74C8, 0xC9541A, 0x008A78, 0xC48A00, 0xC03A78, 0x0A8C1E, 0x6A4CE2, 0x64686E].map(|c| rgb(c, 1.))
+}
 /// A line of the grid in one color.
 #[derive(Clone, Debug)]
 struct Run {
@@ -325,7 +330,7 @@ impl Painter {
         }
     }
     /// Consoles that have changed.
-    pub fn consoles(&mut self, hud: &[u32]) -> Vec<Page> {
+    pub fn consoles(&mut self, hud: &[u32], graph: Option<&Graph>) -> Vec<Page> {
         let mut changed = Vec::new();
         for k in 0..PAGES {
             let (text, picture) = if k < 6 {
@@ -340,7 +345,12 @@ impl Painter {
                 (hud.get(at..at + 768), hud.get(at + 768..at + 56064))
             };
             let Some(text) = text else { continue };
-            let now = [text, picture.unwrap_or(&[])].concat();
+            let graph = graph.filter(|_| k == 1);
+            let mut now = [text, picture.unwrap_or(&[])].concat();
+            if let Some(g) = graph {
+                now.push(g.most.to_bits());
+                now.extend(g.past.iter().flatten().map(|v| v.to_bits()));
+            }
             if now == self.old[k] {
                 continue;
             }
@@ -350,13 +360,13 @@ impl Painter {
                 let dots = p.iter().flat_map(|w| (0..8).map(move |n| (w >> (4 * n) & 15) as u8));
                 dots.take(CHART[0] * CHART[1]).collect()
             });
-            let quads = self.console(text, chart(k)).quads;
+            let quads = self.console(text, chart(k), graph).quads;
             self.old[k] = now;
             changed.push(Page { k, quads, picture });
         }
         changed
     }
-    fn console(&mut self, text: &[u32], picture: Option<usize>) -> Canvas {
+    fn console(&mut self, text: &[u32], picture: Option<usize>, graph: Option<&Graph>) -> Canvas {
         let t = theme();
         let (w, h) = (PAGE_W as f32, PAGE_H as f32);
         let mut c = Canvas::new(w, h);
@@ -383,7 +393,36 @@ impl Painter {
             };
             let mid = b.y + s * 0.5;
             // Whether something works, in a box of its own at the end of its line.
-            if r.style >= 6 {
+            if (MIDDLE..BAR).contains(&r.style) {
+                let ink = if r.style == MIDDLE { t.text } else { t.bad };
+                c.text(&mut self.fonts, Face::Text, r.text.trim(), 17. * u, b.x + b.w * 0.5, mid, Align::Middle, ink);
+                continue;
+            }
+            if (BAR..DIM).contains(&r.style) || r.style >= KIND {
+                let kind = r.style >= KIND;
+                let ink = match r.style {
+                    BAR => t.on,
+                    k if k >= KIND => kinds()[(k - KIND) as usize % KINDS.len()],
+                    _ => t.bad,
+                };
+                if r.text == "#" {
+                    c.rect(Box2 { x: b.x + 5. * u, y: mid - 6. * u, w: 12. * u, h: 12. * u }, 0., ink);
+                    continue;
+                }
+                let track = if kind { 0. } else { 0.16 };
+                if kind {
+                    // The rest of its line is on both sides.
+                    c.rect(Box2 { x: b.x - 6. * u, y: b.y + 0.75 * u, w: b.w + 12. * u, h: s - 1.5 * u }, 0., t.row);
+                }
+                let text = r.text.trim();
+                let full: f32 = text.chars().map(|c| if c == '=' { 1. } else { c.to_digit(10).map_or(0., |d| d as f32 * 0.1) }).sum();
+                let wide = text.len() as f32 * s;
+                let b = Box2 { x: b.x + (b.w - wide) * 0.5, y: mid - 5. * u, w: wide, h: 10. * u };
+                c.rect(b, 0., [ink[0], ink[1], ink[2], track]);
+                c.rect(Box2 { w: full * s, ..b }, 0., ink);
+                continue;
+            }
+            if (6..=8).contains(&r.style) {
                 let (fill, ink) = match r.style {
                     6 => (rgb(0xA6FF14, 1.), rgb(0x000000, 1.)),
                     7 => (rgb(0x3E4146, 1.), rgb(0xFFFFFF, 1.)),
@@ -394,7 +433,7 @@ impl Painter {
                 c.text(&mut self.fonts, Face::Text, r.text.trim(), 18. * u, b.x + b.w * 0.5, mid, Align::Middle, ink);
                 continue;
             }
-            let boxed = all.get(k + 1).is_some_and(|n| n.row == r.row && n.style >= 6);
+            let boxed = all.get(k + 1).is_some_and(|n| n.row == r.row && (6..=8).contains(&n.style));
             let right = if boxed { b.x + b.w - 14. * u } else { w - 14. * u };
             let head = r.row == 0 && r.style == 3;
             let (plate, ink) = match r.style {
@@ -406,6 +445,7 @@ impl Painter {
                 2 => (None, t.bad),
                 4 => (Some(t.row), t.text),
                 5 => (Some(t.bad), t.bad_text),
+                DIM => (Some(t.row), t.dim),
                 _ => (None, t.text),
             };
             let inner = Box2 { x: b.x + 6. * u, y: b.y + 0.75 * u, w: b.w - 12. * u, h: s - 1.5 * u };
@@ -414,9 +454,60 @@ impl Painter {
             }
             let face = if head { Face::Head } else { Face::Text };
             let px = if head { 15. } else { 17. } * u;
+            if boxed && r.col > 0 {
+                c.text(&mut self.fonts, face, r.text.trim(), px, right, mid, Align::Right, ink);
+                continue;
+            }
             self.set(&mut c, r, [s, 0., 12. * u], mid, face, px, ink, right, 32);
         }
+        if let Some(g) = graph {
+            self.graph(&mut c, g, u);
+        }
         c
+    }
+    /// What was drawn in the last minute, as a column for each second with every kind of
+    /// equipment on top of the others, and a line along the top for all of it.
+    fn graph(&mut self, c: &mut Canvas, g: &Graph, u: f32) {
+        let t = theme();
+        let all: Vec<f32> = g.past.iter().map(|p| p.iter().sum()).collect();
+        let most = all.iter().copied().fold(g.most, f32::max).max(1.) * 1.12;
+        let b = Box2 { x: 52. * u, y: 46. * u, w: 572. * u, h: 298. * u };
+        let foot = b.y + b.h;
+        let high = |mw: f32| foot - mw / most * b.h;
+        let step = [1., 2., 5., 10., 20., 50.].into_iter().find(|v| most / v < 5.).unwrap_or(100.);
+        for k in 0..=(most / step) as usize {
+            let mw = k as f32 * step;
+            c.rect(Box2 { x: b.x, y: high(mw) - 0.5 * u, w: b.w, h: u }, 0., [t.dim[0], t.dim[1], t.dim[2], 0.3]);
+            c.text(&mut self.fonts, Face::Text, &format!("{mw:.0}"), 15. * u, b.x - 8. * u, high(mw), Align::Right, t.text);
+        }
+        let wide = b.w / SPAN as f32;
+        let at = |k: usize| b.x + b.w - (g.past.len() - k) as f32 * wide;
+        for (k, p) in g.past.iter().enumerate() {
+            let mut low = foot;
+            for (mw, ink) in p.iter().zip(kinds()) {
+                let tall = mw / most * b.h;
+                if tall > 0.2 * u {
+                    // A dark gap to the next, unless there is no room for one.
+                    let gap = if tall > 4. * u { 1.5 * u } else { 0. };
+                    c.rect(Box2 { x: at(k) + u, y: low - tall + gap, w: wide - 2. * u, h: tall - gap }, 0., ink);
+                    low -= tall;
+                }
+            }
+        }
+        // Just above the columns, with a dark edge to stand out from them.
+        for (half, up, ink) in [(4.5, 2., t.glass), (3., 5., rgb(0xFFF4DC, 1.))] {
+            for (k, w) in all.windows(2).enumerate() {
+                let point = |k: usize, mw: f32| [at(k) + wide * 0.5, high(mw) - up * u];
+                c.line(point(k, w[0]), point(k + 1, w[1]), half * u, ink);
+            }
+        }
+        if g.most > 0. {
+            for k in 0..29 {
+                c.rect(Box2 { x: b.x + k as f32 * 20. * u, y: high(g.most) - u, w: 11. * u, h: 2. * u }, 0., t.bad);
+            }
+            let text = format!("CAPACITY {:.0} MW", g.most);
+            c.text(&mut self.fonts, Face::Text, &text, 15. * u, b.x + b.w, high(g.most) - 11. * u, Align::Right, t.text);
+        }
     }
     /// The pieces of a line in their columns, with the last one against the right
     /// edge. A state in brackets becomes a switch.

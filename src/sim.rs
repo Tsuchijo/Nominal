@@ -459,6 +459,14 @@ pub(crate) fn bay(ship: &Ship, tiled: bool, p: Vec3) -> Option<usize> {
         .iter()
         .position(|q| p.z >= q.spec.start as f32 && p.z < q.spec.end as f32)
 }
+/// What can be touched on the screen of a reactor or an engine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum GridKey {
+    /// Between the circuits and the graph.
+    Page,
+    /// Counted among those on that screen.
+    Circuit(usize),
+}
 impl Sim {
     pub fn near_hatch(&self) -> Option<usize> {
         if self.mode != Mode::Suit {
@@ -884,25 +892,18 @@ impl Sim {
                 }
             }
             16 | 17 => {
-                let role = if m == 16 {
-                    Role::Distribution
-                } else {
-                    Role::Engine
-                };
-                let Some((_, v)) = self.panel_at(m, p).and_then(|q| q.locate(p)) else {
-                    return;
-                };
                 let Some(pod) = self.facing().filter(|&i| self.ship.pods[i].terminal) else {
                     return;
                 };
-                let row = ((v - 4.) / self.ship.pitch() as f32).floor();
-                let rows = self.ship.rows();
-                let count = rows.iter().filter(|r| m == 16 || r.drive).count();
-                if row >= 0. && row < (count as f32) {
-                    self.mode = Mode::Console(role);
-                    self.station = pod;
-                    self.toggle(row as usize);
-                    self.mode = Mode::Suit;
+                match self.grid_key(m, p) {
+                    Some(GridKey::Page) => self.ship.meter.graph = !self.ship.meter.graph,
+                    Some(GridKey::Circuit(row)) => {
+                        self.mode = Mode::Console(if m == 16 { Role::Distribution } else { Role::Engine });
+                        self.station = pod;
+                        self.toggle(row);
+                        self.mode = Mode::Suit;
+                    }
+                    None => {}
                 }
             }
             _ if matches!(
@@ -914,6 +915,22 @@ impl Sim {
             }
             _ => {}
         }
+    }
+    /// What a place on the screen of a reactor or an engine does.
+    pub fn grid_key(&self, material: u8, p: Vec3) -> Option<GridKey> {
+        let (_, v) = self.panel_at(material, p)?.locate(p)?;
+        let main = material == 16;
+        if main && v >= crate::ship::FOOT as f32 {
+            // The classic look has switches where the graph goes.
+            return crate::crt::on().then_some(GridKey::Page);
+        }
+        if main && self.ship.meter.graph {
+            return None;
+        }
+        let row = ((v - 4.) / self.ship.pitch() as f32).floor();
+        let rows = self.ship.rows();
+        let count = rows.iter().filter(|r| main || r.drive).count();
+        (row >= 0. && row < count as f32).then_some(GridKey::Circuit(row as usize))
     }
     /// Contact on the radar screen under the crosshair.
     pub fn radar_aim(&self) -> Option<crate::track::Target> {
@@ -1380,6 +1397,7 @@ impl Sim {
         let trip = self.ship.tripped;
         self.ship.solve(DT);
         self.ship.step_lights();
+        self.ship.step_meter();
         if !trip && self.ship.tripped {
             self.announce("TRIPPED  /  RESET AT POWER")
         }

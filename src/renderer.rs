@@ -817,9 +817,12 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         .write_buffer(&gpu.window, 0, bytemuck::cast_slice(&[wide, tall, 0., 0.]));
     gpu.painter.tidy();
     let pages = match styles::styled() {
-        true => gpu.painter.consoles(words),
+        true => gpu.painter.consoles(words, hud.graph.as_ref()),
         false => Vec::new(),
     };
+    if !pages.is_empty() {
+        gpu.frame = 0;
+    }
     let visor = gpu
         .painter
         .visor([wide, tall], &hud, &game.sim, game.yard.is_some(), game.overlay, dt);
