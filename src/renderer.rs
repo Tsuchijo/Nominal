@@ -135,7 +135,7 @@ impl Store {
         };
         Self {
             free: (0..ROOM as u32).rev().collect(),
-            slots: (0..=SHIPS).map(|_| slot()).collect(),
+            slots: (0..SHIPS + 2).map(|_| slot()).collect(),
         }
     }
     fn clear(&mut self, slot: usize) {
@@ -303,7 +303,7 @@ impl Gpu {
             })
         };
         let cells = blank(ROOM * CELLS);
-        let counts = blank(BRICKS * 4 * (SHIPS + 1));
+        let counts = blank(BRICKS * 4 * (SHIPS + 2));
         let bits = blank(ROOM * 64);
         let todo = device.create_buffer(&w::BufferDescriptor {
             label: None,
@@ -904,16 +904,18 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     });
     let mut hulls: Vec<_> = std::iter::once((s.slot, &mut s.hull)).chain(others).collect();
     // First make room.
-    for slot in 0..=SHIPS {
+    let ring = works.as_ref().and_then(|w| w.ring.as_ref());
+    for slot in 0..SHIPS + 2 {
         let id = match slot {
-            SHIPS => works.as_ref().map(|w| w.id),
+            SHIPS => works.as_ref().map(|w| w.still.id),
+            _ if slot > SHIPS => ring.map(|w| w.id),
             _ => hulls.iter().find(|h| h.0 == slot).map(|h| h.1.id),
         };
         if gpu.store.slots[slot].id != id {
             gpu.store.clear(slot);
         }
     }
-    let all = hulls.iter().map(|(slot, hull)| (*slot, &**hull)).chain(works.as_deref().map(|w| (SHIPS, w)));
+    let all = hulls.iter().map(|(slot, hull)| (*slot, &**hull)).chain(works.as_ref().map(|w| (SHIPS, &w.still))).chain(ring.map(|w| (SHIPS + 1, w)));
     for (slot, hull) in all {
         if !gpu.store.wants(slot, hull) {
             continue;

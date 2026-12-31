@@ -619,7 +619,7 @@ impl Sim {
     /// Whether one of the other ships is in the way at `p`. `links` are the ways there.
     pub(crate) fn others_block(&self, links: &[(usize, Link)], p: Vec3) -> bool {
         let mut all = links.iter().zip(self.others());
-        let around = |d: &Option<Design>, p| d.as_ref().and_then(crate::works::of).is_some_and(|w| crate::works::solid_at(&w, p, RADIUS));
+        let around = |d: &Option<Design>, p| d.as_ref().and_then(crate::works::of).is_some_and(|w| w.solid_at(p, RADIUS, self.timer));
         around(&self.design, p)
             || all.any(|((_, l), o)| o.hull.solid_at(l.point(p), RADIUS) || around(&o.design, l.point(p)))
     }
@@ -739,6 +739,7 @@ impl Sim {
             return self.aboard(slot, |s| s.collide_with(me));
         }
         let works = o.design.as_ref().and_then(crate::works::of);
+        let now = self.timer;
         if works.is_none() && o.flight.pos.distance(self.flight.pos) > APART {
             return;
         }
@@ -754,12 +755,11 @@ impl Sim {
         let (mut sum, mut n) = (Vec3::ZERO, 0);
         let mut met = Vec::new();
         let solid = |q: Vec3| {
-            let block = |w: &crate::Volume| w.get(crate::works::block(q).floor().as_ivec3()) != 0;
-            o.hull.get(q.floor().as_ivec3()) != 0 || works.as_deref().is_some_and(block)
+            o.hull.get(q.floor().as_ivec3()) != 0 || works.as_ref().is_some_and(|w| w.filled(q, now))
         };
         'all: for &b in &self.shell {
             let p = link.point(b.as_vec3() + 4.);
-            let near = works.as_ref().is_some_and(|w| crate::works::solid_at(w, p, 7.));
+            let near = works.as_ref().is_some_and(|w| w.solid_at(p, 7., now));
             if !near && (p.cmplt(Vec3::splat(-7.)).any() || p.cmpgt(DIM.as_vec3() + 7.).any()) {
                 continue;
             }

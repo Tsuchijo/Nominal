@@ -181,6 +181,11 @@ pub fn path(stops: &[Stop], from: usize, to: usize) -> Option<Vec<usize>> {
     None
 }
 impl Run {
+    /// A number for the place where the crew is, the same on every visit.
+    pub(crate) fn place(&self) -> u32 {
+        let mix = |h: u32, n: usize| (h ^ n as u32).wrapping_mul(0x0100_0193).rotate_left(13);
+        mix(mix(self.seed, self.here), self.at)
+    }
     /// A galaxy and the first system in it. The same number always gives the same.
     pub(crate) fn new(seed: u32) -> Self {
         let mut run = Self {

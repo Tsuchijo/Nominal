@@ -116,7 +116,7 @@ impl Sim {
     }
     /// Swap whatever is nearby for a place with racks.
     fn find_racks(&mut self, text: &str, name: &'static str, number: u32) {
-        let mut b = crate::station::installation(text, name);
+        let mut b = crate::station::installation(text, name, 0);
         b.flight.pos = POST;
         // With the racks toward the ship.
         b.flight.attitude = Quat::from_rotation_y(std::f32::consts::PI);
