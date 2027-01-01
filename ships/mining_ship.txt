@@ -30,6 +30,8 @@ AIRLOCK 0 -1 0 0 0
 @RCS_QUAD 0 0 2 up 0 0 0
 @RCS_QUAD 0 -1 4 port 3 0 0
 @RCS_QUAD 1 -1 3 down 0 0 0
+@RADIATOR 0 0 3 port 0 0 0
+@RADIATOR 0 0 4 port 0 0 0
 @DROP_TANK 1 0 2 starboard 2 0 0
 @DROP_TANK 1 -1 2 starboard 2 0 0
 @DROP_TANK 1 0 1 starboard 2 1 0
