@@ -6,8 +6,8 @@ use crate::{
     breach::Cabin,
     life::{Supply, Valve},
     parts::TILE,
-    ship::Device,
-    sim::{Sim, DT},
+    ship::{Device, Role},
+    sim::{Mode, Sim, DT},
     switches::Button,
     track::{Target, RANGE},
     Volume,
@@ -497,6 +497,8 @@ impl Sim {
         self.nav.tap = Some((b, TAP));
         match b {
             Button::Page(p) => self.nav.page = p,
+            // Whoever sits there has a view of their own, which chart.rs moves.
+            _ if self.mode == Mode::Console(Role::Nav) => {}
             Button::Step(by) => self.cycle(by),
             Button::Zoom(by) => self.nav.zoom = (self.nav.zoom + by as f32 * 0.5).clamp(-1., 3.),
             Button::Reset => (self.nav.ball, self.nav.zoom) = ([0.; 2], 0.),

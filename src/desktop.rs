@@ -532,7 +532,7 @@ impl Client {
             }
             // The keys work the pages there.
             if chart::open(sim) {
-                self.keys.clear();
+                self.keys.retain(|k| matches!(k, K::AltLeft | K::AltRight));
             }
         }
         let s = &mut game.sim;
@@ -544,7 +544,7 @@ impl Client {
         let key = |k| self.keys.contains(&k) as i32 as f32;
         let trigger = self.grab && (self.held || key(K::KeyF) > 0.);
         let button = self.grab && self.held;
-        self.loose &= matches!(s.mode, Mode::Console(Role::Bridge));
+        self.loose &= matches!(s.mode, Mode::Console(Role::Bridge | Role::Nav));
         let loose = self.loose;
         let axes = Vec3::new(
             key(K::KeyD) - key(K::KeyA),
@@ -1017,6 +1017,7 @@ fn cap(k: K) -> Option<&'static str> {
         K::KeyF => "F",
         K::KeyI => "I",
         K::KeyO => "O",
+        K::KeyR => "R",
         K::KeyV => "V",
         K::KeyX => "X",
         K::Digit1 => "1",
@@ -1025,6 +1026,8 @@ fn cap(k: K) -> Option<&'static str> {
         K::Digit4 => "4",
         K::Digit5 => "5",
         K::Digit6 => "6",
+        K::Minus | K::NumpadSubtract => "-",
+        K::Equal | K::NumpadAdd => "+",
         _ => return None,
     })
 }
@@ -1070,7 +1073,8 @@ impl ApplicationHandler for Client {
                 if let Some((w, app)) = &mut self.session {
                     let mut game = app.world_mut().resource_mut::<Game>();
                     let Game { nav, sim, yard, .. } = &mut *game;
-                    if yard.is_none() && chart::open(sim) {
+                    let look = self.loose || self.keys.contains(&K::AltLeft) || self.keys.contains(&K::AltRight);
+                    if yard.is_none() && chart::open(sim) && !look {
                         // As far as any other cursor would go.
                         let size = w.inner_size().to_logical::<f64>(w.scale_factor());
                         let tall = size.height.min(size.width * 9. / 16.).max(1.);
@@ -1262,7 +1266,12 @@ impl ApplicationHandler for Client {
                     return;
                 }
                 WindowEvent::MouseInput { state, button, .. } => {
-                    if *button == MouseButton::Left {
+                    if sim.glancing() {
+                        nav.rest();
+                        if *button == MouseButton::Left && state.is_pressed() {
+                            nav.touch(sim);
+                        }
+                    } else if *button == MouseButton::Left {
                         nav.button(sim, state.is_pressed());
                     }
                     // It may have been down since before.

@@ -1649,8 +1649,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let to = if w.on { off } else { on };
                 let text = match s.on_station_deck() {
                     true => " STATION STAFF ONLY ".to_owned(),
-                    false if on.is_empty() => format!(" PRESS {} ", w.label),
-                    false => format!(" {}   /   TURN {to} ", w.label),
+                    false => match w.work {
+                        nominal::switches::Work::Sensor(b) => format!(" {} ", b.does()),
+                        _ => format!(" {}   /   TURN {to} ", w.label),
+                    },
                 };
                 h.center(51, 3, &text);
             } else if s.aimed_seat().is_some() {
@@ -1952,7 +1954,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             }
         }
         // The whole window is its screen. See chart.rs.
-        Mode::Console(Role::Nav) => {}
+        Mode::Console(Role::Nav) => {
+            let text = s.aimed_handle().map(|w| match w.work {
+                nominal::switches::Work::Sensor(b) => b.does(),
+                _ => w.label.to_owned(),
+            });
+            if let Some(text) = text {
+                h.center(50, 3, &format!(" {text} "));
+            }
+            h.center(53, 4, " ALT BACK TO THE SCREEN   CLICK KEYS AND SWITCHES   F LEAVE ");
+        }
         _ => {
             let locked = s.locked().filter(|_| s.sensing());
             let over = locked.map_or("THE STARS", |b| b.name);

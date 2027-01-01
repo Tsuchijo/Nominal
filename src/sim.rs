@@ -777,7 +777,12 @@ impl Sim {
                 self.fire();
                 return;
             }
-            Mode::Console(Role::Nav) => return,
+            Mode::Console(Role::Nav) => {
+                if let Some(w) = self.aimed_handle() {
+                    self.throw(w);
+                }
+                return;
+            }
             Mode::Console(Role::Drone) => {
                 self.click_drone();
                 return;
@@ -1288,7 +1293,7 @@ impl Sim {
     }
     /// Turn the head of someone who is seated.
     pub(crate) fn look_about(&mut self, i: Input) {
-        if self.mode == Mode::Console(Role::Nav) {
+        if self.mode == Mode::Console(Role::Nav) && !i.look {
             // The hand on the ball goes along with the view. See chart.rs.
             for (b, t) in self.nav.ball.iter_mut().zip([i.turn[0], -i.turn[1]]) {
                 *b = crate::maths::wrap(*b + t);
@@ -1298,7 +1303,7 @@ impl Sim {
             Mode::Console(Role::Bridge) => (Quat::IDENTITY, i.look),
             Mode::Console(Role::Nav) => {
                 let nav = self.active().and_then(|p| self.ship.pods[p].mount.nav);
-                (nav.map_or(Quat::IDENTITY, |n| n.facing), false)
+                (nav.map_or(Quat::IDENTITY, |n| n.facing), i.look)
             }
             Mode::Console(Role::Passenger) => {
                 let room = self.active().map(|p| self.ship.pods[p].mount.facing);
