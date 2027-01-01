@@ -80,7 +80,7 @@ Crates that you leave behind are sent on, and wait at the next station you come 
 
 ## Shipyard
 
-Click the desk in the station's SHIPYARD to see the plans of your ship and change them, or press **B** anywhere on the station to save the walk. Your ship has to be in its berth, with nobody in it and no scrap left aboard.
+Click the desk in the station's SHIPYARD to see the plans of your ship and change them, or press **B** anywhere on the station to save the walk. Your ship has to be in its berth, with nobody in it and no scrap left aboard. The last bit in the compactor, too little for a cube, and the metal and ice in the crafter do not count. They go into the changed ship, or are sold if it has no such machine.
 
 Every part shows its price in the list. The note at the top says what the order comes to, and under BILL what that is made up of: parts, supplies, repairs, fuel and work. Old parts count against new ones.
 

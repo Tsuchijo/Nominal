@@ -1035,7 +1035,7 @@ impl Sim {
         if self.everyone().any(|c| c.0 == 0) {
             return Err("SOMEBODY IS STILL ABOARD YOUR SHIP");
         }
-        if self.takings().0 > 0. {
+        if self.laden() {
             return Err("UNLOAD YOUR SCRAP FIRST");
         }
         let inside = |p: Vec3| self.tube().is_some_and(|t| t.within(p, 12.));
@@ -1064,7 +1064,24 @@ impl Sim {
         self.job.as_mut().unwrap().spares.retain(|_, n| *n > 0);
         self.drop_bridge();
         self.save_cart();
-        self.aboard(0, |s| s.replace_ship(design));
+        // What is stuck in her machines goes into the new ones, or is sold without them.
+        let paid = self.aboard(0, |s| {
+            let (rest, product) = (s.press.rest(), s.press.product);
+            s.replace_ship(design);
+            let mut left = crate::salvage::Worth::default();
+            if s.ship.pods.iter().any(|p| p.mount.hopper.is_some()) {
+                s.press.scrap = rest.scrap();
+            } else {
+                left.tonnes += rest.scrap();
+            }
+            if s.ship.pods.iter().any(|p| p.system == crate::modules::System::Crafter) {
+                (s.press.stock, s.press.product) = (rest.metals, product);
+            } else {
+                left.tonnes += crate::asteroid::tonnes(&rest.metals);
+                left.metals = rest.metals;
+            }
+            s.price(&left)
+        });
         // Pieces of the old one.
         let load = self.pieces_aboard();
         self.debris.bodies.retain(|b| !load.contains(&b.id));
@@ -1072,7 +1089,7 @@ impl Sim {
         self.find_berth();
         let (pos, turn) = self.job.as_ref().unwrap().berth;
         self.place_ship(pos, turn);
-        self.job.as_mut().unwrap().bank -= bill;
+        self.job.as_mut().unwrap().bank += paid - bill;
         // Full tanks were on the bill.
         self.aboard(0, |s| {
             for p in &mut s.ship.pods {
@@ -1146,7 +1163,7 @@ impl Sim {
                 _ => to.or(Some("FLY INTO THE RING")),
             };
         }
-        Some(if self.takings().0 > 0. || self.on_offer().0 > 0. {
+        Some(if self.laden() || self.on_offer().0 > 0. {
             "SELL YOUR SCRAP TO THE BUYER"
         } else if self.goal().is_none() && self.slot == 1 {
             "LOOK AT THE CONTRACTS, OR BOARD YOUR SHIP AND PICK THE NEXT PLACE"

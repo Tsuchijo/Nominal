@@ -47,6 +47,11 @@ pub struct Press {
     wait: f32,
 }
 impl Press {
+    /// What nobody can take out: the last bit of scrap, and what was put into the crafter.
+    pub(crate) fn rest(&self) -> Worth {
+        let scrap = if self.scrap < LOAD { self.scrap } else { 0. };
+        Worth { tonnes: scrap + tonnes(&self.stock), metals: self.stock, ..Default::default() }
+    }
     pub fn tonnes(&self) -> f32 {
         let bulk = self.scrap + tonnes(&self.metals);
         bulk + self.crates.iter().map(|w| w.tonnes).fold(0., |a, b| a + b)
@@ -437,8 +442,8 @@ impl Sim {
         cubes.chain(inside).chain(stock)
     }
 }
-/// Everything on a ship that sells.
-pub(crate) fn stored(press: &Press, piles: &[Pile], items: &[Item]) -> Vec<Worth> {
+/// Everything on a ship that sells, with what is stuck in its machines or without.
+pub(crate) fn stored(press: &Press, piles: &[Pile], items: &[Item], stuck: bool) -> Vec<Worth> {
     let cubes = piles.iter().flat_map(|p| p.cubes.iter().flatten());
     let cubes = cubes.filter_map(|s| s.item.worth.as_ref());
     // Racks take them too.
@@ -446,11 +451,14 @@ pub(crate) fn stored(press: &Press, piles: &[Pile], items: &[Item]) -> Vec<Worth
     let racked = racked.filter_map(|i| i.worth.as_ref());
     // Whatever the crafter has not used yet still sells.
     let mut metals = press.metals;
-    for (a, b) in metals.iter_mut().zip(press.stock) {
-        *a += b;
+    if stuck {
+        for (a, b) in metals.iter_mut().zip(press.stock) {
+            *a += b;
+        }
     }
+    let scrap = if stuck || press.scrap >= LOAD { press.scrap } else { 0. };
     let waiting = Worth {
-        tonnes: press.scrap + tonnes(&metals),
+        tonnes: scrap + tonnes(&metals),
         metals,
         ..Default::default()
     };

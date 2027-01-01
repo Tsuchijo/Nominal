@@ -540,8 +540,8 @@ impl Sim {
         Some((f, left as f32 >= f.whole as f32 * INTACT))
     }
     /// Everything that would come home now: compacted, clamped in a hold or in the
-    /// grip of the arm.
-    fn secured(&self) -> Vec<Worth> {
+    /// grip of the arm. `stuck` is for what is in machines and does not come out.
+    fn secured(&self, stuck: bool) -> Vec<Worth> {
         // Holds and cubes belong to the crew's ship, which is number 0.
         let own = self.other.as_deref().filter(|_| !self.mine);
         let arm = own.map_or(&self.arm, |o| &o.arm);
@@ -554,8 +554,8 @@ impl Sim {
             at == Some(0) || at.is_none() && gripped == Some(b.id)
         });
         let mut all = match own {
-            Some(o) => crate::press::stored(&o.press, &o.piles, &o.items),
-            None => crate::press::stored(&self.press, &self.piles, &self.items),
+            Some(o) => crate::press::stored(&o.press, &o.piles, &o.items, stuck),
+            None => crate::press::stored(&self.press, &self.piles, &self.items, stuck),
         };
         all.extend(kept.filter_map(|b| b.worth.clone()));
         all.extend(self.carted(0).iter().filter_map(|i| i.worth.clone()));
@@ -563,16 +563,20 @@ impl Sim {
     }
     /// Tonnes and credits that would come home now.
     pub fn takings(&self) -> (f32, f32) {
-        let all = self.secured();
+        let all = self.secured(true);
         (
             // An empty sum is minus zero, which would show.
             all.iter().map(|w| w.tonnes).fold(0., |a, b| a + b),
             all.iter().map(|w| self.price(w)).fold(0., |a, b| a + b),
         )
     }
+    /// Whether there is anything aboard that somebody could carry to the buyer.
+    pub fn laden(&self) -> bool {
+        self.secured(false).iter().any(|w| w.tonnes > 1e-5)
+    }
     /// Tonnes of metal from asteroids that would come home now.
     pub fn metal_aboard(&self) -> f32 {
-        let all = self.secured();
+        let all = self.secured(true);
         all.iter().map(Worth::metal).fold(0., |a, b| a + b)
     }
     /// What a load would fetch.
