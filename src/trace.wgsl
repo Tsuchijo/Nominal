@@ -681,6 +681,11 @@ fn jaws(i:u32,p:vec3f,m:u32)->u32{
 // `p` is where the ray met it, and `m` what is there.
 fn expression(i:u32,p:vec3f,m:u32)->u32{
     if(synthetic(i)){return jaws(i,p,m);}
+    if(telly(i)){
+        // Slots to let the heat out, on both sides and on top.
+        let side=abs(p.x)>4.95&&abs(p.y)<2.;let top=p.y>3.95&&abs(p.x)<3.;
+        return select(m,4u,m==15u&&p.z>-1.5&&p.z<.5&&((side&&fract(p.y*1.5)<.4)||(top&&fract(p.x*1.5)<.4)));
+    }
     if((m!=1u&&m!=2u&&m!=7u)||p.z>0.||p.y>-.6||p.y<-3.2){return m;}
     let mood=handles.people[i].ahead.w;
     let open=min(1.,fract(handles.people[i].info.z)/.4);
@@ -731,6 +736,7 @@ fn eyeballs(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
         let screen=screen_at(i,o,d,muzzle.w);
         return select(muzzle,screen,screen.w<muzzle.w);
     }
+    if(telly(i)){return telly_at(i,o,d,most);}
     let info=handles.people[i].info;
     let shut=min(1.,fract(info.x)/.9);let mood=handles.people[i].ahead.w;
     let gaze=handles.people[i].gaze;
@@ -871,15 +877,19 @@ fn clad(i:u32)->u32{
     let k=u32(handles.people[i].info.y);
     return 2000u+64u*(k%16u)+1024u*((k/16u)%32u);
 }
-// What kind of animal somebody is: a fox, a cat, a synth or a weasel.
-fn kin(i:u32)->u32{return (u32(handles.people[i].info.y)/4096u)%4u;}
+// What kind of animal somebody is: a fox, a cat, a synth or a weasel, or else a robot.
+fn kin(i:u32)->u32{let k=u32(handles.people[i].info.y);return (k/4096u)%4u+4u*(k/131072u);}
+// Whether somebody is a robot with a screen for a face.
+fn telly(i:u32)->bool{return kin(i)==4u;}
 // Whether somebody is a synth.
 fn synthetic(i:u32)->bool{return kin(i)==2u;}
-// Whether they have a helmet on. No suit of a synth has one.
-fn helmeted(i:u32)->bool{return handles.people[i].info.z>.5&&!synthetic(i);}
+// Whether they have a helmet on. No suit of a synth or a robot has one.
+fn helmeted(i:u32)->bool{return handles.people[i].info.z>.5&&!synthetic(i)&&!telly(i);}
 // What a piece is made of: `m` is the ink of figure.rs. What glows has the color of eyes.
 fn inked_as(i:u32,m:u32)->u32{
-    if(m==15u){return 2015u+1024u*(u32(handles.people[i].info.y)/16384u);}
+    if(m==15u){return 2015u+1024u*((u32(handles.people[i].info.y)/16384u)%8u);}
+    // There is no blood in a robot, only wires and bare metal.
+    if(telly(i)&&(m==24u||m==25u)){return clad(i)+select(9u,4u,m==24u);}
     return select(clad(i),gaze(i),m==26u||m==28u||m==3u||m==12u)+m;
 }
 // Whether a pixel of a screen that a synth has for an eye is lit: 11 long from the front to
@@ -990,6 +1000,25 @@ fn screen_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
     if(p.x>0.&&p.x<11.&&abs(p.y-3.5)<4.5&&!screen_gap(p)){eye_seen=select(28u,26u,screen_eye(i,floor(p),left));}
     return vec4f(planes[side].xyz,near);
 }
+// The glass in front of a robot. What is on it comes from telly.rs, 24 pixels to a number, in
+// the place of a tail.
+fn telly_at(i:u32,o:vec3f,d:vec3f,most:f32)->vec4f{
+    let half=vec3f(.5*f32(TELLY_WIDE)*TELLY_DOT,.5*f32(TELLY_TALL)*TELLY_DOT,.4);
+    let from_=o-TELLY_AT-vec3f(0.,0.,.4);
+    let hit=slab(from_,1./select(d,vec3f(1e-6),abs(d)<vec3f(1e-6)),-half,half);
+    if(hit.w<=0.||hit.w>=most){return vec4f(0.,0.,0.,most);}
+    eye_seen=27u;
+    let at=from_+d*hit.w;
+    if(hit.z<-.5){
+        let p=vec2f(half.x-at.x,half.y-at.y)/TELLY_DOT;
+        let c=clamp(vec2i(floor(p)),vec2i(0),vec2i(TELLY_WIDE-1,TELLY_TALL-1));
+        let n=u32(c.x+TELLY_WIDE*c.y);let k=n/24u;
+        var bits=handles.people[i].parts[6u+k/4u][k%4u];
+        if(k==11u){bits=-1.-bits;}
+        if(!screen_gap(p)){eye_seen=select(28u,26u,((u32(bits)>>(n%24u))&1u)==1u);}
+    }
+    return hit;
+}
 // Whether somebody is a cat.
 fn feline(i:u32)->bool{return kin(i)==1u;}
 // The same for eyes, whose color takes the place of the fur.
@@ -1030,7 +1059,8 @@ fn person_at(i:u32,o:vec3f,d:vec3f,nearest:Hit)->Hit{
             let at=handles.people[i].parts[3u*j];let q=handles.people[i].parts[3u*j+1u];
             let size=handles.people[i].parts[3u*j+2u].xyz;
             // Hands have finer voxels than the rest.
-            let sort=handles.people[i].parts[3u*j+2u].w;let own=sort%100.;let hurt=u32(sort)/100u;
+            let sort=handles.people[i].parts[3u*j+2u].w;let own=sort%100.;let hurt=u32(max(0.,sort))/100u;
+            if(sort<0.){continue;}
             let fine=select(info.w,own,own>1.5);
             let back=vec4f(-q.xyz,q.w);
             // The ray in voxels, with distances still in cells.

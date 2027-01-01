@@ -51,12 +51,13 @@ pub struct Suit {
     pub color: u8,
     /// Seconds of oxygen in it.
     pub tank: f32,
-    /// It was last worn by a synth, and is still the shape of one: without a helmet.
-    pub synth: bool,
+    /// The kind of whoever wore it last, if that was a machine. It is still the shape of
+    /// them: without a helmet.
+    pub shape: u8,
 }
 impl Default for Suit {
     fn default() -> Self {
-        Self { color: 0, tank: TANK, synth: false }
+        Self { color: 0, tank: TANK, shape: 0 }
     }
 }
 #[derive(Clone)]
@@ -183,7 +184,7 @@ impl Sim {
             let color = self.look.map_or(self.id as u8 % 2, |l| l.suit);
             let place = &mut self.ship.pods[pod].suits[k];
             if self.crew.suited {
-                *place = Some(Suit { color, tank: self.crew.tank, synth: self.look.is_some_and(|l| l.synth()) });
+                *place = Some(Suit { color, tank: self.crew.tank, shape: self.look.filter(|l| l.machine()).map_or(0, |l| l.kind) });
             } else if let Some(suit) = place.take() {
                 self.crew.tank = suit.tank;
             }
@@ -222,9 +223,9 @@ impl Sim {
             None => self.bay().is_some(),
         }
     }
-    /// Whether whoever is in front runs on power, and does not breathe.
+    /// Whether whoever is in front runs on power, and does not breathe: a synth or a robot.
     pub fn synth(&self) -> bool {
-        self.look.is_some_and(|l| l.synth())
+        self.look.is_some_and(|l| l.machine())
     }
     /// Whether a synth charges here: in any room with power, or beside an oxygen station
     /// that has some.

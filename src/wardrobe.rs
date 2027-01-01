@@ -14,8 +14,11 @@ pub const HAIR: [&str; crate::figure::HAIRS as usize] =
 /// What synths have for fur, and for hair.
 const SCALES: [&str; FURS as usize] = ["GREEN", "TEAL", "BROWN", "GREY", "BLACK", "WHITE"];
 const CRESTS: [&str; crate::figure::CRESTS as usize] = ["FINS", "SPINES", "ANTENNA", "BARE"];
-/// What kind of animal somebody is, or a synth, who is only partly one.
-pub const KINDS: [&str; 4] = ["FOX", "CAT", "SYNTH", "WEASEL"];
+/// And robots with a screen for a face, who have an aerial.
+const AERIALS: [&str; crate::figure::AERIALS as usize] = ["RABBIT EARS", "MAST", "DISH", "BARE"];
+/// What kind of animal somebody is, a synth, who is only partly one, or a robot.
+pub const KINDS: [&str; 5] = ["FOX", "CAT", "SYNTH", "WEASEL", "TELLY"];
+const TELLY: u8 = crate::figure::TELLY / crate::figure::CAT;
 const SYNTH: u8 = crate::figure::SYNTH / crate::figure::CAT;
 pub const EYES: [&str; 8] = ["YELLOW", "AMBER", "GREEN", "BLUE", "BROWN", "PINK", "VIOLET", "GREY"];
 pub const SUITS: [&str; 8] = ["ORANGE", "BLUE", "GREEN", "YELLOW", "RED", "PURPLE", "PINK", "WHITE"];
@@ -34,12 +37,20 @@ pub struct Look {
     pub suit: u8,
     pub hair: u8,
     pub kind: u8,
-    /// Only synths show it.
+    /// Only synths and robots show it.
     pub skull: u8,
 }
 impl Default for Look {
     fn default() -> Self {
         Self { fur: TAWNY as u8, eyes: 0, suit: 0, hair: 0, kind: 0, skull: 0 }
+    }
+}
+/// How many hairstyles there are for a kind, or whatever it has in place of hair.
+fn styles(kind: u8) -> usize {
+    match kind {
+        SYNTH => CRESTS.len(),
+        TELLY => AERIALS.len(),
+        _ => HAIR.len(),
     }
 }
 impl Look {
@@ -62,12 +73,13 @@ impl Look {
             Some(n) => (fur_of_name(n), hair_of_name(n), luck_of_name(n)),
             None => (fur(seed, id), hair_of(seed, id), luck(seed, id)),
         };
-        let kind = (luck % KINDS.len() as u32) as u8;
+        // Those who were around before there were robots mostly stay what they are.
+        let kind = if (luck >> 20) % 5 == 0 { TELLY } else { (luck % TELLY as u32) as u8 };
         Self {
             fur: fur as u8,
             eyes: (luck >> 4) as u8 % EYES.len() as u8,
             suit: 0,
-            hair: if kind == SYNTH { hair % CRESTS.len() as u8 } else { hair },
+            hair: hair % styles(kind) as u8,
             kind,
             skull: (luck >> 12) as u8 % SKULLS.len() as u8,
         }
@@ -88,13 +100,19 @@ impl Look {
         let good = (fur as u32) < 3 * FURS
             && (eyes as usize) < EYES.len()
             && (skull as usize) < SKULLS.len()
-            && (hair as usize) < HAIR.len()
             && (kind as usize) < KINDS.len()
-            && (kind != SYNTH || (hair as usize) < CRESTS.len());
+            && (hair as usize) < styles(kind);
         good.then_some(Self { fur, eyes, suit, hair, kind, skull })
     }
     pub fn synth(self) -> bool {
         self.kind == SYNTH
+    }
+    pub fn telly(self) -> bool {
+        self.kind == TELLY
+    }
+    /// Whether they run on a battery, do not breathe, and wear no helmet.
+    pub fn machine(self) -> bool {
+        self.synth() || self.telly()
     }
     /// The number of the fur in trace.wgsl, which has more colors for scales.
     pub fn coat(self) -> u32 {
@@ -104,17 +122,17 @@ impl Look {
     /// What there is to choose, and what is chosen.
     pub fn rows(self) -> Vec<(&'static str, &'static str)> {
         let (color, hair) = (self.fur as usize / 3, self.hair as usize);
-        let synth = self.synth();
+        let (synth, telly) = (self.synth(), self.telly());
         let mut rows = vec![
             ("KIND", KINDS[self.kind as usize]),
-            if synth { ("SCALES", SCALES[color]) } else { ("FUR", FUR[color]) },
+            if synth { ("SCALES", SCALES[color]) } else { (if telly { "PAINT" } else { "FUR" }, FUR[color]) },
             ("SHADE", SHADES[self.fur as usize % 3]),
-            if synth { ("CREST", CRESTS[hair]) } else { ("HAIR", HAIR[hair]) },
-            (if synth { "SCREEN" } else { "EYES" }, EYES[self.eyes as usize]),
+            if synth { ("CREST", CRESTS[hair]) } else if telly { ("AERIAL", AERIALS[hair]) } else { ("HAIR", HAIR[hair]) },
+            (if synth || telly { "SCREEN" } else { "EYES" }, EYES[self.eyes as usize]),
             ("SUIT", SUITS[self.suit as usize]),
         ];
-        if synth {
-            rows.push(("SKULL", SKULLS[self.skull as usize]));
+        if synth || telly {
+            rows.push((if telly { "CASE" } else { "SKULL" }, SKULLS[self.skull as usize]));
         }
         rows
     }
@@ -124,16 +142,14 @@ impl Look {
         match row {
             0 => {
                 self.kind = around(self.kind, KINDS.len());
-                if self.synth() {
-                    self.hair %= CRESTS.len() as u8;
-                }
+                self.hair %= styles(self.kind) as u8;
             }
             1 => self.fur = 3 * around(color, FUR.len()) + shade,
             2 => self.fur = 3 * color + around(shade, 3),
-            3 => self.hair = around(self.hair, if self.synth() { CRESTS.len() } else { HAIR.len() }),
+            3 => self.hair = around(self.hair, styles(self.kind)),
             4 => self.eyes = around(self.eyes, EYES.len()),
             5 => self.suit = around(self.suit, SUITS.len()),
-            6 if self.synth() => self.skull = around(self.skull, SKULLS.len()),
+            6 if self.machine() => self.skull = around(self.skull, SKULLS.len()),
             _ => {}
         }
     }
