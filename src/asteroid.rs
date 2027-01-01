@@ -1,6 +1,7 @@
-//! The third kind of contract: an asteroid with seams of metal in it. It is taken
-//! apart, hauled and sold like a wreck, but only the metal pays. Every cell of it
-//! counts, wherever it ends up, so it pays to cut close to the seams.
+//! The third kind of contract: an asteroid. Each is one thing all the way through:
+//! metal, ice with the tail of a comet, or plain rock that nobody pays for. It is
+//! taken apart, hauled and sold like a wreck, and every cell of it counts, wherever it
+//! ends up. Around those of rock drift smaller ones of metal and ice.
 use crate::{
     brick_origin, encounter::Vessel, salvage::Job, sim::Sim, station::Contract, systems::DENSITY,
     torpedo::noise, Volume, BRICKS, CELLS, DIM,
@@ -13,6 +14,7 @@ pub struct Ore {
     pub name: &'static str,
     /// For places with little room, and in a list of what a scan found.
     pub short: &'static str,
+    /// What a scan calls it.
     pub seam: &'static str,
     /// The item that it is pressed into, and the tonnes in one.
     pub cube: &'static str,
@@ -50,9 +52,9 @@ pub const ICE: usize = 2;
 /// Rock is worth nothing. What pays less is pressed into heavier cubes.
 #[rustfmt::skip]
 pub const ORES: [Ore; KINDS] = [
-    ore("METAL", "METAL", "METAL SEAM", "METAL_CUBE", 1., 250, 2000.),
-    ore("GOLD", "GOLD", "GOLD SEAM", "GOLD_CUBE", 0.25, 255, 12_000.),
-    ore("ICE", "ICE", "ICE", "ICE_CUBE", 1., 249, 900.),
+    ore("METAL", "METAL", "SOLID METAL", "METAL_CUBE", 1., 250, 600.),
+    ore("GOLD", "GOLD", "GOLD", "GOLD_CUBE", 0.25, 255, 12_000.),
+    ore("ICE", "ICE", "SOLID ICE", "ICE_CUBE", 1., 249, 250.),
 ];
 /// Tonnes of each.
 pub type Metals = [f32; KINDS];
@@ -72,34 +74,39 @@ pub fn present(m: &Metals) -> Vec<usize> {
 pub fn ore_of(material: u8) -> Option<usize> {
     ORES.iter().position(|o| o.material == material)
 }
-/// Asteroids in the order they come up: name, rough radius in cells, and the
-/// tonnes of metal, gold and ice in them.
-const TYPES: [(&str, f32, Metals); 4] = [
-    ("METAL ASTEROID", 72., [28., 0., 0.]),
-    ("ICE ASTEROID", 80., [0., 0., 60.]),
-    ("LARGE METAL ASTEROID", 98., [48., 0., 0.]),
-    ("LARGE ICE ASTEROID", 98., [0., 0., 100.]),
+/// Asteroids in the order they come up: name, rough radius in cells, what they are made
+/// of all the way through, and about how many tonnes that is. No ore is plain rock.
+const TYPES: [(&str, f32, Option<usize>, f32); 5] = [
+    ("METAL ASTEROID", 58., Some(METAL), 70.),
+    ("ICE COMET", 84., Some(ICE), 210.),
+    ("LARGE METAL ASTEROID", 72., Some(METAL), 135.),
+    ("ROCK ASTEROID", 88., None, 0.),
+    ("LARGE ICE COMET", 102., Some(ICE), 380.),
 ];
 /// Contracts for asteroids are numbered from here.
 const FIRST: u32 = 1 << 21;
 /// Owner of the small rocks that drift about anywhere. They belong to no place.
 pub const STRAY: usize = usize::MAX;
-/// The most of them in one place, and how small and large they are, in cells.
+/// The most of them in one place, and how small and large they are, in cells. Those of
+/// metal are smaller.
 const STRAYS: f32 = 4.;
 const PEBBLE: (f32, f32) = (12., 28.);
+const NUGGET: (f32, f32) = (8., 16.);
+/// How many there are around an asteroid of rock.
+const SWARM: u32 = 6;
 /// Metres that they keep away from ships and from the ring at first.
 const BERTH: f32 = 30.;
 /// Where it floats, in metres from the ship.
 const POST: Vec3 = Vec3::new(7., -4., -90.);
-/// Seams that each metal is spread over, more or less.
-const SEAMS: u32 = 9;
 /// How far the surface is worn in and out, in cells.
 const ROUGH: f32 = 7.;
-/// Width in cells of the boxes that a scan sorts metal into.
-const GRAIN: i32 = 32;
 /// An asteroid for the board.
 pub(crate) fn offer(round: u32) -> Contract {
-    let (name, _, metals) = TYPES[round as usize % TYPES.len()];
+    let (name, _, ore, tonnes) = TYPES[round as usize % TYPES.len()];
+    let mut metals = Metals::default();
+    if let Some(k) = ore {
+        metals[k] = tonnes;
+    }
     Contract {
         number: FIRST + round,
         name,
@@ -135,26 +142,19 @@ pub(crate) fn metals_in(v: &Volume) -> Metals {
     }
     sum
 }
-/// Places in a hull with a good deal of a metal, the most valuable first: which,
-/// where, and the tonnes.
+/// What ore there is in a hull, the most valuable first: which, the middle of it, and the
+/// tonnes.
 pub(crate) fn seams(v: &Volume) -> Vec<(usize, Vec3, f32)> {
-    let n = (DIM + GRAIN - 1) / GRAIN;
-    let mut bins = vec![[(Vec3::ZERO, 0f32); KINDS]; n.element_product() as usize];
+    let mut all = [(Vec3::ZERO, 0f32); KINDS];
     for b in (0..BRICKS).filter(|b| v.counts[*b] > 0) {
-        let at = brick_origin(b);
-        let k = at / GRAIN;
-        let bin = &mut bins[(k.x + n.x * (k.y + n.y * k.z)) as usize];
-        let found = assay(&v.cells[b * CELLS..][..CELLS]);
-        for (bin, t) in bin.iter_mut().zip(found) {
-            bin.0 += (at.as_vec3() + 4.) * t;
-            bin.1 += t;
+        let at = brick_origin(b).as_vec3() + 4.;
+        for (sum, t) in all.iter_mut().zip(assay(&v.cells[b * CELLS..][..CELLS])) {
+            sum.0 += at * t;
+            sum.1 += t;
         }
     }
-    let bins = bins.into_iter().flat_map(|b| b.into_iter().enumerate());
-    let mut out: Vec<_> = bins
-        .filter(|(_, b)| b.1 > 0.05)
-        .map(|(k, (sum, t))| (k, sum / t, t))
-        .collect();
+    let all = all.into_iter().enumerate().filter(|(_, b)| b.1 > 0.01);
+    let mut out: Vec<_> = all.map(|(k, (sum, t))| (k, sum / t, t)).collect();
     let pay = |s: &(usize, Vec3, f32)| s.2 * ORES[s.0].pay;
     out.sort_by(|a, b| pay(b).total_cmp(&pay(a)));
     out
@@ -189,8 +189,12 @@ impl Dice {
         v.normalize_or(Vec3::X)
     }
 }
+/// The material of an ore, or of rock.
+pub(crate) fn stone(ore: Option<usize>) -> u8 {
+    ore.map_or(ROCK, |k| ORES[k].material)
+}
 /// The rock itself: a few lumps grown together, with craters.
-fn carve(v: &mut Volume, radius: f32, dice: &mut Dice) {
+fn carve(v: &mut Volume, radius: f32, of: u8, dice: &mut Dice) {
     let center = (DIM / 2).as_vec3();
     let mut lumps = vec![(center, radius * 0.82)];
     for _ in 0..5 {
@@ -224,60 +228,20 @@ fn carve(v: &mut Volume, radius: f32, dice: &mut Dice) {
                     out += bumps(p / 7., seed ^ 77) * ROUGH * 0.3;
                 }
                 if out < 0. {
-                    v.set(c, ROCK);
+                    v.set(c, of);
                 }
             }
-        }
-    }
-}
-/// Seams wind through the rock until all of a metal is in it.
-fn enrich(v: &mut Volume, radius: f32, metal: u8, tonnes: f32, dice: &mut Dice) {
-    let mut left = (tonnes * DENSITY) as u32;
-    let share = left / SEAMS;
-    let center = (DIM / 2).as_vec3();
-    while left > 0 {
-        let mut p = center + dice.way() * radius * (0.25 + 0.7 * dice.roll());
-        let mut way = dice.way();
-        let mut due = share.clamp(1, left);
-        let mut bare = 0;
-        while due > 0 && bare < 6 {
-            let r = 2.5 + 3.5 * dice.roll();
-            let before = due;
-            let (a, b) = ((p - r).floor().as_ivec3(), (p + r).floor().as_ivec3());
-            for z in a.z..=b.z {
-                for y in a.y..=b.y {
-                    for x in a.x..=b.x {
-                        let c = IVec3::new(x, y, z);
-                        let near = (c.as_vec3() + 0.5).distance(p) < r;
-                        if due > 0 && near && v.get(c) == ROCK {
-                            v.set(c, metal);
-                            due -= 1;
-                        }
-                    }
-                }
-            }
-            left -= before - due;
-            bare = if due == before { bare + 1 } else { 0 };
-            way = (way + dice.way() * 0.55).normalize_or(way);
-            // Back in before it leaves the rock.
-            if p.distance(center) > radius * 0.95 {
-                way = (way + (center - p).normalize_or_zero() * 0.8).normalize_or(way);
-            }
-            p += way * 3.;
         }
     }
 }
 /// The same number and seed give the same asteroid.
 fn asteroid(number: u32, seed: u32) -> (Sim, &'static str) {
-    let (name, radius, metals) = TYPES[(number - FIRST) as usize % TYPES.len()];
+    let (name, radius, ore, _) = TYPES[(number - FIRST) as usize % TYPES.len()];
     let mut dice = Dice(seed.wrapping_mul(7919) ^ number.wrapping_mul(104_729));
     let mut v = Volume::empty();
-    carve(&mut v, radius, &mut dice);
-    for (o, t) in ORES.iter().zip(metals) {
-        enrich(&mut v, radius, o.material, t, &mut dice);
-    }
+    carve(&mut v, radius, stone(ore), &mut dice);
     let mut s = Sim::adrift(v);
-    s.name = "ASTEROID";
+    s.name = if ore == Some(ICE) { "COMET" } else { "ASTEROID" };
     s.mine = false;
     s.slot = 1;
     s.derelict = true;
@@ -286,7 +250,95 @@ fn asteroid(number: u32, seed: u32) -> (Sim, &'static str) {
     s.flight.attitude = (Quat::from_rotation_y(y) * Quat::from_rotation_z(z)).normalize();
     (s, name)
 }
+/// One that a scenario asks for.
+pub(crate) fn lump(r: &crate::quest::Rock, seed: u32) -> Sim {
+    let mut dice = Dice(seed.wrapping_mul(7919));
+    let mut v = Volume::empty();
+    carve(&mut v, r.size, stone(r.of.ore()), &mut dice);
+    if let Some(h) = &r.heart {
+        // Somewhere off the middle, and not quite round.
+        let ball = (h.t * DENSITY * 0.75 / std::f32::consts::PI).cbrt();
+        let at = (DIM / 2).as_vec3() + dice.way() * (r.size * 0.62 - ball) * (0.3 + 0.7 * dice.roll());
+        let reach = IVec3::splat(ball as i32 + 4);
+        let mid = at.as_ivec3();
+        let salt = dice.0;
+        for c in crate::ship::cells((mid - reach, mid + reach)) {
+            let p = c.as_vec3() + 0.5;
+            if p.distance(at) + bumps(p / 6., salt) * 2.2 < ball && v.get(c) != 0 {
+                v.set(c, stone(h.of.ore()));
+            }
+        }
+    }
+    let mut s = Sim::adrift(v);
+    s.name = if r.of.ore() == Some(ICE) { "COMET" } else { "ASTEROID" };
+    s.mine = false;
+    s.derelict = true;
+    let (y, z) = (dice.roll() * 6., dice.roll() - 0.5);
+    s.flight.attitude = (Quat::from_rotation_y(y) * Quat::from_rotation_z(z)).normalize();
+    s
+}
 impl Sim {
+    /// Tonnes of an ore that the crew has with them or has brought to the station they are
+    /// at, and the most of that in one piece.
+    pub fn ore_in_hand(&self, k: usize) -> (f32, f32) {
+        let all = self.secured().into_iter().chain(self.offered());
+        let sum = all.map(|w| w.metals[k]).fold(0., |a, b| a + b);
+        let one = self.brought(k).first().map_or(0., |b| b.0);
+        (sum, one)
+    }
+    /// Pieces of an ore that are aboard the crew's ship or in a bay of the station, the
+    /// largest first.
+    fn brought(&self, k: usize) -> Vec<(f32, u32)> {
+        let aboard = self.pieces_aboard();
+        let here = |b: &&crate::fracture::Body| b.rest.is_some() || aboard.contains(&b.id);
+        let of = |b: &crate::fracture::Body| Some((b.worth.as_ref()?.metals[k], b.id));
+        let mut all: Vec<_> = self.debris.bodies.iter().filter(here).filter_map(of).filter(|b| b.0 > 0.).collect();
+        all.sort_by(|a, b| b.0.total_cmp(&a.0));
+        all
+    }
+    /// Take so many tonnes of an ore away from the crew: loose pieces first, then cubes from
+    /// the pens and the shelves, wherever they are.
+    pub(crate) fn hand_in(&mut self, k: usize, t: f32) {
+        let mut left = t;
+        for (tonnes, id) in self.brought(k) {
+            if left <= 0.01 {
+                return;
+            }
+            self.free_piece(id);
+            if let Some(i) = self.debris.find(id) {
+                self.debris.remove(i);
+                left -= tonnes;
+            }
+        }
+        for slot in [0, 1] {
+            self.try_aboard(slot, |s| {
+                let of = |i: &crate::items::Item| i.worth.as_ref().map_or(0., |w| w.metals[k]);
+                for pile in 0..s.piles.len() {
+                    for i in (0..s.piles[pile].cubes.len()).rev() {
+                        let has = s.piles[pile].cubes[i].as_ref().map_or(0., |c| of(&c.item));
+                        if has > 0. && left > 0.01 {
+                            s.take_stored(pile, i);
+                            left -= has;
+                        }
+                    }
+                }
+                s.survey();
+                while let Some(i) = s.items.iter().position(|i| of(i) > 0.).filter(|_| left > 0.01) {
+                    left -= of(&s.items[i]);
+                    s.remove_item(i);
+                }
+            });
+        }
+        if left > 0.01 {
+            let mut taken = left;
+            self.clear_cart(|i| {
+                let has = i.worth.as_ref().map_or(0., |w| w.metals[k]);
+                let take = has > 0. && taken > 0.01;
+                taken -= if take { has } else { 0. };
+                take
+            });
+        }
+    }
     /// A ship and crew already beside an asteroid.
     pub fn mining(design: &crate::parts::Design, seed: u32, round: u32, two: bool) -> Self {
         let mut a = Self::with_crew(design, two);
@@ -310,20 +362,24 @@ impl Sim {
         self.visit(|s| s.fracture());
         self.appraise();
     }
-    /// Now and then a few small asteroids drift about where the crew has come to,
-    /// most of them with some metal. The same place always has the same ones.
+    /// Now and then a few small asteroids drift about where the crew has come to, most of
+    /// them of ice or metal. The same place always has the same ones.
     pub fn strew(&mut self) {
         let Some(job) = &self.job else { return };
         let gate = job.gate;
         let mut dice = Dice(job.seed.wrapping_mul(6151) ^ job.number.wrapping_mul(50_331_653));
         // The crew's ship comes to rest in the middle, flying ahead.
         let there = self.other.as_ref().map_or(POST, |o| o.flight.pos);
-        let count = (dice.roll() * (STRAYS + 1.)) as u32;
+        let barren = mined(job.number) && tonnes(&job.metals) <= 0.;
+        let count = match (dice.roll() * (STRAYS + 1.)) as u32 {
+            _ if barren => SWARM,
+            n => n.min(STRAYS as u32),
+        };
         if count == 0 {
             return;
         }
         let mut v = Volume::empty();
-        for _ in 0..count.min(STRAYS as u32) {
+        for _ in 0..count {
             // Somewhere between the two ships and off to one side.
             let mut spots = (0..20).map(|_| {
                 let along = there * (0.2 + 0.8 * dice.roll());
@@ -339,19 +395,15 @@ impl Sim {
             let Some(at) = spots.find(clear) else {
                 continue;
             };
-            let radius = PEBBLE.0 + (PEBBLE.1 - PEBBLE.0) * dice.roll();
-            carve(&mut v, radius, &mut dice);
-            let tonnes = v.counts.iter().sum::<u32>() as f32 / DENSITY;
             // A third are only rock, which is of no use to anybody.
-            let ore = match dice.roll() {
-                n if n < 0.33 => None,
-                n if n < 0.66 => Some(ICE),
-                _ => Some(METAL),
+            let ore = match dice.roll() * if barren { 0.67 } else { 1. } {
+                n if n < 0.33 => Some(ICE),
+                n if n < 0.67 => Some(METAL),
+                _ => None,
             };
-            if let Some(k) = ore {
-                let share = tonnes * (0.04 + 0.1 * dice.roll());
-                enrich(&mut v, radius, ORES[k].material, share, &mut dice);
-            }
+            let (small, large) = if ore == Some(METAL) { NUGGET } else { PEBBLE };
+            let radius = small + (large - small) * dice.roll();
+            carve(&mut v, radius, stone(ore), &mut dice);
             let n = self.debris.bodies.len();
             self.debris.swallow(&mut v, &self.flight, STRAY);
             // Without room for it the cells would end up in the next one.
@@ -372,13 +424,39 @@ impl Sim {
     pub fn mining_here(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.rocks.contains(&1))
     }
+    /// Everything here that is made of ice and out in the light of the star, so that it has a
+    /// tail: where it is, and its rough radius in metres.
+    pub fn comets(&self) -> Vec<(Vec3, f32)> {
+        let Some(job) = &self.job else { return Vec::new() };
+        let radius = |tonnes: f32| (tonnes * 0.75 / std::f32::consts::PI).cbrt();
+        let ice = |v: &Volume| {
+            let b = v.counts.iter().position(|n| *n > 0)?;
+            v.cells[b * CELLS..][..CELLS].iter().copied().find(|c| *c != 0)
+        };
+        let rocks = self.others().filter(|o| o.derelict && job.rocks.contains(&o.slot));
+        let rocks = rocks.filter(|o| ice(&o.hull) == Some(ORES[ICE].material));
+        let mut all: Vec<_> = rocks.map(|o| (o.flight.pos, radius(o.hull.counts.iter().sum::<u32>() as f32 / DENSITY))).collect();
+        let free = self.debris.bodies.iter().filter(|b| b.owner == STRAY && b.rest.is_none());
+        for b in free.filter(|b| b.mass() > 0.4 && self.rock_name(b) == ORES[ICE].name) {
+            if self.ship.tile_pod(self.local(b.pos)).is_none() {
+                all.push((b.pos, radius(b.mass())));
+            }
+        }
+        all
+    }
     /// Whether a piece came off an asteroid.
     pub(crate) fn is_rock(&self, b: &crate::fracture::Body) -> bool {
         let job = self.job.as_ref();
         let known = job.is_some_and(|j| j.rocks.contains(&b.owner));
         !b.drone && (b.owner == STRAY || b.owner != 0 && known)
     }
-    /// Which metal is under the crosshair.
+    /// What a piece of an asteroid is made of, in one word.
+    pub fn rock_name(&self, b: &crate::fracture::Body) -> &'static str {
+        let known = b.worth.as_ref().and_then(|w| present(&w.metals).first().copied());
+        let found = || present(&assay(self.debris.packing(b))).first().copied();
+        known.or_else(|| if b.worth.is_none() { found() } else { None }).map_or("ROCK", |k| ORES[k].name)
+    }
+    /// Which ore is under the crosshair.
     pub fn aimed_ore(&self) -> Option<usize> {
         let (hit, body) = self.in_sight()?;
         let c = hit.at.floor().as_ivec3();

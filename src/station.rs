@@ -41,7 +41,7 @@ pub struct Contract {
 impl Contract {
     /// Whether it is an asteroid.
     pub fn rock(&self) -> bool {
-        crate::asteroid::tonnes(&self.metals) > 0.
+        crate::asteroid::mined(self.number)
     }
     /// What it is about, in a few words.
     pub fn title(&self) -> String {
@@ -55,6 +55,13 @@ impl Contract {
             format!("WRECK OF A {}", self.name)
         }
     }
+}
+/// What hangs on the board of a station.
+#[derive(Clone, Copy, Debug)]
+pub enum Post {
+    Job(Contract),
+    /// A scenario, by number.
+    Task(usize),
 }
 /// How the crew's ship is tied up.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -91,7 +98,7 @@ pub struct Trip {
 }
 /// How many contracts the board shows, the first row of the first, and how many
 /// rows each takes.
-pub const OFFERS: usize = 3;
+pub const OFFERS: usize = 5;
 pub const BOARD: (usize, usize) = (2, 3);
 /// How close to the middle of the exit ring counts as in it, and its radius.
 const REACH: f32 = 16.;
@@ -163,11 +170,13 @@ fn berth(port: Side, own: Side) -> (Vec3, Quat) {
 /// through. It is the same whoever builds it.
 static AHEAD: std::sync::Mutex<Option<(u32, std::thread::JoinHandle<Sim>)>> = std::sync::Mutex::new(None);
 const GATE: (&str, &str) = (include_str!("../ships/station.txt"), "WARP GATE STATION");
+/// The smaller ones on the way.
+const WAY: &str = include_str!("../ships/waystation.txt");
 pub(crate) fn build_ahead(seed: u32) {
     let mut ahead = AHEAD.lock().unwrap();
     if ahead.as_ref().is_none_or(|a| a.0 != seed) {
         *ahead = Some((seed, std::thread::spawn(move || {
-            let s = gate_installation(seed);
+            let s = gate_installation(GATE.0, seed);
             // Kept for whoever asks next.
             s.design.as_ref().map(crate::works::of);
             s
@@ -177,10 +186,15 @@ pub(crate) fn build_ahead(seed: u32) {
 fn gate_station(seed: u32) -> Sim {
     let ahead = AHEAD.lock().unwrap().take_if(|a| a.0 == seed);
     let built = ahead.and_then(|a| a.1.join().ok());
-    built.unwrap_or_else(|| gate_installation(seed))
+    built.unwrap_or_else(|| gate_installation(GATE.0, seed))
 }
-fn gate_installation(seed: u32) -> Sim {
-    let mut s = installation(GATE.0, GATE.1, seed);
+/// The one where every run begins. Only there the miners' guild has an office, in the first
+/// unit that it fits in.
+fn first_station(seed: u32) -> Sim {
+    gate_installation(&GATE.0.replacen("LOT_MEDIUM", "GUILD_OFFICE", 1), seed)
+}
+fn gate_installation(text: &str, seed: u32) -> Sim {
+    let mut s = installation(text, GATE.1, seed);
     s.plan_rooms();
     s
 }
@@ -392,17 +406,19 @@ impl Sim {
         // Only those at the gates have a yard.
         let seed = job.run.place();
         let mut next = Vessel::from(match job.run.stops[job.run.at].kind {
+            Kind::Gate if (job.run.here, job.run.at) == (0, 0) => first_station(seed),
             Kind::Gate => gate_station(seed),
-            _ => installation(include_str!("../ships/waystation.txt"), "STATION", seed),
+            _ => installation(WAY, "STATION", seed),
         });
         if let Some(items) = job.locker.take() {
             next.items = items;
         }
         job.place = Place::Station;
-        job.offers = job.run.board();
+        job.offers = job.run.board().into_iter().map(Post::Job).collect();
         job.mounts.clear();
         job.dock = Dock::Held;
         job.bridge = Default::default();
+        self.post_tasks();
         self.meet(next);
         self.find_berth();
         self.visit(|s| {
@@ -920,7 +936,7 @@ impl Sim {
         }
     }
     /// Everything of worth that lies in the buyer's bay, on the station.
-    fn offered(&self) -> Vec<Worth> {
+    pub(crate) fn offered(&self) -> Vec<Worth> {
         self.lying(BUYER)
     }
     /// The same in one of its bays, by the id of the module.
@@ -1051,6 +1067,11 @@ impl Sim {
         if self.other.is_none() {
             return Err("ONLY AT THE STATION");
         }
+        let (changes, spares) = (self.changes(design), self.spares());
+        let more = |id: &str, n: i32| n > spares.get(id).map_or(0, |k| *k as i32);
+        if changes.iter().any(|(id, c)| more(id, c.0) && crate::modules::find(id).is_some_and(|m| !self.cleared(m))) {
+            return Err("THE MINING GUILD HAS NOT CLEARED YOU FOR SOME OF THAT");
+        }
         let bill = self.quote(design).total();
         if bill > self.job.as_ref().map_or(0., |j| j.bank) {
             return Err("YOU CANNOT PAY FOR THAT");
@@ -1175,6 +1196,7 @@ impl Sim {
             let shop = |p: &crate::ship::Pod| p.mount.console.is_some() && crate::lots::tenant(p.spec.name);
             let known =
                 doors.contains(&p.spec.name) || here.is_some() && (offices.contains(&p.spec.name) || shop(p));
+            let known = known || here.is_some() && p.spec.name == crate::quarry::OFFICE;
             Some(*i) != here && known
         });
         named.map(|(_, p)| (p.spec.name, p.center)).collect()

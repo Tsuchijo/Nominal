@@ -189,6 +189,28 @@ draw = [
   { box = [-8, 5, -8, 8, 5, 8], m = "white" },
 ]
 
+# For running into things. See src/ram.rs.
+[[module]]
+id = "RAM_PROW"
+price = 6000
+name = "RAMMING PROW"
+group = "DEFENSE"
+note = "TEARS HULLS OPEN, CRACKS ASTEROIDS, AND SPARES YOUR OWN SHIP"
+mount = "large"
+stats = { mass = 9, toughness = 9, ram = 2.5 }
+draw = [
+  { box = [-27, 0, -27, 27, 3, 27], m = "dark" },
+  { drum = [0, 4, 0, 11], axis = "y", r = [26, 22], m = "grey" },
+  { drum = [0, 15, 0, 4], axis = "y", r = [22.5, 21], m = "orange" },
+  { drum = [0, 19, 0, 24], axis = "y", r = [19.5, 6], m = "metal" },
+  { drum = [0, 43, 0, 7], axis = "y", r = [6, 1.8], m = "white" },
+  # Four ribs that carry the blow into the hull.
+  { box = [-27, 4, -2, -20, 17, 2], m = "white", mirror = "x" },
+  { box = [-20, 18, -2, -13, 26, 2], m = "white", mirror = "x" },
+  { box = [-2, 4, -27, 2, 17, -20], m = "white", mirror = "z" },
+  { box = [-2, 18, -20, 2, 26, -13], m = "white", mirror = "z" },
+]
+
 # The pilot sees only what these show. See src/camera.rs.
 [[module]]
 id = "CAMERA"
@@ -448,7 +470,7 @@ id = "CRAFTER"
 price = 5000
 name = "BAY CRAFTER"
 group = "STORAGE"
-note = "MAKES PLATES, AMMO, FUEL AND FOAM OUT OF METAL AND WATER. FOR A HANGAR"
+note = "MAKES PLATES, AMMO AND FOAM OUT OF METAL AND ICE. FOR A HANGAR"
 system = "crafter"
 mount = "large"
 fixtures = ["bay crafter arm"]
@@ -465,6 +487,113 @@ draw = [
   { drum = [-17, 8, 13, 23], axis = "x", r = [3, 3], m = "grey" },
   { box = [-17, 7, 8, 5, 9, 9], m = "copper" },
   { box = [-18, 13, 19, 18, 13, 19], m = "white" },
+]
+
+# Ice goes into the hopper, in cubes or as it comes off a comet. See src/refine.rs.
+[[module]]
+id = "ICE_REFINERY"
+price = 6000
+name = "ICE REFINERY"
+group = "UTILITY"
+note = "TURNS ICE INTO FUEL FOR YOUR TANKS. TAKES CUBES AND PIECES UP TO 2.2 M. FOR A HANGAR OR A ROOM"
+system = "refinery"
+mount = "large"
+fixtures = ["refinery arm"]
+stats = { mass = 4, draw = 6, heat = 2, melt = 6, yield = 70, icebox = 6 }
+draw = [
+  { box = [-21, 0, -21, 21, 1, 21], m = "dark" },
+  { box = [-21, 2, -21, 4, 20, 6], m = "white" },
+  { box = [-19, 3, -19, 2, 20, 4], m = "none" },
+  { box = [-21, 20, -21, 4, 20, 6], m = "orange" },
+  { box = [-19, 20, -19, 2, 20, 4], m = "none" },
+  { box = [-19, 3, -19, 2, 3, 4], m = "black" },
+  { drum = [-19, 7, -14, 22], axis = "x", r = [2.5, 2.5], m = "grey" },
+  { drum = [-19, 7, -1, 22], axis = "x", r = [2.5, 2.5], m = "grey" },
+  { box = [-17, 9, -13, -9, 15, -4], m = "ice" },
+  { box = [-7, 9, -13, 1, 13, -6], m = "ice" },
+  { box = [-12, 9, -17, -5, 12, -12], m = "ice" },
+  { drum = [13, 10, -20, 41], axis = "z", r = [8, 8], m = "white" },
+  { drum = [13, 10, -17, 3], axis = "z", r = [9, 9], m = "orange", repeat = [2, 0, 0, 31] },
+  { box = [5, 5, -8, 6, 6, 18], m = "copper" },
+  { box = [-21, 2, 8, 4, 9, 20], m = "grey" },
+  { box = [-19, 10, 10, 2, 10, 18], m = "dark" },
+  { box = [-17, 4, 21, 0, 5, 21], m = "mint" },
+  { box = [2, 10, 7, 3, 11, 20], m = "copper" },
+  { box = [2, 10, 20, 12, 11, 21], m = "copper" },
+]
+
+# What the miners' guild clears a crew for, one job at a time. See src/quarry.rs.
+[[module]]
+id = "COMET_STILL"
+like = "ICE_REFINERY"
+price = 11000
+name = "COMET STILL"
+note = "THE GUILD'S OWN REFINERY. THREE TIMES AS FAST, AND NEXT TO NOTHING IS LOST"
+locked = "MINING GUILD"
+stats = { mass = 5, draw = 8, heat = 3, melt = 18, yield = 95, icebox = 12 }
+draw = [
+  { box = [-21, 0, -21, 21, 1, 21], m = "dark" },
+  { box = [-21, 2, -21, 4, 20, 6], m = "orange" },
+  { box = [-19, 3, -19, 2, 20, 4], m = "none" },
+  { box = [-21, 20, -21, 4, 20, 6], m = "white" },
+  { box = [-19, 20, -19, 2, 20, 4], m = "none" },
+  { box = [-19, 3, -19, 2, 3, 4], m = "black" },
+  { drum = [-19, 7, -16, 22], axis = "x", r = [2.5, 2.5], m = "copper" },
+  { drum = [-19, 7, -8, 22], axis = "x", r = [2.5, 2.5], m = "copper" },
+  { drum = [-19, 7, 0, 22], axis = "x", r = [2.5, 2.5], m = "copper" },
+  { box = [-17, 9, -10, -9, 15, -4], m = "ice" },
+  { box = [-7, 9, -13, 1, 13, -6], m = "ice" },
+  { box = [-12, 9, -17, -5, 12, -12], m = "ice" },
+  { drum = [13, 2, -12, 19], axis = "y", r = [8, 8], m = "copper" },
+  { drum = [13, 6, -12, 2], axis = "y", r = [8.8, 8.8], m = "white", repeat = [1, 0, 6, 0] },
+  { drum = [13, 2, 9, 19], axis = "y", r = [8, 8], m = "white" },
+  { drum = [13, 5, 9, 3], axis = "y", r = [8.8, 8.8], m = "orange", repeat = [1, 0, 10, 0] },
+  { box = [12, 17, -4, 14, 18, 1], m = "copper" },
+  { box = [-21, 2, 8, 4, 9, 20], m = "grey" },
+  { box = [-19, 10, 10, 2, 10, 18], m = "dark" },
+  { box = [-17, 4, 21, 0, 5, 21], m = "mint" },
+]
+
+[[module]]
+id = "BIT_FORGE"
+price = 7000
+name = "BIT FORGE"
+group = "UTILITY"
+note = "GROWS DIAMOND BITS FOR THE DRILLS OF EVERY SUIT AND DRONE ABOARD. THEY WORK MORE THAN TWICE AS FAST"
+locked = "MINING GUILD"
+mount = "medium"
+stats = { mass = 1.5, bits = 130 }
+draw = [
+  { box = [-12, 0, -12, 12, 1, 12], m = "dark" },
+  { drum = [0, 2, 0, 9], axis = "y", r = [10, 10], m = "orange" },
+  { drum = [0, 4, 0, 2], axis = "y", r = [10.7, 10.7], m = "white" },
+  { drum = [0, 11, 0, 2], axis = "y", r = [8, 6], m = "grey" },
+  { box = [-3, 5, 10, 3, 9, 11], m = "lamp" },
+  { drum = [0, 13, 0, 5], axis = "y", r = [2.5, 0.8], m = "metal" },
+  { drum = [-7, 13, 0, 3], axis = "y", r = [1.6, 0.7], m = "metal", mirror = "x" },
+  { drum = [0, 13, -7, 3], axis = "y", r = [1.6, 0.7], m = "metal", mirror = "z" },
+]
+
+# Pulls ore toward its mouth and passes it on to the compactor, or ice to the refinery.
+[[module]]
+id = "ORE_COLLECTOR"
+price = 9000
+name = "ORE COLLECTOR"
+group = "UTILITY"
+note = "PULLS LOOSE METAL AND ICE UP TO 2.2 M INTO YOUR COMPACTOR AND REFINERY. POINT IT AT THE ASTEROID. LEAVES GOLD ALONE"
+locked = "MINING GUILD"
+mount = "large"
+stats = { mass = 4, pull = 60 }
+draw = [
+  { box = [-20, 0, -20, 20, 1, 20], m = "dark" },
+  { drum = [0, 2, 0, 5], axis = "y", r = [13, 15], m = "grey" },
+  { drum = [0, 7, 0, 6], axis = "y", r = [16, 20], m = "orange" },
+  { drum = [0, 5, 0, 8], axis = "y", r = [10, 17.5], m = "none" },
+  { drum = [0, 4, 0, 1], axis = "y", r = [11, 11], m = "black" },
+  { box = [-10, 5, -1, 10, 6, 1], m = "metal" },
+  { box = [-1, 5, -10, 1, 6, 10], m = "metal" },
+  { drum = [0, 5, 0, 4], axis = "y", r = [2.5, 1.5], m = "copper" },
+  { box = [-20, 2, -20, -15, 8, -15], m = "white", mirror = "xz" },
 ]
 
 [[module]]
@@ -573,6 +702,24 @@ draw = [
   { drum = [0, 3, 0, 9], axis = "y", r = [10, 9], m = "white" },
   { drum = [0, 4, 0, 1], axis = "y", r = [11, 11], m = "copper", repeat = [3, 0, 3, 0] },
   { drum = [0, 12, 0, 4], axis = "y", r = [8, 4], m = "dark" },
+]
+
+# From the miners' guild. A beam as far as that goes, but it breaks asteroids and not hulls.
+[[module]]
+id = "BREAKER_TURRET"
+like = "RAIL_TURRET"
+name = "BREAKER TURRET"
+note = "ITS BEAM CRACKS ASTEROIDS UP TO 120 M AWAY. WEAK AGAINST HULLS"
+system = "beam"
+locked = "MINING GUILD"
+price = 12000
+stats = { mass = 6, shot = 24, rounds = 0, heat = 22, crack = 1 }
+draw = [
+  { drum = [0, 0, 0, 3], axis = "y", r = [13, 13], m = "dark" },
+  { drum = [0, 3, 0, 9], axis = "y", r = [11, 10], m = "orange" },
+  { drum = [0, 5, 0, 2], axis = "y", r = [11.6, 11.6], m = "white" },
+  { box = [-13, 6, -4, -10, 11, 4], m = "copper", mirror = "x" },
+  { drum = [0, 12, 0, 4], axis = "y", r = [8, 5], m = "dark" },
 ]
 
 [[module]]

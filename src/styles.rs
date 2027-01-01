@@ -5,7 +5,7 @@ use nominal::dress::{look, Look};
 /// Size of the letters for names of screens, as in shared.wgsl.
 pub const LETTER: usize = 48;
 /// How many consoles there are, and dots of each.
-pub const PAGES: usize = 14;
+pub const PAGES: usize = 15;
 pub const PAGE_W: usize = 1280;
 pub const PAGE_H: usize = 960;
 pub fn styled() -> bool {

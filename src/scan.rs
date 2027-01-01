@@ -308,6 +308,7 @@ impl Sim {
                     | System::Socket
                     | System::Bracket
                     | System::Crafter
+                    | System::Refinery
                     | System::RepairStation
             );
             if plain && p.price <= 0. {

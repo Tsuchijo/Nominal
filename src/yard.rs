@@ -256,6 +256,10 @@ pub(crate) fn wire(circuits: &mut Vec<Circuit>, guns: &mut usize, id: u16, modul
             add(Device::Crafter, "CRAFTER", 9, 0., true);
             circuits.last_mut().unwrap().row += 2;
         }
+        System::Refinery => {
+            add(Device::Refinery, "REFINERY", 9, 0., true);
+            circuits.last_mut().unwrap().row += 5;
+        }
         System::RepairStation => {
             add(Device::Bots, "BOTS", 9, draw, true);
             circuits.last_mut().unwrap().row += 3;
@@ -2751,6 +2755,12 @@ fn fixture(p: &mut Pen, module: Module, name: &str, m: &mut Mount) {
             p.rect([-18, 11, -8], [-10, 12, -8], 5);
             m.display = arm_display(p, [-19, 8, -7], true);
         }
+        "refinery arm" => {
+            // The screen is flat on its cabinet, and ice goes in over that.
+            m.display = arm_display(p, [-17, -18, -11], true);
+            let (a, b) = (p.cell(IVec3::new(-22, -7, -23)), p.cell(IVec3::new(5, 22, 0)));
+            m.hopper = Some((a.min(b), a.max(b)));
+        }
         "depot" => {
             // A screen over a chest of drawers.
             p.rect([-18, -23, -23], [18, 23, -21], 3);
@@ -2827,6 +2837,13 @@ fn fixture(p: &mut Pen, module: Module, name: &str, m: &mut Mount) {
         "vacant" => unit(p, module, false, false),
         "fitting out" => unit(p, module, true, false),
         "bonded store" => unit(p, module, false, true),
+        "guild office" => {
+            // A bar of light along each edge of the ceiling and the floor, since both are walls.
+            let far = (module.size.z - 1) * TILE + 20;
+            for (x, y) in [(-20, 22), (20, 22), (-20, -23), (20, -23)] {
+                p.rect([x - 1, y, -18], [x + 1, y, far], 7);
+            }
+        }
         "fuel sphere" => sphere(p),
         "solar array" => array(p),
         "comms dish" => dish(p),

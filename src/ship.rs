@@ -118,6 +118,8 @@ pub enum Device {
     Arm,
     /// Only draws power while it rolls slugs.
     Crafter,
+    /// Melts ice.
+    Refinery,
     /// Chargers and clamps of a drone bay.
     Drones,
     /// The station of the repair bots.

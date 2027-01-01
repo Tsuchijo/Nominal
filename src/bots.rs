@@ -1265,7 +1265,7 @@ impl Sim {
         let made = |k: usize| ready.iter().filter(|r| r.1 == k).count();
         let next = (0..GOODS.len()).filter(|g| room[*g] && have[*g] + made(kinds[*g]) < goal[*g]);
         for g in next {
-            let r = crate::craft::RECIPES.iter().position(|r| r.item == Some(GOODS[g]))?;
+            let r = crate::craft::RECIPES.iter().position(|r| r.item == GOODS[g])?;
             let recipe = &crate::craft::RECIPES[r];
             if !self.stocked(recipe) {
                 let ore = recipe.ore;

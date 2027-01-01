@@ -1,0 +1,128 @@
+title = "Core Sample"
+summary = "There is a round lump of gold inside a plain rock, and the guild wants it in one piece."
+notes = """
+A job from the mining guild. The lump weighs 1.5 t, and 1.2 t of it has to arrive in one
+piece. Sold, it is worth more than the guild pays, so there is a choice to make when the
+crew docks. Clears the crew for BLASTING CHARGES when it is done, and nothing says so before.
+"""
+
+[start]
+kind = "board"
+brief = "Dig gold out in one piece"
+faction = "Mining guild"
+
+[[site]]
+id = "rock"
+name = "Grey Rock"
+at = [6, 2, -80]
+rocks = [{ of = "rock", size = 78, heart = { of = "gold", t = 1.5 } }]
+
+[[stage]]
+id = "go"
+task = "Fly to the grey rock with gold inside"
+go = "rock"
+mark = "Rock with a golden core"
+
+[[stage]]
+id = "cut"
+task = "Dig out the lump of gold without breaking it, and bring it aboard"
+go = "rock"
+need = { piece = { of = "gold", t = 1.2 } }
+fails = "you leave without it in one piece"
+
+[[stage]]
+id = "home"
+task = "Bring the golden core to any station in one piece"
+go = "station"
+need = { piece = { of = "gold", t = 1.2 } }
+fails = "it breaks or gets lost on the way"
+
+[[stage]]
+id = "hand"
+task = "Answer the guild at the sensor station: the core is theirs, or yours"
+
+[[stage]]
+id = "done"
+task = "The core is with the guild"
+
+[[talk]]
+id = "warn"
+who = "Mining guild"
+text = "Mining guild here. The core sits deep inside, and a scan with a system sensor marks the spot. Drill around it and let the rock come off in pieces, then carry it home. We want at least 1.2 tonnes of it in one lump, and we do not pay for less."
+
+[[talk.option]]
+text = "Slow and careful"
+
+[[talk]]
+id = "theirs"
+who = "Mining guild"
+text = "I can see it from the window of the office. Look at that, round as a moon! Leave it where it is and we will come and get it, very gently."
+
+[[talk.option]]
+text = "It is all yours"
+to = "thanks"
+do = [
+  { hand_in = { of = "gold", t = 1.2 } },
+  { pay = 6000 },
+  { stage = "done" },
+]
+
+[[talk.option]]
+text = "We are keeping it. Gold is gold"
+do = [{ fail = "You keep the core and we keep our money. Gold is gold. The job goes back on the contracts board" }]
+
+[[talk]]
+id = "thanks"
+who = "Mining guild"
+text = "Beautiful work. Not a scratch on it. You have been paid, and the core goes to people who will look after it."
+
+[[talk.option]]
+text = "Understood"
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "rock" }, { after = 3 }]
+do = [{ stage = "cut" }, { call = "warn" }]
+
+[[rule]]
+stage = ["cut"]
+when = ["leaving", { piece = { of = "gold", t = 1.2 } }]
+do = [{ stage = "home" }]
+
+[[rule]]
+stage = ["cut"]
+when = ["leaving", { ore = { of = "gold", t = 0.3 } }]
+do = [{ fail = "The core is in pieces, and we need it whole, so there is no pay. What you have of it is yours to sell. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["cut"]
+when = ["leaving"]
+do = [{ fail = "You left the rock without the core, so there is no pay. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["home"]
+when = ["docked", { piece = { of = "gold", t = 1.2 } }]
+do = [{ stage = "hand" }, { call = "theirs" }]
+
+[[rule]]
+stage = ["home"]
+when = ["docked", { after = 20 }, { not = { piece = { of = "gold", t = 1.2 } } }]
+do = [{ fail = "The core did not arrive in one piece, so there is no pay. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["hand"]
+when = [{ after = 5 }, { not = { piece = { of = "gold", t = 1.2 } } }]
+do = [{ fail = "The core went to somebody else, so there is no pay. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["hand"]
+when = [{ not = "docked" }]
+do = [{ stage = "home" }]
+
+[[rule]]
+stage = ["done"]
+when = [{ any = ["leaving", { after = 30 }] }]
+do = [
+  { unlock = "BLASTING_CHARGE" },
+  { win = "The core is safe. Every supply shop will sell you BLASTING CHARGES now" },
+]

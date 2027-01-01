@@ -14,6 +14,7 @@ use nominal::{
     encounter::Vessel,
     journey::{Chart, Kind, Stop},
     life::Supply,
+    objectives,
     scan::Pick,
     sensors::{wrap, Key, Page, PAGES},
     ship::Role,
@@ -92,6 +93,8 @@ enum Do {
     View(usize),
     Cut,
     Back,
+    /// Unfold one of the objectives, or fold it up.
+    Goal(u32),
 }
 /// What is seen of the station by the one who sits there.
 #[derive(Default)]
@@ -119,6 +122,8 @@ pub struct Nav {
     marks: Vec<(Item, [f32; 2], Option<Box2>)>,
     buttons: Vec<(Box2, &'static str, Do)>,
     clicked: Option<(Instant, Item)>,
+    /// The objective that is unfolded.
+    goal: Option<u32>,
     /// What the ship has to be told.
     pub wants: Vec<Action>,
     rocks: Option<(usize, Vec<(Vec3, f32)>)>,
@@ -273,6 +278,7 @@ impl Nav {
                 self.press(Key::Page(Page::System));
             }
             Do::Cut => self.cut = !self.cut && self.close.is_some(),
+            Do::Goal(id) => self.goal = Some(id).filter(|_| self.goal != Some(id)),
             Do::Back if self.close.is_some() => self.press(Key::Scan(None)),
             Do::Back if self.page == Page::System && self.system.is_some() => self.press(Key::Page(Page::Sector)),
             Do::Back => self.wants.push(Action::Interact),
@@ -418,6 +424,7 @@ impl Nav {
             "ship" => self.pick = s.others().next().map(|o| Item::Blip(Target::Ship(o.slot))),
             "room" => self.pick = s.rooms().get(1).map(|r| Item::Room(*r)),
             "cut" => self.cut = true,
+            "goals" => self.goal = s.objectives().first().map(|o| o.id),
             "part" => self.pick = s.survey_of_other().and_then(|v| v.entries.first()?.parts.first()).map(|p| Item::Part(p.pick)),
             _ => {}
         }
@@ -517,6 +524,8 @@ enum Glyph {
     Gate,
     Wreck,
     Rock,
+    /// Of ice, with a tail.
+    Comet,
     Signal,
     /// Something to do.
     Goal,
@@ -539,6 +548,14 @@ fn glyph(c: &mut Canvas, g: Glyph, p: [f32; 2], r: f32, u: f32, ink: Rgba) {
             }
         }
         Glyph::Rock => c.shape(p, r, 6, 0., wide, ink),
+        Glyph::Comet => {
+            let [x, y] = [p[0] - r * 0.45, p[1] + r * 0.45];
+            c.shape([x, y], r * 0.75, 6, 0., wide, ink);
+            for (a, b) in [(0.2, 0.95), (0.62, 0.62), (0.95, 0.2)] {
+                let long = if a == b { 1.75 } else { 1.05 };
+                c.line([x + a * r, y - b * r], [x + a * r + long * r * 0.7, y - b * r - long * r * 0.7], wide, ink);
+            }
+        }
         Glyph::Goal => {
             c.arc(p, r * 1.3, wide, 0., 1., ink);
             c.arc(p, r * 0.25, r * 0.5, 0., 1., ink);
@@ -582,6 +599,7 @@ fn stop_look(s: &Sim, k: usize, p: &Stop) -> (Glyph, Rgba) {
         Kind::Gate if p.name == "WARP GATE" => (Glyph::Gate, GATE),
         Kind::Station | Kind::Gate => (Glyph::Station, if s.wanted(k) { BAD } else { ON }),
         Kind::Wreck => (Glyph::Wreck, ON),
+        Kind::Rock if p.offer.is_some_and(|c| c.metals[nominal::asteroid::ICE] > 0.) => (Glyph::Comet, ON),
         Kind::Rock => (Glyph::Rock, ON),
         Kind::Signal => (Glyph::Signal, ON),
         _ => (Glyph::Goal, BAD),
@@ -679,9 +697,15 @@ impl Painter {
         if own && page == Page::System && s.run().is_some() {
             self.legend(&mut c, u);
         }
+        let goals = match page {
+            Page::System | Page::Sector if own => self.goals(&mut c, nav, s, u),
+            _ => Vec::new(),
+        };
         if let (Some(at), Some(card), true) = (at, &a.card, own) {
             self.card(&mut c, nav, card, at, u);
         }
+        // The card is in front of them.
+        nav.buttons.extend(goals);
         if own {
             // The cursor, on top of everything.
             let ([x, y], q) = (nav.at(), std::f32::consts::FRAC_1_SQRT_2);
@@ -776,6 +800,7 @@ impl Painter {
             (Glyph::Gate, GATE, "Warp gate"),
             (Glyph::Wreck, ON, "Wreck"),
             (Glyph::Rock, ON, "Asteroid"),
+            (Glyph::Comet, ON, "Comet"),
             (Glyph::Signal, ON, "Unknown signal"),
             (Glyph::Goal, BAD, "Call or contract"),
         ];
@@ -786,6 +811,56 @@ impl Painter {
             self.symbol(c, g, [35. * u, y], 6., u, ink);
             c.text(&mut self.fonts, Face::Clean, name, px, 52. * u, y, Align::Left, DIM);
         }
+    }
+    /// What the crew has agreed to do, one line each. A click unfolds one of them.
+    fn goals(&mut self, c: &mut Canvas, nav: &Nav, s: &Sim, u: f32) -> Vec<(Box2, &'static str, Do)> {
+        let all = s.objectives();
+        if all.is_empty() {
+            return Vec::new();
+        }
+        let (px, small, w) = (15. * u, 16. * u, 350. * u);
+        let (x, mut y) = (c.w - 26. * u - w, 82. * u);
+        c.text(&mut self.fonts, Face::Head, "OBJECTIVES", 13. * u, x, y - 15. * u, Align::Left, DIM);
+        let mouse = nav.at();
+        let mut out = Vec::new();
+        for o in &all {
+            let open = nav.goal == Some(o.id);
+            let mut lines: Vec<(String, Rgba)> = Vec::new();
+            if open {
+                let mut add = |t: &str, ink| lines.extend(wrap(t, 34).into_iter().map(|l| (l, ink)));
+                add(&o.about, DIM);
+                add(&o.step, TEXT);
+                if let Some((t, enough)) = &o.goal {
+                    add(t, if *enough { PICK } else { TEXT });
+                }
+                if let Some(f) = &o.fails {
+                    add(&format!("FAILS IF {f}"), BAD);
+                }
+                let who = Some(&o.who).filter(|w| !w.is_empty()).map(|w| format!(" FROM THE {w}"));
+                if o.pays > 0. {
+                    add(&format!("PAYS {}{}", money(o.pays).to_uppercase(), who.unwrap_or_default()), TEXT);
+                }
+            }
+            let h = 32. * u + if open { lines.len() as f32 * 22. * u + 8. * u } else { 0. };
+            let b = Box2 { x, y, w, h };
+            c.rect(b, 0., PLATE);
+            let hot = within(&b, mouse);
+            c.rect(Box2 { h: 32. * u, ..b }, 0., faint(ON, if hot { 0.3 } else { 0.12 }));
+            let mid = y + 16. * u;
+            // Points down once it is unfolded.
+            c.shape([x + 16. * u, mid], 5.5 * u, 3, if open { 0.5 } else { 0.25 }, 0., ON);
+            c.text(&mut self.fonts, Face::Bold, &o.title, px, x + 32. * u, mid, Align::Left, TEXT);
+            if let Some(t) = o.left {
+                let ink = if t < objectives::SHORT { BAD } else { ON };
+                c.text(&mut self.fonts, Face::Bold, &objectives::clock(t), px, x + w - 12. * u, mid, Align::Right, ink);
+            }
+            for (k, (l, ink)) in lines.iter().enumerate() {
+                c.text(&mut self.fonts, Face::Clean, l, small, x + 32. * u, y + (48. + 22. * k as f32) * u, Align::Left, *ink);
+            }
+            out.push((b, "", Do::Goal(o.id)));
+            y += h + 3. * u;
+        }
+        out
     }
     /// Keys and what they do, along the lower edge.
     fn hints(&mut self, c: &mut Canvas, all: &[(&str, &str)], u: f32) {
@@ -896,7 +971,8 @@ impl Painter {
             nav.buttons.push((b, "", Do::Press(Key::Page(*p))));
             x += w + 2. * u;
         }
-        self.radio(c, nav, s, [left, y], u, own);
+        y = self.radio(c, nav, s, [left, y], u, own);
+        self.word(c, s, [left, y], u);
         let back = nav.close.is_some() || page == Page::System && nav.system.is_some();
         let mut all = vec![("CLICK", "Select"), ("DRAG", "Orbit"), ("WHEEL", "Zoom")];
         all.extend(nav.close.is_some().then_some(("V", "Cutaway")));
@@ -911,9 +987,25 @@ impl Painter {
             c.text(&mut self.fonts, Face::Bold, &s.message, px, c.w * 0.5, b.y + b.h * 0.5, Align::Middle, TEXT);
         }
     }
-    /// Only there while there is a call. The answers are for whoever sits here.
-    fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32, own: bool) {
-        let Some(who) = s.caller() else { return };
+    /// How something ended.
+    fn word(&mut self, c: &mut Canvas, s: &Sim, [x, y]: [f32; 2], u: f32) {
+        let Some(w) = s.word() else { return };
+        let ink = if w.won { ON } else { BAD };
+        let mut lines: Vec<(String, Rgba)> = wrap(&w.text, 48).into_iter().map(|l| (l, TEXT)).collect();
+        lines.extend(w.had.iter().flat_map(|t| wrap(t, 48)).map(|l| (l, DIM)));
+        let h = (48. + lines.len() as f32 * 22.) * u;
+        c.rect(Box2 { x, y, w: 400. * u, h }, 0., PLATE);
+        c.rect(Box2 { x, y, w: 4. * u, h }, 0., ink);
+        let x = x + 18. * u;
+        c.text(&mut self.fonts, Face::Head, &w.head(), 13. * u, x, y + 24. * u, Align::Left, ink);
+        for (k, (l, ink)) in lines.iter().enumerate() {
+            c.text(&mut self.fonts, Face::Clean, l, 16. * u, x, y + (52. + 22. * k as f32) * u, Align::Left, *ink);
+        }
+    }
+    /// Only there while there is a call. The answers are for whoever sits here. Gives where
+    /// it ends.
+    fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32, own: bool) -> f32 {
+        let Some(who) = s.caller() else { return y };
         let (text, acts): (String, Vec<(&'static str, String)>) = match s.heard() {
             Some((text, all)) => {
                 let keys = ["1", "2", "3", "4", "5", "6"];
@@ -949,6 +1041,7 @@ impl Painter {
             nav.buttons.push((b, k, Do::Press(Key::Answer(n))));
             row += b.h + 4. * u;
         }
+        y + h + 8. * u
     }
 }
 impl Sheet<'_> {
@@ -1163,7 +1256,7 @@ impl Sheet<'_> {
                 Target::Berth => (Glyph::Station, GATE, true, 0.),
                 Target::Torpedo(_) => (Glyph::Ship, BAD, true, 0.),
                 Target::Person(_) => (Glyph::Dot, PICK, false, 40.),
-                Target::Wreck(_) if b.name == "ROCK" => (Glyph::Rock, DIM, false, b.size * 30.),
+                Target::Wreck(_) if matches!(b.name, "ROCK" | "METAL" | "ICE") => (Glyph::Rock, DIM, false, b.size * 30.),
                 _ => (Glyph::Dot, if b.name == "DRONE" { PICK } else { DIM }, false, b.size * 30.),
             };
             let locked = s.lock == Some(b.target);

@@ -11,13 +11,19 @@ use std::{
 };
 include!(concat!(env!("OUT_DIR"), "/scenarios.rs"));
 /// The most answers there is room for, and the most letters of text and answer.
+/// Answers that show at once. A talk can have twice as many, if it has conditions for them.
 pub const ANSWERS: usize = 4;
 pub const TEXT: usize = 270;
 pub const REPLY: usize = 56;
 const TITLE: usize = 28;
 const TASK: usize = 84;
+/// What spoils it, and how it ends.
+const FAILS: usize = 44;
+const ENDING: usize = 210;
 const MARK: usize = 32;
 const SUMMARY: usize = 116;
+const BRIEF: usize = 30;
+const FACTION: usize = 14;
 /// The most people who can go across at once, and the most aboard one ship.
 pub const PARTY: usize = 4;
 const HANDS: usize = 12;
@@ -39,6 +45,8 @@ pub enum Kind {
     Always,
     /// Only another scenario begins it.
     Manual,
+    /// Hangs on the board of a station with the other contracts.
+    Board,
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +65,14 @@ pub struct Start {
     /// Which ships carry the item.
     #[serde(default)]
     pub ships: Vec<String>,
+    /// What it takes, for the board of a station.
+    #[serde(default)]
+    pub brief: String,
+    /// The scenario that has to be won before this one is on the board.
+    pub needs: Option<String>,
+    /// Who it is for, as the board names them. Nobody in particular if it is empty.
+    #[serde(default)]
+    pub faction: String,
 }
 fn sure() -> f32 {
     1.
@@ -89,16 +105,72 @@ pub enum Skill {
     Regular,
     Veteran,
 }
+/// What asteroids are made of, and what can be asked for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stuff {
+    Rock,
+    Metal,
+    Ice,
+    Gold,
+}
+impl Stuff {
+    /// Its number among the ores. None for rock.
+    pub fn ore(self) -> Option<usize> {
+        use crate::asteroid::{GOLD, ICE, METAL};
+        match self {
+            Self::Rock => None,
+            Self::Metal => Some(METAL),
+            Self::Ice => Some(ICE),
+            Self::Gold => Some(GOLD),
+        }
+    }
+}
+/// An asteroid that is at a site.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rock {
+    pub of: Stuff,
+    /// Radius in cells, more or less. One of 60 is about six metres across.
+    pub size: f32,
+    /// Metres from where the crew arrives. That of the site if it is left out.
+    pub at: Option<[f32; 3]>,
+    /// One lump of something else, hidden deep inside, and the tonnes of it.
+    pub heart: Option<Load>,
+}
+/// So many tonnes of something.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Load {
+    pub of: Stuff,
+    pub t: f32,
+}
+/// Fuel in the tanks of a ship.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tanks {
+    #[serde(default)]
+    pub ship: Who,
+    pub t: f32,
+}
 /// A ship or a place that the crew comes to. There can be several in one place.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Site {
     pub id: String,
     pub name: String,
-    /// A file in ships/, without its ending.
+    /// A file in ships/, without its ending. Without a ship, the place is the first of its
+    /// asteroids.
+    #[serde(default)]
     pub ship: String,
+    /// Asteroids around it.
+    #[serde(default)]
+    pub rocks: Vec<Rock>,
     #[serde(default)]
     pub state: State,
+    /// There is no fuel in its tanks. Everything but its engines works all the same.
+    #[serde(default)]
+    pub dry: bool,
     #[serde(default)]
     pub side: Stance,
     #[serde(default)]
@@ -122,6 +194,9 @@ pub struct Site {
     /// rock.
     #[serde(default)]
     pub rock: bool,
+    /// The tunnel to its airlock has caved in, and somebody has to dig their way in.
+    #[serde(default)]
+    pub buried: bool,
     /// Cubes of gold in its racks, and other things that are aboard.
     #[serde(default)]
     pub gold: usize,
@@ -189,6 +264,12 @@ pub struct Stage {
     pub go: Option<String>,
     /// What the map calls that site, from this stage on.
     pub mark: Option<String>,
+    /// What it takes, which everybody sees while they get it: `ore`, `piece` or `fuel`.
+    pub need: Option<Cond>,
+    /// Seconds that there are for it, for the clock. A rule has to do the rest.
+    pub limit: Option<f32>,
+    /// How to spoil it, after the words "fails if".
+    pub fails: Option<String>,
 }
 /// Something that happens by itself, once each time one of its stages begins.
 #[derive(Clone, Debug, Deserialize)]
@@ -258,6 +339,17 @@ pub enum Cond {
     Heard(String),
     /// The crew leaves the place it is at.
     Leaving,
+    /// So much of an ore is aboard the crew's ship, or lies in the bay of a station: all of
+    /// it together, or in one piece.
+    Ore(Load),
+    Piece(Load),
+    /// The tanks of a ship here hold at least so many tonnes.
+    Fuel(Tanks),
+    /// Another scenario has been won, or is going on.
+    Done(String),
+    Active(String),
+    /// The crew has been cleared for a module or an item.
+    Unlocked(String),
     Not(Box<Cond>),
     Any(Vec<Cond>),
 }
@@ -358,6 +450,10 @@ pub enum Act {
     Fine(f32),
     Give(String),
     Take(String),
+    /// Take so much of an ore from the crew, the largest pieces first.
+    HandIn(Load),
+    /// Clear the crew for a module or an item that is `locked`.
+    Unlock(String),
     /// Begin another scenario.
     Start(String),
     /// It is over, one way or the other.
@@ -411,6 +507,10 @@ impl Quest {
         let same = self.stages[..=stage].iter().rev().filter(|s| s.go == *go);
         same.filter_map(|s| s.mark.as_ref()).next().unwrap_or(&self.title)
     }
+    /// The most that it pays, in credits.
+    pub fn pays(&self) -> f32 {
+        acts(self).map(|a| if let Act::Pay(n) = a { *n } else { 0. }).fold(0., f32::max)
+    }
     pub fn site(&self, id: &str) -> Option<usize> {
         self.sites.iter().position(|s| s.id == id)
     }
@@ -428,10 +528,13 @@ impl Quest {
         q.id = id.to_owned();
         plain(&mut q.title);
         plain(&mut q.summary);
+        plain(&mut q.start.brief);
+        plain(&mut q.start.faction);
         q.sites.iter_mut().for_each(|s| plain(&mut s.name));
         q.people.iter_mut().for_each(|p| plain(&mut p.name));
         q.stages.iter_mut().for_each(|s| plain(&mut s.task));
         q.stages.iter_mut().filter_map(|s| s.mark.as_mut()).for_each(plain);
+        q.stages.iter_mut().filter_map(|s| s.fails.as_mut()).for_each(plain);
         for t in &mut q.talks {
             plain(&mut t.text);
             if !q.people.iter().any(|p| p.id == t.who) {
@@ -526,6 +629,27 @@ impl Check<'_> {
             self.error(text);
         }
     }
+    fn other(&mut self, at: &str, id: &String) {
+        if !self.others.contains(id) {
+            self.error(format!("{at}: there is no scenario \"{id}\""));
+        }
+    }
+    fn load(&mut self, at: &str, l: &Load) {
+        self.number(at, l.t, 500.);
+        if l.of.ore().is_none() {
+            self.error(format!("{at}: nobody can bring rock, only metal, ice or gold"));
+        }
+    }
+    /// Something that is not sold to everybody.
+    fn locked(&mut self, at: &str, id: &str) {
+        let module = crate::modules::find(id).map(|m| m.locked.is_some());
+        let item = || crate::modules::item(id).map(|i| crate::modules::catalog().items[i].locked.is_some());
+        match module.or_else(item) {
+            None => self.error(format!("{at}: there is no module or item \"{id}\"")),
+            Some(false) => self.warn(format!("{at}: \"{id}\" is not locked, so anybody can buy it")),
+            Some(true) => {}
+        }
+    }
     fn ship(&mut self, at: &str, id: &str) {
         match ship(id) {
             None => self.error(format!("{at}: there is no ship ships/{id}.txt")),
@@ -552,6 +676,13 @@ impl Check<'_> {
             | Cond::Lost(who)
             | Cond::Aboard(who) => self.who(at, who),
             Cond::Holding(id) => self.item(at, id),
+            Cond::Ore(l) | Cond::Piece(l) => self.load(at, l),
+            Cond::Fuel(f) => {
+                self.who(at, &f.ship);
+                self.number(at, f.t, 500.);
+            }
+            Cond::Done(id) | Cond::Active(id) => self.other(at, id),
+            Cond::Unlocked(id) => self.locked(at, id),
             Cond::Heard(id) => self.talk(at, id),
             Cond::Dead(id) => {
                 if !self.q.people.iter().any(|p| p.id == *id) {
@@ -580,12 +711,11 @@ impl Check<'_> {
             | Act::Leave(who) => self.who(at, who),
             Act::Give(id) | Act::Take(id) => self.item(at, id),
             Act::Pay(n) | Act::Fine(n) => self.number(at, *n, 1e6),
-            Act::Notice(t) | Act::Win(t) | Act::Fail(t) => self.line(at, t, 90),
-            Act::Start(id) => {
-                if !self.others.contains(id) {
-                    self.error(format!("{at}: there is no scenario \"{id}\""));
-                }
-            }
+            Act::Notice(t) => self.line(at, t, 90),
+            Act::Win(t) | Act::Fail(t) => self.line(at, t, ENDING),
+            Act::Start(id) => self.other(at, id),
+            Act::HandIn(l) => self.load(at, l),
+            Act::Unlock(id) => self.locked(at, id),
             Act::Board(b) => {
                 self.who(at, &b.ship);
                 if !(1..=PARTY).contains(&b.crew) || !(1..=9).contains(&b.trips) {
@@ -626,6 +756,20 @@ impl Check<'_> {
         for id in &s.ships {
             self.ship("start.ships", id);
         }
+        if s.kind == Kind::Board {
+            self.line("start.brief", &s.brief, BRIEF);
+            if !s.faction.is_empty() {
+                self.line("start.faction", &s.faction, FACTION);
+            }
+            if q.pays() <= 0. {
+                self.warn("it is on the board, but nothing in it pays".into());
+            }
+        } else if !s.brief.is_empty() || !s.faction.is_empty() || s.needs.is_some() {
+            self.warn("start.brief, start.faction and start.needs are only for kind = \"board\"".into());
+        }
+        if let Some(id) = &s.needs {
+            self.other("start.needs", id);
+        }
         if q.stages.is_empty() {
             self.error("there has to be at least one [[stage]]".into());
         }
@@ -639,7 +783,28 @@ impl Check<'_> {
                 self.error(format!("{at}: that name is taken"));
             }
             self.line(&at, &s.name, 20);
-            self.ship(&at, &s.ship);
+            if !s.ship.is_empty() {
+                self.ship(&at, &s.ship);
+            } else if s.rocks.is_empty() {
+                self.error(format!("{at}: there has to be a ship or one of its rocks"));
+            } else if s.crew > 0 || s.rock || s.gold > 0 || !s.items.is_empty() {
+                self.error(format!("{at}: without a ship, nobody and nothing can be aboard"));
+            }
+            if s.buried && !s.rock {
+                self.error(format!("{at}: only a place in rock = true can be buried"));
+            }
+            for r in &s.rocks {
+                if !(10. ..=105.).contains(&r.size) {
+                    self.error(format!("{at}: an asteroid is from 10 to 105 cells in size"));
+                }
+                if let Some(h) = &r.heart {
+                    // A ball of it has to fit in with plenty around it.
+                    let ball = (h.t * crate::systems::DENSITY * 0.24).cbrt();
+                    if h.t <= 0. || ball > r.size * 0.5 {
+                        self.error(format!("{at}: {} t do not fit inside an asteroid of that size", h.t));
+                    }
+                }
+            }
             if s.crew > HANDS {
                 self.error(format!("{at}: at most {HANDS} people can be aboard"));
             }
@@ -665,6 +830,19 @@ impl Check<'_> {
                 }
             }
             self.company(&at, s);
+            let with = |id: &String| q.site(id).map(|k| &q.sites[k]);
+            let near = std::iter::once(s).chain(s.with.iter().filter_map(with));
+            // The first asteroid of a site without a ship is that site itself.
+            let count = |s: &Site| s.rocks.len() + !s.ship.is_empty() as usize;
+            if near.map(count).sum::<usize>() >= MOST {
+                self.error(format!("{at}: at most {} ships and asteroids can be in one place", MOST - 1));
+            }
+            for r in s.rocks.iter().skip(s.ship.is_empty() as usize) {
+                let off = glam::Vec3::from(r.at.unwrap_or(s.at)) - glam::Vec3::from(s.at);
+                if off.length() < 12. + r.size * 0.05 {
+                    self.error(format!("{at}: one of its rocks is too close to it. Give it an at"));
+                }
+            }
             if s.side == Stance::Hostile && s.crew == 0 && s.state != State::Wreck {
                 self.warn(format!("{at}: it is hostile, but nobody is aboard"));
             }
@@ -693,6 +871,22 @@ impl Check<'_> {
             if let Some(m) = &s.mark {
                 self.line(&at, m, MARK);
             }
+            if let Some(f) = &s.fails {
+                self.line(&at, f, FAILS);
+            }
+            if let Some(c) = &s.need {
+                self.cond(&at, c);
+                if !matches!(c, Cond::Ore(_) | Cond::Piece(_) | Cond::Fuel(_)) {
+                    self.error(format!("{at}: need has to be ore, piece or fuel"));
+                }
+            }
+            if let Some(n) = s.limit {
+                self.number(&at, n, 3600.);
+                let ends = |r: &Rule| r.stage.contains(&s.id) && r.when.contains(&Cond::After(n));
+                if !q.rules.iter().any(ends) {
+                    self.warn(format!("{at}: no rule does anything after its {n} seconds"));
+                }
+            }
             if let Some(go) = s.go.as_ref().filter(|g| *g != STATION) {
                 self.site(&at, go);
             }
@@ -703,8 +897,9 @@ impl Check<'_> {
             self.line(&at, q.speaker(&t.who), 24);
             t.given.iter().for_each(|c| self.cond(&at, c));
             t.acts.iter().for_each(|a| self.act(&at, a));
-            if t.options.len() > ANSWERS {
-                self.error(format!("{at}: there is room for {ANSWERS} answers"));
+            let always = t.options.iter().filter(|o| o.given.is_empty()).count();
+            if always > ANSWERS || t.options.len() > ANSWERS * 2 {
+                self.error(format!("{at}: there is room for {ANSWERS} answers, and {} to choose those from", ANSWERS * 2));
             }
             for (k, o) in t.options.iter().enumerate() {
                 let at = format!("{at}, answer {}", k + 1);

@@ -3,7 +3,7 @@
 //! with plates, key caps, gauges and a belt of their own. Consoles on the walls are
 //! done the same way, a row to a row, so a touch still lands where it should.
 use crate::{
-    hud::{Graph, Hud, Kind, Menu, Pause, Tag, BAR, DIM, KEYS, KIND, MIDDLE},
+    hud::{Deal, Graph, Hud, Kind, Menu, Pause, Tag, BAR, DIM, KEYS, KIND, MIDDLE},
     quads::{Box2, Canvas, Page, Rgba, Sheet},
     styles::{LETTER, PAGES, PAGE_H, PAGE_W},
 };
@@ -332,7 +332,7 @@ impl Painter {
     /// Consoles that have changed.
     /// `chart` is whether the glass of a sensor station is aboard, which chart.rs draws. The
     /// shop has a list there.
-    pub fn consoles(&mut self, hud: &[u32], graph: Option<&Graph>, chart: bool) -> Vec<Page> {
+    pub fn consoles(&mut self, hud: &[u32], graph: Option<&Graph>, deals: &[Deal], chart: bool) -> Vec<Page> {
         if chart {
             self.old[4].clear();
         }
@@ -347,10 +347,20 @@ impl Painter {
                 now.push(g.most.to_bits());
                 now.extend(g.past.iter().flatten().map(|v| v.to_bits()));
             }
+            // The same for the contracts, which are on the third.
+            let deals = if k == 2 { deals } else { &[] };
+            for d in deals {
+                now.extend([d.pays.to_bits(), d.mine as u32, d.hunt as u32]);
+                now.extend([&d.title, &d.what, &d.faction].into_iter().flat_map(|t| t.bytes().chain([0])).map(u32::from));
+            }
             if self.old[k] == now {
                 continue;
             }
-            let quads = self.console(text, graph).quads;
+            let mut c = self.console(text, graph);
+            if !deals.is_empty() {
+                self.deals(&mut c, deals);
+            }
+            let quads = c.quads;
             self.old[k] = now;
             changed.push(Page { k, quads, scene: None });
         }
@@ -452,6 +462,37 @@ impl Painter {
             self.graph(&mut c, g, u);
         }
         c
+    }
+    /// The contracts of a station as a table, in the rows that Sim::touch_station knows.
+    fn deals(&mut self, c: &mut Canvas, all: &[Deal]) {
+        let (t, u) = (theme(), c.w / 640.);
+        let (first, rows) = nominal::station::BOARD;
+        let (title, who, pay) = (20. * u, 372. * u, c.w - 14. * u);
+        let top = first as f32 * 20. * u;
+        let head = top - 11. * u;
+        for (name, x, al) in [("CONTRACT", title, Align::Left), ("FACTION", who, Align::Left), ("PAYS", pay, Align::Right)] {
+            c.text(&mut self.fonts, Face::Head, name, 12. * u, x, head, al, t.dim);
+        }
+        let end = top + (all.len() * rows) as f32 * 20. * u - 8. * u;
+        for x in [who - 16. * u, 528. * u] {
+            c.rect(Box2 { x, y: head - 7. * u, w: 1.5 * u, h: end - head + 7. * u }, 0., [t.dim[0], t.dim[1], t.dim[2], 0.4]);
+        }
+        for (k, d) in all.iter().enumerate() {
+            let y = top + (k * rows) as f32 * 20. * u;
+            let (fill, ink) = match (d.mine, d.hunt) {
+                (true, _) => (t.on, t.on_text),
+                (_, true) => (t.bad, t.bad_text),
+                _ => (t.row, t.text),
+            };
+            let b = Box2 { x: 6. * u, y: y + u, w: c.w - 12. * u, h: 23. * u };
+            c.rect(b, 0., fill);
+            let (mid, px) = (b.y + b.h * 0.5, 17. * u);
+            let name = if d.mine { format!(">> {}", d.title) } else { d.title.clone() };
+            c.text(&mut self.fonts, Face::Text, &name, px, title, mid, Align::Left, ink);
+            c.text(&mut self.fonts, Face::Text, &d.faction, px, who, mid, Align::Left, ink);
+            c.text(&mut self.fonts, Face::Text, &format!("{:.0} CR", d.pays), px, pay, mid, Align::Right, ink);
+            c.text(&mut self.fonts, Face::Text, &d.what, 16. * u, title, y + 36. * u, Align::Left, t.dim);
+        }
     }
     /// What was drawn in the last minute, as a column for each second with every kind of
     /// equipment on top of the others, and a line along the top for all of it.

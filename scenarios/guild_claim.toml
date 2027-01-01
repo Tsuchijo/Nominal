@@ -1,0 +1,159 @@
+title = "Claim Jumpers"
+summary = "A rig of the guild has found metal, and raiders have found the rig. Mine it and keep her alive."
+notes = """
+A job from the mining guild. The crew mines a metal asteroid beside the rig. Two raiders
+come a while after that. The guild wants 12 t of the metal and the rig in one piece. Leaving
+before the raiders are beaten, or with less metal, ends it. Clears
+the crew for the BREAKER TURRET when it is done, and nothing says so before.
+"""
+
+[start]
+kind = "board"
+brief = "Keep raiders off a mining rig"
+faction = "Mining guild"
+needs = "guild_piece"
+
+[[site]]
+id = "rig"
+name = "Deep Pockets"
+ship = "tug"
+side = "friendly"
+crew = 3
+at = [46, 6, -110]
+turn = 90
+rocks = [{ of = "metal", size = 74, at = [0, 0, -95] }]
+
+[[site]]
+id = "first"
+name = "Finders"
+ship = "armed_raider"
+side = "hostile"
+crew = 4
+at = [-160, 60, -620]
+turn = 180
+bounty = 4000
+
+[[site]]
+id = "second"
+name = "Keepers"
+ship = "armed_raider"
+side = "hostile"
+crew = 4
+at = [190, -40, -680]
+turn = 180
+bounty = 4000
+
+[[person]]
+id = "bo"
+name = "Rigger Bo"
+at = "rig"
+room = "COMMAND DECK"
+talk = ["inside"]
+
+[[stage]]
+id = "go"
+task = "Fly to the rig Deep Pockets and her claim"
+go = "rig"
+mark = "Claim of the Deep Pockets"
+
+[[stage]]
+id = "dig"
+task = "Mine metal beside the Deep Pockets, and watch out for company"
+go = "rig"
+need = { ore = { of = "metal", t = 12 } }
+fails = "you leave, or the Deep Pockets is lost"
+
+[[stage]]
+id = "fight"
+task = "Keep both raiders off the Deep Pockets"
+go = "rig"
+fails = "you leave, or the Deep Pockets is lost"
+
+[[stage]]
+id = "load"
+task = "Load 12 t of metal from the claim and bring it to any station"
+go = "station"
+need = { ore = { of = "metal", t = 12 } }
+fails = "you leave the claim with less"
+
+[[talk]]
+id = "hail"
+who = "bo"
+text = "Deep Pockets here. Good, you have guns. Somebody pinged us an hour ago and did not say hello. Take your 12 tonnes off the rock while it is quiet, we will keep an eye on the scope."
+
+[[talk.option]]
+text = "Shout if you see anything"
+
+[[talk]]
+id = "warn"
+who = "bo"
+text = "Shouting! Two of them, straight ahead, and they have not come to buy. Get everybody inside, and keep them off us!"
+
+[[talk.option]]
+text = "We are on it"
+
+[[talk]]
+id = "clear"
+who = "bo"
+text = "And that is why you register a claim. The rock is ours again. Cut your 12 tonnes and take it to any station, and the guild will pay you."
+
+[[talk.option]]
+text = "Back to the drill"
+
+[[talk]]
+id = "inside"
+who = "bo"
+text = "Mind the coffee, it floats. You want to see the survey? It is a rock. It is metal. It took us two years to find it."
+
+[[talk.option]]
+text = "Nice rock"
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "rig" }, { after = 3 }]
+do = [{ stage = "dig" }, { call = "hail" }]
+
+[[rule]]
+stage = ["dig"]
+when = [{ any = [{ after = 150 }, { ore = { of = "metal", t = 8 } }] }]
+do = [
+  { stage = "fight" },
+  { join = "first" },
+  { join = "second" },
+  { call = "warn" },
+]
+
+[[rule]]
+stage = ["dig", "fight"]
+when = ["leaving"]
+do = [{ fail = "You left the Deep Pockets to the raiders, so there is no pay. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["dig", "fight"]
+when = [{ beaten = "rig" }]
+do = [{ fail = "The Deep Pockets is lost, and the claim with her. There is no pay for that. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["dig", "fight", "load"]
+when = [{ attacked = "rig" }]
+do = [{ fail = "You turned on the Deep Pockets. The guild does not pay for that" }]
+
+[[rule]]
+stage = ["fight"]
+when = [{ after = 5 }, { beaten = "first" }, { beaten = "second" }]
+do = [{ stage = "load" }, { call = "clear" }]
+
+[[rule]]
+stage = ["load"]
+when = ["leaving", { not = { ore = { of = "metal", t = 12 } } }]
+do = [{ fail = "The raiders are beaten, but you left with less than 12 tonnes, so there is no pay. Metal that you have is yours to sell. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["load"]
+when = ["docked", { ore = { of = "metal", t = 12 } }]
+do = [
+  { hand_in = { of = "metal", t = 12 } },
+  { pay = 15000 },
+  { unlock = "BREAKER_TURRET" },
+  { win = "The claim stands. Every shipyard will sell you a BREAKER TURRET now" },
+]

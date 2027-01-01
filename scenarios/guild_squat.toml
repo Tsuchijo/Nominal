@@ -1,0 +1,62 @@
+title = "Squatters"
+summary = "Pirates have moved into an old mine of the guild and blown the tunnel shut behind them."
+notes = """
+A job from the mining guild that only pays. The mine is the one from Trapped Shift with
+other people in it. No gun gets through the rock, so the crew digs or blasts through the
+tunnel and fights inside. Flying off ends it. Can be taken again.
+"""
+
+[start]
+kind = "board"
+brief = "Clear 4 pirates out of a mine"
+faction = "Mining guild"
+repeat = true
+
+[[site]]
+id = "mine"
+name = "Number Four"
+ship = "dig_site"
+side = "hostile"
+rock = true
+buried = true
+crew = 4
+at = [0, 0, -110]
+turn = -90
+
+[[stage]]
+id = "go"
+task = "Fly to the mine Number Four. Bring weapons that work indoors"
+go = "mine"
+mark = "Number Four, squatters"
+
+[[stage]]
+id = "dig"
+task = "Dig through the tunnel with the orange frame and clear the mine of pirates"
+go = "mine"
+fails = "you leave before all of them are beaten"
+
+[[talk]]
+id = "hail"
+who = "Squatters"
+text = "You are from the guild? We live here now. We have air for a month, a door, and ten metres of rock in front of it. So knock all you like."
+
+[[talk.option]]
+text = "Knock knock"
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "mine" }, { after = 3 }]
+do = [{ stage = "dig" }, { call = "hail" }]
+
+[[rule]]
+stage = ["dig"]
+when = [{ beaten = "mine" }]
+do = [
+  { pay = 14000 },
+  { win = "Number Four belongs to the guild again. They left it in a state" },
+]
+
+[[rule]]
+stage = ["dig"]
+when = ["leaving"]
+do = [{ fail = "You left and the squatters are still in Number Four, so there is no pay. The job goes back on the contracts board" }]

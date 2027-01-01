@@ -38,6 +38,7 @@ impl Sim {
             .filter(|(_, o)| open(o))
             .map(|(k, o)| (o.text.as_str(), Some(k)))
             .collect();
+        all.truncate(crate::quest::ANSWERS);
         if all.is_empty() {
             all.push(("GOODBYE", None));
         }

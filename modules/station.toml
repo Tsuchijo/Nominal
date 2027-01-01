@@ -105,6 +105,50 @@ note = "FREIGHT THAT WAITS FOR ITS PAPERS"
 lot = "LOT_LARGE"
 fixtures = ["bonded store"]
 
+# The miners' guild. With `odds` of 0 it never moves in by itself: station.rs puts it in the
+# station where a run begins. Its people are in scenarios/mining_guild.toml.
+[[module]]
+id = "GUILD_OFFICE"
+like = "LOT_MEDIUM"
+name = "MINING GUILD"
+note = "WHERE THE MINERS OF THE GUILD MEET"
+lot = "LOT_MEDIUM"
+odds = 0
+fixtures = ["guild office"]
+draw = [
+  # The seal of the guild over a ledger of who digs where.
+  { box = [-21, -20, -23, 21, 20, -23], m = "dark" },
+  { box = [-21, 15, -22, 21, 16, -22], m = "orange" },
+  { box = [-21, -17, -22, 21, -16, -22], m = "orange" },
+  { drum = [0, 4, -22, 2], axis = "z", r = [10, 10], m = "orange" },
+  { drum = [0, 4, -21, 2], axis = "z", r = [8, 8], m = "black" },
+  { drum = [0, 4, -20, 2], axis = "z", r = [5, 2], m = "gold" },
+  { box = [-18, -14, -22, -11, -13, -22], m = "mint", repeat = [5, 8, 0, 0] },
+  { box = [-18, -10, -22, -11, -9, -22], m = "white", repeat = [3, 8, 0, 0] },
+  # Cores from every rock they ever claimed, clamped to the wall.
+  { box = [-23, -18, -17, -22, 18, -16], m = "orange", repeat = [6, 0, 0, 20] },
+  { drum = [-18, -14, -15, 14], axis = "z", r = [4, 4], m = "rock", repeat = [5, 0, 0, 20] },
+  { drum = [-18, 0, -15, 14], axis = "z", r = [4, 4], m = "metal", repeat = [5, 0, 0, 20] },
+  { drum = [-18, 14, -15, 14], axis = "z", r = [4, 4], m = "ice", repeat = [5, 0, 0, 20] },
+  { drum = [-18, 0, 25, 14], axis = "z", r = [4.2, 4.2], m = "gold" },
+  { box = [-22, -15, -9, -14, -13, -8], m = "orange", repeat = [5, 0, 0, 20] },
+  { box = [-22, -1, -9, -14, 1, -8], m = "orange", repeat = [5, 0, 0, 20] },
+  { box = [-22, 13, -9, -14, 15, -8], m = "orange", repeat = [5, 0, 0, 20] },
+  # The first cutting head they ever wore out.
+  { drum = [15, 0, 10, 9], axis = "x", r = [15, 15], m = "grey" },
+  { drum = [13, 0, 10, 3], axis = "x", r = [12, 12], m = "orange" },
+  { drum = [11, 0, 10, 3], axis = "x", r = [5, 5], m = "metal" },
+  { box = [12, 13, 8, 16, 17, 12], m = "metal" },
+  { box = [12, -17, 8, 16, -13, 12], m = "metal" },
+  { box = [12, -2, 23, 16, 2, 27], m = "metal" },
+  { box = [12, -2, -7, 16, 2, -3], m = "metal" },
+  # Drills on their charger.
+  { box = [22, -14, 42, 23, 14, 80], m = "dark" },
+  { box = [17, -10, 46, 21, -6, 60], m = "orange", repeat = [3, 0, 8, 0] },
+  { drum = [19, -8, 61, 12], axis = "z", r = [1.6, 0.6], m = "metal", repeat = [3, 0, 8, 0] },
+  { box = [21, -11, 44, 21, -5, 44], m = "mint", repeat = [3, 0, 8, 0] },
+]
+
 # Large structures around it. They only stand there.
 [[module]]
 id = "FUEL_SPHERE"

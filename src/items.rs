@@ -178,6 +178,8 @@ pub enum Offer {
     Swap(usize),
     /// Metal or ice into a crafter.
     Feed(usize),
+    /// Ice, for the refinery.
+    Melt,
     /// Scrap into the station of the repair bots.
     Scrap,
     /// Into the drone ahead.
@@ -378,6 +380,9 @@ impl Sim {
         if let Some(k) = self.crafter_wants(item) {
             return Some(Offer::Feed(k));
         }
+        if self.refinery_wants(item) {
+            return Some(Offer::Melt);
+        }
         if self.station_wants(item) {
             return Some(Offer::Scrap);
         }
@@ -505,6 +510,7 @@ impl Sim {
             }
             Offer::Swap(u) => self.swap_tank(u, i),
             Offer::Feed(k) => self.feed(i, k),
+            Offer::Melt => self.feed_refinery(i),
             Offer::Scrap => self.feed_station(i),
             Offer::Drone(k) => {
                 let item = self.remove_item(i);

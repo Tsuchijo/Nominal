@@ -385,6 +385,21 @@ impl Sim {
         self.put_back(all);
         out
     }
+    /// Whatever was lying about in something that is no ship any more is the crew's to find.
+    pub(crate) fn spill(&mut self, o: &mut Vessel) {
+        let link = Link::new(&self.flight, &o.flight);
+        let back = link.turn.inverse();
+        for mut i in o.items.drain(..) {
+            let space = o.flight.pos + o.flight.attitude * ((i.pos - o.flight.pivot) * 0.05);
+            let speed = o.flight.drift(space) + o.flight.attitude * i.velocity * 0.05 - self.flight.drift(space);
+            i.velocity = self.flight.attitude.inverse() * speed * 20.;
+            i.pos = link.back(i.pos);
+            i.rotation = (back * i.rotation).normalize();
+            i.spin = back * i.spin;
+            i.slot = None;
+            self.items.push(i);
+        }
+    }
     /// The lowest number that no ship has.
     pub(crate) fn free_number(&self) -> Option<usize> {
         (1..SHIPS).find(|n| *n != self.slot && self.vessel(*n).is_none())
@@ -719,9 +734,10 @@ impl Sim {
     /// that are newer than `last`.
     pub(crate) fn recoil(&mut self, last: u32) {
         let f = &self.flight;
+        let middle = f.soon(DT).0;
         let (mut kick, mut twist) = (Vec3::ZERO, Vec3::ZERO);
         for b in self.debris.bodies.iter().filter(|b| b.id > last && b.owner == self.slot && b.rest.is_none()) {
-            let arm = b.pos - f.pos;
+            let arm = b.pos - middle;
             let push = (b.velocity - f.velocity - f.omega.cross(arm)) * b.mass();
             kick -= push;
             twist -= arm.cross(push) + (b.spin - f.omega) * b.inertia();
@@ -867,6 +883,7 @@ impl Sim {
         let side = if self.slot < slot { 1. } else { -1. };
         let pair = (self.slot.min(slot), self.slot.max(slot));
         let last = self.touch.iter().find(|t| t.0 == pair).map(|t| t.2);
+        let torn_before = self.touch.iter().any(|t| t.0 == pair && t.3);
         let known = last.unwrap_or(Vec3::ZERO) * side;
         let lean = if better != 0. {
             better
@@ -879,36 +896,50 @@ impl Sim {
         };
         out *= lean.signum();
         self.touch.retain(|t| t.0 != pair);
-        self.touch.push((pair, TOUCH, out * side));
+        self.touch.push((pair, TOUCH, out * side, false));
         let depth = size[axis].min(12.) * 0.05;
+        let hit = -rush.dot(out);
         let give = |f: &Flight, (m, i): (f32, Mat3), d: Vec3| {
             let t = f.attitude.inverse() * (at - f.pos).cross(d);
             1. / m + (f.attitude * (i * t)).cross(at - f.pos).dot(d)
         };
         let ours = self.heft();
         let theirs = self.aboard(slot, |s| s.heft());
-        let o = self.others_mut().find(|v| v.slot == slot).unwrap();
-        let share = theirs.0 / (ours.0 + theirs.0);
-        o.flight.pos -= out * depth * 0.4 * (1. - share);
-        let theirs_give = give(&o.flight, theirs, out);
-        self.flight.pos += out * depth * 0.4 * share;
-        let hit = -rush.dot(out);
+        let o = self.vessel(slot).unwrap();
+        let ease = give(&self.flight, ours, out) + give(&o.flight, theirs, out);
+        let fresh = last.is_none();
+        let torn = self.ram(slot, &met, out, rush, 1. / ease, !torn_before);
+        if let Some(t) = self.touch.last_mut() {
+            t.3 = torn.is_some() || torn_before;
+        }
+        let first = torn.is_some() && !torn_before;
+        // While one plows into the other they are in the same place.
+        if torn.is_none() {
+            let share = theirs.0 / (ours.0 + theirs.0);
+            let o = self.others_mut().find(|v| v.slot == slot).unwrap();
+            o.flight.pos -= out * depth * 0.4 * (1. - share);
+            self.flight.pos += out * depth * 0.4 * share;
+        }
         if hit <= 0. {
             return;
         }
-        let ease = give(&self.flight, ours, out) + theirs_give;
         let slide = rush + out * hit;
-        let push = 1.1 * hit / ease;
+        let push = torn.unwrap_or(1.1 * hit) / ease;
         let kick = out * push - slide.clamp_length_max(1.) * push * 0.2;
         self.shove(at, kick);
         self.aboard(slot, |s| s.shove(at, -kick));
-        if last.is_none() || hit > 0.5 {
+        if torn.is_none() && hit > crate::tune::ICE_SMASH.get() * 0.4 {
+            self.rap(None, at, kick);
+            self.aboard(slot, |s| s.rap(None, at, -kick));
+        }
+        if fresh || first || torn.is_none() && hit > 0.5 {
             self.din_at("collision", at, hit);
         }
         if slide.length() > 0.2 {
             self.din_at("scrape", at, slide.length());
         }
-        if hit > 0.5 {
+        // How fast it was when they met, and not what is left of that.
+        if (fresh || first) && hit > 0.5 {
             self.each_crew(|s| {
                 if s.slot == pair.0 || s.slot == pair.1 {
                     s.notify(format!("COLLISION   {hit:.1} M/S"));

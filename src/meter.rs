@@ -55,7 +55,7 @@ impl Device {
             Device::Light(_) | Device::Floodlight => 3,
             Device::LifeSupport | Device::Medbay => 4,
             Device::Radiator | Device::Evaporator => 5,
-            Device::Arm | Device::Crafter | Device::Drones | Device::Bots => 6,
+            Device::Arm | Device::Crafter | Device::Refinery | Device::Drones | Device::Bots => 6,
             Device::Guidance => 7,
         }
     }

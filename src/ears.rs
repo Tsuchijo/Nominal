@@ -609,7 +609,7 @@ impl Ears {
         let moving = |h: &Hatch| h.center.as_vec3() + 0.5;
         let makes = |i: usize| {
             let id = ship.pods[i].spec.id;
-            ship.circuits.iter().any(|c| c.device == Device::Crafter && c.pod == id && c.live && c.mw > 0.)
+            ship.circuits.iter().any(|c| matches!(c.device, Device::Crafter | Device::Refinery) && c.pod == id && c.live && c.mw > 0.5)
         };
         let mut leaks = vec![0; ship.pods.len()];
         for h in cabin.iter().flat_map(|c| &c.holes) {
@@ -630,7 +630,7 @@ impl Ears {
                     starts: p.start > 0. && !p.lit && live(Device::Propulsion, i),
                     piped: cabin.is_none_or(|c| c.fed_from(i)),
                     valve: cabin.is_none_or(|c| c.valves.get(i) != Some(&false)),
-                    makes: p.system == System::Crafter && makes(i),
+                    makes: matches!(p.system, System::Crafter | System::Refinery) && makes(i),
                     thrusts: p.system == System::Rcs && s.rig.work(i) > 0.05,
                 })
                 .collect(),
@@ -868,6 +868,7 @@ impl Ears {
                     self.hold(s, "coolant_boil", i, at, work, 1.);
                 }
                 System::Crafter if now.pods[i].makes => self.hold(s, "crafter_run", i, at, 1., 1.),
+                System::Refinery if now.pods[i].makes => self.hold(s, "coolant_boil", i, at, 1., 0.8),
                 _ => {}
             }
             // A screen that is on.

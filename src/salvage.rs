@@ -4,13 +4,16 @@
 use crate::{
     asteroid::{self, Metals, ORES},
     encounter::Vessel,
+    flight::Flight,
     fracture::Body,
+    grapple::Hook,
     parts::{Design, HULLS},
     ship::{Role, Ship},
     sim::{Mode, Sim, DT},
-    station::{Contract, Dock, Place, Trip},
+    station::{Dock, Place, Trip},
     systems::DENSITY,
     torpedo::noise,
+    track::Target,
     Volume,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -24,8 +27,10 @@ const BURIED: f32 = 12000.;
 const DISCOUNT: f32 = 0.35;
 /// Where the wreck floats, in metres from the ship.
 const POST: Vec3 = Vec3::new(9., -6., -95.);
-/// What is left of a wreck turns into one last loose piece below this many cells.
+/// What is left of a wreck turns into one last loose piece below this many cells, and in a
+/// hold below this many.
 const HUSK: u32 = 220_000;
+const SECTION: u32 = 660_000;
 /// Pieces of ships that are not here any more are numbered from here.
 const LOTS: usize = 64;
 /// Wrecks in the order they come up, smallest first.
@@ -125,6 +130,8 @@ pub struct Report {
     pub total: f32,
 }
 pub struct Job {
+    /// Modules and items that somebody has cleared the crew for. See quarry.rs.
+    pub unlocked: std::collections::BTreeSet<&'static str>,
     /// Working parts that the shipyard keeps for the crew, by module.
     pub spares: std::collections::BTreeMap<&'static str, u32>,
     /// The wreck, or the last one. Different numbers are different wrecks.
@@ -142,13 +149,15 @@ pub struct Job {
     pub metals: Metals,
     /// Owners of pieces that came off asteroids.
     pub rocks: Vec<usize>,
+    /// Asteroids that have been cut apart. What is left of them can be taken by hand.
+    pub(crate) parted: Vec<usize>,
     /// Credits.
     pub bank: f32,
     /// The last sale.
     pub report: Option<Report>,
     pub place: Place,
     /// The board at the station.
-    pub offers: Vec<Contract>,
+    pub offers: Vec<crate::station::Post>,
     /// Wrecks left behind.
     pub round: u32,
     pub dock: Dock,
@@ -194,6 +203,7 @@ impl Job {
             tonnes: 0.,
             metals: Default::default(),
             rocks: Vec::new(),
+            parted: Vec::new(),
             bank: crate::tune::RUN_START.get(),
             report: None,
             place: Place::Station,
@@ -216,6 +226,7 @@ impl Job {
             page: 0,
             story: Default::default(),
             run,
+            unlocked: Default::default(),
             spares: Default::default(),
         }
     }
@@ -396,6 +407,7 @@ impl Sim {
         // Passengers go where the ship goes.
         self.foes.retain(|f| f.rides && f.able());
         self.charges.clear();
+        self.rifts.clear();
         if let Some(job) = &mut self.job {
             job.fights.clear();
                 job.round += 1;
@@ -407,6 +419,7 @@ impl Sim {
     /// Pieces of a ship that is not here any more get a number of their own.
     pub(crate) fn retire(&mut self, slot: usize) {
         let Some(job) = &mut self.job else { return };
+        job.parted.retain(|n| *n != slot);
         job.mounts.retain(|m| m.lot != slot);
         let any = job.finds.iter().any(|f| f.lot == slot) || job.rocks.contains(&slot);
         if !any && self.debris.bodies.iter().all(|b| b.owner != slot) {
@@ -541,7 +554,7 @@ impl Sim {
     }
     /// Everything that would come home now: compacted, clamped in a hold or in the
     /// grip of the arm.
-    fn secured(&self) -> Vec<Worth> {
+    pub(crate) fn secured(&self) -> Vec<Worth> {
         // Holds and cubes belong to the crew's ship, which is number 0.
         let own = self.other.as_deref().filter(|_| !self.mine);
         let arm = own.map_or(&self.arm, |o| &o.arm);
@@ -647,43 +660,87 @@ impl Sim {
         }
         self.footing.reset();
     }
-    /// Once little is left of a wreck it becomes a loose piece like the others.
+    /// Once little is left of a wreck it becomes a loose piece like the others. So does a large
+    /// section of one, or an asteroid of any size, that is in a hold: magnets only take pieces,
+    /// and nothing else comes along on a trip.
     fn crumble(&mut self) {
-        let small = |v: &Volume, shell: &[IVec3]| {
-            let bricks = shell.iter().map(|b| v.counts[crate::index(*b) / crate::CELLS]);
-            bricks.sum::<u32>() <= HUSK
+        let left = |v: &Volume, shell: &[IVec3]| -> u32 {
+            shell.iter().map(|b| v.counts[crate::index(*b) / crate::CELLS]).sum()
         };
-        let own = self.derelict && small(&self.hull, &self.shell);
-        let others = self.others();
-        let others = others.filter(|o| o.derelict && small(&o.hull, &o.shell));
-        let all: Vec<usize> = own.then_some(self.slot).into_iter().chain(others.map(|o| o.slot)).collect();
-        for slot in all {
-            if !self.debris.has_room() {
-                return;
-            }
-            // Everyone off first.
-            self.each_crew(|s| {
-                if s.slot == slot {
-                    s.board();
-                }
-            });
-            let rock = self.mining_here() && slot == 1;
-            let Some(mut o) = self.let_go(slot) else {
+        let stowed = |slot: usize, left: u32, f: &Flight, girth: (Vec3, Vec3)| {
+            let rock = self.job.as_ref().is_some_and(|j| j.rocks.contains(&slot));
+            // A charge on it goes off first.
+            (rock || left <= SECTION) && self.charges.iter().all(|c| c.slot != slot)
+                && self.in_magnets(f.pos + f.attitude * (((girth.0 + girth.1) * 0.5 - f.pivot) * 0.05))
+        };
+        let own = self.derelict.then_some((self.slot, left(&self.hull, &self.shell), &self.flight, self.girth));
+        let others = self.others().filter(|o| o.derelict);
+        let all = own.into_iter().chain(others.map(|o| (o.slot, left(&o.hull, &o.shell), &o.flight, o.girth)));
+        let all = all.map(|(n, left, f, girth)| (n, left <= HUSK, stowed(n, left, f, girth)));
+        let all: Vec<_> = all.filter(|a| a.1 || a.2).collect();
+        for (slot, _, stowed) in all {
+            let rock = self.job.as_ref().is_some_and(|j| j.rocks.contains(&slot));
+            if !self.loosen(slot) {
                 continue;
-            };
-            self.debris.swallow(&mut o.hull, &o.flight, slot);
+            }
             self.each_crew(|s| {
                 s.notify(match rock {
+                    true if stowed => "ASTEROID IN THE HOLD",
+                    false if stowed => "WRECKAGE IN THE HOLD",
                     true => "THE LAST OF THE ASTEROID IS ADRIFT",
                     false => "THE LAST OF THE WRECK IS ADRIFT",
                 })
             });
         }
     }
+    /// Turn what is left of a wreck or an asteroid into a loose piece. False if there is no
+    /// room for one more.
+    fn loosen(&mut self, slot: usize) -> bool {
+        if !self.debris.has_room() {
+            return false;
+        }
+        // Everyone off first.
+        self.each_crew(|s| {
+            if s.slot == slot {
+                s.board();
+            }
+        });
+        let (arms, lock) = (self.arms_on(slot), (self.lock, self.follow));
+        let Some(mut o) = self.let_go(slot) else { return false };
+        self.spill(&mut o);
+        let last = self.newest();
+        self.debris.swallow(&mut o.hull, &o.flight, slot);
+        // Whatever had hold of it still has.
+        let Some((id, middle)) = self.debris.bodies.last().filter(|b| b.id > last).map(|b| (b.id, b.middle())) else {
+            return true;
+        };
+        self.regrip(arms, id, middle - o.flight.pivot);
+        if lock.0 == Some(Target::Ship(slot)) {
+            (self.lock, self.follow) = (Some(Target::Wreck(id)), lock.1);
+        }
+        self.each_crew(|s| match s.hook {
+            Some(Hook::Hull(n, at)) if n == slot => s.hook = Some(Hook::Piece(id, at)),
+            _ => {}
+        });
+        self.appraise();
+        true
+    }
+    /// Somebody is about to take hold of what is left of an asteroid. False if they cannot.
+    pub(crate) fn free_part(&mut self, slot: usize) -> bool {
+        if self.charges.iter().any(|c| c.slot == slot) {
+            self.notify("THERE IS A CHARGE ON IT   /   GET BACK");
+            return false;
+        }
+        let free = self.loosen(slot);
+        if !free {
+            self.notify("TOO MANY LOOSE PIECES   /   STOW SOME");
+        }
+        free
+    }
     /// Take a ship that nobody of the crew is on out of the world, and whoever is
     /// aboard with it.
     pub(crate) fn let_go(&mut self, slot: usize) -> Option<Box<Vessel>> {
-        use crate::{arm::Held, track::Target};
+        use crate::arm::Held;
         let o = self.dismiss(slot)?;
         // An arm may have had hold of it.
         let drop = |a: &mut Option<crate::arm::Arm>| {
@@ -703,6 +760,7 @@ impl Sim {
         self.foes.retain(|f| f.person.slot != slot);
         self.charges.retain(|c| c.slot != slot);
         if let Some(j) = &mut self.job {
+            j.parted.retain(|n| *n != slot);
             j.fights.retain(|f| f.slot != slot || f.won);
             for f in j.fights.iter_mut().filter(|f| f.slot == slot) {
                 f.slot = 0;

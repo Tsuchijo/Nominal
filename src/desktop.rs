@@ -258,6 +258,7 @@ impl Client {
         }
         let mut e = Editor::new(design);
         e.owned = owned;
+        e.cleared = game.sim.job.as_ref().map(|j| j.unlocked.clone()).unwrap_or_default();
         if let Open::Yard(path) = &self.open {
             let text = std::fs::read_to_string(path).unwrap_or_default();
             if let Some(d) = nominal::parts::Design::read(&text) {

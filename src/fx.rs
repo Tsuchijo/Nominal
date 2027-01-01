@@ -25,6 +25,8 @@ pub const AIR_ROWS: usize = 1 + 2 * LIGHTS + 4 * CLOUDS;
 /// seconds embers glow after it.
 const BLAZE: f32 = 26.;
 const EMBERS: f32 = 30.;
+/// How long the tail of a comet is, for the size of what it comes from.
+const TAIL: f32 = 26.;
 /// Seconds that a streak is behind whatever makes it: how long an eye sees it.
 const SHUTTER: f32 = 1. / 36.;
 type Span = [f32; 2];
@@ -578,6 +580,17 @@ impl Fx {
             clouds.push((
                 f.pos.distance(eye),
                 [f.pos.extend(BLAZE).into(), [4., f.size, f.air, f.seed], f.seat.extend(beat % 600.).into(), f.tilt.extend(grid).into()],
+            ));
+        }
+        for (at, size) in s.comets() {
+            // Away from the star. The dust lags behind to one side.
+            let (at, away) = (s.local(at), turn * -nominal::space::sunward());
+            let side = turn * Vec3::Y.reject_from_normalized(nominal::space::sunward()).normalize();
+            let (core, long) = (size * 20., size * 20. * TAIL);
+            let near = at + away * (eye - at).dot(away).clamp(0., long);
+            clouds.push((
+                near.distance(eye),
+                [at.extend(core).into(), [6., long, 0.1, s.timer % 600.], away.extend(seed(Vec3::splat(size))).into(), side.extend(0.).into()],
             ));
         }
         // On the surfaces behind all of those.

@@ -11,6 +11,7 @@
 #   cut     every tick while something cuts    TOOL, or a weapon
 #   blast   something goes off                 TORPEDO, HEAVY_SHELL, SHELL, CHARGE,
 #                                              WARHEAD, ROOM, GEAR
+#   crack   where a crack runs through ice     ICE
 #   trail   behind a round in flight           a weapon, SPENT, SPLINTER, FRAGMENT, TORPEDO
 #   beam    a line of light                    a weapon
 #
@@ -104,12 +105,26 @@ flash = { size = 0.42, life = 0.04, color = [1.0, 0.75, 0.45] }
 sparks = [{ count = 30, speed = [4, 30], cone = 1.1, life = [0.1, 0.6], width = 0.0133, heat = 1.0 }]
 flash = { size = 0.51, life = 0.05, color = [1.0, 0.8, 0.5] }
 
+# One ship into another, where they first touch.
+[hit.RAM]
+like = "hit"
+scale = 2.2
+
 [hit.ROCK]
 sparks = [
   { count = 30, speed = [5, 40], cone = 1.0, life = [0.1, 0.4], width = 0.019, heat = 0.9 },
   { count = 24, speed = [2, 12], cone = 1.0, life = [1.0, 2.5], width = 0.057, color = [0.3, 0.26, 0.22] },
 ]
 puffs = [{ count = 2, size = [0.3, 2.4], speed = [1, 4], cone = 0.7, life = [1.0, 2.2], heat = 0.0, thick = 0.9, color = [0.5, 0.43, 0.36], sun = 1.0 }]
+
+# Splinters and frost that a crack throws up as it runs.
+[crack]
+sparks = [{ count = 26, speed = [0.5, 5], cone = 2.0, life = [0.8, 2.6], width = 0.03, color = [0.62, 0.8, 0.95] }]
+puffs = [{ count = 1, size = [0.2, 1.1], speed = [0.2, 0.8], cone = 2.0, life = [0.7, 1.6], heat = 0.0, thick = 0.25, color = [0.55, 0.8, 1.0], sun = 1.0 }]
+
+[crack.ROCK]
+sparks = [{ count = 24, speed = [0.5, 5], cone = 2.0, life = [0.8, 2.6], width = 0.03, color = [0.34, 0.29, 0.24] }]
+puffs = [{ count = 1, size = [0.2, 1.2], speed = [0.2, 0.8], cone = 2.0, life = [0.7, 1.6], heat = 0.0, thick = 0.35, color = [0.5, 0.43, 0.36], sun = 1.0 }]
 
 [hit.RAIL_TURRET]
 sparks = [
@@ -263,6 +278,13 @@ line = { color = [0.8, 1.5, 3.2], width = 0.05, long = 0 }
 
 [beam.PULSE_TURRET]
 line = { color = [1.2, 3.0, 5.5], width = 0.09, long = 0 }
+
+[beam.BREAKER_TURRET]
+line = { color = [5.0, 2.6, 0.5], width = 0.12, long = 0 }
+
+[cut.BREAKER_TURRET]
+like = "hit.ROCK"
+scale = 0.35
 
 # Guns with a room of their own.
 [muzzle.RAILGUN]

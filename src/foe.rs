@@ -389,6 +389,11 @@ impl Sim {
             f.order = Some(Order::Stay);
         }
     }
+    /// Whether the station has a room of a name.
+    pub(crate) fn aboard_station(&self, name: &str) -> bool {
+        let ship = if self.slot == 1 { Some(&self.ship) } else { self.vessel(1).map(|o| &o.ship) };
+        ship.is_some_and(|s| s.pods.iter().any(|p| p.bounds.is_none() && p.spec.name.eq_ignore_ascii_case(name)))
+    }
     /// A place in the room of a name, a little to one side.
     fn room_called(&self, name: &str, k: usize) -> Option<Vec3> {
         let mut pods = self.ship.pods.iter().filter(|p| p.bounds.is_none());

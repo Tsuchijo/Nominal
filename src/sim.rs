@@ -8,6 +8,8 @@ use super::{
 };
 use glam::{IVec3, Quat, Vec3};
 pub const DT: f32 = 1. / 60.;
+/// An asteroid counts as cut apart once this share of it comes off in one piece: one in ten.
+const PART: u32 = 10;
 pub const MID: Vec3 = Vec3::new(96., 64., 160.);
 pub(crate) const RADIUS: f32 = 5.2;
 /// Strongest zoom, and the one a single key gives.
@@ -98,6 +100,8 @@ pub struct Sim {
     pub stone: bool,
     /// Breaching charges that are about to go off.
     pub charges: Vec<crate::arms::Charge>,
+    /// Cracks that run through ice.
+    pub(crate) rifts: Vec<crate::rift::Rift>,
     /// Cells that were just welded on, and for how long.
     pub seams: Vec<(IVec3, f32)>,
     /// This tick's controls.
@@ -141,9 +145,9 @@ pub struct Sim {
     pub(crate) falling: Vec<&'static str>,
     pub(crate) reeling: f32,
     pub(crate) whole: f32,
-    /// Contacts between hulls: which two, the time left, and the way it pushes the
-    /// ship with the lower number.
-    pub(crate) touch: Vec<((usize, usize), f32, Vec3)>,
+    /// Contacts between hulls: which two, the time left, the way it pushes the ship with
+    /// the lower number, and whether they have torn into each other.
+    pub(crate) touch: Vec<((usize, usize), f32, Vec3, bool)>,
     /// Shells each spot of the hull has taken since the last chip.
     pub(crate) wear: std::collections::BTreeMap<usize, f32>,
     /// The first of the ships that are not in front, by number: the crew's own from
@@ -358,6 +362,7 @@ impl Sim {
             guest: false,
             stone: false,
             charges: Vec::new(),
+            rifts: Vec::new(),
             seams: Vec::new(),
             input: Input::default(),
             latched: false,
@@ -815,7 +820,7 @@ impl Sim {
         if self.grab.is_some() && self.work_piece() || self.handle() {
             return;
         }
-        if self.work_piece() {
+        if self.aimed_part().is_some_and(|n| !self.free_part(n)) || self.work_piece() {
             return;
         }
         if self.use_rack() {
@@ -952,7 +957,14 @@ impl Sim {
         let after: u32 = self.hull.counts.iter().map(|n| *n as u32).sum();
         if after < before {
             let fresh = self.debris.bodies.iter().filter(|b| b.id > last);
-            let at = fresh.max_by_key(|b| b.cells).map_or(self.flight.pos, |b| b.pos);
+            let most = fresh.max_by_key(|b| b.cells);
+            let at = most.map_or(self.flight.pos, |b| b.pos);
+            let halved = self.derelict && most.is_some_and(|b| b.cells as u32 * PART >= after);
+            if let Some(j) = self.job.as_mut().filter(|j| halved && j.rocks.contains(&self.slot)) {
+                if !j.parted.contains(&self.slot) {
+                    j.parted.push(self.slot);
+                }
+            }
             self.din_at("split", at, (before - after) as f32);
         }
         self.survey();
@@ -1150,6 +1162,8 @@ impl Sim {
     pub(crate) fn tick(&mut self) {
         self.timer += DT;
         self.debris.step(DT);
+        self.flight.due = true;
+        self.others_mut().for_each(|o| o.flight.due = true);
         let moving = self.trip().is_some();
         self.each_crew(|s| {
             if moving {
@@ -1200,6 +1214,7 @@ impl Sim {
             self.report();
         }
         self.collide();
+        self.step_rifts();
         self.step_haul();
         self.step_job();
         self.step_voyage();

@@ -12,7 +12,7 @@ use crate::{
     quest::{quests, Act, Cond, Kind, Quest, Site, Skill, Stage, Stance, State, STATION},
     salvage::Job,
     sim::{Mode, Sim, DT},
-    station::{Dock, Place},
+    station::{Dock, Place, Post},
     torpedo::noise,
 };
 use glam::{Quat, Vec3};
@@ -30,6 +30,8 @@ const AWAY: f32 = 14.;
 const DRAW: f32 = 1.2;
 /// The most scenarios at once that are on the board.
 pub const MOST: usize = 5;
+/// and the most that hang on the board of a station, next to its contracts.
+const POSTS: usize = 2;
 /// A scenario that is going on.
 #[derive(Clone, Debug)]
 pub struct Task {
@@ -173,6 +175,10 @@ pub struct Story {
     leaving: bool,
     /// Keeps scenarios from beginning by themselves.
     pub quiet: bool,
+    /// Scenarios that ended well, by number.
+    won: BTreeSet<usize>,
+    /// How some have ended, for everybody to read.
+    pub(crate) words: Vec<crate::objectives::Word>,
 }
 impl Story {
     pub fn task(&self, uid: u32) -> Option<&Task> {
@@ -301,6 +307,48 @@ impl Sim {
         let all: Vec<usize> = quests().iter().enumerate().filter(fits).map(|q| q.0).collect();
         let pick = (self.chance(salt + 63) * all.len() as f32) as usize;
         all.get(pick).copied()
+    }
+    /// Whether a scenario can be on the board of a station now. One that went wrong can be
+    /// taken again, and one that ended well only if it repeats.
+    fn posted(&self, n: usize) -> bool {
+        let Some(story) = self.story() else { return false };
+        let s = &quests()[n].start;
+        let won = |id: &String| crate::quest::find(id).is_some_and(|k| story.won.contains(&k));
+        s.kind == Kind::Board
+            && story.trips >= s.after
+            && (s.repeat || !story.won.contains(&n))
+            && s.needs.as_ref().is_none_or(won)
+    }
+    /// Hang a few of them on the board, anywhere between the contracts.
+    pub(crate) fn post_tasks(&mut self) {
+        let salt = Kind::Board as u32 * 64 + 1;
+        let luck = |n: &usize| self.chance(salt + *n as u32);
+        let fits = |n: &usize| self.posted(*n) && luck(n) < quests()[*n].start.chance && self.task_of(*n).is_none();
+        let mut all: Vec<usize> = (0..quests().len()).filter(fits).collect();
+        all.sort_by(|a, b| luck(a).total_cmp(&luck(b)));
+        all.truncate(POSTS);
+        let spots: Vec<f32> = all.iter().map(|n| self.chance(salt + 64 + *n as u32)).collect();
+        let board = &mut self.job.as_mut().expect("a job").offers;
+        for (n, at) in all.into_iter().zip(spots) {
+            board.insert((at * (board.len() + 1) as f32) as usize % (board.len() + 1), Post::Task(n));
+        }
+    }
+    /// The task that a scenario is, while it goes on.
+    pub fn task_of(&self, n: usize) -> Option<&Task> {
+        self.story()?.tasks.iter().find(|t| t.quest == n)
+    }
+    /// Take one off the board of a station.
+    pub(crate) fn take_task(&mut self, n: usize) {
+        if self.task_of(n).is_none() {
+            if !self.posted(n) {
+                return self.notify("THAT ONE IS DONE");
+            }
+            if self.begin(n).is_none() {
+                return self.notify("YOU HAVE ENOUGH TO DO   /   FINISH SOMETHING OR GIVE IT UP");
+            }
+        }
+        let title = &quests()[n].title;
+        self.each_crew(|s| s.notify(format!("CONTRACT TAKEN   /   {title}   /   MARKED ON YOUR MAP")));
     }
     // Where trips lead.
     /// Where the ring leads now. None with nothing chosen.
@@ -448,6 +496,7 @@ impl Sim {
         self.settle_at(uid, quest, site);
         self.send_ship(uid, quest, site, 1, false);
         self.send_company(uid, quest, site, false);
+        self.send_rocks(quest, site);
         self.truce = crate::foe::TRUCE;
     }
     /// This is where the crew is now. Whatever happened here before has not happened
@@ -472,6 +521,25 @@ impl Sim {
             }
         }
     }
+    /// The asteroids of the ships that are in one place.
+    fn send_rocks(&mut self, quest: usize, site: usize) {
+        let q = &quests()[quest];
+        let all = std::iter::once(site).chain(q.sites[site].with.iter().filter_map(|id| q.site(id)));
+        for s in all.map(|k| &q.sites[k]) {
+            for (k, r) in s.rocks.iter().enumerate().skip(s.ship.is_empty() as usize) {
+                let Some(slot) = self.free_number() else { return };
+                let seed = self.job.as_ref().unwrap().seed ^ (site as u32 * 64 + k as u32 + 1).wrapping_mul(104_729);
+                let mut b = crate::asteroid::lump(r, seed);
+                b.slot = slot;
+                b.flight.pos = Vec3::from(r.at.unwrap_or(s.at));
+                self.retire(slot);
+                self.job.as_mut().unwrap().rocks.push(slot);
+                self.join(Vessel::from(b));
+                self.aboard(slot, |s| s.fracture());
+            }
+        }
+        self.appraise();
+    }
     fn is_there(&self, uid: u32, site: usize) -> bool {
         self.sent().any(|s| (s.1.uid, s.1.site) == (uid, site))
     }
@@ -479,21 +547,29 @@ impl Sim {
     /// that is `late` comes to where the crew is by now.
     fn send_ship(&mut self, uid: u32, quest: usize, site: usize, slot: usize, late: bool) {
         let place = &quests()[quest].sites[site];
-        let design = crate::quest::ship(&place.ship).flatten();
-        let design = design.expect("the check has read it");
+        let lone = place.ship.is_empty();
         let story = self.tale();
         story.visits += 1;
         let number = FIRST + story.visits;
         let seed = self.job.as_ref().unwrap().seed ^ number.wrapping_mul(7919);
-        let mut b = if place.rock {
-            crate::fortress::dig(&design, seed)
+        let design = || crate::quest::ship(&place.ship).flatten().expect("the check has read it");
+        let mut b = if lone {
+            crate::asteroid::lump(&place.rocks[0], seed)
+        } else if place.rock {
+            crate::fortress::dig(&design(), seed, place.buried)
         } else {
-            Sim::from_design(&design)
+            Sim::from_design(&design())
         };
+        if place.dry {
+            b.ship.pods.iter_mut().for_each(|p| p.fuel = 0.);
+            // Whatever it lives on, it is not that.
+            let rest = b.ship.pods.iter_mut().filter(|p| p.system != crate::modules::System::Engine);
+            rest.for_each(|p| p.stats.set(crate::modules::Stat::Burn, 0.));
+        }
         b.name = place.name.as_str();
         b.mine = false;
         b.slot = slot;
-        b.autopilot = !place.rock;
+        b.autopilot = !place.rock && !lone;
         b.flight.pos = Vec3::from(place.at);
         b.flight.attitude = Quat::from_rotation_y(crate::maths::wrap(place.turn.to_radians()));
         b.peace = place.side != Stance::Hostile;
@@ -513,7 +589,7 @@ impl Sim {
                 b.derelict = true;
             }
         }
-        if place.side != Stance::Friendly && place.state != State::Wreck {
+        if place.side != Stance::Friendly && place.state != State::Wreck && !lone {
             b.lock_up(crate::auth::Side::Hostile);
         }
         b.hoard(place.gold);
@@ -531,6 +607,13 @@ impl Sim {
         } else {
             self.list_goods(&b);
         }
+        if lone {
+            let job = self.job.as_mut().unwrap();
+            job.rocks.push(slot);
+            if slot == 1 {
+                job.metals = crate::asteroid::metals_in(&b.hull);
+            }
+        }
         // There is nothing to take apart on a ship that somebody lives on.
         if place.side == Stance::Friendly || place.rock {
             self.spare_goods(slot);
@@ -542,7 +625,7 @@ impl Sim {
         } else {
             self.join(Vessel::from(b));
         }
-        if place.state == State::Wreck {
+        if place.state == State::Wreck || lone {
             self.aboard(slot, |s| s.fracture());
             self.appraise();
         }
@@ -736,6 +819,7 @@ impl Sim {
         let hurt = self.sent().filter(|s| s.1.provoked).map(|s| s.0);
         let hurt: Vec<usize> = hurt.collect();
         hurt.into_iter().for_each(|n| self.turn_hostile(n));
+        self.step_words();
         self.step_losses();
         self.step_talk();
         self.step_parties();
@@ -835,6 +919,12 @@ impl Sim {
             }
             Cond::Heard(id) => t.plan().talk(id).is_some_and(|k| t.heard[k]),
             Cond::Leaving => story.leaving && here.is_some(),
+            Cond::Ore(l) => l.of.ore().is_some_and(|k| self.ore_in_hand(k).0 >= l.t),
+            Cond::Piece(l) => l.of.ore().is_some_and(|k| self.ore_in_hand(k).1 >= l.t),
+            Cond::Fuel(f) => any(&f.ship, &|n, _| self.vessel(n).map_or(&self.ship, |o| &o.ship).fuel() >= f.t),
+            Cond::Done(id) => crate::quest::find(id).is_some_and(|n| story.won.contains(&n)),
+            Cond::Active(id) => crate::quest::find(id).is_some_and(|n| story.tasks.iter().any(|t| t.quest == n)),
+            Cond::Unlocked(id) => self.unlocked(id),
             Cond::Not(c) => !self.holds(uid, c),
             Cond::Any(all) => all.iter().any(|c| self.holds(uid, c)),
         }
@@ -936,6 +1026,12 @@ impl Sim {
                 self.items.push(Item::new(kind, at));
             }
             Act::Take(id) => self.hand_over(crate::modules::item(id).expect("checked")),
+            Act::HandIn(l) => {
+                if let Some(k) = l.of.ore() {
+                    self.hand_in(k, l.t);
+                }
+            }
+            Act::Unlock(id) => self.unlock(id),
             Act::Start(id) => {
                 if let Some(n) = crate::quest::find(id) {
                     if let Some(new) = self.begin(n) {
@@ -944,13 +1040,28 @@ impl Sim {
                 }
             }
             Act::Win(text) | Act::Fail(text) => {
+                let won = matches!(a, Act::Win(_));
+                let t = self.story().and_then(|s| s.task(uid)).expect("a task");
+                let had = self.measure(t).filter(|m| !won && !m.1).map(|m| m.0);
+                let (word, n) = (crate::objectives::Word::new(t, text, had, won), t.quest);
+                // To get away from somebody, or to turn them down, is no failure.
+                let agreed = won || t.plan().start.kind == Kind::Board || t.step().fails.is_some();
+                let story = self.tale();
+                if won {
+                    story.won.insert(n);
+                }
+                if agreed {
+                    story.words.push(word);
+                }
                 self.end_task(uid);
-                self.inform(text);
+                if !agreed {
+                    self.inform(text);
+                }
             }
         }
     }
     /// Tell everyone something that takes a moment to read.
-    fn inform(&mut self, text: &str) {
+    pub(crate) fn inform(&mut self, text: &str) {
         self.each_crew(|s| {
             s.notify(text);
             s.remaining = READ;
@@ -1124,7 +1235,10 @@ impl Sim {
         for t in &self.story().expect("a job").tasks {
             for (k, p) in t.plan().people.iter().enumerate() {
                 let now = p.stages.is_empty() || p.stages.contains(&t.step().id);
-                if p.at == STATION && now {
+                // Those who rent a unit are only where that is.
+                let rents = p.room.as_ref().filter(|r| crate::lots::tenant(&r.to_uppercase()));
+                let here = rents.is_none_or(|r| self.aboard_station(r));
+                if p.at == STATION && now && here {
                     want.push((t.uid, t.quest, k));
                 }
             }
@@ -1147,16 +1261,6 @@ impl Sim {
             }
         });
     }
-    /// What to do about whatever goes on right here, or else about what the crew has in hand
-    /// and has to finish somewhere else. A place that is only marked on the map is no task.
-    pub fn current_task(&self) -> Option<&'static str> {
-        let story = self.story()?;
-        let own = story.here.and_then(|h| story.task(h.uid));
-        // At a station there is enough else to do.
-        let other = || story.listed().filter(|t| t.under_way() && !self.at_station()).last();
-        let t = own.or_else(other).filter(|t| t.listed())?;
-        Some(t.step().task.as_str())
-    }
     /// The first thing to say after a trip.
     pub(crate) fn arrival(&self) -> Option<&'static str> {
         let story = self.story()?;
@@ -1164,8 +1268,8 @@ impl Sim {
     }
     pub(crate) fn story_digest(j: &Job, mut add: impl FnMut(&[f32])) {
         let s = &j.story;
-        add(&[s.trips as f32, s.tasks.len() as f32, s.made as f32]);
-        add(&[s.listen.unwrap_or(-1.)]);
+        add(&[s.trips as f32, s.tasks.len() as f32, s.made as f32, s.won.len() as f32]);
+        add(&[s.listen.unwrap_or(-1.), s.words.len() as f32]);
         for t in &s.tasks {
             add(&[t.quest as f32, t.stage as f32, t.time, t.flags.len() as f32]);
             add(&[t.beaten.len() as f32, t.gone.len() as f32, t.been.map_or(-1., |b| b as f32)]);

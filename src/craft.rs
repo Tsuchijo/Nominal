@@ -23,8 +23,7 @@ pub struct Recipe {
     /// Seconds for one piece, and the share of its full power that takes.
     pub time: f32,
     pub effort: f32,
-    /// Ship fuel is no item. It runs into the tanks.
-    pub item: Option<&'static str>,
+    pub item: &'static str,
     pub name: &'static str,
 }
 const fn made(
@@ -32,7 +31,7 @@ const fn made(
     need: f32,
     time: f32,
     effort: f32,
-    item: Option<&'static str>,
+    item: &'static str,
     name: &'static str,
 ) -> Recipe {
     Recipe {
@@ -44,19 +43,17 @@ const fn made(
         name,
     }
 }
-/// Everything weighs as much as what goes into it. Water is split into hydrogen and
-/// oxygen for fuel, so all of it burns.
+/// Everything weighs as much as what goes into it.
 #[rustfmt::skip]
-pub const RECIPES: [Recipe; 9] = [
-    made(METAL, 0.2, 6., 0.3, Some("PLATES"), "HULL PLATES"),
-    made(METAL, 0.1, 5., 0.3, Some("DOOR_SEAL"), "DOOR SEAL"),
-    made(METAL, 0.6, 20., 1., Some("SLUGS"), "SLUG CASE"),
-    made(METAL, 0.5, 15., 0.6, Some("SHELLS"), "SHELL CASE"),
-    made(METAL, 0.4, 20., 0.6, Some("TORPEDO"), "TORPEDO CASE"),
-    made(METAL, 0.4, 20., 0.6, Some("HEAVY_SHELL"), "HEAVY SHELL"),
-    made(ICE, 0.25, 5., 0.6, None, "SHIP FUEL"),
-    made(ICE, 0.06, 5., 0.2, Some("FOAM"), "FOAM CANISTER"),
-    made(ICE, 0.01, 5., 0.2, Some("OXYGEN_PACK"), "OXYGEN PACK"),
+pub const RECIPES: [Recipe; 8] = [
+    made(METAL, 0.2, 6., 0.3, "PLATES", "HULL PLATES"),
+    made(METAL, 0.1, 5., 0.3, "DOOR_SEAL", "DOOR SEAL"),
+    made(METAL, 0.6, 20., 1., "SLUGS", "SLUG CASE"),
+    made(METAL, 0.5, 15., 0.6, "SHELLS", "SHELL CASE"),
+    made(METAL, 0.4, 20., 0.6, "TORPEDO", "TORPEDO CASE"),
+    made(METAL, 0.4, 20., 0.6, "HEAVY_SHELL", "HEAVY SHELL"),
+    made(ICE, 0.06, 5., 0.2, "FOAM", "FOAM CANISTER"),
+    made(ICE, 0.01, 5., 0.2, "OXYGEN_PACK", "OXYGEN PACK"),
 ];
 /// What people call it once it is inside.
 pub fn stuff(ore: usize) -> &'static str {
@@ -71,7 +68,7 @@ pub fn stuff(ore: usize) -> &'static str {
 pub enum State {
     Empty,
     NoPower,
-    /// Its tray has to be cleared, or the tanks are full.
+    /// Its tray has to be cleared.
     Full,
     /// Seconds left for this piece.
     Busy(f32),
@@ -134,11 +131,8 @@ impl Sim {
         self.press.stock[r.ore] >= r.need - 1e-4
     }
     /// Whether there is somewhere to put the next piece.
-    fn room_for(&self, r: &Recipe) -> bool {
-        match r.item {
-            Some(_) => self.crafter().is_some_and(|c| self.free_tray(Tray::Made, Some(c.1)).is_some()),
-            None => self.ship.tankage() - self.ship.fuel() >= r.need,
-        }
+    fn room_for_more(&self) -> bool {
+        self.crafter().is_some_and(|c| self.free_tray(Tray::Made, Some(c.1)).is_some())
     }
     pub fn craft_state(&self) -> State {
         let r = self.recipe();
@@ -150,7 +144,7 @@ impl Sim {
             State::Empty
         } else if !self.crafter().is_some_and(live) {
             State::NoPower
-        } else if !self.room_for(r) {
+        } else if !self.room_for_more() {
             State::Full
         } else {
             State::Busy(r.time - self.press.work)
@@ -234,20 +228,13 @@ impl Sim {
         if self.press.work < r.time {
             return;
         }
-        match r.item {
-            None if !self.ship.pour(r.need) => return,
-            None => {}
-            Some(id) => {
-                let tray = at.and_then(|a| self.free_tray(Tray::Made, Some(a.1)));
-                let kind = modules::item(id);
-                let (Some((pile, i)), Some(kind)) = (tray, kind) else {
-                    return;
-                };
-                self.place_item(pile, i, Item::new(kind, Vec3::ZERO));
-                if !self.ordered() {
-                    self.announce(format!("{} READY", r.name));
-                }
-            }
+        let tray = at.and_then(|a| self.free_tray(Tray::Made, Some(a.1)));
+        let (Some((pile, i)), Some(kind)) = (tray, modules::item(r.item)) else {
+            return;
+        };
+        self.place_item(pile, i, Item::new(kind, Vec3::ZERO));
+        if !self.ordered() {
+            self.announce(format!("{} READY", r.name));
         }
         let held = &mut self.press.stock[r.ore];
         *held = (*held - r.need).max(0.);

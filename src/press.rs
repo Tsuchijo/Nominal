@@ -32,6 +32,8 @@ pub struct Press {
     /// Tonnes of metal and water in the crafter, which of its recipes it is set to,
     /// and the seconds spent on the next piece. See craft.rs.
     pub stock: Metals,
+    /// Tonnes of ice in the refinery. See refine.rs.
+    pub ice: f32,
     pub product: usize,
     pub work: f32,
     /// The pile in front of the crafter that is used, if there are several.
@@ -429,12 +431,12 @@ impl Sim {
                 Some((w.item.mass() - w.shown, (lo + hi + 1).as_vec3() * 0.5))
             })
         });
-        let hopper = self.ship.pods.iter().find_map(|p| p.mount.hopper);
+        let hopper = self.ship.pods.iter().find(|p| p.stats.get(Stat::Scrap) > 0.).and_then(|p| p.mount.hopper);
         let inside = hopper.map(|(a, b)| (self.press.tonnes(), (a + b).as_vec3() * 0.5));
         let mut pods = self.ship.pods.iter();
         let crafter = pods.find(|p| p.system == System::Crafter);
         let stock = crafter.map(|p| (tonnes(&self.press.stock), p.center));
-        cubes.chain(inside).chain(stock)
+        cubes.chain(inside).chain(stock).chain(self.iced())
     }
 }
 /// Everything on a ship that sells.

@@ -5,7 +5,9 @@ use crate::{
     flight::Flight,
     fracture::Body,
     modules::Shape,
+    ship::Ship,
     sim::{Mode, Sim, Tool, DT},
+    tune::ICE_SMASH,
     Volume,
 };
 use glam::{IVec3, Quat, Vec3};
@@ -161,6 +163,12 @@ fn spread<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> 
         false => crate::cladding::share(all, work),
     }
 }
+/// The holds of a ship with magnets that work, in its cells.
+fn magnets(ship: &Ship) -> Vec<(Vec3, Vec3)> {
+    // Rooms have no console of their own to lose.
+    let works = ship.pods.iter().filter(|p| p.connected && (p.terminal || p.bounds.is_none()));
+    works.filter_map(|p| p.hold).map(|(a, b)| (a.as_vec3(), b.as_vec3() + 1.)).collect()
+}
 /// A piece against a hull.
 fn against(b: &Body, hull: &Volume, f: &Flight) -> Option<Touch> {
     let (center, turn) = b.seen(f);
@@ -232,6 +240,7 @@ impl Sim {
     /// Something hits a loose piece at a place in space, in kN s. It turns if that is off
     /// its middle. Small ones are torn through rather than taken along.
     pub(crate) fn knock(&mut self, id: u32, at: Vec3, kick: Vec3) {
+        self.rap(Some(id), at, kick);
         let Some(i) = self.debris.find(id) else { return };
         let b = &mut self.debris.bodies[i];
         let kick = kick.clamp_length_max(b.mass() * 12.);
@@ -240,6 +249,7 @@ impl Sim {
     /// An explosion pushes the loose pieces around it, by the side that faces it. `most` is
     /// the change of speed close by in m/s, and `heavy` the most push in kN s.
     pub(crate) fn blow(&mut self, at: Vec3, most: f32, heavy: f32) {
+        let mut hard = Vec::new();
         for b in self.debris.bodies.iter_mut().filter(|b| b.rest.is_none()) {
             let off = b.pos - at;
             let way = off.normalize_or_zero();
@@ -247,7 +257,11 @@ impl Sim {
             let kick = way * (speed * b.mass()).min(heavy);
             let side = b.rotation * (b.size.as_vec3() * 0.025 * (b.rotation.inverse() * -way));
             b.push(kick, side.cross(kick));
+            if speed > ICE_SMASH.get() {
+                hard.push((b.id, b.pos + side, kick));
+            }
         }
+        hard.into_iter().for_each(|(id, at, kick)| self.rap(Some(id), at, kick));
     }
     /// First thing a cutter or a gripper meets: either ship, or a loose piece.
     pub fn reach(&self, o: Vec3, d: Vec3, far: f32) -> Option<Strike> {
@@ -283,6 +297,20 @@ impl Sim {
     pub fn aimed_piece(&self) -> Option<usize> {
         let hit = self.reach(self.pos, self.basis()[0], REACH)?;
         self.debris.find(hit.body?)
+    }
+    /// What is left of an asteroid that has been cut apart, under the crosshair and within
+    /// reach. It becomes a loose piece once somebody takes hold of it.
+    pub fn aimed_part(&self) -> Option<usize> {
+        self.parted(&self.reach(self.pos, self.basis()[0], REACH)?)
+    }
+    pub(crate) fn parted(&self, hit: &Strike) -> Option<usize> {
+        let job = self.job.as_ref()?;
+        (hit.body.is_none() && job.parted.contains(&hit.ship)).then_some(hit.ship)
+    }
+    /// What it is called, and how much it weighs.
+    pub fn part_tag(&self, slot: usize) -> String {
+        let (name, hull) = self.vessel(slot).map_or((self.name, &self.hull), |o| (o.name, &o.hull));
+        format!("{name}   {:.1} T", hull.counts.iter().sum::<u32>() as f32 / crate::systems::DENSITY)
     }
     /// Take a piece off its magnets, and out of anyone's hands.
     pub(crate) fn free_piece(&mut self, id: u32) {
@@ -360,7 +388,7 @@ impl Sim {
         self.notify(name);
         true
     }
-    /// Pod whose compactor the crew member is facing, within reach of the piece.
+    /// Pod whose compactor or refinery the crew member is facing, within reach of the piece.
     pub fn hopper_ahead(&self) -> Option<usize> {
         let d = self.basis()[0];
         let inv = d.map(|v| 1. / if v.abs() < 1e-6 { 1e-6 } else { v });
@@ -391,6 +419,10 @@ impl Sim {
         if b.owner == crate::freight::FREIGHT {
             return Err("THAT IS SOMEBODY'S FREIGHT");
         }
+        let refinery = self.hopper_ahead().filter(|p| self.ship.pods[*p].system == crate::modules::System::Refinery);
+        if refinery.is_some() {
+            return self.refinery_takes(b);
+        }
         if b.size.max_element() > MOUTH {
             return Err("TOO BIG FOR THE COMPACTOR   /   CUT IT DOWN TO 2.8 M");
         }
@@ -400,12 +432,16 @@ impl Sim {
         }
         Ok(())
     }
-    /// Put a piece in the compactor.
+    /// Put a piece in the compactor or the refinery ahead.
     fn stow(&mut self, id: u32) {
+        let refine = self.hopper_ahead().is_some_and(|p| self.ship.pods[p].system == crate::modules::System::Refinery);
         self.free_piece(id);
         self.appraise();
         let i = self.debris.find(id).expect("a piece");
         let worth = self.debris.remove(i).worth.unwrap_or_default();
+        if refine {
+            return self.melt(&worth);
+        }
         self.notify(format!("COMPACTING   /   {}", self.price_tag(&worth)));
         self.crush(worth);
     }
@@ -542,21 +578,8 @@ impl Sim {
         });
         held.chain(self.ballast())
     }
-    /// Magnets slow a piece that drifts into a hold, and then keep it.
-    fn step_magnets(&mut self) {
-        let holds: Vec<(Vec3, Vec3)> = self
-            .ship
-            .pods
-            .iter()
-            // Rooms have no console of their own to lose.
-            .filter(|p| p.connected && (p.terminal || p.bounds.is_none()))
-            .filter_map(|p| p.hold)
-            .map(|(a, b)| (a.as_vec3(), b.as_vec3() + 1.))
-            .collect();
-        // Nothing powers those of a wreck.
-        if holds.is_empty() || self.derelict {
-            return;
-        }
+    /// Pieces that somebody or something has hold of.
+    pub(crate) fn pieces_held(&self) -> Vec<u32> {
         let mut busy = vec![self.grab.map(|g| g.id)];
         busy.push(self.mate.as_ref().and_then(|m| m.grab).map(|g| g.id));
         let arms = self.others().filter_map(|o| o.arm.as_ref());
@@ -566,6 +589,16 @@ impl Sim {
         }));
         let fleets = self.others().map(|o| &o.fleet).chain([&self.fleet]);
         busy.extend(fleets.flat_map(|f| &f.all).map(|d| d.kit.grab.map(|g| g.id)));
+        busy.into_iter().flatten().collect()
+    }
+    /// Magnets slow a piece that drifts into a hold, and then keep it.
+    fn step_magnets(&mut self) {
+        // Nothing powers those of a wreck.
+        let holds = if self.derelict { Vec::new() } else { magnets(&self.ship) };
+        if holds.is_empty() {
+            return;
+        }
+        let busy = self.pieces_held();
         let f = &self.flight;
         let loose = |b: &&mut Body| b.rest.is_none() && !b.drone;
         for b in self.debris.bodies.iter_mut().filter(loose) {
@@ -573,7 +606,7 @@ impl Sim {
             let inside = holds
                 .iter()
                 .any(|h| center.cmpge(h.0).all() && center.cmple(h.1).all());
-            if !inside || busy.contains(&Some(b.id)) {
+            if !inside || busy.contains(&b.id) {
                 b.settling[self.slot] = 0.;
                 continue;
             }
@@ -589,6 +622,14 @@ impl Sim {
                 b.rest = Some((self.slot, center, turn));
             }
         }
+    }
+    /// Whether a place in space is in a hold of any ship where magnets work.
+    pub(crate) fn in_magnets(&self, at: Vec3) -> bool {
+        let has = |ship: &Ship, f: &Flight| {
+            let c = f.pivot + f.attitude.inverse() * (at - f.pos) * 20.;
+            magnets(ship).iter().any(|h| c.cmpge(h.0).all() && c.cmple(h.1).all())
+        };
+        !self.derelict && has(&self.ship, &self.flight) || self.others().any(|o| !o.derelict && has(&o.ship, &o.flight))
     }
     pub(crate) fn in_hull(&self, b: &Body) -> bool {
         against(b, &self.hull, &self.flight).is_some()
@@ -618,8 +659,13 @@ impl Sim {
             let ease = 1. / mass + arm.cross(t.out).length_squared() / inertia + 1. / self.heft().0;
             let kick = bounce(rush, t.out, ease);
             let b = &mut self.debris.bodies[i];
+            let id = b.id;
             b.pos += t.out * t.deep * 0.4;
             b.push(kick, arm.cross(kick));
+            if -rush.dot(t.out) > ICE_SMASH.get() {
+                self.rap(Some(id), t.at, kick);
+                self.rap(None, t.at, -kick);
+            }
             if kick != Vec3::ZERO {
                 self.shove(t.at, -kick);
                 self.din_at("bump", t.at, kick.length());
@@ -653,7 +699,13 @@ impl Sim {
                     1. / b.mass().max(0.01) + arm.cross(out).length_squared() / b.inertia()
                 };
                 let (ga, gb) = (give(a), give(b));
-                let kick = bounce(a.drift(at) - b.drift(at), out, ga + gb);
+                let rush = a.drift(at) - b.drift(at);
+                let kick = bounce(rush, out, ga + gb);
+                if -rush.dot(out) > ICE_SMASH.get() {
+                    let (a, b) = (a.id, b.id);
+                    self.rap(Some(a), at, kick);
+                    self.rap(Some(b), at, -kick);
+                }
                 let step = out * deep * 0.05 * 0.4;
                 for (n, sign, share) in [(k, 1., ga), (m, -1., gb)] {
                     let b = &mut self.debris.bodies[n];
@@ -681,6 +733,8 @@ impl Sim {
         drop(pieces);
         self.step_magnets();
         self.visit_all(|s| s.step_magnets());
+        self.step_collect();
+        self.visit_all(|s| s.step_collect());
         self.pass_items();
         self.visit_all(|s| s.pass_items());
         self.step_catch();
@@ -690,6 +744,8 @@ impl Sim {
         self.visit_all(|s| s.step_press());
         self.step_craft();
         self.visit_all(|s| s.step_craft());
+        self.step_refine();
+        self.visit_all(|s| s.step_refine());
         self.appraise();
     }
     /// Whether the crew is in a hangar.

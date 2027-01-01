@@ -172,9 +172,44 @@ time = 0.8              # Seconds to free a piece of equipment
 
 [drill]
 reach = 50              # Cells
-time = 1.8              # Seconds until the rock cracks
+time = 1.8              # Seconds until rock cracks
+metal = 2.2             # Times as long for metal
+ice = 0.5               # and for ice
 radius = 22             # Cells around the bit in which it does
 chunk = 14              # Cells across a chunk, more or less
+
+[ice]                   # It is brittle, and cracks run on from every blow
+plate = 46              # Cells across the large plates in it, more or less
+grain = 19              # and across the grains that those are made of
+speed = 70              # How fast cracks run, in cells a second
+blow = 25               # Cells of crack for each cell that something tears out
+jolt = 1200             # and for each kN s of a blow or a collision
+drill = 1500            # and each time the drill hits home, about seven times a second
+smash = 2.5             # Meters a second at which a collision begins to crack it
+least = 150             # Blows for fewer cells than this do nothing
+most = 30000            # and no single one does more than this
+
+[breaker]               # The guild's turret for asteroids
+reach = 2400            # Cells. 20 to a metre
+beat = 0.4              # Seconds between blows while the trigger is held
+power = 6000            # Cells of crack in ice from each. Rock takes more, and metal most
+
+[blast]                 # The guild's charges for asteroids
+power = 150000          # Cells of crack in ice
+hole = 9                # Radius of what is left of the place it was stuck to, in cells
+push = 5.0              # Metres a second that the pieces around it fly off with
+
+[ram]                   # Ships that run into each other
+least = 5               # Metres a second below which they only bump
+bite = 9                # Radius of each of the bites out of two hulls of the same kind, in cells
+grit = 1.0              # kJ it takes to tear a cell of plain hull
+crush = 0.35            # Harm to whoever is in the way of a bite
+shock = 0.9             # Blow to the people around it at 20 m/s, unless a prow takes it
+shock_reach = 30        # Cells at which that is half as strong
+crack = 1200            # Cells of crack in an asteroid for each m/s. A prow does more
+
+[collector]
+force = 5.0             # kN on each piece of ore
 
 [extinguisher]
 time = 14               # Seconds of spray in a full one
@@ -200,7 +235,7 @@ start = 3000            # Credits at the beginning of a run
 toll = 25000            # Credits to warp out of the first system
 step = 10000            # Added to the toll by every warp
 jump = 0.0049           # Tonnes of fuel for each AU and each tonne of the ship
-fuel = 100              # Credits for a tonne of fuel
+fuel = 200              # Credits for a tonne of fuel
 emergency = 3.0         # How much more a tanker wants for it
 trade = 0.4             # Share of its price that the yard gives for a part
 repair = 0.5            # Share of its price to mend one that is ruined

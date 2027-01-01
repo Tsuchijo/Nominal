@@ -396,6 +396,10 @@ impl Sim {
         for c in &self.charges {
             add(&[c.left]);
         }
+        add(&[self.job.as_ref().map_or(0., |j| j.unlocked.len() as f32)]);
+        for r in &self.rifts {
+            add(&r.digest());
+        }
         self.each_crew(|s| {
             add(&s.pos.to_array());
             add(&s.velocity.to_array());
@@ -464,7 +468,7 @@ impl Sim {
                 add(&[color, tank]);
             }
             add(&press.stock);
-            add(&[press.work, press.product as f32, press.spot as f32]);
+            add(&[press.ice, press.work, press.product as f32, press.spot as f32]);
             for (a, b) in [press.want, press.order].into_iter().flatten() {
                 add(&[a as f32, b as f32]);
             }

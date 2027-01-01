@@ -74,7 +74,7 @@ impl Ship {
         let guns = self.circuits.iter().filter(|c| {
             matches!(
                 c.device,
-                Device::Rail | Device::Beam | Device::Pulse | Device::Crafter
+                Device::Rail | Device::Beam | Device::Pulse | Device::Crafter | Device::Refinery
             )
                 && c.live
                 && c.mw > 0.

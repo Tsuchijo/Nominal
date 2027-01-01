@@ -55,8 +55,9 @@ Hull modules also have:
 | `open` | `true` if crew cannot pass through |
 | `retired` | `true` to hide it from the parts list while old ships can still use it |
 | `lot` | The empty unit of a station that this can move into, such as `"LOT_MEDIUM"`. See below |
+| `locked` | Who has to clear the crew before they can have one, such as `"MINING GUILD"`. Shown as LOCKED until a scenario does that with `{ unlock = "ID" }`. Items can have it too |
 | `odds` | How likely it is to be the one that does, next to the others with that `lot` and the unit itself |
-| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, `compactor`, `oxygen station`, and for the station `concourse`, `vacant`, `fitting out`, `bonded store`, `contract board`, `shipyard desk`, `buyer`, `yard bay`, `fuel sphere`, `solar array`, `comms dish` |
+| `fixtures` | Built-in interiors: `command deck`, `helm`, `railgun`, `tubes`, `reactor`, `large reactor`, `drive`, `bank`, `windows`, `cupola`, `airlock`, `cargo door`, `scrubber`, `lockers`, `arm station`, `weapons station`, `drone station`, `drone cradle`, `viewing room`, `bay lock`, `compactor`, `oxygen station`, and for the station `concourse`, `vacant`, `fitting out`, `bonded store`, `guild office`, `contract board`, `shipyard desk`, `buyer`, `yard bay`, `fuel sphere`, `solar array`, `comms dish` |
 | `pack` | Position of the wall battery as `[x, z]` |
 
 ### Shops on stations
@@ -97,6 +98,7 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `helm` | `draw`, `gyro` |
 | `reactor` | `power`, `heat`. With `burn` and `fuel` it needs ship fuel too |
 | `crafter` | `draw` and `heat`, both only while it is at work. Its `pile` is the tray. `src/craft.rs` has the recipes, and the share of `draw` that each takes |
+| `refinery` | `melt` (tonnes of ice a minute), `yield` (% of that which becomes fuel), `icebox` (tonnes of ice it holds), and `draw` and `heat` while it works |
 | `solar` | `power`, in full sunlight |
 | `battery` | `battery`, `discharge`, `heat` |
 | `engine` | `thrust`, `burn`, `draw` while it starts, `power` at full thrust, `heat` |
@@ -107,7 +109,7 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 | `weaponsstation` | `battery`, `discharge`. Works every weapon mounted outside |
 | `railgun` | `shot`, `rounds`, `heat` |
 | `chaingun` | `draw`, `rounds`, `heat` |
-| `beam` | `shot` (draw while cutting), `heat` |
+| `beam` | `shot` (draw while cutting), `heat`. With `crack` it breaks asteroids instead, 1 being the usual strength |
 | `burstrail` | `shot`, `rounds` (one for each slug), `heat` |
 | `autocannon`, `artillery`, `fragcannon` | `rounds`, `draw`, `heat`. They share a circuit, CANNONS |
 | `pulse` | `shot` (draw during a pulse), `heat` |
@@ -128,6 +130,8 @@ Equipment for the outside has `mount = "small"`, `"medium"` or `"large"` instead
 An engine pushes toward its own front, -z. An `rcs` cluster pushes both ways along the face it is mounted on.
 
 `breakers` is how many circuits have a place on the panel of a reactor, 18 at most. Without it, ships with only that reactor cannot fly.
+
+`bits` makes the drills of the whole crew so many % faster, and `pull` draws in loose ore from so many metres away into the compactor and the refinery. `ram` is how much more a part does to whatever the ship runs into with it, and its own ship feels less of that. All three are for equipment without a `system`.
 
 Any module can have `mass`, `toughness`, `fuel`, `battery` and `discharge`. Units: tonnes, MW, MJ, kN, kN m, and kg/s. `heat` and `burn` are at full power. `cooling` is with coolant at 80 °C.
 
@@ -151,7 +155,7 @@ draw = [
 - Everything has to touch something, or it comes loose in the game.
 - Keep small equipment within 10 cells of the middle and medium within 13.
 
-Materials: `white`, `grey`, `dark`, `black`, `orange`, `mint`, `copper`, `glass`, `gloss`, `lamp`, `strip`, `exhaust`, `flood`, `radiator`, `solar`, `none`.
+Materials: `white`, `grey`, `dark`, `black`, `orange`, `mint`, `copper`, `glass`, `gloss`, `lamp`, `strip`, `exhaust`, `flood`, `radiator`, `solar`, `metal`, `rock`, `gold`, `none`.
 
 ## Storage
 
@@ -170,4 +174,4 @@ A tray is drawn under every slot. Small, medium and large slots are 11, 19 and 2
 
 `pile = [[x, y, z, nx, ny, nz]]` makes a place to stack items of any kind. It gives the lower corner of the first one and how many fit along each axis. Each gets 14 cells each way, and they stand on whatever is drawn just below y. Hull modules and equipment can both have them. See `CARGO_PEN` and `SCRAP_CAGE`.
 
-Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack and `charge` a breaching charge. `pocket` lets it go into a pocket. `keep` is the least the depot asks for until the crew changes it. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.
+Loose items are `[[item]]` entries in `items.toml`. `feeds` lists the systems an item reloads, and `rounds` how many it adds. Without `rounds` it fills the weapon. Every item needs a use. Keep them within 14 cells, or they cannot be stacked. `tool` makes it a suit tool: `laser`, `foam`, `saw`, `weld`, `pistol`, `shotgun` or `extinguisher`. `arms` refills guns, `heals` is a medkit, `oxygen` an emergency pack and `charge` a breaching charge, or one for asteroids if it is a `blast` as well. `pocket` lets it go into a pocket. `keep` is the least the depot asks for until the crew changes it. `issue` is how many of an item every ship gets before it leaves port, in free small slots. The game puts one of each tool in a free small slot if no room on the ship `holds` it.

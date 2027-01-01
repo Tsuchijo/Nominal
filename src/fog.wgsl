@@ -106,6 +106,49 @@ fn plume(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
     let light=vec3f(.12,.14,.17)+sunshine()*vec3f(.95,1.05,1.3)*sun*ahead(d)*1.5;
     return vec4f(light*thick,thick*.85);
 }
+// What the star boils off a comet: a haze around it and two tails. Gas goes straight away
+// from the star and is blue, and pale dust lags behind and spreads.
+fn comet(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32)->vec4f{
+    let core=c[0].w;let long=c[1].y;let power=c[1].z;let time=c[1].w;
+    let axis=c[2].xyz;let own=c[2].w;let side=c[3].xyz;
+    let w=o-(c[0].xyz+axis*long*.45);let ball=long*.55+core*3.;
+    let h=dot(w,d);let q=h*h-dot(w,w)+ball*ball;
+    if(q<=0.){return vec4f(0);}
+    let near=max(0.,-h-sqrt(q));let far=min(most,-h+sqrt(q));
+    if(far<=near){return vec4f(0);}
+    let up=cross(side,axis);
+    // Where it comes closest to the axis, and how far to either side to look.
+    let v=o-c[0].xyz;let dn=dot(d,axis);let flat=max(1.-dn*dn,.01);
+    let mid=clamp((dn*dot(v,axis)-dot(v,d))/flat,near,far);
+    let wide=(core*2.6+long*.34)/sqrt(flat);
+    let first=max(near,mid-wide);let last=min(far,mid+wide);
+    if(last<=first){return vec4f(0);}
+    let pace=(last-first)/20.;let shift=rand();
+    var gas=0.;var dust=0.;
+    for(var k=0;k<20;k++){
+        let p=v+d*(first+pace*(f32(k)+shift));
+        let x=dot(p,axis);let t=x/long;
+        let haze=exp(-max(length(p)/core-.8,0.)*2.6);
+        gas+=haze*.42;dust+=haze*.26;
+        if(t<=0.||t>=1.){continue;}
+        let s=vec2f(dot(p,side),dot(p,up));
+        let left=(1.-t)*(1.-t)*smoothstep(0.,.03,t);
+        // Streaks run out along it.
+        let a=core*.55+x*.045;let e=dot(s,s)/(a*a);
+        if(e<5.){
+            let n=wisps(vec3f(s/a*2.6+own,x/core*.35-time*.5));
+            gas+=exp(-e*1.6)*left*sqrt(core/a)*(.25+1.9*n*n)*1.9;
+        }
+        let b=core*.75+x*.15;let g=s-vec2f(x*t*.42,0.);let f=dot(g,g)/(b*b);
+        if(f<5.){
+            let n=wisps(vec3f(g/b*1.7-own,x/core*.22-time*.22));
+            dust+=exp(-f*1.5)*left*(core/b)*(.4+1.2*n)*.8;
+        }
+    }
+    let k=pace/core*power;
+    let light=(vec3f(.16,.5,1.4)*gas+vec3f(1.05,.9,.7)*dust)*sunshine()*k;
+    return vec4f(light,1.-exp(-(gas+dust)*k*.22));
+}
 fn dice(g:vec3i,n:i32)->u32{return hash(u32(g.x*73+g.y*5171+g.z*90001+n));}
 // Full flames are yellow and orange. They get red as the air runs out, and blue at last.
 fn flame_color(v:f32,air:f32)->vec3f{
@@ -229,7 +272,8 @@ fn shell(c:array<vec4f,4>,o:vec3f,d:vec3f,most:f32,bend:ptr<function,vec2f>)->ve
 fn fog(@builtin(global_invocation_id) half_:vec3u){
     let wide=fog_width();
     let id=min(half_.xy*2u,vec2u(cam.frame.xy)-1u);
-    if(half_.x>=wide||half_.y*2u>=u32(cam.frame.y)+1u){return;}
+    // A row too many would end up where it says whether there is anything.
+    if(half_.x>=wide||half_.y>=(u32(cam.frame.y)+1u)/2u){return;}
     let i=index(id);let out=2u*(half_.x+half_.y*wide);
     // The last one of all says whether there is anything.
     if(all(half_.xy==vec2u(0u))){fogs[arrayLength(&fogs)-1u]=vec4f(airs[0].x);}
@@ -259,6 +303,7 @@ fn fog(@builtin(global_invocation_id) half_:vec3u){
             case 1u:{one=shell(c,o,d,far,&bend);}
             case 4u:{one=flames(c,o,d,far);}
             case 5u:{one=select(vec4f(0),soot(c,o,d,far),hull);}
+            case 6u:{one=comet(c,o,d,far);}
             default:{one=plume(c,o,d,far);}
         }
         if(one.a<=0.&&all(one.rgb<=vec3f(0))){continue;}
