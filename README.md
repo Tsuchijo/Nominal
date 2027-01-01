@@ -502,7 +502,7 @@ Everything that flies through a ship can hit you, on whatever part of your body 
 | Dead bodies | Keep shooting and they come apart until nothing is left. Whoever dies at a console leaves it to the next one |
 | G force | More than 4 g for long darkens your view, then knocks you out, then kills. Ease off in time |
 
-Click with a MEDKIT in hand to patch yourself up, or look at your friend to patch them up. The station's deck heals you for free.
+Click with a MEDKIT in hand to patch yourself up, or look at your friend to patch them up. The station's deck heals you for free, and every station has a MEDBAY off the hall.
 
 A MEDBAY is a surgeon built into the wall of a room. Stand in front of it: it stops all bleeding at once, then heals one part of the body at a time, the head and the torso first. The figure on your visor shows which. It needs power, and it cannot bring back a lost arm or leg.
 

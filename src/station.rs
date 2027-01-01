@@ -1187,12 +1187,13 @@ impl Sim {
         let pods = self.ship.pods.iter().enumerate();
         let named = pods.filter(|(i, p)| {
             let doors = ["SCRAP BUYER", "SHIPYARD BAY", "AIRLOCK"];
-            let offices = ["CONTRACTS", "SHIPYARD", crate::shop::ROOM];
+            let offices = ["CONTRACTS", "SHIPYARD", "MEDBAY", crate::shop::ROOM];
             // A tenant that has something in it to use.
             let shop = |p: &crate::ship::Pod| p.mount.console.is_some() && crate::lots::tenant(p.spec.name);
             let known =
                 doors.contains(&p.spec.name) || here.is_some() && (offices.contains(&p.spec.name) || shop(p));
-            Some(*i) != here && known
+            // The surgeon itself has the same name as its room.
+            Some(*i) != here && known && p.mount.surgeon.is_none()
         });
         named.map(|(_, p)| (p.spec.name, p.center)).collect()
     }
