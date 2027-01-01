@@ -15,7 +15,7 @@
 #              gas    as a wave of gas that spreads through the vacuum
 #              touch  through the hands and the bones of whoever it happens to
 #              helmet inside the helmet, or right at the ear
-#              alarm  from loudspeakers in the rooms, or over the radio of a suit
+#              alarm  from the loudspeakers of the ship, or over the radio of a suit
 #              flat   not in the world at all, such as a menu
 #   volume   decibels, on top of what the page says. Every recording is first brought to
 #            the same loudness, so this is all that makes one louder than another
@@ -1019,19 +1019,41 @@ reach = 6
 id = "hit_confirm"
 group = "Weapons"
 title = "You hit something"
-like = "A tiny tick, well out of the way of everything else."
-when = "The game tells whoever fired that they hit."
-length = "0.03 to 0.1 s"
+like = "A short, dry crunch with a tick on top. It may come many times a second."
+when = "A shot of theirs harms a ship, a drone, a bot or somebody. Only whoever fired hears it."
+length = "0.05 to 0.15 s"
+takes = 3
 by = ["flat"]
-volume = -14
+volume = -11
 gap = 0.08
+[[sound]]
+id = "hit_armor"
+group = "Weapons"
+title = "You hit armor"
+like = "A hard, high ping, as of a hammer on thick plate. It should be clear at once that this is not the other one."
+when = "A shot of theirs lands on armor or bounces off. Only whoever fired hears it."
+length = "0.1 to 0.3 s"
+takes = 3
+by = ["flat"]
+volume = -12
+gap = 0.1
+[[sound]]
+id = "hit_lost"
+group = "Weapons"
+title = "Your shot was intercepted"
+like = "Two low, dull buzzes, going down. A plain no."
+when = "A torpedo or heavy shell of theirs is shot down. Only whoever fired hears it."
+length = "0.3 to 0.6 s"
+by = ["flat"]
+volume = -9
+gap = 0.3
 
 # ---------------------------------------------------------------- Engines and power
 [[sound]]
 id = "engine_start"
 group = "Engines and power"
 title = "Engine starts"
-like = "Pumps spin up, valves open, ignition. It has 3 seconds for that."
+like = "Pumps spin up, valves open, ignition. The engine takes 8 seconds until it runs."
 when = "An engine is switched on and gets power."
 length = "3 s"
 by = ["air", "hull"]

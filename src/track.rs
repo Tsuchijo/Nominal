@@ -85,7 +85,7 @@ impl Sim {
                 });
             }
         };
-        for o in self.others() {
+        for o in self.others().filter(|o| self.shows(o)) {
             add(
                 Target::Ship(o.slot),
                 self.name_for(o),

@@ -309,6 +309,8 @@ pub enum Cond {
     At(String),
     /// It is in its berth at the station.
     Docked,
+    /// None of the guns on the crew's ship has power.
+    Disarmed,
     /// Seconds since the stage began, not counting trips.
     After(f32),
     /// Metres to the nearest of the ships, at most or at least.

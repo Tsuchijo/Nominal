@@ -27,6 +27,8 @@ const BLAZE: f32 = 26.;
 const EMBERS: f32 = 30.;
 /// How long the tail of a comet is, for the size of what it comes from.
 const TAIL: f32 = 26.;
+/// Size of several fires that are drawn as one, at most.
+const LARGEST: f32 = 1.7;
 /// Seconds that a streak is behind whatever makes it: how long an eye sees it.
 const SHUTTER: f32 = 1. / 36.;
 type Span = [f32; 2];
@@ -436,8 +438,8 @@ impl Fx {
         self.flares.retain(|l| l.age < l.life);
         self.lamps.retain(|l| l.age < l.life);
     }
-    /// `jets` are streams of air as in Game::jets.
-    pub fn rows(&self, s: &Sim, jets: &[[[f32; 4]; 3]]) -> Rows {
+    /// `jets` are streams of air as in Game::jets, and `coarse` is as in pace.rs.
+    pub fn rows(&self, s: &Sim, jets: &[[[f32; 4]; 3]], coarse: f32) -> Rows {
         let (eye, _) = s.eye();
         let own = s.flight.velocity;
         let turn = s.flight.attitude.inverse();
@@ -575,7 +577,7 @@ impl Fx {
             let back = turn * t.rotation * Vec3::Z;
             clouds.push((tail.distance(eye), [tail.extend(3.).into(), [3., 1.6, 110., s.timer % 600.], back.extend(0.).into(), [1., 0.62, 0.3, 0.]]));
         }
-        for f in flames.iter().filter(|f| f.pos.distance(eye) < 700.) {
+        for f in crowds(flames, eye, coarse).iter().filter(|f| f.pos.distance(eye) < 700.) {
             let grid = if f.own { 1. } else { 0. };
             clouds.push((
                 f.pos.distance(eye),
@@ -608,7 +610,7 @@ impl Fx {
             let at = 1 + 2 * LIGHTS + 4 * k;
             air[at..at + 4].copy_from_slice(rows);
         }
-        air[0] = [clouds.len() as f32, n as f32, s.timer % 600., 0.];
+        air[0] = [clouds.len() as f32, n as f32, s.timer % 600., coarse];
         if s.arms.spraying {
             let [d, r, u] = s.basis();
             for k in 0..60 {
@@ -693,6 +695,28 @@ struct Flame {
 /// A number of its own for a place, which stays the same while others come and go.
 fn seed(at: Vec3) -> f32 {
     (at.x * 0.731 + at.y * 1.317 + at.z * 0.519).rem_euclid(97.)
+}
+/// Fires next to each other become one large one, unless somebody is close enough to tell.
+fn crowds(all: Vec<Flame>, eye: Vec3, coarse: f32) -> Vec<Flame> {
+    // The more there are, the less one can tell them apart.
+    let near = 100. / (1.5 * coarse).exp2() * (10. / all.len().max(1) as f32).min(1.);
+    let mut out: Vec<(Flame, f32)> = Vec::new();
+    for f in all {
+        let alike = |g: &&mut (Flame, f32)| {
+            let g = &g.0;
+            g.own == f.own && g.pos.distance(f.pos) < 17. && g.seat.dot(f.seat) > 0.6 && g.size < LARGEST && (g.air - f.air).abs() < 0.3
+        };
+        let far = f.pos.distance(eye) > near;
+        match out.iter_mut().filter(|_| far).find(alike) {
+            Some((g, n)) => {
+                g.pos = (g.pos * *n + f.pos) / (*n + 1.);
+                g.size = g.size.hypot(f.size).min(LARGEST);
+                *n += 1.;
+            }
+            None => out.push((f, 1.)),
+        }
+    }
+    out.into_iter().map(|f| f.0).collect()
 }
 /// Fires on every ship.
 fn flames(s: &Sim) -> Vec<Flame> {

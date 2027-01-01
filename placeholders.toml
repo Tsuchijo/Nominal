@@ -114,7 +114,9 @@ weapon_reload = ["hit 900 0 .15 .8", "hiss 1500 .1 .25 .3 at=.1", "hit 640 .55 .
 weapon_empty = ["hit 2100 0 .07 1"]
 charge_set = ["thud 200 0 .15 1", "hit 800 0 .2 .7", "hit 2300 .3 .05 .6", "sin 2000 .5 .12 .8"]
 charge_tick = ["sin 2000 0 .07 1"]
-hit_confirm = ["sin 1700 0 .05 1 de=.015"]
+hit_confirm = ["thud 260 0 .09 1", "hiss 1900>700 0 .07 .6 de=.02", "sin 1500 0 .05 .7 de=.015"]
+hit_armor = ["hit 2700 0 .25 1", "sin 3900 0 .16 .35 de=.05"]
+hit_lost = ["sq 300 0 .13 .7", "sq 190 .17 .28 .8 de=.15"]
 # Engines and power
 engine_start = ["saw 60>240 0 2.3 .4 at=1", "hiss 800>2200 .3 1.9 .4 at=1", "hit 420 1 .2 .7", "hiss 350>130 2.2 .8 1.4 at=.05", "thud 60 2.2 .8 1.6"]
 engine_stop = ["thud 90 0 .4 1", "hiss 300>80 0 1 .9 de=.25", "saw 230>35 .1 2 .4 de=.8"]

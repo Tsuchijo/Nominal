@@ -1,4 +1,5 @@
 use nominal::{
+    hits::Outcome,
     editor::Editor,
     meter::{Draw, BURNERS, KINDS, SPAN},
     items::Offer,
@@ -70,6 +71,14 @@ pub struct Hud {
     pub deals: Vec<Deal>,
     /// Where the crosshair goes, as shares of the picture, if that is not the middle.
     pub aim: Option<[f32; 2]>,
+    /// What became of their shots: where, as shares of the picture, what, and how far along
+    /// its time is, from 0 to 1.
+    pub hits: Vec<([f32; 2], Outcome, f32)>,
+    /// The line that is still being said, and how many of its letters are there. It is as wide
+    /// as all of it from the beginning, so that it stays in its place.
+    pub said: Option<(usize, usize)>,
+    /// Somebody is on the radio, and the line that what they say ends above.
+    pub caller: Option<usize>,
 }
 /// One entry of the contracts board. What it is, who it is for and what it pays have a
 /// column each.
@@ -133,6 +142,9 @@ impl Hud {
             graph: None,
             deals: Vec::new(),
             aim: None,
+            hits: Vec::new(),
+            said: None,
+            caller: None,
         }
     }
     /// All text on the grids, and pictures.
@@ -145,6 +157,16 @@ impl Hud {
         }
         for (k, c) in text.bytes().take(100 - x).enumerate() {
             self.grid[256 + y * 100 + x + k] = c as u32 + color * 256;
+        }
+    }
+    /// Who talks right now, at the lower right.
+    pub fn voices(&mut self, all: &[(u32, String)]) {
+        if self.pause.is_some() {
+            return;
+        }
+        for (k, (style, text)) in all.iter().enumerate() {
+            let text = format!(" {text} ");
+            self.line(98 - text.len(), 50 - 2 * k, *style, &text);
         }
     }
     fn bar(&mut self, name: impl Into<String>, done: f32, left: Option<f32>) {
@@ -303,6 +325,8 @@ pub const KEYS: [Keys; 3] = [
         ("O", "THIRD PERSON"),
         ("U", "FREE CAMERA"),
         ("P", "PICTURE"),
+        ("HOLD Y", "TALK TO CREW"),
+        ("M", "MICROPHONE"),
     ]),
 ];
 fn pause(h: &mut Hud, s: &Sim, notes: &[(u32, String)]) {
@@ -1111,7 +1135,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             " DRIVE  {:8} {}",
             if !grid.live(Device::Propulsion) {
                 "OFF"
-            } else if grid.rows().iter().any(|r| r.starting) {
+            } else if grid.rows().iter().any(|r| r.drive && r.starting) {
                 "STARTING"
             } else if grid.live(Device::Boost) {
                 "BOOST"
@@ -1168,12 +1192,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         } else {
             format!("{:w$} {:10.10} {mw} MW", "", c.label, w = COLUMNS)
         };
+        let started = format!(" {:2.0} % ", (c.up * 100.).min(99.));
         let (style, state) = match (c.live, c.requested) {
             (true, _) => (6, " LIVE "),
             _ if c.broken => (8, "BROKEN"),
             (_, false) => (7, " OFF  "),
             _ if c.fault == Some(Fault::Hot) => (8, " HOT  "),
             _ if c.fault == Some(Fault::Dry) => (8, "NOFUEL"),
+            _ if c.starting => (7, started.as_str()),
             // Nothing is wrong with it, but there is no power.
             _ if grid.tripped || !grid.supply => (7, "NO PWR"),
             _ => (7, " WAIT "),
@@ -1305,6 +1331,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.grid[256] = 2;
         let at = crate::radar::project(s.lens(), turn, s.onlook_aim() - eye).map(place);
         h.aim = Some(at.map_or([-1.; 2], |p| [p.x / 100., p.y / 56.]));
+    }
+    if gun.is_some() || s.guiding().is_some() || s.mode == Mode::Suit {
+        // Where the large screen is, for what cannot be seen on it.
+        let middle = crate::radar::frame(s).filter(|_| s.on_screens()).and_then(|(spot, _)| spot(glam::Vec2::ZERO));
+        for (hit, age) in s.scored() {
+            let at = s.local(hit.at + hit.drift * age);
+            let at = crate::radar::spot(s, at).map(|p| p.0).or(middle).unwrap_or_default();
+            let p = place(at);
+            h.hits.push(([p.x / 100., p.y / 56.], hit.what, age / hit.what.stays()));
+        }
     }
     if s.design.is_some() && !s.on_station_deck() {
         let glass = on_glass(s);
@@ -2251,10 +2287,16 @@ fn radio(h: &mut Hud, s: &Sim) -> bool {
     if s.help || s.paused || s.trip().is_some() || s.mode == Mode::Console(Role::Nav) {
         return false;
     }
-    let all = match (s.caller().zip(s.heard()), s.word()) {
+    // The screens of a desk have more along their lower edge.
+    let low = if s.on_screens() { 40 } else { 46 };
+    h.caller = s.caller().filter(|_| s.chatting().is_none()).map(|_| low);
+    let call = s.caller().zip(s.heard());
+    // They fill up letter by letter.
+    let mut left = if call.is_some() { s.crawled() } else { usize::MAX };
+    let all = match (call, s.word()) {
         (Some((who, (text, _))), _) => {
             let said = wrap(text, 48).into_iter().map(|l| (1, l));
-            std::iter::once((3, format!("RADIO   /   {who}"))).chain(said).collect()
+            std::iter::once((3, format!("RADIO   /   {who}"))).chain(said).collect::<Vec<_>>()
         }
         // How something ended.
         (_, Some(w)) => {
@@ -2268,13 +2310,25 @@ fn radio(h: &mut Hud, s: &Sim) -> bool {
     // Above whatever is said face to face, and otherwise above the keys.
     let end = match s.chatting() {
         Some((_, text, answers)) => 48usize.saturating_sub(2 * (1 + wrap(text, 60).len() + answers.len())),
-        // The screens of a desk have more along their lower edge.
-        None if s.on_screens() => 40,
-        None => 46,
+        None => low,
     };
     let top = end.saturating_sub(2 * all.len());
     for (k, (style, text)) in all.iter().enumerate() {
-        h.center(top + 2 * k, *style, &format!(" {text} "));
+        let row = top + 2 * k;
+        if k == 0 || left >= text.len() {
+            h.center(row, *style, &format!(" {text} "));
+        } else {
+            match crate::styles::styled() {
+                true => h.center(row, *style, &format!(" {text} ")),
+                false => h.center(row, *style, &format!(" {:1$} ", &text[..left], text.len())),
+            }
+            h.said = Some((row, left));
+            break;
+        }
+        if k > 0 {
+            left -= text.len();
+            left = left.saturating_sub(1);
+        }
     }
     true
 }
@@ -2951,7 +3005,7 @@ fn engine(h: &mut Hud, s: &Sim, mut row: usize) {
     let on = grid.live(Device::Propulsion);
     let state = match on {
         false => "OFF",
-        _ if grid.rows().iter().any(|r| r.starting) => "STARTING",
+        _ if grid.rows().iter().any(|r| r.drive && r.starting) => "STARTING",
         _ if grid.live(Device::Boost) => "OVERDRIVE",
         _ => "ONLINE",
     };
@@ -3159,7 +3213,7 @@ fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
     let grid = &s.ship;
     let (style, drive) = match grid.live(Device::Propulsion) {
         false => (2, "OFF"),
-        _ if grid.rows().iter().any(|r| r.starting) => (2, "STARTING"),
+        _ if grid.rows().iter().any(|r| r.drive && r.starting) => (2, "STARTING"),
         _ if grid.live(Device::Boost) => (1, "BOOST"),
         _ => (1, "ONLINE"),
     };
@@ -3180,6 +3234,7 @@ fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
         let hot = s.coolant;
         let text = format!("COOLANT {hot:.0} C");
         h.glass(s, [-edge, 0.84], style(hot > 90.), text, |k| Kind::Gauge(hot / 120., k));
+        h.glass(s, [-edge, 0.45], 1, format!("HEAT SEEN FROM {:.0} M", (s.glow() * 0.1).round() * 10.), left);
         if let Some((name, t)) = s.ship.hottest().filter(|p| p.1 > 85.) {
             h.glass(s, [-edge, 0.58], 2, format!("{name}  {t:.0} C"), left);
         }
@@ -3195,7 +3250,7 @@ fn track(h: &mut Hud, s: &Sim) {
     }
     let name = s.other_name();
     // The one that was picked first.
-    let rest = s.others().filter(|v| v.slot != o.slot);
+    let rest = s.others().filter(|v| v.slot != o.slot && s.shows(v));
     for v in std::iter::once(o).chain(rest) {
         let locked = s.lock == Some(nominal::track::Target::Ship(v.slot));
         let style = if s.friendly(v.slot) { 4 } else { 2 };
@@ -3208,14 +3263,24 @@ fn track(h: &mut Hud, s: &Sim) {
         h.center(46, 2, &format!(" {}   {gone:.0} M   TURN AROUND ", s.name));
     }
     if s.mode == Mode::Console(Role::Weapons) {
+        // Only a system sensor can tell what runs over there.
+        let mut text = format!(" {name} ");
+        let knows = s.knows_power() || o.derelict;
+        for (part, up) in o.vital().into_iter().filter(|_| knows) {
+            text += &format!("  {part} {} ", if up { "UP" } else { "DOWN" });
+        }
         // Under the large screen, or in the corner without one.
-        let (mut x, y) = if s.on_screens() { (32, 46) } else { (2, 7) };
-        h.line(x, y, 4, &format!(" {name} "));
-        x += name.len() + 3;
-        for (name, up) in o.vital() {
-            let text = format!(" {name} {} ", if up { "UP" } else { "DOWN" });
-            h.line(x, y, if up { 2 } else { 3 }, &text);
-            x += text.len() + 1;
+        match s.on_screens() {
+            true => h.center(46, 2, &text),
+            false => h.line(2, 7, 2, &text),
+        }
+        // What whoever is at the sensors wants to be hit.
+        let down = s.sight().map_or(glam::Vec3::NEG_Y, |v| v.1 * glam::Vec3::NEG_Y);
+        for m in s.painted().into_iter().filter(|m| m.picked && s.on_screens()) {
+            if let Some((p, _)) = crate::radar::spot(s, m.at + down * (m.size + 12.)) {
+                let text = format!("{}  {}", m.name, m.power.name());
+                h.tags.push(Tag { at: place(p), style: 2, text, kind: Kind::Hoop });
+            }
         }
         let guards = s.guards().len();
         if s.on_screens() && s.defense_sensor() && s.read() {

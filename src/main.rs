@@ -20,8 +20,10 @@ mod diagnostics;
 mod graffiti;
 mod heavens;
 mod hud;
+mod mic;
 mod mixer;
 mod placeholder;
+mod portrait;
 mod outline;
 mod pace;
 mod paint;
@@ -46,6 +48,10 @@ struct Game {
     overlay: bool,
     /// Whether the visor points out leaks.
     leak_vision: bool,
+    /// How far the mouth of the friend is open, while they talk to this player.
+    spoken: Option<f32>,
+    /// Who of the crew talks right now, and over what.
+    voices: Vec<(u32, String)>,
     /// Present while the shipyard is open. `sim` then holds the preview.
     yard: Option<Editor>,
     /// The next preview, while another thread is at work on it.
@@ -697,6 +703,7 @@ impl Game {
             g.says = says;
             let open = match () {
                 _ if limp => 0.12,
+                _ if f.is_none() && s.mate.as_ref().is_some_and(|f| f.id == m.id) && self.spoken.is_some() => self.spoken.unwrap_or(0.),
                 _ if says.is_some() && g.since < 3.5 => figure::speak(g.time),
                 _ if mood < 0. => 0.7,
                 _ if mood > 0. => 0.25,
@@ -2128,6 +2135,8 @@ fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> 
         sim,
         overlay: true,
         leak_vision: true,
+        spoken: None,
+        voices: Vec::new(),
         beyond: Default::default(),
         yard: None,
         build: None,
@@ -3823,9 +3832,10 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
     if s.slot != 0 {
         s.board();
     }
-    if view == "nav-call" {
+    let call = matches!(view, "nav-call" | "nav-talk");
+    if call {
         workshop::work();
-        *s = Sim::scenario(design, 7, "real_distress", None, false).expect("a scenario");
+        *s = Sim::scenario(design, 7, part.unwrap_or("real_distress"), None, false).expect("a scenario");
     }
     if view == "nav-goals" {
         *s = Sim::scenario(design, 7, "guild_rush", None, false).expect("a scenario");
@@ -3866,7 +3876,11 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
             run.systems[run.here].seen = true;
         }
     }
-    hold(s, if matches!(view, "nav-call" | "nav-goals") { 700 } else { 5 });
+    hold(s, if call || view == "nav-goals" { 700 } else { 5 });
+    if view == "nav-talk" {
+        s.answer_call(0);
+        hold(s, 80);
+    }
     let page = match view {
         "nav-sector" | "nav-star" | "nav-glass-sector" => Page::Sector,
         "nav-life" | "nav-room" => Page::Life,

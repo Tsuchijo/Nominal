@@ -1,5 +1,6 @@
 //! Window events translate to pilot inputs. No game rules in the window loop.
 use super::*;
+use crate::mic::Mic;
 use crate::record::{Record, Work};
 use nominal::{
     coop::{Action, Frame, BUSY},
@@ -80,6 +81,9 @@ pub fn launch(width: Option<u32>, lobby: Option<Option<String>>, ready: bool, op
         eager: ready,
         record: Record::default(),
         ears: crate::ears::Ears::new(),
+        mic: Mic::new(),
+        talks: false,
+        mouth: 0.,
         hidden: false,
         command: false,
     };
@@ -153,6 +157,10 @@ struct Client {
     eager: bool,
     record: Record,
     ears: crate::ears::Ears,
+    mic: Mic,
+    /// The key for that is down, and how loud the friend was last.
+    talks: bool,
+    mouth: f32,
     /// The window is covered or minimized, and Command is held.
     hidden: bool,
     command: bool,
@@ -420,9 +428,50 @@ impl Client {
             self.say(why);
         }
     }
+    /// What both players say to each other.
+    fn voices(&mut self) {
+        let Some((_, app)) = &mut self.session else { return };
+        let mut game = app.world_mut().resource_mut::<Game>();
+        let shift = self.net.as_ref().is_some_and(Net::playing);
+        let crew = &self.shelf.as_ref().filter(|s| s.mate.is_some()).unwrap_or(&game.sim).crew;
+        let able = !crew.lost && !crew.health.out();
+        let packets = self.mic.step(able, shift, self.talks);
+        game.spoken = None;
+        game.voices.clear();
+        let Some(net) = self.net.as_mut().filter(|_| shift) else { return };
+        packets.iter().for_each(|p| net.say(p));
+        if let Some(why) = self.mic.trouble() {
+            game.sim.notify(why);
+        }
+        for samples in net.said() {
+            let loud = (samples.iter().map(|x| x * x).sum::<f32>() / samples.len() as f32).sqrt();
+            self.mouth += ((loud * 3.5).min(0.5) - self.mouth) * 0.5;
+            self.ears.said(samples);
+        }
+        let how = |on_air: bool, suited: bool| match (on_air, suited) {
+            (false, _) => "IN THE ROOM",
+            (true, true) => "RADIO",
+            (true, false) => "SHIP SPEAKERS",
+        };
+        let heard = self.ears.talking();
+        if let Some(on_air) = heard {
+            game.spoken = Some(self.mouth);
+            if on_air {
+                let way = how(true, game.sim.crew.suited || game.sim.synth());
+                game.voices.push((3, format!("YOUR FRIEND   /   {way}")));
+            }
+        }
+        if self.mic.talking() {
+            let m = game.sim.mate.as_ref();
+            let suited = m.is_some_and(|m| m.crew.suited || m.look.is_some_and(|l| l.synth()));
+            let way = how(self.ears.apart(), suited);
+            game.voices.push((4, format!("YOU ARE TALKING   /   {way}")));
+        }
+    }
     /// Keep up with the clock and the network, and draw a picture if anyone can see.
     fn frame(&mut self) {
         self.network();
+        self.voices();
         if let Some(n) = self.net.as_ref().filter(|n| n.playing()) {
             self.record.crew(n.clock(), n.behind(), self.hidden);
         }
@@ -1181,6 +1230,18 @@ impl ApplicationHandler for Client {
                 }
             }
         }
+        // These work at every desk.
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event {
+            if key.physical_key == PhysicalKey::Code(K::KeyY) {
+                self.talks = key.state.is_pressed() && self.grab;
+                return;
+            }
+            if key.physical_key == PhysicalKey::Code(K::KeyM) && key.state.is_pressed() && !key.repeat && self.grab {
+                self.mic.change();
+                game.sim.notify(format!("VOICE   /   {}", self.mic.when.name()));
+                return;
+            }
+        }
         if self.grab && chart::open(&game.sim) {
             let Game { nav, sim, .. } = &mut *game;
             match &event {
@@ -1217,6 +1278,7 @@ impl ApplicationHandler for Client {
             WindowEvent::CloseRequested => e.exit(),
             WindowEvent::Focused(false) => {
                 self.keys.clear();
+                self.talks = false;
                 self.turn = [0.; 2];
                 self.grab = false;
                 self.held = false;

@@ -6,21 +6,24 @@
 use crate::{
     heavens::{self, Ghost, Scene, SMALL},
     paint::{rgb, Align, Face, Painter},
+    portrait,
     quads::{Box2, Canvas, Rgba},
 };
 use glam::{Quat, Vec3};
 use nominal::{
     coop::Action,
     encounter::Vessel,
+    figure,
     journey::{Chart, Kind, Stop},
     life::Supply,
     objectives,
     scan::Pick,
     sensors::{wrap, Key, Page, PAGES},
-    ship::Role,
+    ship::{Power, Role},
     sim::{Mode, Sim, SCOPE as LENS},
     space::{Dice, Planet},
     track::{Blip, Target},
+    wardrobe::Look,
 };
 use std::{f32::consts::TAU, time::Instant};
 const TEXT: Rgba = rgb(0xFFC062, 1.);
@@ -951,6 +954,8 @@ impl Painter {
         if !own {
             let name = PAGES[page as usize].1;
             c.text(&mut self.fonts, Face::Head, name, 13. * u, c.w - left, 30. * u, Align::Right, DIM);
+            // Smaller, as letters are large there.
+            self.radio(c, nav, s, [left, y], u * 0.66, None);
             return;
         }
         // Pages.
@@ -971,7 +976,7 @@ impl Painter {
             nav.buttons.push((b, "", Do::Press(Key::Page(*p))));
             x += w + 2. * u;
         }
-        y = self.radio(c, nav, s, [left, y], u, own);
+        y = self.radio(c, nav, s, [left, y], u, own.then_some(a.time));
         self.word(c, s, [left, y], u);
         let back = nav.close.is_some() || page == Page::System && nav.system.is_some();
         let mut all = vec![("CLICK", "Select"), ("DRAG", "Orbit"), ("WHEEL", "Zoom")];
@@ -991,10 +996,10 @@ impl Painter {
     fn word(&mut self, c: &mut Canvas, s: &Sim, [x, y]: [f32; 2], u: f32) {
         let Some(w) = s.word() else { return };
         let ink = if w.won { ON } else { BAD };
-        let mut lines: Vec<(String, Rgba)> = wrap(&w.text, 48).into_iter().map(|l| (l, TEXT)).collect();
-        lines.extend(w.had.iter().flat_map(|t| wrap(t, 48)).map(|l| (l, DIM)));
+        let mut lines: Vec<(String, Rgba)> = wrap(&w.text, 58).into_iter().map(|l| (l, TEXT)).collect();
+        lines.extend(w.had.iter().flat_map(|t| wrap(t, 58)).map(|l| (l, DIM)));
         let h = (48. + lines.len() as f32 * 22.) * u;
-        c.rect(Box2 { x, y, w: 400. * u, h }, 0., PLATE);
+        c.rect(Box2 { x, y, w: 490. * u, h }, 0., PLATE);
         c.rect(Box2 { x, y, w: 4. * u, h }, 0., ink);
         let x = x + 18. * u;
         c.text(&mut self.fonts, Face::Head, &w.head(), 13. * u, x, y + 24. * u, Align::Left, ink);
@@ -1004,8 +1009,11 @@ impl Painter {
     }
     /// Only there while there is a call. The answers are for whoever sits here. Gives where
     /// it ends.
-    fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32, own: bool) -> f32 {
+    fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32, time: Option<f32>) -> f32 {
+        let call = s.call().filter(|c| c.open);
+        let taken = self.line.hear(call.map(|c| c.uid), s.timer);
         let Some(who) = s.caller() else { return y };
+        let own = time.is_some();
         let (text, acts): (String, Vec<(&'static str, String)>) = match s.heard() {
             Some((text, all)) => {
                 let keys = ["1", "2", "3", "4", "5", "6"];
@@ -1013,21 +1021,48 @@ impl Painter {
             }
             None => (String::new(), vec![("C", "Answer".into())]),
         };
-        let (px, w) = (16. * u, 400. * u);
-        let lines = wrap(&text, 48);
+        let (px, w) = (16. * u, 490. * u);
+        let [wide, high] = portrait::SIZE.map(|n| n * u);
+        let (side, lines) = (x + 14. * u + wide + 16. * u, wrap(&text, 30));
         let acts: Vec<_> = acts.into_iter().filter(|_| own).map(|(k, a)| (k, wrap(&a, 42))).collect();
         let tall: f32 = acts.iter().map(|a| 12. + 21. * a.1.len() as f32 + 4.).sum();
-        let h = (46. + lines.len() as f32 * 22. + if lines.is_empty() { 0. } else { 8. } + tall + 8.) * u;
+        let top = ((46. + lines.len() as f32 * 22.) * u).max(high + 24. * u);
+        let h = top + (tall + 8.) * u;
         c.rect(Box2 { x, y, w, h }, 0., PLATE);
         c.rect(Box2 { x, y, w: 4. * u, h }, 0., ON);
+        // Whoever it is, with their mouth moving for as long as they speak. On the glass, which
+        // costs more to draw again, they only move meanwhile.
+        let long = portrait::aloud(&text);
+        let said = call.map_or(0., |c| c.said);
+        let face = portrait::Face {
+            look: Look::npc(Some(who), 0, 0),
+            time: time.unwrap_or(said.min(long)),
+            open: if said > 0. && said < long { figure::speak(said) } else { 0. },
+            mood: if s.pleading() { -0.6 } else { 0. },
+            shown: taken.map(|t| t / 0.7),
+            power: 1.,
+        };
+        let at = [x + 14. * u, y + 12. * u];
+        let b = Box2 { x: at[0], y: at[1], w: wide, h: high };
+        c.rect(b, 0., faint(PICK, 0.045));
+        c.rect(Box2 { y: b.y + b.h - 2. * u, h: 2. * u, ..b }, 0., faint(PICK, 0.8));
+        face.draw(c, at, u, PICK);
         let mut row = y + 24. * u;
-        c.text(&mut self.fonts, Face::Head, who, 13. * u, x + 18. * u, row, Align::Left, ON);
+        c.text(&mut self.fonts, Face::Head, who, 13. * u, side, row, Align::Left, ON);
         row += 28. * u;
+        // It comes up letter by letter, with a block of light at its end.
+        let mut left = s.crawled();
         for l in &lines {
-            c.text(&mut self.fonts, Face::Clean, l, px, x + 18. * u, row, Align::Left, TEXT);
+            let part = l.get(..left).unwrap_or(l);
+            let wide = c.text(&mut self.fonts, Face::Clean, part, px, side, row, Align::Left, TEXT);
+            if left <= l.len() {
+                c.rect(Box2 { x: side + wide + 2. * u, y: row - 6.5 * u, w: 8. * u, h: 13. * u }, 0., PICK);
+                break;
+            }
+            left -= l.len() + 1;
             row += 22. * u;
         }
-        row += if lines.is_empty() { -8. } else { 0. } * u;
+        row = y + top + 6. * u;
         let mouse = nav.at();
         for (n, (k, lines)) in acts.iter().enumerate() {
             let b = Box2 { x: x + 14. * u, y: row - 6. * u, w: w - 26. * u, h: (12. + 21. * lines.len() as f32) * u };
@@ -1237,6 +1272,9 @@ impl Sheet<'_> {
         for r in [250., 500., 1000., 2000.] {
             v.ring(c, Vec3::ZERO, [Vec3::X * r, Vec3::Z * r], 96, 1.1 * u, |_, _| faint(LINE, 0.3));
         }
+        // How far off this ship can be seen.
+        let r = s.glow();
+        v.ring(c, Vec3::ZERO, [Vec3::X * r, Vec3::Z * r], 96, 1.8 * u, |_, _| faint(BAD, 0.55));
         let all: Vec<Blip> = if s.sensing() { s.contacts() } else { Vec::new() };
         for b in &all {
             let at = b.pos - s.flight.pos;
@@ -1272,6 +1310,7 @@ impl Sheet<'_> {
         match nav.pick {
             Some(Item::Own) => {
                 card.title = s.name.into();
+                card.facts.push((format!("Seen from {}", metres(s.glow())), TEXT));
                 if !s.known() {
                     let sure = s.unsure(Key::TakeOver);
                     card.acts.push(("ENTER", if sure { "Press again" } else { "Take over the doors" }.into(), Do::Press(Key::TakeOver)));
@@ -1284,6 +1323,14 @@ impl Sheet<'_> {
                 let locked = s.lock == Some(t);
                 card.acts.push(("ENTER", if locked { "Unlock" } else { "Lock on" }.into(), Do::Press(Key::Lock(t))));
                 if let Target::Ship(n) = t {
+                    if let Some(o) = s.vessel(n).filter(|o| !o.derelict) {
+                        let heat = match o.glow() {
+                            g if g < 300. => "Running cold",
+                            g if g < 700. => "Running warm",
+                            _ => "Running hot",
+                        };
+                        card.facts.push((heat.into(), TEXT));
+                    }
                     card.acts.push(("I", "Scan the hull".into(), Do::Press(Key::Scan(Some(n)))));
                 }
             }
@@ -1350,6 +1397,17 @@ impl Sheet<'_> {
                         true => ("Broken".into(), BAD),
                         false => (money(p.price), TEXT),
                     });
+                    if let Pick::Part(pod) = p.pick {
+                        if let Some(power) = o.ship.power_of(pod).filter(|_| s.knows_power()) {
+                            let name = power.name();
+                            let text = format!("{}{}", &name[..1], name[1..].to_lowercase());
+                            now.facts.push((text, if power == Power::On { BAD } else { DIM }));
+                        }
+                        if let Some(m) = s.painted().iter().find(|m| m.pod == pod) {
+                            let text = if m.picked { "Take the mark off" } else { "Mark for the guns" };
+                            now.acts.push(("ENTER", text.into(), Do::Press(Key::Mark(pod))));
+                        }
+                    }
                     card = Some(now);
                 }
             }
@@ -1464,12 +1522,13 @@ impl Glass {
     /// Those that look different now. They are looked at a few times a second.
     /// `glass` is whether that of the station is among them.
     pub fn fresh(&mut self, p: &mut Painter, s: &Sim, glass: bool) -> Vec<(usize, Canvas, Scene)> {
-        const EVERY: f32 = 0.25;
+        // More often while words come up.
+        let every = if s.crawling() { 0.08 } else { 0.25 };
         if !glass {
             // Something else is drawn there meanwhile.
             self.old.remove(&4);
         }
-        if self.last.is_some_and(|t| t.elapsed().as_secs_f32() < EVERY) {
+        if self.last.is_some_and(|t| t.elapsed().as_secs_f32() < every) {
             return Vec::new();
         }
         self.last = Some(Instant::now());

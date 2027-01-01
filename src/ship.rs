@@ -135,7 +135,44 @@ pub struct Circuit {
     pub row: usize,
     pub mw: f32,
     pub requested: bool,
+    /// It gets power, and how far it has got with starting, 0 to 1. Only then it is live.
+    pub fed: bool,
+    pub up: f32,
     pub live: bool,
+}
+/// Whether something on a ship runs.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Power {
+    On,
+    /// How far it has got with starting.
+    Starting(f32),
+    Off,
+    Broken,
+}
+impl Power {
+    pub fn name(self) -> &'static str {
+        match self {
+            Power::On => "ONLINE",
+            Power::Starting(_) => "STARTING",
+            Power::Off => "OFFLINE",
+            Power::Broken => "BROKEN",
+        }
+    }
+}
+impl Device {
+    /// Seconds from the switch until it works. Engines have START.
+    pub fn boot(self) -> f32 {
+        match self {
+            Device::Light(_) | Device::Floodlight | Device::Radiator | Device::Propulsion | Device::Boost => 0.,
+            Device::Rail | Device::Beam => 12.,
+            Device::Pulse => 10.,
+            Device::Cannon | Device::Tube => 8.,
+            Device::Chain | Device::PointDefense => 6.,
+            Device::LifeSupport => 5.,
+            Device::Guidance | Device::Crafter | Device::Refinery | Device::Medbay => 4.,
+            Device::Rcs | Device::Evaporator | Device::Arm | Device::Drones | Device::Bots => 3.,
+        }
+    }
 }
 /// Longest name of a circuit that fits on the screen next to its switch.
 pub const NAME: usize = 10;
@@ -344,6 +381,8 @@ pub struct Ship {
     pub tiles: Vec<u16>,
     /// Emergency light of each tile that has one: its place in `tiles` and a cell.
     pub beacons: Vec<(usize, IVec3)>,
+    /// The loudspeaker beside each of them: a cell of it, and what that is made of.
+    pub speakers: Vec<(IVec3, u8)>,
     /// The grilles under the air pipes, by pod and the middle of each.
     pub vents: Vec<(usize, IVec3)>,
     /// The camera in each room, for the sensor station.
@@ -446,7 +485,7 @@ impl PodSpec {
 /// Screen cells showing what a camera sees on the other side of the armor.
 pub const FEED: u8 = 28;
 /// Seconds that an engine takes to start, and to go cold again without power.
-pub const START: f32 = 3.;
+pub const START: f32 = 8.;
 const COLD: f32 = 6.;
 /// Seconds its generator takes to follow the throttle.
 const SPIN: f32 = 0.8;
@@ -570,8 +609,9 @@ pub struct Row {
     pub drive: bool,
     /// What the engines on it feed into the trunk.
     pub gives: f32,
-    /// An engine on it is still starting.
+    /// Something on it is still starting, and how far that has got.
     pub starting: bool,
+    pub up: f32,
     /// Everything on it is wrecked or cut off from the trunk.
     pub broken: bool,
     /// Something on it has shut down.
@@ -655,6 +695,8 @@ impl Ship {
                 label,
                 mw,
                 requested,
+                fed: false,
+                up: requested as u8 as f32,
                 live: false,
             })
         };
@@ -733,6 +775,7 @@ impl Ship {
         Self {
             tiles: Vec::new(),
             beacons: Vec::new(),
+            speakers: Vec::new(),
             vents: Vec::new(),
             eyes: Vec::new(),
             seams,
@@ -760,6 +803,7 @@ impl Ship {
                     drive: matches!(c.device, Device::Propulsion | Device::Boost),
                     gives: 0.,
                     starting: false,
+                    up: 1.,
                     broken: true,
                     fault: None,
                     kind: c.device.kind(),
@@ -778,12 +822,38 @@ impl Ship {
             if c.device == Device::Propulsion && c.live {
                 let engine = self.pods.iter().find(|p| p.spec.id == c.pod);
                 r.gives += engine.map_or(0., |p| p.spin * p.stats.get(Stat::Power));
-                r.starting |= engine.is_some_and(|p| !p.lit);
+                if let Some(p) = engine.filter(|p| !p.lit) {
+                    (r.starting, r.up) = (true, r.up.min(p.start));
+                }
+            }
+            if c.fed && !c.live {
+                (r.starting, r.up) = (true, r.up.min(c.up));
             }
             r.live |= c.live;
             r.requested |= c.requested;
         }
         out
+    }
+    /// Whether a part of it runs. None if there is nothing about it to switch.
+    pub fn power_of(&self, pod: usize) -> Option<Power> {
+        let p = &self.pods[pod];
+        let broken = p.wrecked || !p.terminal;
+        if p.system == System::Reactor {
+            return Some(match p.running() {
+                _ if p.wrecked => Power::Broken,
+                true if !self.tripped => Power::On,
+                _ => Power::Off,
+            });
+        }
+        let own = |c: &&Circuit| c.pod == p.spec.id && !matches!(c.device, Device::Light(_) | Device::Boost);
+        let c = self.circuits.iter().find(own)?;
+        Some(match c.fed {
+            _ if broken => Power::Broken,
+            false => Power::Off,
+            _ if p.system == System::Engine && !p.lit => Power::Starting(p.start),
+            _ if !c.live => Power::Starting(c.up),
+            _ => Power::On,
+        })
     }
     /// The panels of all reactors. They share out the circuits by how many they have
     /// places for, so all of them have some left.
@@ -849,6 +919,16 @@ impl Ship {
             None => self.pods.iter().any(|q| q.plated(cell)),
         };
         plain * if plated { PLATE } else { 1. }
+    }
+    /// Whether armor covers `p`, of its own or that of a room.
+    pub fn armored(&self, p: Vec3) -> bool {
+        let cell = p.floor().as_ivec3();
+        let made = |i: usize| self.pods[i].kind.contains("ARMOR");
+        match (self.gear_at(cell), self.tile_pod(p)) {
+            (Some(i), _) => made(i),
+            (None, Some(i)) => made(i) || self.pods[i].plated(cell),
+            (None, None) => self.pods.iter().any(|q| q.plated(cell)),
+        }
     }
     /// Whether a room's screens show anything. They need its console and power.
     pub fn picture(&self, pod: usize) -> bool {
@@ -1076,14 +1156,22 @@ impl Ship {
                     _ => p.terminal,
                 } && (p.fault.is_none() || matches!(c.device, Device::Light(_)));
                 // A tripped main breaker isolates high-draw drive loads until a manual reset.
-                c.live = c.requested
+                c.fed = c.requested
                     && allowed
                     && budget >= c.mw
                     && !(self.tripped && matches!(c.device, Device::Propulsion | Device::Boost));
+                let boot = c.device.boot();
+                c.up = match c.fed {
+                    _ if boot == 0. => c.fed as u8 as f32,
+                    true => (c.up + dt / boot).min(1.),
+                    // A short gap does not take all of it.
+                    false => (c.up - dt / COLD).max(0.),
+                };
+                c.live = c.fed && c.up >= 1.;
                 if c.device == Device::Propulsion {
                     drive_live = c.live;
                 }
-                if local && c.live {
+                if local && c.fed {
                     budget -= c.mw;
                     p.net -= c.mw;
                 }

@@ -24,11 +24,13 @@ pub(crate) enum Kind {
     End,
     /// The host's controls for a tick, and which of the guest's go with them.
     Turn,
+    /// A little of what somebody says. See voice.rs.
+    Voice,
 }
 impl Kind {
     fn read(n: u8) -> Option<Self> {
         use Kind::*;
-        [Hello, Ping, Pong, Ready, Start, Frame, Check, End, Turn]
+        [Hello, Ping, Pong, Ready, Start, Frame, Check, End, Turn, Voice]
             .into_iter()
             .find(|k| *k as u8 == n)
     }

@@ -281,7 +281,8 @@ impl Sim {
     /// Tonnes of an ore that the crew has with them or has brought to the station they are
     /// at, and the most of that in one piece.
     pub fn ore_in_hand(&self, k: usize) -> (f32, f32) {
-        let all = self.secured().into_iter().chain(self.offered());
+        // What is stuck in a machine cannot be handed over.
+        let all = self.secured(false).into_iter().chain(self.offered());
         let sum = all.map(|w| w.metals[k]).fold(0., |a, b| a + b);
         let one = self.brought(k).first().map_or(0., |b| b.0);
         (sum, one)

@@ -158,6 +158,7 @@ as soon as it is said. An option can have `to` (the next talk), `if` and `do`. W
 | `{ after = 10 }` | the stage began so many seconds ago. Trips do not count |
 | `{ at = "site" }` | the crew's ship is there |
 | `"docked"` | it is in its berth at the station |
+| `"disarmed"` | no gun on the crew's ship has power, not even to start. Point defense does not count |
 | `{ near = 150 }`, `{ far = 400 }` | the nearest ship is that close, or no ship is closer than that, in metres |
 | `{ near = { ship = "site", m = 150 } }` | the same for one ship |
 | `{ unanswered = 40 }` | a call has been ringing for so long |

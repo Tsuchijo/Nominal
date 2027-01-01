@@ -1,4 +1,5 @@
-//! Emergency lights, one in every tile that people can enter, and the power ports
+//! Emergency lights, one in every tile that people can enter, the loudspeakers beside them,
+//! and the power ports
 //! that can be put on inner walls. The lights run on cells of their own, so they work in a dead
 //! ship until they are shot away.
 use crate::{
@@ -6,9 +7,11 @@ use crate::{
     modules::System,
     sim::{Mode, Sim},
 };
-use glam::IVec3;
+use glam::{IVec3, Vec3};
 /// Material of the lights.
 pub const LAMP: u8 = 12;
+/// And of the loudspeakers.
+pub const GRILLE: u8 = 4;
 /// Arm's length to a port, in cells.
 const REACH: f32 = 60.;
 impl Sim {
@@ -39,6 +42,12 @@ impl Sim {
         };
         let all = self.ship.beacons.iter().filter(|b| lit(b));
         all.map(|b| b.0).collect()
+    }
+    /// Loudspeakers of the ship in front that still work, in its cells. They have the same
+    /// cells as the lights, so they go on without power.
+    pub fn speakers(&self) -> impl Iterator<Item = Vec3> + '_ {
+        let whole = |s: &&(IVec3, u8)| !self.derelict && self.hull.get(s.0) == s.1;
+        self.ship.speakers.iter().filter(whole).map(|s| s.0.as_vec3() + 0.5)
     }
     /// Power port under the crosshair, within reach.
     pub fn aimed_socket(&self) -> Option<usize> {

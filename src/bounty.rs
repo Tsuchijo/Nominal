@@ -148,6 +148,7 @@ impl Sim {
         b.flight.attitude = Quat::from_rotation_y(2.6);
         b.lock_up(crate::auth::Side::Hostile);
         b.hoard(gold);
+        b.lurk();
         for kind in self.keepsakes_of(name) {
             b.stash(kind);
         }
@@ -257,7 +258,7 @@ impl Sim {
         if self.ship_in(slot).is_none() || self.stony(slot) {
             return false;
         }
-        let (armed, hopeless) = self.aboard(slot, |s| (s.armed(), s.hopeless()));
+        let (armed, hopeless) = self.aboard(slot, |s| (s.armed() || s.nav.dark, s.hopeless()));
         let hopeless = hopeless || self.crippled(slot);
         if armed && !self.crippled(slot) {
             let quiet = fight.quiet;

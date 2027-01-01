@@ -17,6 +17,8 @@ const LOOK: f32 = 0.22;
 const OFFER: u32 = u32::MAX;
 const PLEA: &str = "Cease fire! Our guns are dead and we are done. Let us live and the ship is yours.";
 const TERMS: [&str; 2] = ["WE ACCEPT YOUR SURRENDER", "NO. FIGHT ON"];
+/// Letters a second that come up of what is said on the radio.
+const CRAWL: f32 = 75.;
 /// Somebody that a crew member is talking to.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Chat {
@@ -78,13 +80,25 @@ impl Sim {
     pub(crate) fn offering(&self, slot: usize) -> bool {
         self.call().is_some_and(|c| c.uid == OFFER && c.talk == slot)
     }
+    /// How many letters of that are there so far.
+    pub fn crawled(&self) -> usize {
+        self.call().filter(|c| c.open).map_or(0, |c| (c.said * CRAWL) as usize)
+    }
+    /// Whether more of them are still to come.
+    pub fn crawling(&self) -> bool {
+        self.heard().is_some_and(|(text, _)| self.crawled() < text.len())
+    }
+    /// Whether it is a crew that wants to surrender.
+    pub fn pleading(&self) -> bool {
+        self.call().is_some_and(|c| c.uid == OFFER)
+    }
     /// They ask, unless somebody else is on the radio. Returns for how many seconds they
     /// have waited.
     pub(crate) fn offer_surrender(&mut self, slot: usize) -> f32 {
         if let Some(c) = self.call() {
             return if self.offering(slot) { c.age } else { 0. };
         }
-        self.tale().call = Some(Call { uid: OFFER, talk: slot, open: false, age: 0. });
+        self.tale().call = Some(Call { uid: OFFER, talk: slot, open: false, age: 0., said: 0. });
         let who = self.caller().unwrap_or("THE ENEMY");
         self.each_crew(|s| {
             s.notify(format!("{who} WANTS TO SURRENDER   /   ANSWER AT THE SENSOR STATION"));
@@ -107,6 +121,7 @@ impl Sim {
             talk,
             open,
             age: 0.,
+            said: 0.,
         });
         if open {
             self.say(uid, talk);
@@ -139,7 +154,8 @@ impl Sim {
             if n > 0 {
                 return;
             }
-            self.tale().call.as_mut().unwrap().open = true;
+            let call = self.tale().call.as_mut().unwrap();
+            (call.open, call.said) = (true, 0.);
             if c.uid == OFFER {
                 return;
             }
@@ -166,7 +182,7 @@ impl Sim {
         match next {
             Some(talk) => {
                 let call = self.tale().call.as_mut().unwrap();
-                (call.talk, call.age) = (talk, 0.);
+                (call.talk, call.age, call.said) = (talk, 0., 0.);
                 self.say(c.uid, talk);
             }
             None => self.tale().call = None,
@@ -270,6 +286,7 @@ impl Sim {
     pub(crate) fn step_talk(&mut self) {
         if let Some(c) = &mut self.tale().call {
             c.age += DT;
+            c.said += DT;
         }
         let gone = self.call().is_some_and(|c| match c.uid {
             OFFER => self.vessel(c.talk).is_none() && self.slot != c.talk,

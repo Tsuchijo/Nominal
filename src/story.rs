@@ -153,6 +153,8 @@ pub struct Call {
     pub open: bool,
     /// Seconds that it has been ringing.
     pub age: f32,
+    /// Seconds since they began to say this, or since it was answered.
+    pub said: f32,
 }
 #[derive(Default)]
 pub struct Story {
@@ -593,6 +595,9 @@ impl Sim {
             b.lock_up(crate::auth::Side::Hostile);
         }
         b.hoard(place.gold);
+        if place.side == Stance::Hostile && place.state == State::Running {
+            b.lurk();
+        }
         let mut kinds: Vec<usize> = place
             .items
             .iter()
@@ -685,6 +690,7 @@ impl Sim {
             self.truce = DRAW;
         }
         self.pick_fight(slot, place.bounty);
+        self.aboard(slot, |s| s.notice());
         self.errand_mut(slot).unwrap().fly = Fly::Hold;
         let story = self.tale();
         if story.call.is_some_and(|c| c.uid == e.uid) {
@@ -885,6 +891,7 @@ impl Sim {
         match c {
             Cond::At(id) => arrived && self.is_at(uid, site(id)),
             Cond::Docked => job.place == Place::Station && job.dock == Dock::Held,
+            Cond::Disarmed => self.vessel(0).map_or(&self.ship, |o| &o.ship).disarmed(),
             Cond::After(s) => t.time >= *s,
             Cond::Near(r) => range(r.parts().0).is_some_and(|m| m <= r.parts().1),
             Cond::Far(r) => range(r.parts().0).is_some_and(|m| m >= r.parts().1),

@@ -267,6 +267,7 @@ impl Volume {
         None
     }
 }
+pub mod hits;
 pub mod scene;
 pub mod flight;
 pub mod journey;
@@ -431,6 +432,8 @@ pub mod torpedo;
 pub mod track;
 pub mod tune;
 pub mod visor;
+pub mod heat;
+pub mod voice;
 pub mod wardrobe;
 pub mod watch;
 pub mod weld;
