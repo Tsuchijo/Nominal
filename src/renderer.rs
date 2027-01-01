@@ -42,6 +42,8 @@ pub(crate) struct Gpu {
     /// Those last drawn, and when.
     thrown: Vec<[u32; 4]>,
     drawn: f32,
+    /// Time in the game at the last picture.
+    ticked: f32,
     start: std::time::Instant,
     /// Bricks of all ships, and where in there each brick of each ship is.
     cells: w::Buffer,
@@ -524,6 +526,7 @@ impl Gpu {
             parts: Vec::new(),
             thrown: Vec::new(),
             drawn: 0.,
+            ticked: 0.,
             start: std::time::Instant::now(),
             cells,
             counts,
@@ -851,7 +854,10 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     gpu.queue
         .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));
     // Without a screen nothing is seen to move.
-    let dt = gpu.screen.is_some().then_some(time - gpu.drawn);
+    let ticked = std::mem::replace(&mut gpu.ticked, game.sim.timer);
+    // Nobody walks on while the game is paused. With a friend it goes on behind the card.
+    let stopped = (game.sim.paused || game.sim.help) && ticked == game.sim.timer;
+    let dt = gpu.screen.is_some().then_some(if stopped { 0. } else { time - gpu.drawn });
     gpu.drawn = time;
     let handles = game.handles(dt);
     if gpu.thrown != handles {
