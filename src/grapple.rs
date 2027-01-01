@@ -1,6 +1,6 @@
 //! The grapple that everybody has on their left wrist: a hook on a line. H shoots it the
 //! way they look. Where it catches a hull or a piece of one, the line reels them in, against
-//! any rush of air, and lets go once they are there. H lets go before that.
+//! any rush of air, and holds them there until they move. H lets go at any time.
 use crate::{
     encounter::Link,
     sim::{Mode, Sim, DT},
@@ -54,6 +54,10 @@ impl Sim {
         let speed = f.attitude * (self.basis()[0] * FLIGHT + self.velocity) * 0.05;
         self.hook = Some(Hook::Out(from, self.drift(from) + speed, LINE));
     }
+    /// Whether the line has got them there, and the next step lets go of it.
+    pub fn reeled(&self) -> bool {
+        self.hook.is_some() && self.footing.reeled.is_some()
+    }
     /// Whether there is any use for it: outside, or in a rush of air.
     pub fn wants_line(&self) -> bool {
         self.mode == Mode::Suit && (self.bay().is_none() || self.draft() > 40.)
@@ -70,7 +74,7 @@ impl Sim {
             return;
         }
         if let Hook::Out(at, speed, left) = h {
-            self.footing.stuck = 0.;
+            (self.footing.stuck, self.footing.reeled) = (0., None);
             let from = self.local(at);
             // Against the ship in front, which moves as well.
             let to = self.local(at + (speed - self.flight.velocity) * DT);
@@ -111,9 +115,22 @@ impl Sim {
         // that is, unless they came in much faster.
         let rest = self.pace_of(h).unwrap_or_default() - self.velocity;
         self.footing.stuck = if rest.length() < SLOW { self.footing.stuck + DT } else { 0. };
-        if far.is_some_and(|d| d < NEAR + 3.) || self.footing.stuck > 0.5 {
-            self.hook = None;
+        if let Some(free) = self.footing.reeled {
+            // A key that was down all along does not count.
+            let moves = self.input.axes != Vec3::ZERO;
+            if free && moves {
+                self.hook = None;
+                return;
+            }
+            self.footing.reeled = Some(free || !moves);
+            self.velocity += rest.clamp_length_max(PULL * DT);
+        } else if far.is_some_and(|d| d < NEAR + 3.) || self.footing.stuck > 0.5 {
+            self.footing.reeled = Some(false);
             self.velocity += rest.clamp_length_max(REEL * 1.2);
+            // Pieces are in hand by then.
+            if matches!(h, Hook::Piece(..)) {
+                self.hook = None;
+            }
         }
     }
     /// How fast what a hook is in goes by itself, past this ship.

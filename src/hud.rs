@@ -1370,7 +1370,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 x += text.len() + 1;
             }
             if s.hook.is_some() {
-                h.center(47, 4, " H   LET GO OF THE LINE ");
+                h.center(47, 4, if s.reeled() { " WASD   LET GO OF THE LINE " } else { " H   LET GO OF THE LINE " });
             } else if s.wants_line() && s.grab.is_none() {
                 if let Some(far) = s.hook_range().filter(|f| *f > 60.) {
                     h.center(47, 4, &format!(" H   GRAPPLE {:.0} M ", far * 0.05));

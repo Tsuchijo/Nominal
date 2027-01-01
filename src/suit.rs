@@ -65,6 +65,8 @@ pub struct Footing {
     plant: Option<Vec3>,
     /// Seconds that the line of the grapple has not got them any farther.
     pub(crate) stuck: f32,
+    /// It has got them as far as it can, and whether they have let go of the keys since.
+    pub(crate) reeled: Option<bool>,
 }
 impl Footing {
     /// Neither feet nor a push off a wall decide where they go.
