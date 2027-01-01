@@ -1,6 +1,6 @@
 //! The grapple that everybody has on their left wrist: a hook on a line. H shoots it the
 //! way they look. Where it catches a hull or a piece of one, the line reels them in, against
-//! any rush of air, and holds them there until H lets go again.
+//! any rush of air, and lets go once they are there. H lets go before that.
 use crate::{
     encounter::Link,
     sim::{Mode, Sim, DT},
@@ -13,6 +13,10 @@ const FLIGHT: f32 = 1400.;
 const REEL: f32 = 160.;
 const PULL: f32 = 900.;
 const NEAR: f32 = 13.;
+/// How fast it takes the swing out of somebody who was flying past.
+const SWAY: f32 = 240.;
+/// Slower than this, the line does not get them anywhere.
+const SLOW: f32 = 20.;
 /// Tonnes of somebody in a suit.
 const BODY: f32 = 0.15;
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,6 +70,7 @@ impl Sim {
             return;
         }
         if let Hook::Out(at, speed, left) = h {
+            self.footing.stuck = 0.;
             let from = self.local(at);
             // Against the ship in front, which moves as well.
             let to = self.local(at + (speed - self.flight.velocity) * DT);
@@ -101,18 +106,18 @@ impl Sim {
             if let Some(i) = self.debris.find(id) {
                 self.debris.bodies[i].push(kick, Vec3::ZERO);
             }
-            if far.is_some_and(|d| d < NEAR + 3.) {
-                self.hook = None;
-            }
+        }
+        // There, or as near as it gets with something in the way. They stay with whatever
+        // that is, unless they came in much faster.
+        let rest = self.pace_of(h).unwrap_or_default() - self.velocity;
+        self.footing.stuck = if rest.length() < SLOW { self.footing.stuck + DT } else { 0. };
+        if far.is_some_and(|d| d < NEAR + 3.) || self.footing.stuck > 0.5 {
+            self.hook = None;
+            self.velocity += rest.clamp_length_max(REEL * 1.2);
         }
     }
-    /// The way that the line pulls, and how much faster that makes somebody in one tick.
-    fn reel(&self) -> Option<(Vec3, f32)> {
-        let h = self.hook.filter(|h| !matches!(h, Hook::Out(..)))?;
-        let to = self.hook_at(h)? - self.pos;
-        let far = to.length();
-        let way = to.normalize_or_zero();
-        // How fast the other end goes by itself.
+    /// How fast what a hook is in goes by itself, past this ship.
+    fn pace_of(&self, h: Hook) -> Option<Vec3> {
         let theirs = match h {
             Hook::Hull(slot, at) if slot != self.slot => {
                 let o = self.vessel(slot)?;
@@ -126,7 +131,15 @@ impl Sim {
             }
             _ => Vec3::ZERO,
         };
-        let theirs = self.flight.attitude.inverse() * theirs * 20.;
+        Some(self.flight.attitude.inverse() * theirs * 20.)
+    }
+    /// The way that the line pulls, and how much faster that makes somebody in one tick.
+    fn reel(&self) -> Option<(Vec3, f32)> {
+        let h = self.hook.filter(|h| !matches!(h, Hook::Out(..)))?;
+        let to = self.hook_at(h)? - self.pos;
+        let far = to.length();
+        let way = to.normalize_or_zero();
+        let theirs = self.pace_of(h)?;
         let goal = ((far - NEAR) * 4.).clamp(0., REEL) + theirs.dot(way);
         // A line can only pull.
         let pull = (goal - self.velocity.dot(way)).clamp(0., PULL * DT);
@@ -136,6 +149,8 @@ impl Sim {
     pub(crate) fn haul_in(&mut self) {
         if let Some((way, pull)) = self.reel() {
             self.velocity += way * pull;
+            let past = self.hook.and_then(|h| self.pace_of(h)).map_or(Vec3::ZERO, |v| self.velocity - v);
+            self.velocity -= past.reject_from(way).clamp_length_max(SWAY * DT);
             self.footing.float();
         }
     }

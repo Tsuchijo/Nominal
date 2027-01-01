@@ -1328,6 +1328,13 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             let suit = if s.crew.suited { "/  SUITED " } else { "" };
             let quiet = if crate::styles::styled() { 1 } else { 3 };
             h.line(2, 53, quiet, &format!(" {zone} {suit}"));
+            if let Some((speed, stop, fast)) = s.rushing() {
+                let help = if s.assist { "" } else { "  ASSIST OFF" };
+                h.line(2, 45, if fast { 2 } else { quiet }, &format!(" {speed:.1} M/S{help} "));
+                if fast {
+                    h.center(41, 2, &format!(" TOO FAST   /   X STOPS IN {stop:.0} M "));
+                }
+            }
             // Hands and the two loops of the belt, with the one in use lit.
             let mut x = 2;
             let loops = s.belt.iter().map(|t| t.map_or("EMPTY", tool_name));
