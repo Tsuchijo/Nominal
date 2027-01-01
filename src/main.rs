@@ -20,8 +20,10 @@ mod diagnostics;
 mod graffiti;
 mod heavens;
 mod hud;
+mod mic;
 mod mixer;
 mod placeholder;
+mod portrait;
 mod outline;
 mod pace;
 mod paint;
@@ -41,9 +43,15 @@ use renderer::Gpu;
 #[derive(Resource)]
 struct Game {
     sim: Sim,
+    /// The sky on the other side of the wormhole, and where that is.
+    beyond: std::sync::Mutex<Option<((usize, usize), heavens::Around)>>,
     overlay: bool,
     /// Whether the visor points out leaks.
     leak_vision: bool,
+    /// How far the mouth of the friend is open, while they talk to this player.
+    spoken: Option<f32>,
+    /// Who of the crew talks right now, and over what.
+    voices: Vec<(u32, String)>,
     /// Present while the shipyard is open. `sim` then holds the preview.
     yard: Option<Editor>,
     /// The next preview, while another thread is at work on it.
@@ -154,7 +162,9 @@ const JETS: usize = 8;
 const HAZE: usize = 8;
 const SPARKS: usize = 64;
 /// Rows of the View uniform in trace.wgsl.
-const ROWS: usize = SPACE + heavens::ROWS + 2;
+const ROWS: usize = HOLE + 6 + heavens::ROWS + 5;
+/// The wormhole, and what the sky is like on the other side.
+const HOLE: usize = SPACE + heavens::ROWS + 2;
 /// What the system looks like, where in it this is, and the light of its star.
 const SPACE: usize = BEACONS + 7;
 /// The same wherever the eye is. The sun and the lamps are balanced in the shader, so
@@ -402,7 +412,7 @@ impl Game {
             }
         }
         // The ring that leads away from here, once there is somewhere to go.
-        if let Some(j) = s.job.as_ref().filter(|_| !s.under_way() && s.goal().is_some()) {
+        if let Some(j) = s.job.as_ref().filter(|_| !s.under_way() && s.goal().is_some() && !s.leaves_through()) {
             use nominal::station::RING;
             const PARTS: usize = 20;
             let way = s.gate_way();
@@ -693,6 +703,7 @@ impl Game {
             g.says = says;
             let open = match () {
                 _ if limp => 0.12,
+                _ if f.is_none() && s.mate.as_ref().is_some_and(|f| f.id == m.id) && self.spoken.is_some() => self.spoken.unwrap_or(0.),
                 _ if says.is_some() && g.since < 3.5 => figure::speak(g.time),
                 _ if mood < 0. => 0.7,
                 _ if mood > 0. => 0.25,
@@ -1246,6 +1257,7 @@ impl Game {
         use nominal::station::Leg;
         let s = &self.sim;
         let hard = match s.trip() {
+            Some(t) if t.pass.is_some() => 0.12 * (s.trip_speed() / 60.).min(1.),
             Some(t) if t.leg == Leg::Burn => 0.35,
             Some(t) if t.leg == Leg::Brake => 0.35 * (s.trip_speed() / 200.).min(1.),
             _ => return Vec3::ZERO,
@@ -1428,6 +1440,41 @@ impl Game {
             let there: std::collections::HashSet<u32> = s.debris.bodies.iter().map(|b| b.id).collect();
             self.styles.retain(|id, _| there.contains(id));
         }
+    }
+    /// The wormhole and the sky behind it for trace.wgsl.
+    fn hole(&self, a: &mut [[f32; 4]]) {
+        use nominal::wormhole as w;
+        let s = &self.sim;
+        if !s.has_wormhole() {
+            return;
+        }
+        let (mid, [side, up, out]) = w::frame();
+        let open = s.wormhole().map_or(0., |w| w.open);
+        // It shoots open and then settles.
+        let open = open * open * (3. - 2. * open);
+        let within = s.in_wormhole();
+        let (l, n) = within.unwrap_or((0., out));
+        a[0] = mid.extend(open).into();
+        a[1] = side.extend(w::block()).into();
+        a[2] = up.extend(s.timer % 600.).into();
+        a[3] = out.extend(within.is_some() as u8 as f32).into();
+        a[4] = n.extend(l * 20.).into();
+        let (throat, edge, long) = w::sizes();
+        a[5] = [throat * 20., edge * 20., long * 20., 0.];
+        let Some((hole, run)) = s.wormhole().zip(s.run()) else { return };
+        let mut known = self.beyond.lock().unwrap();
+        if known.as_ref().is_none_or(|k| k.0 != hole.to) {
+            *known = Some((hole.to, heavens::elsewhere(run, hole.to)));
+        }
+        let far = &known.as_ref().unwrap().1;
+        const SKY: usize = 6 + heavens::ROWS;
+        a[6..SKY].copy_from_slice(&far.rows);
+        for (row, axis) in a[SKY..].iter_mut().zip([Vec3::X, Vec3::Y, Vec3::Z]) {
+            *row = (far.turn * s.flight.attitude * axis).extend(0.).into();
+        }
+        a[SKY + 3] = far.at.extend(0.).into();
+        let shine = if styles::styled() { far.shine } else { Vec3::ONE };
+        a[SKY + 4] = shine.extend(0.).into();
     }
     /// The other ships and all guns for trace.wgsl. `boxes` are the cells that each
     /// slot has something in.
@@ -1817,6 +1864,7 @@ impl Game {
         a[SPACE + heavens::ROWS] = sky.at.extend(self.scope.map_or(0., |s| s.1)).into();
         let shine = if styles::styled() { sky.shine } else { Vec3::ONE };
         a[SPACE + heavens::ROWS + 1] = shine.extend(0.).into();
+        self.hole(&mut a[HOLE..]);
         // Only the stock ship is lit by zones. It may be any of them.
         let stock = match s.design.is_none() {
             true => Some(&s.ship),
@@ -2082,6 +2130,9 @@ fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> 
         sim,
         overlay: true,
         leak_vision: true,
+        spoken: None,
+        voices: Vec::new(),
+        beyond: Default::default(),
         yard: None,
         build: None,
         thrown: Default::default(),
@@ -3718,9 +3769,10 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
     if s.slot != 0 {
         s.board();
     }
-    if view == "nav-call" {
+    let call = matches!(view, "nav-call" | "nav-talk");
+    if call {
         workshop::work();
-        *s = Sim::scenario(design, 7, "real_distress", None, false).expect("a scenario");
+        *s = Sim::scenario(design, 7, part.unwrap_or("real_distress"), None, false).expect("a scenario");
     }
     let hold = |s: &mut Sim, n: usize| {
         for _ in 0..n {
@@ -3755,7 +3807,11 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
             run.systems[run.here].seen = true;
         }
     }
-    hold(s, if view == "nav-call" { 700 } else { 5 });
+    hold(s, if call { 700 } else { 5 });
+    if view == "nav-talk" {
+        s.answer_call(0);
+        hold(s, 80);
+    }
     let page = match view {
         "nav-sector" | "nav-star" | "nav-glass-sector" => Page::Sector,
         "nav-life" | "nav-room" => Page::Life,

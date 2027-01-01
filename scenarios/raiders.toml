@@ -1,9 +1,10 @@
 title = "Raiders"
 summary = "Raiders have stopped you on your way."
 notes = """
-The usual kind of robbery. They hail you and demand to be let aboard.
-If you comply, two of them come across and carry off what they find.
-If you refuse, do not answer, or attack at any time, they fight.
+The usual kind of robbery. They hail you and demand that you take the power off your guns.
+They can tell whether you have. Once you comply, two of them come across and carry off
+what they find. If you refuse, stall, do not answer, attack, or switch a gun back on while
+they are at it, they fight.
 """
 
 [start]
@@ -34,8 +35,13 @@ go = "raider"
 mark = "Captain Rusk's raiders"
 
 [[stage]]
+id = "yield"
+task = "Switch off every gun on the breaker panel, or get ready to fight"
+go = "raider"
+
+[[stage]]
 id = "robbed"
-task = "Let them take what they want, or take up arms"
+task = "Let them take what they want, and leave the guns off, or take up arms"
 go = "raider"
 
 [[stage]]
@@ -46,16 +52,12 @@ go = "raider"
 [[talk]]
 id = "demand"
 who = "boss"
-text = "Cut your drive and keep your hands off the guns. My people are coming over for your cargo. Sit still and everybody gets to go home tonight. What will it be?"
+text = "Surrender and take the power off your guns, all of them. We can see every one from here. Then my people come over for your cargo, and everybody gets to go home tonight. What will it be?"
 
 [[talk.option]]
-text = "All right. Come aboard, just don't shoot"
-to = "wise"
-do = [
-  "approach",
-  { board = { crew = 2, trips = 2 } },
-  { stage = "robbed" },
-]
+text = "All right, we are powering down. Just don't shoot"
+to = "waiting"
+do = [{ stage = "yield" }]
 
 [[talk.option]]
 text = "What do you want from us?"
@@ -74,13 +76,9 @@ who = "boss"
 text = "Whatever is not bolted down. Cubes, tools, that nice gold if you have any. You can earn it back. You can't earn back a hull full of holes."
 
 [[talk.option]]
-text = "Fine. Come aboard"
-to = "wise"
-do = [
-  "approach",
-  { board = { crew = 2, trips = 2 } },
-  { stage = "robbed" },
-]
+text = "Fine. Our guns are going off"
+to = "waiting"
+do = [{ stage = "yield" }]
 
 [[talk.option]]
 text = "Over my dead body"
@@ -90,9 +88,25 @@ do = [
 ]
 
 [[talk]]
+id = "waiting"
+who = "boss"
+text = "You have half a minute. I am watching your guns, not your mouth."
+
+[[talk.option]]
+text = "Give us a moment"
+
+[[talk]]
+id = "late"
+who = "boss"
+text = "I still see power on your guns. Ten seconds, and then I stop asking."
+
+[[talk.option]]
+text = "We are on it"
+
+[[talk]]
 id = "wise"
 who = "boss"
-text = "Smart crew. Two of mine are putting their suits on. Stay out of their way and do not touch a weapon."
+text = "There they go, all dark. Smart crew. Two of mine are putting their suits on. Stay out of their way, and if one gun comes back on we open fire."
 
 [[talk.option]]
 text = "Understood"
@@ -128,7 +142,40 @@ do = [
 ]
 
 [[rule]]
-stage = ["hail", "robbed"]
+stage = ["yield"]
+when = ["disarmed", { after = 3 }]
+do = [
+  { call = "wise" },
+  "approach",
+  { board = { crew = 2, trips = 2 } },
+  { stage = "robbed" },
+]
+
+[[rule]]
+stage = ["yield"]
+when = [{ after = 30 }, { not = "disarmed" }]
+do = [{ call = "late" }]
+
+[[rule]]
+stage = ["yield"]
+when = [{ after = 42 }, { not = "disarmed" }]
+do = [
+  { notice = "The raiders still see power on your guns" },
+  "hostile",
+  { stage = "fight" },
+]
+
+[[rule]]
+stage = ["robbed"]
+when = [{ not = "disarmed" }, { not = { flag = "paid" } }]
+do = [
+  { notice = "They saw your guns come back on" },
+  "hostile",
+  { stage = "fight" },
+]
+
+[[rule]]
+stage = ["hail", "yield", "robbed"]
 when = ["attacked"]
 do = [
   "hostile",

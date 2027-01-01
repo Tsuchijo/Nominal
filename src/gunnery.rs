@@ -1,6 +1,7 @@
 //! Crewed guns, and everything they throw. Shots live in world space, in
 //! metres, and take time to arrive.
 use crate::{
+    hits::Outcome,
     encounter::{part_of, Strike},
     modules::{Stat, System},
     ship::Device,
@@ -63,6 +64,8 @@ pub struct Turret {
     pub kind: System,
     /// Where the beam last cut: a line in the axes of the ship it is cutting.
     line: Option<(usize, Vec3, Vec3)>,
+    /// The beam was on a ship a moment ago.
+    met: bool,
     pub arc: Arc,
     /// On the hull, and worked from a weapons station.
     pub outside: bool,
@@ -151,6 +154,7 @@ impl Turret {
             pulse: 0.,
             kind,
             line: None,
+            met: false,
             arc: Arc::ROOM,
             outside: false,
             left: 0,
@@ -471,6 +475,11 @@ impl Sim {
         let end = self.global(muzzle + way * far);
         // Clear of the gunner's eyes, but never past what it hits.
         let start = self.global(muzzle + way * (far * 0.5).min(clear));
+        // It goes on for as long as the trigger is held, so only the first touch counts.
+        let met = std::mem::replace(&mut self.guns[k].met, hit.is_some());
+        if let Some(h) = hit.as_ref().filter(|_| fresh || !met) {
+            self.score_ship(self.id, h, false);
+        }
         // Drawn afresh every tick.
         let by = self.gun_id(k);
         self.flash(by, start, end, 0.016, 0.07);
@@ -654,11 +663,15 @@ impl Sim {
                 }
             }
             // Point defense shells burst before they do any harm.
-            if !s.quiet && self.hit_drone(from, s.pos, s.bite()) && !s.slug {
-                return false;
+            if !s.quiet && self.hit_drone(from, s.pos, s.bite()) {
+                self.score(s.gunner, Outcome::Hit, s.pos, Vec3::ZERO);
+                if !s.slug {
+                    return false;
+                }
             }
             let harm = crate::arms::wounds(s).0;
             if let Some(t) = self.hit_bot(from, s.pos, s.radius, harm).filter(|_| !s.slug) {
+                self.score(s.gunner, Outcome::Hit, s.pos, Vec3::ZERO);
                 if s.bomb {
                     self.go_off(from + (s.pos - from) * t, None);
                 }
@@ -689,6 +702,7 @@ impl Sim {
         if let Some(&(id, part, t, _)) = met.first().filter(|_| !s.slug) {
             if t <= wall {
                 self.shot(id, part, harm, s.harm.is_some(), kill);
+                self.score(s.gunner, Outcome::Hit, from + (s.pos - from) * t, Vec3::ZERO);
                 if s.gunner < crate::body::FOE && s.harm.is_some() {
                     self.tell(s.gunner, "HIT");
                 }
@@ -828,6 +842,7 @@ impl Sim {
             let at = self.aboard(hit.ship, |s| s.global(hit.at - hit.dir));
             let own = hit.ship == shot.owner;
             let name = self.aboard(hit.ship, |s| s.name_at(hit.at + hit.dir * 0.5));
+            self.score_ship(shot.gunner, &hit, false);
             self.go_off(at, Some(hit));
             self.tell(
                 shot.gunner,
@@ -849,6 +864,7 @@ impl Sim {
         let start = shot.punch;
         let mut stopped = false;
         let by = shot.by;
+        let armor = self.aboard(hit.ship, |s| s.ship.armored(hit.at + hit.dir * 0.5));
         let struck = self.aboard(hit.ship, |s| {
             let mut run: Option<Vec3> = None;
             let mut last = hit.at;
@@ -931,6 +947,8 @@ impl Sim {
             }
             s.slot
         });
+        // Shells keep coming, and most leave only a scratch until one goes through.
+        self.score_ship(shot.gunner, &hit, stopped || armor);
         let rooms = shot.seen.join(", ");
         let own = struck == shot.owner;
         self.tell(

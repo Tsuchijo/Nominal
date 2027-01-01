@@ -26,6 +26,14 @@ struct View {
     space:array<vec4f,78>, // what the system looks like, see space.wgsl
     place:vec4f, // where in the system this is, and how far off everything begins to show
     shine:vec4f, // color of the light of the star
+    // The wormhole of a station, see wormhole.rs. All of it is in cells of the station: the
+    // middle and how far it is open, the sides of its ring with the size of a block, the
+    // time, and whether the ship is inside. Then on which side of it the ship is and how far
+    // from the middle, and the radius of the throat, where space gets flat, and how far off
+    // that is.
+    gate:vec4f,gate_x:vec4f,gate_y:vec4f,gate_z:vec4f,gate_n:vec4f,gate_r:vec4f,
+    // As above, in the system on the other side.
+    far_space:array<vec4f,78>,far_x:vec4f,far_y:vec4f,far_z:vec4f,far_place:vec4f,far_shine:vec4f,
 }
 const DIM=vec3u(448,448,512);
 @group(0) @binding(0) var<uniform> cam: View;
@@ -89,7 +97,18 @@ fn unturned(h:Hit)->Hit{
     at.p=reel(h.p-mid,1.)+mid;at.n=round(reel(h.n,1.));
     return at;
 }
-fn blocks_at(p:vec3f)->vec3f{let mid=vec3f(DIM)*.5;return (p-mid)/8.+mid;}
+fn blocks_at(p:vec3f)->vec3f{let mid=vec3f(DIM)*.5;return (p-mid)/select(8.,cam.gate_x.w,on_gate)+mid;}
+// The ring of a wormhole stands still, turned to one side, and is made of larger blocks.
+var<private> on_gate:bool=false;
+const GATE=4002u;
+fn into_gate(d:vec3f)->vec3f{return vec3f(dot(d,cam.gate_x.xyz),dot(d,cam.gate_y.xyz),dot(d,cam.gate_z.xyz));}
+fn out_of_gate(d:vec3f)->vec3f{return cam.gate_x.xyz*d.x+cam.gate_y.xyz*d.y+cam.gate_z.xyz*d.z;}
+// A hit on it in its own axes, in cells from the middle of its blocks.
+fn ungated(h:Hit)->Hit{
+    var at=h;
+    at.p=into_gate(h.p-cam.gate.xyz)+vec3f(DIM)*.5;at.n=round(into_gate(h.n));
+    return at;
+}
 fn scaffold(o:vec3f,d:vec3f,most:f32)->Hit{
     grand=true;
     var h=mainHull(blocks_at(o),d/8.,most);
@@ -101,13 +120,24 @@ fn scaffold(o:vec3f,d:vec3f,most:f32)->Hit{
         on_ring=false;
         if(r.m!=0u){h=r;h.own=RING;h.n=reel(r.n,-1.);}
     }
+    if(works_state()>=2.){
+        let mid=vec3f(DIM)*.5;
+        let b=cam.gate_x.w;let eye=into_gate(o-cam.gate.xyz)/b;let ray=into_gate(d)/b;
+        let near=select(most,h.t,h.m!=0u);let size=vec3f(mid.xy,f32(min(DIM.x,DIM.y))*.035+80.);
+        if(boxed(eye,ray,-size,size,near)){
+            on_gate=true;
+            let r=mainHull(eye+mid,ray,near);
+            on_gate=false;
+            if(r.m!=0u){h=r;h.own=GATE;h.n=out_of_gate(r.n);}
+        }
+    }
     grand=false;
     // A brick is looked through to its end, which may be behind what is in the way.
     if(h.t>=most){h.m=0u;}
     if(h.m!=0u){h.m+=1200u;h.p=o+d*h.t;}
     return h;
 }
-fn slot()->u32{if(grand){return select(8u,9u,on_ring);}if(deck==0u){return u32(cam.fleet.y);}return u32(fleet.ships[deck-1u].at.w);}
+fn slot()->u32{if(grand){return select(select(8u,9u,on_ring),10u,on_gate);}if(deck==0u){return u32(cam.fleet.y);}return u32(fleet.ships[deck-1u].at.w);}
 fn sunlight()->vec3f{if(deck==0u){return cam.sun.xyz;}return fleet.ships[deck-1u].sun.xyz;}
 fn fit()->vec4f{if(deck==0u){return cam.cfg;}return fleet.ships[deck-1u].cfg;}
 fn plant()->vec4f{if(deck==0u){return cam.sys;}return fleet.ships[deck-1u].sys;}
@@ -134,6 +164,7 @@ struct Hit { p:vec3f, @size(16) n:vec3f, m:u32, t:f32, own:u32 }
 // The axes of a moving thing.
 fn axes(own:u32)->mat3x3f{
     if(own==WORKS){return mat3x3f(1.,0.,0.,0.,1.,0.,0.,0.,1.);}
+    if(own==GATE){return mat3x3f(cam.gate_x.xyz,cam.gate_y.xyz,cam.gate_z.xyz);}
     if(own==RING){return mat3x3f(reel(vec3f(1,0,0),-1.),reel(vec3f(0,1,0),-1.),vec3f(0,0,1));}
     if(own>2000u){
         let q=fleet.guns[3u*(own-2001u)+1u];
@@ -1525,16 +1556,22 @@ fn flood(h:Hit)->vec3f{
     }
     return sum;
 }
-fn world(v:vec3f)->vec3f{return mat3x3f(cam.basis_x.xyz,cam.basis_y.xyz,cam.basis_z.xyz)*v;}
+fn world(v:vec3f)->vec3f{if(bent==2u){return mat3x3f(cam.far_x.xyz,cam.far_y.xyz,cam.far_z.xyz)*v;}return mat3x3f(cam.basis_x.xyz,cam.basis_y.xyz,cam.basis_z.xyz)*v;}
 fn sky(local:vec3f)->vec3f{return SKY*heavens(local);}
-fn space_row(i:u32)->vec4f{return cam.space[i];}
+fn space_row(i:u32)->vec4f{if(bent==2u){return cam.far_space[i];}return cam.space[i];}
 // Light of the stars and planets that can be seen from here. See space.wgsl.
 fn heavens(local:vec3f)->vec3f{
-    let c=space(cam.place.xyz,world(local),2.*cam.forward.w/cam.frame.y);
-    return pow(max(c,vec3f(0.)),vec3f(2.2))*(1.+2.*smoothstep(.9,1.5,max(c.r,max(c.g,c.b))));
+    let c=space(select(cam.place.xyz,cam.far_place.xyz,bent==2u),world(local),2.*cam.forward.w/cam.frame.y);
+    // It takes a moment for eyes to see much of the sky, but not next to all this.
+    return select(1.,1.7,bent==2u)*pow(max(c,vec3f(0.)),vec3f(2.2))*(1.+2.*smoothstep(.9,1.5,max(c.r,max(c.g,c.b))));
 }
 fn rough_sky(local:vec3f)->vec3f{sp_rough=true;let c=sky(local);sp_rough=false;return c;}
-fn sunshine()->vec3f{return SUN*cam.shine.rgb;}
+fn sunshine()->vec3f{
+    // No star shines into the throat, so that one ship passes from the light of one to that
+    // of the other.
+    let inside=cam.gate_z.w>0.&&bent==0u;
+    let far=select(1.,smoothstep(.02,.6,abs(cam.gate_n.w)/max(cam.gate_r.z,1.)),inside);
+    return far*SUN*select(cam.shine.rgb,cam.far_shine.rgb,bent==2u);}
 // Whether the screen at p has a picture.
 fn picture(p:vec3f)->bool{
     if(cam.cfg.x==0.){
@@ -1572,6 +1609,139 @@ fn through(at:vec3f)->vec3f{
     let q=vec2f(2.*at.x-w,t-2.*at.y)/t*cam.monitors[5u*i+3u].w;
     return normalize(turn(cam.monitors[5u*i+4u],vec3f(q,-1.)));
 }
+// The nearest of what the other ships and the works of a station have on a ray, if it is
+// nearer than what is there already. Leaves `deck` at the ship that it is on.
+fn others_at(s:Seen,start:vec3f,toward:vec3f)->Seen{
+    var h=s.h;var d=s.d;var found=0u;deck=0u;
+    if(cam.fleet.w>0.&&cam.cfg.w==0.){
+        let h2=scaffold(start,toward,h.t);
+        if(h2.m!=0u){h=h2;}
+    }
+    for(var k=1u;k<=u32(cam.fleet.x);k++){
+        deck=k;
+        if(bent==2u&&works_state()<2.){continue;}
+        let there=over(start);let ray=along(toward);
+        if(has_works()){
+            let h2=scaffold(there,ray,h.t);
+            if(h2.m!=0u){h=h2;d=ray;found=k;}
+        }
+        if(!boxed(there,ray,fleet.ships[k-1u].lo.xyz,fleet.ships[k-1u].hi.xyz,h.t)){continue;}
+        glazing=feed==0.&&cam.cfg.w==0.&&bent==0u;
+        let h2=mainHull(there,ray,h.t);
+        glazing=false;
+        if(h2.m!=0u){h=h2;d=ray;found=k;}
+    }
+    deck=found;
+    return Seen(h,d,s.c);
+}
+// 1 for a pixel whose ray went around the wormhole, and 2 if it went through.
+var<private> bent:u32=0u;
+struct Way {o:vec3f,d:vec3f,glow:vec3f}
+// How large the sphere around a wormhole is `l` from the middle of its throat, and how fast
+// that grows. See wormhole.rs.
+fn hole_size(l:f32,r:vec3f)->vec2f{
+    let u=abs(l)/r.z;
+    if(u>=1.){return vec2f(r.y+abs(l)-r.z,sign(l));}
+    return vec2f(r.x+r.z*u*u*u*(1.-.5*u),sign(l)*u*u*(3.-2.*u));
+}
+// Follows light through the curved space around the wormhole. That stays in a plane, so two
+// numbers say where it is: how far from the middle of the throat, and how far around. Sets
+// `bent`, and gives the ray that comes out, in cells of the ship the eye is on.
+fn bend(o:vec3f,d:vec3f,h:Hit)->Way{
+    var out=Way(o,d,vec3f(0));
+    // The station that it belongs to.
+    let was=deck;var at=0u;
+    if(cam.fleet.w<2.){
+        for(var k=1u;k<=u32(cam.fleet.x);k++){if(fleet.ships[k-1u].lo.w>=2.){at=k;}}
+        if(at==0u){return out;}
+    }
+    deck=at;
+    var p=o;var v=d;
+    if(at>0u){p=over(o);v=along(d);}
+    var inside=cam.gate_z.w>0.;
+    // It grows out of nothing, and trembles until it is there.
+    let r=cam.gate_r.xyz*cam.gate.w;
+    var e=p-cam.gate.xyz;var l:f32;var n:vec3f;
+    let own=was==0u&&at>0u;
+    // The way there is shorter than it looks: go by where the ship is.
+    let off=p-over_or(cam.mid.xyz,at);
+    if(inside){l=cam.gate_n.w+dot(off,cam.gate_n.xyz);inside=l<r.z;}
+    if(inside){
+        let aside=off-cam.gate_n.xyz*dot(off,cam.gate_n.xyz);let here=hole_size(l,r);
+        n=normalize(cam.gate_n.xyz*here.x+aside);
+        // The way through, for an eye beside the middle of the ship, is not along n in there:
+        // it leans as much as the sphere grows. Bring the ray over to n.
+        let m=normalize(cam.gate_n.xyz+aside*here.y/here.x);
+        let k=cross(m,n);let c=dot(m,n);
+        v=v*c+cross(k,v)+k*dot(k,v)/(1.+c);
+        if(h.m!=0u&&own&&h.t<1600.){deck=was;return out;}
+    }else{
+        let b=dot(e,v);let c=dot(e,e)-r.y*r.y;
+        if(c>0.){
+            let q=b*b-c;
+            if(b>=0.||q<=0.){deck=was;return out;}
+            let t=-b-sqrt(q);
+            if(h.m!=0u&&h.t<t){deck=was;return out;}
+            e+=v*t;l=r.z;n=e/r.y;
+        }else{
+            let far=length(e);n=e/max(far,1e-3);
+            var lo=0.;var hi=r.z;
+            for(var k=0;k<18;k++){let m=(lo+hi)*.5;if(hole_size(m,r).x<far){lo=m;}else{hi=m;}}
+            l=(lo+hi)*.5;
+        }
+        // What is in there itself is seen as it is.
+        if(h.m!=0u&&own&&distance(p+v*h.t,cam.gate.xyz)<r.y){deck=was;return out;}
+    }
+    var go=dot(v,n);var side=v-n*go;
+    let turn_=length(side);
+    side=select(normalize(cross(n,vec3f(.31,.8,.51))),side/max(turn_,1e-9),turn_>1e-6);
+    var b=hole_size(l,r).x*turn_;
+    let rough_=1.-smoothstep(.75,1.,cam.gate.w);
+    if(rough_>0.&&!inside){
+        let q=into_gate(n);let w=atan2(q.y,q.x);let t=cam.gate_y.w;
+        b*=1.+rough_*.075*(sin(w*5.+t*3.1)+sin(w*9.-t*4.3)+sin(b/r.x*14.-t*9.));
+    }
+    // Leapfrog. The steps are shorter where space bends.
+    var a=0.;var glow=0.;let start=l;
+    var s=hole_size(l,r);var pull=b*b*s.y/(s.x*s.x*s.x);
+    for(var k=0;k<420;k++){
+        let step_=r.z*mix(.012,.04,smoothstep(.15,.8,abs(l)/r.z));
+        let half_=go+pull*step_*.5;
+        let before_=l;
+        l+=half_*step_;
+        let mid=hole_size((l+before_)*.5,r).x;
+        a+=b/(mid*mid)*step_;
+        s=hole_size(l,r);pull=b*b*s.y/(s.x*s.x*s.x);
+        go=half_+pull*step_*.5;
+        let u=l/(r.z*.16);glow+=exp(-u*u)*step_/r.z;
+        if(abs(l)>=r.z&&l*go>0.){break;}
+    }
+    // Where it is out in flat space again.
+    let through_=l<0.;
+    let e2=n*cos(a)+side*sin(a);let f=side*cos(a)-n*sin(a);
+    let turned=min(b/r.y,.99999);
+    var w=e2*sqrt(1.-turned*turned)+f*turned;
+    var q=e2*(r.y+max(abs(l)-r.z,0.));
+    if(through_){
+        // The other end looks the other way.
+        w-=2.*cam.gate_x.xyz*dot(w,cam.gate_x.xyz);
+        q-=2.*cam.gate_x.xyz*dot(q,cam.gate_x.xyz);
+    }
+    q+=cam.gate.xyz;
+    if(at>0u){
+        // Back to the axes of the ship that the eye is on.
+        let ship=fleet.ships[at-1u];let back=vec4f(-ship.turn.xyz,ship.turn.w);
+        q=turn(back,q-ship.at.xyz)+cam.mid.xyz;w=turn(back,w);
+    }
+    deck=at;
+    bent=select(1u,2u,through_);
+    // Light that goes around for long picks up some of what keeps it open.
+    let waver=1.+1.5*rough_;
+    out=Way(q,normalize(w),vec3f(.12,.2,.32)*(max(glow-.42,0.)*.22*waver+glow*rough_*.2));
+    deck=0u;
+    return out;
+}
+fn over_or(p:vec3f,at:u32)->vec3f{if(at==0u){return cam.mid.xyz;}return over(p);}
 // Whether this pixel has its color already, and then no light falls on it.
 var<private> done:bool=false;
 var<private> sliced:bool=false;
@@ -1664,26 +1834,23 @@ fn look_at(eye:vec3f,way:vec3f)->Seen{
         h=trace(o,d,1e5);
     }
     // The other hulls, each in its own axes. Lighting there works the same way.
-    var found=0u;let start=o;let toward=d;
-    if(cam.fleet.w>0.&&cam.cfg.w==0.){
-        let h2=scaffold(start,toward,h.t);
-        if(h2.m!=0u){h=h2;}
-    }
-    for(var k=1u;k<=u32(cam.fleet.x);k++){
-        deck=k;
-        let there=over(start);let ray=along(toward);
-        if(has_works()){
-            let h2=scaffold(there,ray,h.t);
-            if(h2.m!=0u){h=h2;d=ray;found=k;}
+    var all=others_at(Seen(h,d,vec3f(0)),o,d);
+    if(cam.gate.w>.01&&cam.cfg.w==0.&&!cut){
+        let way=bend(o,d,all.h);
+        if(bent>0u){
+            ray_o=way.o;ray_d=way.d;extra=way.glow;past=0.;
+            // What is on this side can be seen around the wormhole. Of the other side only what
+            // stands there: the station, which looks the same everywhere, and its ring.
+            var first=Hit(ray_o,vec3f(0),0u,1e5,0u);
+            if(bent==1u||(cam.fleet.w>=2.&&deck==0u)){
+                if(bent==1u){first=trace(ray_o,ray_d,1e5);}else{first=mainHull(ray_o,ray_d,1e5);}
+            }
+            all=others_at(Seen(first,ray_d,vec3f(0)),ray_o,ray_d);
+            glazed.w=1e6;
         }
-        if(!boxed(there,ray,fleet.ships[k-1u].lo.xyz,fleet.ships[k-1u].hi.xyz,h.t)){continue;}
-        glazing=feed==0.&&cam.cfg.w==0.;
-        let h2=mainHull(there,ray,h.t);
-        glazing=false;
-        if(h2.m!=0u){h=h2;d=ray;found=k;}
     }
-    deck=found;
-    lined=lined&&deck==0u;
+    h=all.h;d=all.d;
+    lined=lined&&deck==0u&&bent==0u;
     sliced=(above||cut)&&h.t<.01;
     h.t+=past;
     return Seen(h,d,vec3f(0));
@@ -1909,7 +2076,7 @@ fn put_more(i:u32){
     kept[k+2u]=vec4u(bitcast<vec3u>(pane_p),fold(pane_n));
     kept[k+3u]=vec4u(bitcast<vec2u>(pane_q),bitcast<u32>(feed),bitcast<u32>(mark));
     kept[k+4u]=vec4u(bitcast<vec3u>(ray_o),fold(ray_d));
-    kept[k+5u]=vec4u(bitcast<u32>(glazed.w),fold(glazed.xyz),pack2x16float(extra.rg),pack2x16float(vec2f(extra.b,f32(glazed_deck))));
+    kept[k+5u]=vec4u(bitcast<u32>(glazed.w),fold(glazed.xyz),pack2x16float(extra.rg),pack2x16float(vec2f(extra.b,f32(glazed_deck+8u*bent))));
 }
 fn get_more(i:u32){
     let k=seldom(i);
@@ -1918,7 +2085,7 @@ fn get_more(i:u32){
     let c=kept[k+4u];
     if(feed>0.){ray_o=bitcast<vec3f>(c.xyz);ray_d=unfold(c.w);}
     let e=kept[k+5u];let last=unpack2x16float(e.w);
-    glazed=vec4f(unfold(e.y),bitcast<f32>(e.x));glazed_deck=u32(last.y);extra=vec3f(unpack2x16float(e.z),last.x);
+    glazed=vec4f(unfold(e.y),bitcast<f32>(e.x));glazed_deck=u32(last.y)&7u;bent=u32(last.y)/8u;extra=vec3f(unpack2x16float(e.z),last.x);
 }
 var<private> uv:vec2f;
 // How far from the middle of the pixel the ray is.
@@ -1942,8 +2109,8 @@ fn see_one(id:vec2u){
     let s=look_at(ray_o,ray_d);
     let h=s.h;
     // The picture ahead is seen along the same ray, so its brightness is all there is to it.
-    let easy=feed>0.&&pane==0.&&mark==0.&&glazed.w>=h.t&&distance(ray_o,cam.eye.xyz)<=.01;
-    let more=!easy&&(feed>0.||pane>0.||mark>0.||glazed.w<h.t);
+    let easy=bent==0u&&feed>0.&&pane==0.&&mark==0.&&glazed.w>=h.t&&distance(ray_o,cam.eye.xyz)<=.01;
+    let more=!easy&&(bent>0u||feed>0.||pane>0.||mark>0.||glazed.w<h.t);
     if(pane>0.&&feed==0.&&!done){pane_p=h.p;}
     let bits=deck|(held<<3u)|(u32(pane)<<9u)|select(0u,1u<<11u,lined)|select(0u,1u<<12u,done)|select(0u,1u<<13u,more)|select(0u,1u<<14u,sliced)|select(0u,1u<<16u,at_visor(ray_o,ray_d,h.t))|select(0u,1u<<17u,glazed.w<h.t)|select(0u,u32(feed*255.+.5)<<24u,easy);
     kept[i]=vec4u(bitcast<u32>(h.t),fold(h.n),h.m|(h.own<<16u),bits);
@@ -1958,7 +2125,10 @@ fn take_hit(i:u32,a:vec4u)->Hit{
     var h=Hit(vec3f(0),unfold(a.y),a.z&65535u,bitcast<f32>(a.x),a.z>>16u);
     pane=f32((a.w>>9u)&3u);held=(a.w>>3u)&63u;lined=(a.w&(1u<<11u))!=0u;sliced=(a.w&(1u<<14u))!=0u;
     feed=f32(a.w>>24u)/255.;
-    if((a.w&(1u<<13u))!=0u){get_more(i);}
+    if((a.w&(1u<<13u))!=0u){
+        get_more(i);
+        if(bent>0u){let c=kept[seldom(i)+4u];ray_o=bitcast<vec3f>(c.xyz);ray_d=unfold(c.w);}
+    }
     depth=select(h.t,1e6,h.m==0u&&(a.w&(1u<<12u))==0u);pixel=clamp(h.t*.0014,.02,.4);
     deck=a.w&7u;
     var o=ray_o;var d=ray_d;
@@ -1994,6 +2164,8 @@ fn light_one(id:vec2u){
         var d=ray_d;
         if(deck>0u){d=along(d);}
         c=render(h,d);
+        if(bent>0u&&mark==0.){c+=extra;}
+        bent=0u;
     }else{guide=bitcast<f32>(b.w);}
     deck=0u;
     if(feed>0.){
@@ -2018,7 +2190,7 @@ fn air_one(id:vec2u){
     let d=ray_d;
     let b=kept[next_row(i)];
     if((a.w&(1u<<13u))!=0u){get_more(i);}
-    guide=bitcast<f32>(b.w);depth=how_far(a);
+    guide=bitcast<f32>(b.w);depth=select(how_far(a),1e6,bent>0u);
     var sample_color=vec3f(unpack2x16float(b.x),unpack2x16float(b.y).x);
     let marked=mark;
     sample_color=visors(sample_color,ray_o,ray_d);

@@ -184,6 +184,11 @@ impl Run {
         let mix = |h: u32, n: usize| (h ^ n as u32).wrapping_mul(0x0100_0193).rotate_left(13);
         mix(mix(self.seed, self.here), self.at)
     }
+    /// The same for where ships arrive in another system.
+    pub(crate) fn place_in(&self, system: usize) -> u32 {
+        let there = Run { here: system, at: 0, ..self.clone() };
+        there.place()
+    }
     /// A galaxy and the first system in it. The same number always gives the same.
     pub(crate) fn new(seed: u32) -> Self {
         let mut run = Self {
@@ -654,7 +659,7 @@ impl Sim {
         let job = self.job.as_mut().unwrap();
         (job.run.dest, job.run.warp) = (None, true);
         let (name, toll) = (job.run.systems[to].name, job.run.toll());
-        let what = if job.bank < toll { "YOU ARE SHORT OF IT" } else { "FLY INTO THE RING" };
+        let what = if job.bank < toll { "YOU ARE SHORT OF IT" } else { "FLY INTO THE WORMHOLE" };
         self.each_crew(|s| s.notify(format!("WARP TO {name}   /   THE TOLL IS {toll:.0} CR   /   {what}")));
     }
     /// One of the contracts on the board of a station.

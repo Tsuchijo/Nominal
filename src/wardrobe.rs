@@ -137,7 +137,7 @@ impl Look {
             _ => {}
         }
     }
-    fn store() -> Option<std::path::PathBuf> {
+    pub fn store() -> Option<std::path::PathBuf> {
         Some(crate::editor::store()?.with_file_name(match cfg!(target_os = "macos") {
             true => "look.txt",
             false => ".nominal-look.txt",

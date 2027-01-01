@@ -1,6 +1,7 @@
 //! The heavier guns: the autocannon, artillery, the pulse laser, the burst railgun
 //! and the frag cannon. gunnery.rs has what all guns share.
 use crate::{
+    hits::Outcome,
     encounter::Strike,
     gunnery::Shot,
     modules::Stat,
@@ -189,20 +190,24 @@ impl Sim {
         let mut what = None;
         if let Some((i, at)) = met.min_by(|a, b| a.1.total_cmp(&b.1)) {
             (far, hit, what) = (at, None, Some("WARHEAD"));
+            self.score(self.id, Outcome::Hit, from + way * (at * 0.05), Vec3::ZERO);
             self.shoot_down(i);
         }
         let end = from + way * (far * 0.05);
         // Drones are small, so it goes into them and leaves them in one piece.
         if self.hit_drone(from, end, (PULSE_WIDTH.get(), PULSE_DEPTH.get())) {
             (hit, what) = (None, Some("DRONE"));
+            self.score(self.id, Outcome::Hit, end, Vec3::ZERO);
         }
         if self.hit_bot(from, end, 1.5, PULSE_HARM.get()).is_some() {
             (hit, what) = (None, Some("REPAIR BOT"));
+            self.score(self.id, Outcome::Hit, end, Vec3::ZERO);
         }
         for (who, part, t) in self.people_on(muzzle, muzzle + dir * far, 1.5) {
             if who != self.id {
                 self.wound(who, part, PULSE_HARM.get(), true, "A PULSE LASER");
                 (far, hit, what) = (far * t, None, Some("SOMEBODY"));
+                self.score(self.id, Outcome::Hit, from + way * (far * 0.05), Vec3::ZERO);
                 break;
             }
         }
@@ -225,6 +230,7 @@ impl Sim {
             self.notify("PULSE   /   SCRAP");
             return;
         }
+        self.score_ship(self.id, &hit, false);
         let name = self.aboard(hit.ship, |s| {
             let name = s.name_at(hit.at + hit.dir * 0.5);
             if s.stone {

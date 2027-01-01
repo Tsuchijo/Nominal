@@ -89,7 +89,7 @@ fn spin(q:vec4f,v:vec3f)->vec3f{let t=2.*cross(q.xyz,v);return v+q.w*t+cross(q.x
     if(there<=0.){discard;}
     // Only where this pixel is seen from the same place.
     var from_=cam.eye.xyz;
-    if((kept[k].w&(1u<<13u))!=0u){from_=bitcast<vec3f>(kept[u32(size.x)*u32(size.y)*2u+own*4u+2u].xyz);}
+    if((kept[k].w&(1u<<13u))!=0u&&unpack2x16float(kept[u32(size.x)*u32(size.y)*2u+own*4u+3u].w).y<8.){from_=bitcast<vec3f>(kept[u32(size.x)*u32(size.y)*2u+own*4u+2u].xyz);}
     let there_=select(cam.eye.xyz,cam.monitors[5u*(max(v.screen,1u)-1u)+3u].xyz,v.screen>0u);
     // And not on the rim of a screen.
     if(distance(from_,there_)>.05||(v.screen>0u&&((kept[k].w>>9u)&3u)==2u)){discard;}

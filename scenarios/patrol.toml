@@ -1,0 +1,233 @@
+title = "Patrol"
+summary = "A patrol ship has stopped you for an inspection."
+notes = """
+An officer orders you to take the power off your guns. They can tell whether you have.
+If you comply, they come close, look you over from outside, and pay for your trouble. If a
+gun comes back on they warn you once more. If you refuse or stall, you are fined, and if
+you shoot they shoot back.
+"""
+
+[start]
+kind = "ambush"
+after = 2
+chance = 0.12
+repeat = true
+
+[[site]]
+id = "patrol"
+name = "Patrol Ship Vigil"
+ship = "gunship"
+side = "wary"
+at = [-40, 12, -230]
+crew = 6
+
+[[person]]
+id = "officer"
+name = "Lieutenant Sorell"
+at = "patrol"
+talk = ["busy"]
+
+[[stage]]
+id = "hail"
+task = "A patrol ship is calling. Answer at the sensor station"
+go = "patrol"
+mark = "Lieutenant Sorell's patrol"
+
+[[stage]]
+id = "yield"
+task = "Switch off every gun on the breaker panel for the inspection"
+go = "patrol"
+
+[[stage]]
+id = "search"
+task = "Leave the guns off until the patrol has looked you over"
+go = "patrol"
+
+[[stage]]
+id = "fight"
+task = "The patrol is shooting. Fight, or fly into the ring to get away"
+go = "patrol"
+
+[[talk]]
+id = "order"
+who = "officer"
+text = "Unidentified ship, this is the patrol ship Vigil. There are raiders about, and you have guns. Take the power off all of them and hold still while we look you over."
+
+[[talk.option]]
+text = "Understood, powering down our guns"
+to = "thanks"
+do = [{ stage = "yield" }]
+
+[[talk.option]]
+text = "On whose orders?"
+to = "orders"
+
+[[talk.option]]
+text = "We are not switching anything off"
+to = "last"
+
+[[talk]]
+id = "orders"
+who = "officer"
+text = "Those of everybody who would like to get home without a hole in the hull. It takes a minute, and we pay crews for their time."
+
+[[talk.option]]
+text = "All right, powering down"
+to = "thanks"
+do = [{ stage = "yield" }]
+
+[[talk.option]]
+text = "No"
+to = "last"
+
+[[talk]]
+id = "thanks"
+who = "officer"
+text = "Thank you. We will see it from here when they are off."
+
+[[talk.option]]
+text = "Stand by"
+
+[[talk]]
+id = "last"
+who = "officer"
+text = "Then I have to take you for raiders. Surrender and power down, or we open fire."
+
+[[talk.option]]
+text = "Fine. They are going off"
+to = "thanks"
+do = [{ stage = "yield" }]
+
+[[talk.option]]
+text = "Try it"
+do = [
+  "hostile",
+  { stage = "fight" },
+]
+
+[[talk]]
+id = "late"
+who = "officer"
+text = "Your guns still have power, and I will not ask a third time. You have fifteen seconds."
+
+[[talk.option]]
+text = "We are on it"
+
+[[talk]]
+id = "looking"
+who = "officer"
+text = "Your guns are dark. Hold still, we are coming alongside."
+
+[[talk.option]]
+text = "Holding"
+
+[[talk]]
+id = "clean"
+who = "officer"
+text = "You are clean. Here is something for the delay. You can have your guns back, and fly safe."
+
+[[talk.option]]
+text = "Thank you, Vigil"
+
+[[talk]]
+id = "busy"
+who = "officer"
+text = "This is a patrol ship, not a station. Please go back to your own."
+
+[[talk.option]]
+text = "On our way"
+
+[[rule]]
+stage = ["hail"]
+when = [{ after = 3 }]
+do = [{ call = "order" }]
+
+[[rule]]
+stage = ["hail"]
+when = [{ unanswered = 60 }]
+do = [
+  { fine = 1500 },
+  "leave",
+  { fail = "The patrol has fined you 1500 CR for not answering" },
+]
+
+[[rule]]
+stage = ["yield"]
+when = ["disarmed", { after = 3 }]
+do = [
+  { call = "looking" },
+  "approach",
+  { stage = "search" },
+]
+
+[[rule]]
+stage = ["yield"]
+when = [{ after = 35 }, { not = "disarmed" }]
+do = [{ call = "late" }]
+
+[[rule]]
+stage = ["yield"]
+when = [{ after = 52 }, { not = "disarmed" }]
+do = [
+  { notice = "The patrol still sees power on your guns" },
+  "hostile",
+  { stage = "fight" },
+]
+
+[[rule]]
+stage = ["search"]
+when = [{ not = "disarmed" }, { flag = "warned" }, { not = { flag = "done" } }]
+do = [
+  { notice = "The patrol has had enough of your guns" },
+  "hostile",
+  { stage = "fight" },
+]
+
+[[rule]]
+stage = ["search"]
+when = [{ not = "disarmed" }, { not = { flag = "done" } }]
+do = [
+  { flag = "warned" },
+  { notice = "They saw your guns come back on" },
+  "hold",
+  { call = "late" },
+  { stage = "yield" },
+]
+
+[[rule]]
+stage = ["search"]
+when = [{ after = 30 }, "disarmed"]
+do = [
+  { flag = "done" },
+  { call = "clean" },
+  { pay = 1200 },
+  "leave",
+]
+
+[[rule]]
+stage = ["search"]
+when = [
+  { flag = "done" },
+  { after = 42 },
+]
+do = [{ win = "The patrol has let you go" }]
+
+[[rule]]
+stage = ["hail", "yield", "search"]
+when = ["attacked"]
+do = [
+  "hostile",
+  { stage = "fight" },
+]
+
+[[rule]]
+stage = ["fight"]
+when = ["beaten"]
+do = [
+  { fine = 6000 },
+  { win = "The patrol is beaten, and there is a price of 6000 CR for it" },
+]
+
+[[rule]]
+when = ["leaving"]
+do = [{ fail = "You got away from the patrol" }]

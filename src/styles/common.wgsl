@@ -281,8 +281,10 @@ fn cast_at(h:Hit)->Cast{
     chunk=0u;
     if(h.own>=WORKS){
         var b=h;on_ring=h.own==RING;
+        on_gate=h.own==GATE;
         if(on_ring){b=unturned(h);}
-        grand=true;c.gap=open(blocks_at(b.p),b.n);grand=false;on_ring=false;
+        if(on_gate){b=ungated(h);}
+        grand=true;c.gap=open(blocks_at(b.p),b.n);grand=false;on_ring=false;on_gate=false;
     }
     return c;
 }

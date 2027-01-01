@@ -66,6 +66,10 @@ fn run(seed: u32, way: usize) -> Vec<u64> {
         let job = s.job.as_mut().unwrap();
         job.dock = Dock::Away;
         s.flight.pos = job.gate + Vec3::X;
+        if s.leaves_through() {
+            let out = nominal::wormhole::frame().1[2];
+            s.flight.pos = s.wormhole_at() + out * (nominal::wormhole::sizes().1 + 15.);
+        }
         s.flight.velocity = Vec3::ZERO;
         let end = s.timer + 60.;
         let mut left = false;

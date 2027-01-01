@@ -76,6 +76,8 @@ pub enum Key {
     TakeOver,
     /// One of the answers on the radio.
     Answer(usize),
+    /// Show the gunners a part of the ship that is looked at, or no longer.
+    Mark(usize),
 }
 impl Key {
     /// Four bytes, for the other computer: what it is, and a number of up to 24 bits.
@@ -91,6 +93,7 @@ impl Key {
             Key::Vent(n) => (8, n as u32),
             Key::TakeOver => (9, 0),
             Key::Answer(n) => (10, n as u32),
+            Key::Mark(n) => (18, n as u32),
             Key::Lock(Target::Ship(n)) => (11, n as u32),
             Key::Lock(Target::Torpedo(n)) => (12, n),
             Key::Lock(Target::Wreck(n)) => (13, n),
@@ -123,6 +126,7 @@ impl Key {
             15 => Key::Lock(Target::Person(n)),
             16 => Key::Lock(Target::Gate),
             17 => Key::Lock(Target::Berth),
+            18 => Key::Mark(k),
             _ => return None,
         })
     }
@@ -138,6 +142,15 @@ pub struct Station {
     pub(crate) scan: Option<f32>,
     /// Ships whose names a scan has told, by slot.
     named: [bool; crate::encounter::SHIPS],
+    /// The part that the gunners are to hit: the ship and its pod.
+    pub(crate) mark: Option<(usize, usize)>,
+    /// How far off this ship can be made out, and which of the others it makes out itself.
+    pub(crate) glow: Option<f32>,
+    pub(crate) sees: [Option<bool>; crate::encounter::SHIPS],
+    /// Where a hostile crew last saw the ship that they are after, and whether they lie in
+    /// wait.
+    pub(crate) notice: Option<crate::heat::Trace>,
+    pub(crate) dark: bool,
     /// The one that was looked at last.
     pub(crate) subject: Option<usize>,
     /// What it is fitted with, and seconds until that is looked at again.
@@ -167,12 +180,14 @@ impl Station {
     /// There is another ship by that number now.
     pub(crate) fn forget(&mut self, slot: usize) {
         (self.named[slot], self.depth[slot]) = (false, 0.);
+        self.sees[slot] = None;
+        self.mark = self.mark.filter(|m| m.0 != slot);
         self.subject = None;
     }
-    pub(crate) fn digest(&self) -> [f32; 6] {
+    pub(crate) fn digest(&self) -> [f32; 8] {
         let depth: f32 = self.depth.iter().sum();
         let [a, b] = self.ball;
-        [self.page as u8 as f32, self.close as u8 as f32, a, b, self.zoom, depth]
+        [self.page as u8 as f32, self.close as u8 as f32, a, b, self.zoom, depth, self.mark.map_or(-1., |m| (m.0 * 1000 + m.1) as f32), self.glow.unwrap_or(0.)]
     }
 }
 /// The camera in a room.
@@ -451,6 +466,7 @@ impl Sim {
         all.filter(|p| self.ship.tile_pod(p.1) == Some(pod)).count()
     }
     pub(crate) fn step_station(&mut self) {
+        self.step_heat();
         let on = self.sensing();
         let any = self.subject().is_some() && matches!(self.lock, Some(Target::Ship(_)));
         let n = &mut self.nav;
@@ -544,6 +560,18 @@ impl Sim {
                 }
             }
             Key::Answer(n) => self.answer_call(n),
+            Key::Mark(pod) => {
+                let Some(slot) = self.painted().iter().find(|m| m.pod == pod).and_then(|_| self.subject()).map(|o| o.slot) else {
+                    return;
+                };
+                let now = Some((slot, pod)).filter(|m| self.nav.mark != Some(*m));
+                self.nav.mark = now;
+                let name = self.vessel(slot).map_or("", |o| o.ship.pods[pod].spec.name);
+                self.announce(match now {
+                    Some(_) => format!("TARGET   /   {name}"),
+                    None => "TARGET MARK OFF".into(),
+                });
+            }
         }
     }
     fn press_valve(&mut self, pod: usize) {

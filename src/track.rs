@@ -85,7 +85,7 @@ impl Sim {
                 });
             }
         };
-        for o in self.others() {
+        for o in self.others().filter(|o| self.shows(o)) {
             add(
                 Target::Ship(o.slot),
                 self.name_for(o),
@@ -296,6 +296,7 @@ impl Sim {
     pub fn gate_way(&self) -> Vec3 {
         match &self.job {
             Some(j) if j.place == crate::station::Place::Wreck => j.gate.normalize_or(Vec3::Z),
+            _ if self.leaves_through() => -crate::wormhole::frame().1[2],
             _ => Vec3::NEG_Z,
         }
     }

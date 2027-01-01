@@ -147,7 +147,7 @@ impl Store {
         };
         Self {
             free: (0..ROOM as u32).rev().collect(),
-            slots: (0..SHIPS + 2).map(|_| slot()).collect(),
+            slots: (0..SHIPS + 3).map(|_| slot()).collect(),
         }
     }
     fn clear(&mut self, slot: usize) {
@@ -276,6 +276,7 @@ impl Gpu {
                         max_storage_buffers_per_shader_stage: 20.min(adapter.limits().max_storage_buffers_per_shader_stage),
                         max_storage_buffer_binding_size: adapter.limits().max_storage_buffer_binding_size,
                         max_buffer_size: adapter.limits().max_buffer_size,
+                        max_uniform_buffer_binding_size: adapter.limits().max_uniform_buffer_binding_size.min(1 << 16),
                         ..w::Limits::downlevel_defaults().using_resolution(adapter.limits())
                     },
                     ..Default::default()
@@ -322,7 +323,7 @@ impl Gpu {
             })
         };
         let cells = blank(ROOM * CELLS);
-        let counts = blank(BRICKS * 4 * (SHIPS + 2));
+        let counts = blank(BRICKS * 4 * (SHIPS + 3));
         let bits = blank(ROOM * 64);
         let todo = device.create_buffer(&w::BufferDescriptor {
             label: None,
@@ -860,6 +861,9 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.thrown = handles;
     }
     let mut hud = hud::draw(&game.sim, game.overlay && !seated, game.yard.as_ref(), &game.notes);
+    if game.yard.is_none() {
+        hud.voices(&game.voices);
+    }
     if let Some((does, done)) = &game.held {
         hud.hold(&game.sim, does, *done);
     }
@@ -959,17 +963,19 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     let mut hulls: Vec<_> = std::iter::once((s.slot, &mut s.hull)).chain(others).collect();
     // First make room.
     let ring = works.as_ref().and_then(|w| w.ring.as_ref());
-    for slot in 0..SHIPS + 2 {
+    let hole = works.as_ref().and_then(|w| w.hole);
+    for slot in 0..SHIPS + 3 {
         let id = match slot {
             SHIPS => works.as_ref().map(|w| w.still.id),
-            _ if slot > SHIPS => ring.map(|w| w.id),
+            _ if slot == SHIPS + 1 => ring.map(|w| w.id),
+            _ if slot > SHIPS => hole.map(|w| w.id),
             _ => hulls.iter().find(|h| h.0 == slot).map(|h| h.1.id),
         };
         if gpu.store.slots[slot].id != id {
             gpu.store.clear(slot);
         }
     }
-    let all = hulls.iter().map(|(slot, hull)| (*slot, &**hull)).chain(works.as_ref().map(|w| (SHIPS, &w.still))).chain(ring.map(|w| (SHIPS + 1, w)));
+    let all = hulls.iter().map(|(slot, hull)| (*slot, &**hull)).chain(works.as_ref().map(|w| (SHIPS, &w.still))).chain(ring.map(|w| (SHIPS + 1, w))).chain(hole.map(|w| (SHIPS + 2, w)));
     for (slot, hull) in all {
         if !gpu.store.wants(slot, hull) {
             continue;

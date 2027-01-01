@@ -65,6 +65,7 @@ fn see_quad(@builtin(global_invocation_id) half_:vec3u){
     let w=size.x;let k0=index(from_);
     let a=kept[k0];
     let m=a.z&65535u;let own=a.z>>16u;let hull=own==0u&&m<256u;
+    if(all(from_+2u<size)&&quad_beyond(from_,k0,a)){return;}
     var here=array<vec4u,4>(a,vec4u(0u),vec4u(0u),vec4u(0u));
     var shown=vec4u(a.w>>24u,0u,0u,0u);
     // Nothing special about any of them.
@@ -152,7 +153,7 @@ fn see_rest(@builtin(global_invocation_id) id:vec3u){
 }
 // What a place is on, in one number, or 0 for what has to be lit anew each time.
 fn name_of(h:Hit,flags:u32)->u32{
-    if((flags&0x5e00u)!=0u||lined||!is_plain(h.m)){return 0u;}
+    if(bent>0u||(flags&0x5e00u)!=0u||lined||!is_plain(h.m)){return 0u;}
     if(feed>0.&&distance(ray_o,cam.eye.xyz)>.01){return 0u;}
     let ship=select(cam.fleet.y,fleet.ships[max(deck,1u)-1u].at.w,deck>0u);
     if(h.m==0u){return 1u;}
@@ -209,6 +210,35 @@ fn before(h:Hit)->vec3f{
     return vec3f((at*old.frame.y+old.frame.xy)*.5,length(to));
 }
 const TURNS=array<u32,16>(0u,8u,2u,10u,12u,4u,14u,6u,3u,11u,1u,9u,15u,7u,13u,5u);
+// Sky that is seen by way of a wormhole changes slowly from one pixel to the next, so what
+// is between four rays that ended there need not be followed all the way.
+fn quad_beyond(from_:vec2u,k0:u32,a:vec4u)->bool{
+    if((a.z&65535u)!=0u||(a.w&0x7e00u)!=0x2000u||a.w>>24u!=0u){return false;}
+    var ways:array<vec3f,4>;var glows:array<vec3f,4>;var side=0u;
+    for(var k=0u;k<4u;k++){
+        let i=index(from_+2u*vec2u(k&1u,k>>1u));let b=kept[i];
+        if(b.z!=a.z||b.w!=a.w){return false;}
+        get_more(i);
+        if(k==0u){side=bent;}
+        if(bent==0u||bent!=side||pane>0.||mark>0.){bent=0u;return false;}
+        ways[k]=unfold(kept[seldom(i)+4u].w);glows[k]=extra;
+        if(dot(ways[k],ways[0])<.998){bent=0u;return false;}
+    }
+    for(var k=0u;k<4u;k++){
+        let id=from_+vec2u(k&1u,k>>1u);let i=index(id);
+        if(k>0u){
+            let t=vec2f(vec2u(k&1u,k>>1u))*.5;
+            // What is behind each of the four is known, and the rest starts where the first does.
+            get_more(k0);ray_o=bitcast<vec3f>(kept[seldom(k0)+4u].xyz);
+            ray_d=normalize(mix(mix(ways[0],ways[1],t.x),mix(ways[2],ways[3],t.x),t.y));
+            extra=mix(mix(glows[0],glows[1],t.x),mix(glows[2],glows[3],t.x),t.y);
+            kept[i]=a;put_more(i);
+        }
+        if(again_one(id,i,a,Hit(vec3f(0.),vec3f(0.),0u,1e5,0u),0u,0.,vec3f(0.))){enlist(3u,i);}
+    }
+    bent=0u;extra=vec3f(0.);
+    return true;
+}
 // Take the light of a pixel from the last picture, or put it on the list and say so.
 fn again_one(id:vec2u,i:u32,a:vec4u,h:Hit,name:u32,lamp:f32,at:vec3f)->bool{
     let now=half_at(u32(old.info.y))+i;

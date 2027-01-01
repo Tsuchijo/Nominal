@@ -9,6 +9,7 @@ use crate::{
 };
 use fontdue::{Font, FontSettings, Metrics};
 use nominal::{
+    hits::Outcome,
     body::{self, Part},
     meter::{KINDS, SPAN},
     sim::{Mode, Sim, Tool},
@@ -243,6 +244,10 @@ pub struct Painter {
     /// What each console showed last.
     old: Vec<Vec<u32>>,
     vitals: Vitals,
+    /// What is being said on the radio.
+    pub(crate) line: crate::portrait::Line,
+    /// As in Hud.
+    said: Option<(usize, usize)>,
 }
 /// The figure of the crew member at the top left. It only comes up when it matters.
 #[derive(Default)]
@@ -297,7 +302,8 @@ impl Vitals {
 }
 impl Painter {
     pub fn new() -> Self {
-        Self { fonts: Type::new(), old: vec![vec![]; PAGES], vitals: Vitals::default() }
+        crate::portrait::models();
+        Self { fonts: Type::new(), old: vec![vec![]; PAGES], vitals: Vitals::default(), line: Default::default(), said: None }
     }
     /// Letters for the names on the screens at the helm, LETTER dots a side.
     pub fn shapes(&self) -> Vec<u32> {
@@ -540,6 +546,7 @@ impl Painter {
     pub fn visor(&mut self, size: [f32; 2], hud: &Hud, s: &Sim, yard: bool, overlay: bool, dt: Option<f32>) -> Canvas {
         let (words, [w, h]) = (hud.words(), size);
         let mut c = Canvas::new(w, h);
+        self.said = hud.said;
         self.vitals.step(s, dt);
         // Everything is laid out for 1600 by 900.
         let u = h / 900.;
@@ -557,6 +564,9 @@ impl Painter {
             // Only the one in the middle comes from there.
             if let Some([x, y]) = hud.aim.filter(|_| overlay && !yard) {
                 self.crosshair(&mut c, [x * w, y * h], u);
+            }
+            if overlay && !yard {
+                self.hits(&mut c, hud, u);
             }
             if overlay && !yard {
                 self.lists(&mut c, hud, u);
@@ -663,10 +673,14 @@ impl Painter {
         if figure {
             self.figure(&mut c, s, [30. * u, 28. * u], u);
         }
+        if let Some(row) = hud.caller.filter(|_| s.crew.suited || s.synth()) {
+            self.caller(&mut c, s, [w * 0.5 - 300. * u, row as f32 * pitch], u);
+        }
         if aim {
             self.bars(&mut c, hud, u);
             let at = hud.aim.unwrap_or([0.5; 2]);
             self.crosshair(&mut c, [at[0] * w, at[1] * h], u);
+            self.hits(&mut c, hud, u);
         }
         c
     }
@@ -733,7 +747,8 @@ impl Painter {
                 Kind::Glass(side, k) => self.glass(c, &r, [x, y], side, None, k * u),
                 Kind::Gauge(part, k) => self.glass(c, &r, [x, y], -1, Some(part), k * u),
                 Kind::Hoop => {
-                    let ink = rgb(0x8FD8FF, 1.);
+                    // Red for a part that is to be hit.
+                    let ink = if t.style == 2 { rgb(0xFF6A45, 1.) } else { rgb(0x8FD8FF, 1.) };
                     c.text(&mut self.fonts, Face::Text, &r.text, 17. * u, x + 8. * u, y + 6. * u, Align::Left, ink);
                 }
             }
@@ -824,6 +839,41 @@ impl Painter {
         }
         c.rect(Box2 { x: x - 1.5 * u, y: y - 1.5 * u, w: 3. * u, h: 3. * u }, 0., t.on);
     }
+    /// Marks where shots landed: a cross for harm, a diamond for armor, and a large red cross
+    /// for what was shot down.
+    fn hits(&mut self, c: &mut Canvas, hud: &Hud, u: f32) {
+        for ([x, y], what, t) in &hud.hits {
+            let (x, y) = (x * c.w, y * c.h);
+            let clear = 1. - t * t;
+            // It opens a little as it goes.
+            let out = 1. + 0.35 * t;
+            match what {
+                Outcome::Hit => {
+                    for (a, b) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                        let p = |r: f32| [x + a * r * out * u, y + b * r * out * u];
+                        c.line(p(7.), p(19.), 6.5 * u, rgb(0x000000, 0.5 * clear));
+                        c.line(p(7.), p(19.), 3.4 * u, rgb(0xFFF3D6, clear));
+                    }
+                }
+                Outcome::Armor => {
+                    let r = 15. * out * u;
+                    let all = [[x, y - r], [x + r, y], [x, y + r], [x - r, y]];
+                    for (wide, ink) in [(6.5, rgb(0x000000, 0.5 * clear)), (3.2, rgb(0x8FD8FF, clear))] {
+                        for k in 0..4 {
+                            c.line(all[k], all[(k + 1) % 4], wide * u, ink);
+                        }
+                    }
+                }
+                Outcome::Lost => {
+                    let ink = rgb(0xFF5A3C, clear);
+                    let r = 15. * u;
+                    c.line([x - r, y - r], [x + r, y + r], 3.4 * u, ink);
+                    c.line([x + r, y - r], [x - r, y + r], 3.4 * u, ink);
+                    c.text(&mut self.fonts, Face::Bold, "INTERCEPTED", 17. * u, x, y + 32. * u, Align::Middle, ink);
+                }
+            }
+        }
+    }
     /// The background of a line. Gives the color of its text.
     fn back(&mut self, c: &mut Canvas, b: Box2, style: u32, u: f32) -> Rgba {
         let t = theme();
@@ -890,10 +940,17 @@ impl Painter {
         let b = Box2 { x: c.snap(x), y: c.snap(mid - 14. * u), w: wide, h: 28. * u };
         let ink = self.back(c, b, r.style, u);
         let mut at = b.x + pad;
+        let mut left = self.said.filter(|s| s.0 == r.row && r.style == 1).map_or(usize::MAX, |s| s.1);
         for (cap, s) in &bits {
+            if left == 0 {
+                break;
+            }
+            let part = s.get(..left).unwrap_or(s);
+            left = left.saturating_sub(s.len() + 1);
             at += gap + if *cap {
                 self.cap(c, s, at, b.y + b.h * 0.5, px, ink, u)
             } else {
+                let s = part;
                 c.text(&mut self.fonts, face, s, size, at, b.y + b.h * 0.5, Align::Left, ink)
             };
         }
@@ -976,6 +1033,34 @@ impl Painter {
         c.text(&mut self.fonts, Face::Clean, "DONE", 17. * u, to + wide + 9. * u, m, Align::Left, t.soft);
     }
     /// Hands, both loops of the belt, the back and the pockets.
+    /// Whoever is on the radio, as a hologram in the helmet beside what they say. Its lower
+    /// right corner is at `to`. It goes a few seconds after they have said it.
+    fn caller(&mut self, c: &mut Canvas, s: &Sim, to: [f32; 2], u: f32) {
+        use crate::portrait::{aloud, Face as Portrait, SIZE};
+        const STAYS: f32 = 3.;
+        const FADES: f32 = 0.6;
+        let (Some(who), Some(call)) = (s.caller(), s.call()) else { return };
+        let taken = self.line.hear(call.open.then_some(call.uid), s.timer);
+        let long = s.heard().map_or(0., |h| aloud(h.0));
+        let left = if call.open { long + STAYS - call.said } else { FADES };
+        if left <= 0. {
+            return;
+        }
+        let face = Portrait {
+            look: nominal::wardrobe::Look::npc(Some(who), 0, 0),
+            time: s.timer,
+            open: if call.open && call.said < long { nominal::figure::speak(call.said) } else { 0. },
+            mood: if s.pleading() { -0.6 } else { 0. },
+            shown: taken.map(|t| t / 0.7),
+            power: 0.85 * (left / FADES).min(1.),
+        };
+        let u = u * 0.95;
+        let b = Box2 { x: to[0] - SIZE[0] * u, y: to[1] - SIZE[1] * u, w: SIZE[0] * u, h: SIZE[1] * u };
+        let ink = |a: f32| [0.49, 0.95, 0.86, a * face.power];
+        c.rect(b, 0., [0.01, 0.02, 0.025, 0.45 * face.power]);
+        c.rect(Box2 { y: b.y + b.h - 2. * u, h: 2. * u, ..b }, 0., ink(0.8));
+        face.draw(c, [b.x, b.y], u, ink(1.));
+    }
     fn belt(&mut self, c: &mut Canvas, s: &Sim, u: f32) {
         let t = theme();
         let name = |k: Option<Tool>| k.map_or("", crate::hud::tool_name);

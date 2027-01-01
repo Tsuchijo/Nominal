@@ -115,6 +115,17 @@ fn aged(s0:Surf,at:Hit,w:vec4f)->Surf{
 // What moves is looked at in its own axes, and faces the way it is turned.
 fn surf(h:Hit)->Surf{
     if(h.own==WORKS){return built(h);}
+    if(h.own==GATE){
+        let u=ungated(h);
+        on_gate=true;var s=built(u);on_gate=false;
+        // The wormhole shines on what is around it, and its horns turn blue with it.
+        let on=cam.gate.w;let q=u.p-vec3f(DIM)*.5;let far=length(q);
+        let face=max(0.,dot(u.n,-q/far))*.8+.2;
+        s.e+=s.a*vec3f(.5,.75,1.15)*on*face*pow(min(cam.gate_r.y/far,1.),7.)*.42;
+        if(((h.m-1200u)&63u)==16u){s.e=mix(vec3f(1.1,.32,.05),vec3f(.45,1.5,3.6),on);}
+        s.n=out_of_gate(s.n);
+        return s;
+    }
     if(h.own==RING){
         on_ring=true;var s=built(unturned(h));on_ring=false;
         s.n=reel(s.n,-1.);

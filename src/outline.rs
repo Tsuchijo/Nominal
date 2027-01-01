@@ -75,7 +75,11 @@ fn draw(
     out[0][0] = n as f32;
     let mut m = 0;
     let lines = match s.mode {
-        Mode::Console(Role::Weapons) => cover(s),
+        Mode::Console(Role::Weapons) => {
+            let mut all = painted(s, turn);
+            all.extend(cover(s));
+            all
+        }
         Mode::Console(Role::Bridge) => hoops(s).0,
         Mode::Console(Role::Drone) => cradle(s),
         _ => Vec::new(),
@@ -135,6 +139,30 @@ pub fn hoops(s: &Sim) -> (Vec<(Vec3, Vec3, f32)>, Vec<(Vec3, String)>) {
         }
     }
     (lines, labels)
+}
+/// Brackets around the parts that the system sensor has found: dim ones around those
+/// without power, and large red ones around the one that is to be hit.
+fn painted(s: &Sim, turn: Quat) -> Vec<(Vec3, Vec3, f32)> {
+    let mut lines = Vec::new();
+    for m in s.painted() {
+        let on = matches!(m.power, nominal::ship::Power::On);
+        let (size, light) = match m.picked {
+            true => (m.size + 5., 1.9),
+            false => (m.size * 0.7, if on { 0.75 } else { 0.25 }),
+        };
+        let (side, up) = (turn * Vec3::X * size, turn * Vec3::Y * size);
+        for (a, b) in [(1., 1.), (1., -1.), (-1., 1.), (-1., -1.)] {
+            let c = m.at + side * a + up * b;
+            if m.picked {
+                lines.push((c, c - side * a * 0.6, light));
+                lines.push((c, c - up * b * 0.6, light));
+            } else if a * b > 0. {
+                lines.push((c, c - side * a * 0.5, light));
+                lines.push((c, c - up * b * 0.5, light));
+            }
+        }
+    }
+    lines
 }
 /// A box around the cradle that a drone would dock with. Brighter once it is near enough.
 fn cradle(s: &Sim) -> Vec<(Vec3, Vec3, f32)> {

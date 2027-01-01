@@ -86,6 +86,8 @@ pub struct Trip {
     at: (Vec3, Quat),
     aim: Quat,
     pub arrived: bool,
+    /// Through a wormhole, and not by burning fuel.
+    pub pass: Option<crate::wormhole::Pass>,
 }
 /// How many contracts the board shows, the first row of the first, and how many
 /// rows each takes.
@@ -156,6 +158,31 @@ fn berth(port: Side, own: Side) -> (Vec3, Quat) {
     let off = hatch.map_or(Vec3::ZERO, |h| from(h.at));
     let pos = Vec3::new(edge + GAP - side, ours.y - off.y, ours.z - off.z);
     (pos, turn)
+}
+/// The station behind a wormhole, which takes too long to build to do that on the way
+/// through. It is the same whoever builds it.
+static AHEAD: std::sync::Mutex<Option<(u32, std::thread::JoinHandle<Sim>)>> = std::sync::Mutex::new(None);
+const GATE: (&str, &str) = (include_str!("../ships/station.txt"), "WARP GATE STATION");
+pub(crate) fn build_ahead(seed: u32) {
+    let mut ahead = AHEAD.lock().unwrap();
+    if ahead.as_ref().is_none_or(|a| a.0 != seed) {
+        *ahead = Some((seed, std::thread::spawn(move || {
+            let s = gate_installation(seed);
+            // Kept for whoever asks next.
+            s.design.as_ref().map(crate::works::of);
+            s
+        })));
+    }
+}
+fn gate_station(seed: u32) -> Sim {
+    let ahead = AHEAD.lock().unwrap().take_if(|a| a.0 == seed);
+    let built = ahead.and_then(|a| a.1.join().ok());
+    built.unwrap_or_else(|| gate_installation(seed))
+}
+fn gate_installation(seed: u32) -> Sim {
+    let mut s = installation(GATE.0, GATE.1, seed);
+    s.plan_rooms();
+    s
 }
 /// A place that stays where it is, with everything running.
 pub(crate) fn installation(text: &str, name: &'static str, seed: u32) -> Sim {
@@ -255,7 +282,9 @@ impl Sim {
     /// Metres per second, for show.
     pub fn trip_speed(&self) -> f32 {
         self.trip().map_or(0., |t| match t.leg {
-            Leg::Spool => 0.,
+            Leg::Burn if t.pass.is_some() => t.pass.map_or(0., |p| p.speed_in(t.t)),
+            Leg::Brake if t.pass.is_some() => t.pass.map_or(0., |p| p.speed_out(t.t)),
+            Leg::Spool => t.pass.map_or(0., |p| p.drifting(t.t)),
             Leg::Burn => PUSH * t.t,
             Leg::Transit => PUSH * BURN,
             Leg::Brake => {
@@ -272,7 +301,10 @@ impl Sim {
     pub fn trip_left(&self) -> f32 {
         let left = |t: &Trip| {
             let u = 1. - t.t / BRAKE;
-            RUSH * BRAKE / 3. * u * u * u
+            match t.pass {
+                Some(p) => p.outward(p.slow) - p.outward(t.t),
+                None => RUSH * BRAKE / 3. * u * u * u,
+            }
         };
         self.trip().map_or(0., left)
     }
@@ -358,11 +390,11 @@ impl Sim {
     pub(crate) fn moor(&mut self) {
         let job = self.job.as_mut().expect("a job");
         // Only those at the gates have a yard.
-        let (text, name) = match job.run.stops[job.run.at].kind {
-            Kind::Gate => (include_str!("../ships/station.txt"), "WARP GATE STATION"),
-            _ => (include_str!("../ships/waystation.txt"), "STATION"),
-        };
-        let mut next = Vessel::from(installation(text, name, job.run.place()));
+        let seed = job.run.place();
+        let mut next = Vessel::from(match job.run.stops[job.run.at].kind {
+            Kind::Gate => gate_station(seed),
+            _ => installation(include_str!("../ships/waystation.txt"), "STATION", seed),
+        });
         if let Some(items) = job.locker.take() {
             next.items = items;
         }
@@ -438,6 +470,7 @@ impl Sim {
                 f.omega = Vec3::ZERO;
             }
         }
+        self.step_wormhole();
         if self.job.as_ref().unwrap().trip.is_some() {
             self.step_trip();
             return;
@@ -445,16 +478,25 @@ impl Sim {
         if place == Place::Station {
             self.step_dock();
         }
-        let gate = self.job.as_ref().unwrap().gate;
-        let near = self
-            .own_flight()
-            .is_some_and(|f| f.pos.distance(gate) < REACH);
+        let through = place == Place::Station && self.leaves_through();
+        if place == Place::Station {
+            let at = if through { self.wormhole_at() } else { self.job.as_ref().unwrap().berth.0 + EXIT };
+            self.job.as_mut().unwrap().gate = at;
+        }
+        let near = match through {
+            true => self.at_wormhole() && self.wormhole().is_some_and(|w| w.open >= 1.),
+            false => self.ship_at().distance(self.job.as_ref().unwrap().gate) < REACH,
+        };
         if near && self.job.as_ref().unwrap().hush <= 0. && self.departure().is_ok() {
             self.depart();
         }
     }
+    /// Whether the way on from here is a wormhole, rather than the ring of light.
+    pub fn leaves_through(&self) -> bool {
+        matches!(self.goal(), Some(Goal::Warp(_))) && self.has_wormhole()
+    }
     /// Everybody's ship, mode, and place in it.
-    fn everyone(&self) -> impl Iterator<Item = (usize, Mode, Vec3)> + '_ {
+    pub(crate) fn everyone(&self) -> impl Iterator<Item = (usize, Mode, Vec3)> + '_ {
         // Nobody waits for the dead.
         let mate = self.mate.iter().filter(|m| !m.crew.lost);
         let mate = mate.map(|m| (m.slot, m.mode, m.pos));
@@ -612,8 +654,9 @@ impl Sim {
             Place::Station => EXIT,
             Place::Wreck => job.gate,
         };
-        let aim = heading(way.normalize());
         let Some(goal) = self.goal() else { return };
+        let pass = self.leaves_through().then(|| self.way_through());
+        let aim = heading(if pass.is_some() { -crate::wormhole::frame().1[2] } else { way.normalize() });
         let Some(f) = self.own_flight() else { return };
         let at = (f.pos, f.attitude);
         f.goal = None;
@@ -624,6 +667,7 @@ impl Sim {
             at,
             aim,
             arrived: false,
+            pass,
         });
         self.each_crew(|s| s.notify("STRAPPED IN   /   STAND UP TO CALL IT OFF"));
     }
@@ -642,10 +686,14 @@ impl Sim {
                     return;
                 }
                 let turn = trip.at.1.slerp(trip.aim, smooth(trip.t / SPOOL * 1.2));
-                self.place_ship(trip.at.0, turn.normalize());
+                let drift = trip.pass.map_or(Vec3::ZERO, |p| p.caught(trip.t));
+                self.place_ship(trip.at.0 + drift, turn.normalize());
                 if trip.t >= SPOOL {
                     next = Some(Leg::Burn);
-                    self.burn_jump();
+                    match trip.pass {
+                        Some(_) => trip.pass = Some(self.way_through()),
+                        None => self.burn_jump(),
+                    }
                     // It would come along otherwise.
                     let arm = self.arm.as_mut();
                     if let Some(a) = arm {
@@ -653,6 +701,22 @@ impl Sim {
                             a.hold = None;
                         }
                     }
+                }
+            }
+            Leg::Burn if trip.pass.is_some() => {
+                let pass = trip.pass.unwrap();
+                self.go_in(&pass, trip.t, trip.aim);
+                if trip.t >= pass.time {
+                    // In the middle of the throat the places are traded. What is seen stays
+                    // as it was, since both sides were there all along.
+                    let run = self.run().expect("a run");
+                    let back = (run.here, run.at);
+                    self.arrive(trip.goal);
+                    trip.arrived = true;
+                    trip.aim = Self::turned_through(trip.aim);
+                    self.job.as_mut().unwrap().wormhole = crate::wormhole::Wormhole { open: 1., to: back };
+                    self.come_out(&pass, 0., trip.aim);
+                    next = Some(Leg::Brake);
                 }
             }
             Leg::Burn => {
@@ -679,8 +743,11 @@ impl Sim {
             Leg::Brake => {
                 let u = (1. - trip.t / BRAKE).max(0.);
                 let far = RUSH * BRAKE / 3. * u * u * u;
-                self.place_ship(trip.at.0 - way * far, trip.aim);
-                if trip.t >= BRAKE {
+                match trip.pass {
+                    Some(p) => self.come_out(&p, trip.t, trip.aim),
+                    None => self.place_ship(trip.at.0 - way * far, trip.aim),
+                }
+                if trip.t >= trip.pass.map_or(BRAKE, |p| p.slow) {
                     let place = self.job.as_ref().unwrap().place;
                     let foes = self.fights().filter(|f| !f.won).count();
                     let rock = self.mining_here();
@@ -1090,7 +1157,7 @@ impl Sim {
         } else if self.slot == 1 {
             "BOARD YOUR SHIP   /   SUIT UP AND GO OUT THE AIRLOCK"
         } else {
-            "FLY OUT TO THE EXIT RING"
+            if self.leaves_through() { "FLY INTO THE WORMHOLE" } else { "FLY OUT TO THE EXIT RING" }
         })
     }
     /// The rooms worth finding on the station, in its cells, or things worth finding

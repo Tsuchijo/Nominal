@@ -336,6 +336,10 @@ impl Sim {
     pub fn vessel(&self, slot: usize) -> Option<&Vessel> {
         self.others().find(|v| v.slot == slot)
     }
+    /// Whether a ship belongs to the crew.
+    pub(crate) fn ours(&self, slot: usize) -> bool {
+        self.vessel(slot).map_or(self.mine, |o| o.mine)
+    }
     /// The numbers of the others.
     pub fn slots_beside(&self) -> Vec<usize> {
         self.others().map(|v| v.slot).collect()
@@ -979,8 +983,8 @@ impl Sim {
     }
 }
 impl Vessel {
-    /// Whether the ship can still act: power, drive and helm.
-    pub fn vital(&self) -> [(&'static str, bool); 3] {
+    /// Whether the ship can still act: power, drive, helm and guns.
+    pub fn vital(&self) -> [(&'static str, bool); 4] {
         use crate::ship::Device;
         let helm = self
             .ship
@@ -991,6 +995,7 @@ impl Vessel {
             ("POWER", self.ship.supply && !self.ship.tripped),
             ("DRIVE", self.ship.live(Device::Propulsion)),
             ("HELM", helm && self.ship.live(Device::Guidance)),
+            ("GUNS", !self.ship.disarmed()),
         ]
     }
 }
