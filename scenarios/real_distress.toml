@@ -49,6 +49,7 @@ go = "marigold"
 id = "home"
 task = "Bring your passengers to any station and dock"
 go = "station"
+fails = "none of them gets there alive"
 
 [[talk]]
 id = "mayday"

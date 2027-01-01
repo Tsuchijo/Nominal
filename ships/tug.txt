@@ -15,6 +15,7 @@ ENGINE_CRUISE 1 0 4 0
 @BEAM_TURRET 0 0 -1 fore 0 0 0
 @COMPACTOR -1 -2 1 fore 8 2 0
 @CRAFTER 1 -2 1 fore 8 0 0
+@ICE_REFINERY 1 -1 1 fore 8 2 0
 @CARGO_PEN -1 -2 -2 up 8 0 0
 @CARGO_PEN -1 -2 -1 up 8 0 0
 @CARGO_PEN 1 -2 -2 up 8 0 0

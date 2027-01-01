@@ -24,11 +24,11 @@ A run begins with a choice of three ships, at the bottom of the menu. Press 1, 2
 | **MILITARY SHIP** | Autocannon, chain gun, torpedo launcher and a railgun |
 | **EXPLORER** | A large hangar, a drone, an autocannon and a frag cannon |
 
-- **The system map** is the SYSTEM page of the [sensor station](#the-sensor-station): the star, its planets, and every gate, station, wreck, asteroid and unknown signal in their places among them. The symbols are explained in the lower left corner. Click a place and press Enter to go there next, and the ring outside leads to it. You go one jump at a time, and what is too far for one is dimmed. You can go anywhere, in any order, but only stations are worth a second visit.
+- **The system map** is the SYSTEM page of the [sensor station](#the-sensor-station): the star, its planets, and every gate, station, wreck, asteroid, comet and unknown signal in their places among them. The symbols are explained in the lower left corner. Click a place and press Enter to go there next, and the ring outside leads to it. You go one jump at a time, and what is too far for one is dimmed. You can go anywhere, in any order, but only stations are worth a second visit.
 - **The sector map** is the SECTOR page. It shows the systems that you have been to and the way you took. What lies ahead is unknown until you get there: only the gates on the system map say where they lead. O looks at the planets and stations of a system.
 - **Systems** differ: single and double stars, giants, dwarfs, pulsars and a black hole, with planets of their own. What you see out of the ship is what is on the map, from where you are, so it changes with every jump.
 - **Fuel.** A jump burns it by its length and the weight of the ship. Docking fills the tanks and charges you for it. If you cannot pay, you get enough for the next jump on credit. Out there a tanker helps, for three times the price.
-- **Contracts** are on the board at every station, with new ones each time you arrive: deliveries and bounties. Take as many as you like. Each one puts a red ring around a place on your map, and never changes where you are going. Wrecks and asteroids need no contract: they are on the map, and every station buys what you bring back.
+- **Contracts** are on the board at every station, with new ones each time you arrive: deliveries, bounties and jobs for the [mining guild](#the-mining-guild). Take as many as you like. Each one puts a red ring around a place on your map, and never changes where you are going. Wrecks and asteroids need no contract: they are on the map, and every station buys what you bring back.
 - **Stations** buy your scrap and sell supplies. Charge and cooling are free. Those at the warp gates also have a shipyard for parts and repairs. It shows what your order comes to before you place it, and pays back a share for old parts.
 - **Warp gates** want a toll, which rises from system to system. Dock there and pick WARP on the board or on the map. That opens a wormhole in the great ring outside, and you can see the next system through it. Fly up to it with everybody seated and it takes you through. It shuts if somebody who is not strapped in gets close. There is no way back.
 - **Dying.** With a friend, whoever dies stays dead until the ship docks at the next station, and sees through the other one's eyes until then. The run ends when nobody is left alive, or when the ship loses every bridge, engine or trunk hub for good.
@@ -58,7 +58,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
 | Scrap | 300 CR a tonne |
 | A working part, cut free | Its full price, up to 30 000 CR for a large reactor |
 | A working part still stuck in a lot of wreck | About a third of that |
-| Metal from an asteroid | 500 to 12 000 CR a tonne. See [Asteroids](#asteroids). The rock around it pays nothing |
+| Ore from an asteroid | 600 CR a tonne for metal and 250 for ice. See [Asteroids](#asteroids). Rock pays nothing |
 | A bounty | 12 000 or 16 000 CR once her crew is beaten, 30 000 CR for the HEAVY RAIDER |
 | Gold from a raider's storeroom | 3000 CR a cube, four in a RAIDER and eight in a HEAVY RAIDER |
 | Raiders who stopped you, beaten | 8000 or 10 000 CR |
@@ -68,7 +68,7 @@ You start in the hall of a space station, with your ship in the berth outside. P
 
 There can be 40 loose pieces at once. The visor warns you when it gets close to that. Then the smallest scraps are lost first, so compact them. Cubes do not count.
 
-The hall is two decks high under a glass roof, with a gallery all around that you can float up to. The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line to buy one: foam, hull plates, door seals, metal for the crafter, ammunition, torpedoes, heavy shells, breaching charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy waits in SUPPLY CRATES on the pens of the station's cargo bay, which is where the SCRAP BUYER is, right by the mouth of your hangar. There is no air there, so wear your suit.
+The hall is two decks high under a glass roof, with a gallery all around that you can float up to. The SUPPLY SHOP is on the left of the hall, past the contracts. Touch a line to buy one: foam, hull plates, door seals, metal for the crafter, ammunition, torpedoes, heavy shells, breaching and blasting charges, guns, tools and medical supplies. MORE at the bottom turns the page. What you buy waits in SUPPLY CRATES on the pens of the station's cargo bay, which is where the SCRAP BUYER is, right by the mouth of your hangar. There is no air there, so wear your suit.
 
 A crate holds eight small things, or fewer larger ones: a set of plates counts for two, and a case or a cube fills one by itself. Click it to carry it, or have the CART take all of them at once with R. The buyer does not touch them. Look at a crate to see what is in it:
 
@@ -114,7 +114,7 @@ A hangar is open to space, so its doors only dock to rooms that can be pumped ou
 
 Press N to step through the example ships:
 
-- **SALVAGE TUG**: a hangar with a compactor and crafter, and a robot arm. For wrecks and asteroids.
+- **SALVAGE TUG**: a hangar with a compactor, a crafter and an [ice refinery](#the-ice-refinery), and a robot arm. For wrecks and asteroids.
 - **GUNSHIP**: four guns and two weapons stations. For bounties.
 - **DRONE SHIP**: two guns and two drones.
 - **FREIGHTER**: a robot arm over a hangar 12 m long, with four engines to move it all. For deliveries. Its bay has no compactor.
@@ -176,7 +176,7 @@ The flight computer does the countersteering. It turns the ship to where you poi
 | Pink circle with a cross | The opposite. Push that way to slow down |
 | Orange brackets, or an arrow at the edge | What you are locked onto |
 
-- **T** locks onto what is in the middle of the view: a ship, a torpedo, wreckage or lost freight. T again lets go. Speed is then shown relative to it.
+- **T** locks onto what is in the middle of the view: a ship, a torpedo, wreckage or lost freight. T again lets go. Speed is then shown relative to it. Something that your own arm holds comes along with the ship, so neither the autopilot nor the nose follows it.
 - **X** holds back all drift you are not asking for, so you end up matching the lock, or stopped if there is none. You can keep steering.
 - **Z** does the same all the time, but gently.
 - **1 to 6** choose the camera on the large screen, and a click moves to the next. The controls follow the picture: with the starboard camera up, the mouse swings the starboard side around and W pushes the ship to starboard.
@@ -184,6 +184,12 @@ The flight computer does the countersteering. It turns the ship to where you poi
 - **R** switches to free spin, where the mouse adds spin that nothing removes.
 - **Shift** or the wheel zooms in. The mouse slows down to match, so a zoomed view steers in small, precise steps. The gun cameras, the torpedo camera and your visor zoom the same way. Taking or leaving a station resets it.
 - Leaving the helm holds the heading, except in free spin. If guidance loses power you are left with free spin too.
+
+### Ramming
+
+Ships that meet at less than 5 m/s only bump. Faster than that they tear into each other, and each loses more the softer it is where they touch. Armor helps, and so does speed: twice as fast goes about four times as deep. Tanks, ammunition and people in the way come to harm. Ramming a ship that is at peace with you is an attack, but not if it was the one that flew into you. A station does not give way, so it is your own ship that breaks.
+
+The RAMMING PROW, under DEFENSE in the yard, goes on any large hardpoint outside. It tears much wider holes and spares your own ship most of the harm and the blow. Point it where you are going. It also cracks asteroids open.
 
 ### The command deck
 
@@ -193,7 +199,7 @@ Every new ship is built around one, two tiles wide and three long. It is meant t
 
 Sit down and the mouse moves a cursor on its glass, with the room around you still in view. The four pages all work like the shipyard: click to select, drag to turn the view, and scroll to zoom. What you can do with the thing you picked is on a card beside it, with a key for each. The tabs or 1 to 4 change the page, the arrows go from one thing to the next, R resets the view, and Esc goes back or stands up. Hold Alt to look around the room and click the keys of the keypad, or tap it to keep looking until you tap it again. Whoever else is in the room sees the same page on the glass. The trackball and the keypad below it work on foot.
 
-- **SYSTEM** and **SECTOR** The [maps](#the-journey). A [call](#people-and-tasks) or contract has a red ring, and X on its card takes a call off the map.
+- **SYSTEM** and **SECTOR** The [maps](#the-journey). A [call](#people-and-tasks) or contract has a red ring, and X on its card takes a call off the map. OBJECTIVES on the right lists what you have agreed to do. Click one to read what it is about, how far along it is and what would spoil it.
 - **TACTICAL** The ship and everything around it, as it is out there. The rings are 250 m, 500 m, 1 km and 2 km away. Lines lead from each contact to the plane of the ship. The sensors sweep out to 2 km by themselves. Enter locks the ship onto what you picked.
 
   I scans the hull of a ship. That takes 3 to 7 seconds, depending on how far away it is, and V cuts away the near half. The head count is always there. The rest takes sensors, which are under SENSORS in the shipyard and go on the outside of the hull:
@@ -352,7 +358,7 @@ What comes of it is a place with a red ring on your map, named after what it is,
 
 - **Raiders** may ask for your cargo before they shoot. If you let them, two of them come aboard, take what they can carry and go. You can change your mind at any time.
 - **Maydays** come from ships in trouble. If they are honest, the people come over in their suits and ride along until you dock. Any station pays the reward.
-- **A red beacon** aboard some raiders shows where they come from. Pick it up if you want to go there. Their home is dug into an asteroid, and nothing you can shoot gets through the rock. Fly up to the tunnel, board it and clear it by hand.
+- **A red beacon** aboard some raiders shows where they come from. Pick it up if you want to go there. Their home is dug into an asteroid, and nothing you can shoot gets through the rock. A drill does. Fly up to the tunnel, board it and clear it by hand.
 
 ### Looks
 
@@ -443,13 +449,11 @@ The hangar of the SALVAGE TUG has a CRAFTER, in the corner beside the doors. In 
 | SHELL CASE | 500 kg of metal | 15 s | 8 MW |
 | TORPEDO CASE | 400 kg of metal | 20 s | 8 MW |
 | HEAVY SHELL | 400 kg of metal | 20 s | 8 MW |
-| SHIP FUEL, 250 kg | 250 kg of water | 5 s | 8 MW |
 | FOAM CANISTER | 60 kg of water | 5 s | 3 MW |
 | OXYGEN PACK | 10 kg of water | 5 s | 3 MW |
 
 - It goes on with the same thing until it runs out. It holds up to 4 t of each. If it is set to something it has nothing for, a cube of the other kind switches it over.
-- Fuel runs straight into the tanks, through the ship's own lines, and waits when they are full.
-- The tray holds 3 pieces, or 2 on the one for rooms. When it is full the crafter waits, unless it makes fuel.
+- The tray holds 3 pieces, or 2 on the one for rooms. When it is full the crafter waits.
 - It draws nothing while it waits. Rolling slugs dims the cabin lights and makes heat, and if the reactors and batteries cannot keep up, the breaker trips.
 - With a [REPAIR BOTS](#repair-bots) station aboard and CRAFTING ORDERS allowed on the depot, a crafter in a room also makes what is short on your shelves. That comes first, after the piece it is at.
 - A small screen on an arm shows what it makes, how long that takes, and the metal and water in it. The compactor has one too, with its load and what is in the pens.
@@ -457,23 +461,61 @@ The hangar of the SALVAGE TUG has a CRAFTER, in the corner beside the doors. In 
 
 ### Asteroids
 
-Small asteroids, up to 3 m across, also drift about near wrecks, in fights and around larger asteroids. There are up to four of them in one place, and most hold some metal or ice. They are loose pieces like any other, so grab them by hand or with the arm. The radar calls them ROCK.
+An asteroid is made of one thing: rock, metal or ice. Those of ice are comets, and the sun blows a tail off them that shows from far away. Small ones, up to 3 m across, also drift about near wrecks, in fights and around larger asteroids, up to four of them in one place. They are loose pieces like any other, so grab them by hand or with the arm. The radar says what each of them is.
 
-Larger asteroids are on the map, either METAL or ICE. No contract is needed. The job goes like a wreck. Fly out, slice it up, bring the chunks in, compact them and sell the cubes, or put them in the [crafter](#the-crafter). The rock pays nothing, and the compactor throws it away. Some small ones are nothing but rock.
+Larger ones are on the map, as an ASTEROID or a COMET. No contract is needed. The job goes like a wreck. Fly out, break it up, bring the chunks in, compact them and sell the cubes, put them in the [crafter](#the-crafter), or make [fuel](#the-ice-refinery) out of the ice. Rock pays nothing, and the compactor throws it away.
 
-The ROCK DRILL is made for this. Hold it on the rock from up to 2.5 m away. Cracks spread for about two seconds, and then all the stone within a metre or so breaks into chunks of about 70 cm. Metal and ice do not crack, so a seam comes out in one piece with no stone on it. In scrap the drill only makes small holes. It also works on a [drone](#drones).
+The ROCK DRILL is made for this. Hold it on an asteroid from up to 2.5 m away. Cracks spread through rock for about two seconds, and then all of it within a metre or so breaks into chunks of about 70 cm. Metal does the same, more slowly. In scrap the drill only makes small holes. It also works on a [drone](#drones).
 
-| | A tonne pays | A cube holds | The crafter makes |
+Ice is brittle. A drill, a shot, an explosion or a hard knock starts cracks in it that go on by themselves, along the borders of the plates and grains it is made of and along older cracks. Where they meet, whole slabs come off and drift apart. Hit a comet hard enough and it falls to pieces.
+
+| | A tonne pays | A cube holds | What it is for |
 | --- | --- | --- | --- |
-| Metal | 2 000 CR | 1 t | Plates and ammunition |
-| Ice, pale blue | 900 CR | 1 t | Fuel, foam and oxygen |
-| Gold, which only raiders have | 12 000 CR | 250 kg | Nothing |
+| Metal | 600 CR | 1 t | Plates and ammunition from the crafter |
+| Ice, pale blue | 250 CR | 1 t | Fuel from the refinery, foam and oxygen from the crafter |
+| Gold, which raiders have and a few rocks hide | 12 000 CR | 250 kg | Nothing |
 
-- Metal runs through the rock in winding seams. Some of them reach the surface, and cuts show the rest. The gunner and anyone on foot see the name of a metal and what it pays when they point at some.
-- Cutters burn away what they pass through, metal as well, so cut beside a seam and not along it.
-- Rock is solid where ships are hollow, so chunks are heavier than they look. The largest piece that fits in the compactor can weigh 20 tonnes, and it holds 40.
-- Pointing at a loose piece tells how much metal is in it. Whatever metal is left in the compactor comes out as a lighter cube a few seconds after the last piece went in. Rock that is sold in one piece pays for its metal too.
-- The top right shows how much of the metal is secured so far.
+- The gunner and anyone on foot see what an asteroid is made of and what that pays when they point at it.
+- Asteroids are solid where ships are hollow, so chunks are heavier than they look. The largest piece that fits in the compactor can weigh 20 tonnes, and it holds 40. The magnets of a hangar hold any part of an asteroid that fits inside, or a small one whole. Once it is cut apart you can take every part by hand or with a drone, the largest too.
+- Pointing at a loose piece tells how much metal or ice is in it. Whatever is left in the compactor comes out as a lighter cube a few seconds after the last piece went in.
+- The top right shows how much of the asteroid is secured so far.
+
+### The ice refinery
+
+An ICE REFINERY turns ice into fuel for the ship it is on. The SALVAGE TUG has one in its hangar, and the yard sells it under UTILITY for a large hardpoint, inside or out. Click it with a cube of ice in hand, or push a loose piece of up to 2.2 m into it and click. It melts 6 tonnes a minute and keeps 70 % as fuel, which runs straight into the tanks. It holds 6 tonnes of ice and waits when the tanks are full. A screen shows the ice, the fuel and how fast it goes.
+
+Fuel at a station costs 200 CR a tonne, so a comet on the way is worth a stop.
+
+### The mining guild
+
+The miners' guild has an office at the station where a run begins, and only there. HOLLIS in it tells you what the guild is. Talk with F.
+
+Its jobs hang on the contracts board of every station, up to two at a time between the deliveries and bounties, and look like any other contract. The board has a column for the faction that each one is for. It is blank for deliveries and bounties, which are for nobody in particular. They want more than a full hold.
+
+| Job | What it takes | Pays |
+| --- | --- | --- |
+| COLD START | Feed a comet to the stills of a barge without fuel | 5000 CR |
+| CORE SAMPLE | Dig a lump of gold out of a rock without breaking it | 6000 CR |
+| ONE PIECE | Bring home a slab of 12 t of metal | 5000 CR |
+| TRAPPED SHIFT, after CORE SAMPLE | Dig three people out of a mine before their air runs out | 9000 CR |
+| CLAIM JUMPERS, after ONE PIECE | Mine beside a rig and keep raiders off it | 15 000 CR |
+| PARTY ICE | A block of 3 t of ice in one piece | 6000 CR |
+| RUSH ORDER | 10 t of metal within eight minutes of getting to the rock | 14 000 CR, or 7000 if it is late |
+| SQUATTERS | Dig into a mine and clear it of four pirates | 14 000 CR |
+
+The last three come up again after you did them. The others can be taken again until they went well.
+
+Leaving the place without what the job takes fails it, and the exit ring warns you while it spools up. The guild then tells you what was missing. What you have on board is still yours to sell.
+
+Some of the jobs also clear you for equipment that nobody sells to strangers. They only say so once they are done. It stays cleared for the whole run, in every shipyard and SUPPLY SHOP, and is listed as LOCKED until then.
+
+| Equipment | What it does |
+| --- | --- |
+| COMET STILL | A refinery three times as fast that keeps 95 % |
+| BLASTING CHARGE | Stick it on an asteroid, get away, and it cracks open |
+| ORE COLLECTOR | Pulls loose metal and ice into the compactor and the refinery by itself |
+| BIT FORGE | Every drill of the crew works more than twice as fast |
+| BREAKER TURRET | Cracks asteroids from up to 120 m away |
 
 ### Deliveries
 
@@ -599,13 +641,13 @@ On a Mac keyboard you may need Fn with the function keys. The optional first com
 
 ## Prototype scope
 
-Suits carry two tools, one thing on the back and one object in hand. Wrecks have no crew, power or air. Loose pieces and collisions shove things about without hurting anybody. No save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. The engine draws at most 200 pieces of debris at once. Tiny chips are discarded.
+Suits carry two tools, one thing on the back and one object in hand. Wrecks have no crew, power or air. Loose pieces shove things about without hurting anybody. No save system. Loose pieces of ship bump into hulls and each other, and can be cut, carried and stowed. Small objects such as crates only bump into the ship. At most 400 pieces of debris can be about at once. Tiny chips are discarded.
 
 ## Development
 
 On Linux, sound needs the headers of ALSA to build: `libasound2-dev` on Debian and Ubuntu, `alsa-lib-devel` on Fedora.
 
-Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, hall-up, hall-gallery, unit- and the name of one off the hall, station, station-aft, portrait- and then works, ring, front or behind, board, desk, buyer, buyer-desk, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, strays, ore, crafter, crafter-foam, crafter-plates, crafter-fuel, in-reactor, in-life, in-guns, in-drones, in-arm, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-keys, nav-tray, nav-system, nav-gate, nav-next, nav-near, nav-view, nav-kind and nav-sky (with --part for a distance, a system, or a system and a place in it), nav-sector, nav-star, nav-tactical, nav-ship, nav-hull, nav-cut, nav-life, nav-room, nav-own, nav-call and nav-talk (with --part for a scenario), nav-glass, nav-glass-sector, nav-glass-tactical, outlines, outlines-helm, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, bots, bots-haul, bots-foam, bots-weld, bots-metal, stores, stores-ammo, stores-tools, stores-metals, labels, labels-offer, labels-pick, labels-router, display- and the number of a small screen, paused, haul-push, haul-pull, haul-hold, haul-box, haul-mate, haul-mate-pull, grapple, grapple-mate, carry-pockets, carry-swap, carry-drop, visor, visor-off, extinguisher, shelf- and the number of a shelf, lockers-port, lockers-starboard, mate-foam, crafter-room, hold- or mate-hold- and then laser, foam, saw, weld, pistol, shotgun or extinguisher, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
+Add `--ship 0` to an offscreen render, or a path to a saved ship, to view a yard-built ship. Its views are start, bow, no-signal, yard, cutaway, inspect, inspect-room, deck, bunks, lockers, quarters, nav, zoom, zoom-helm, hall, hall-up, hall-gallery, unit- and the name of one off the hall, scenario- and the name of one (from EYE toward TO, such as EYE=10,5,-60, in metres), station, station-aft, portrait- and then works, ring, front or behind, board, desk, buyer, buyer-desk, map-board, map-end, berth, berth-aft, outside, enemy, crew, boarding, fire, ruin, exit, spool, burn, transit, brake, job, asteroid, asteroid-cut, asteroid-helm, asteroid-scan, asteroid-ice, asteroid-rock, comet, comet-near, comet-drill, comet-slug, comet-torpedo, strays, ore, refinery, crafter, crafter-foam, crafter-plates, in-reactor, in-life, in-guns, in-drones, in-arm, in-tank, in-lockers, mouth, mouth-in, mate, arm, arm-desk, bay, bay-work, cubes, button, tools, backs, backs-charge, bay-camera, grab, wreck-tug, lobby, lock, lock-nav, lock-edge, helm, power, engine, rail, hull, hot, carry, foam, weld, leak, leak-behind, life, pipes, pipes-cut, outlet, wire, wire-cut, alert, alert-off, breather, breather-worn, lights, lights-gun, lights-flicker, hurt, nav-keys, nav-tray, nav-system, nav-gate, nav-next, nav-near, nav-view, nav-kind and nav-sky (with --part for a distance, a system, or a system and a place in it), nav-sector, nav-star, nav-tactical, nav-ship, nav-hull, nav-cut, nav-life, nav-room, nav-own, nav-call and nav-talk (with --part for a scenario), nav-goals, task, task-leave, task-failed, nav-glass, nav-glass-sector, nav-glass-tactical, outlines, outlines-helm, cover, cover-inside, cover-firing, viewing, viewing-split, viewing-side, viewing-aft, viewing-seats, viewing-radar, viewing-pages, drone-bay, drone-open, drone-desk, drone-tools, drone-repair, drone-out, drone-fly, bots, bots-haul, bots-foam, bots-weld, bots-metal, stores, stores-ammo, stores-tools, stores-metals, labels, labels-offer, labels-pick, labels-router, display- and the number of a small screen, paused, haul-push, haul-pull, haul-hold, haul-box, haul-mate, haul-mate-pull, grapple, grapple-mate, carry-pockets, carry-swap, carry-drop, visor, visor-off, extinguisher, shelf- and the number of a shelf, lockers-port, lockers-starboard, mate-foam, crafter-room, hold- or mate-hold- and then laser, foam, saw, weld, pistol, shotgun or extinguisher, locked, reactor, reactor-side, push, locker, locker-room, airlock, split, mount- and the number of a gun, and a part number with an optional -aft.
 
 Add `--behind` for the view from behind, or `--free` and a place such as `60,30,120` for the free camera. That is right, up and back from the eyes, in cells.
 

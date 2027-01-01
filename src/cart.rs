@@ -139,7 +139,7 @@ impl Sim {
         }
     }
     /// Take what is on the cart off its cells as well.
-    pub(crate) fn clear_cart(&mut self, sold: impl Fn(&Item) -> bool) {
+    pub(crate) fn clear_cart(&mut self, mut sold: impl FnMut(&Item) -> bool) {
         let Some(cart) = self.job.as_mut().map(|j| &mut j.cart) else {
             return;
         };

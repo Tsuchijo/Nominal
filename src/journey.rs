@@ -11,7 +11,7 @@ use crate::{
     ship::Ship,
     sim::{Sim, DT},
     space::{planets, Dice, Kind as Star, Planet, COMMON, KINDS},
-    station::{Contract, Dock, Place},
+    station::{Contract, Dock, Place, Post},
     story::Goal,
     torpedo::noise,
     tune::{
@@ -667,8 +667,10 @@ impl Sim {
         let Some(job) = self.job.as_mut().filter(|j| j.place == Place::Station) else {
             return;
         };
-        let Some(c) = job.offers.get(k).copied() else {
-            return;
+        let c = match job.offers.get(k).copied() {
+            Some(Post::Job(c)) => c,
+            Some(Post::Task(n)) => return self.take_task(n),
+            None => return,
         };
         let k = job.run.accept(c);
         if !job.run.open(k) {
@@ -839,7 +841,7 @@ impl Sim {
             return self.finish_run(End::Sunk);
         }
         let (have, most) = self.tanks();
-        if still && !lost && most > 0. && have < most * DRY {
+        if still && !lost && most > 0. && have < most * DRY && !self.brewing() {
             let tonnes = most * RATION;
             self.aboard(0, |s| {
                 s.ship.pour(tonnes);

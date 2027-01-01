@@ -3,7 +3,7 @@
 //! with plates, key caps, gauges and a belt of their own. Consoles on the walls are
 //! done the same way, a row to a row, so a touch still lands where it should.
 use crate::{
-    hud::{Graph, Hud, Kind, Menu, Pause, Tag, BAR, DIM, KEYS, KIND, MIDDLE},
+    hud::{Deal, Graph, Hud, Kind, Menu, Pause, Tag, BAR, DIM, KEYS, KIND, MIDDLE},
     quads::{Box2, Canvas, Page, Rgba, Sheet},
     styles::{LETTER, PAGES, PAGE_H, PAGE_W},
 };
@@ -374,7 +374,7 @@ impl Painter {
     /// Consoles that have changed.
     /// `chart` is whether the glass of a sensor station is aboard, which chart.rs draws. The
     /// shop has a list there.
-    pub fn consoles(&mut self, hud: &[u32], graph: Option<&Graph>, chart: bool) -> Vec<Page> {
+    pub fn consoles(&mut self, hud: &[u32], graph: Option<&Graph>, deals: &[Deal], chart: bool) -> Vec<Page> {
         if chart {
             self.old[4].clear();
         }
@@ -389,10 +389,20 @@ impl Painter {
                 now.push(g.most.to_bits());
                 now.extend(g.past.iter().flatten().map(|v| v.to_bits()));
             }
+            // The same for the contracts, which are on the third.
+            let deals = if k == 2 { deals } else { &[] };
+            for d in deals {
+                now.extend([d.pays.to_bits(), d.mine as u32, d.hunt as u32]);
+                now.extend([&d.title, &d.what, &d.faction].into_iter().flat_map(|t| t.bytes().chain([0])).map(u32::from));
+            }
             if self.old[k] == now {
                 continue;
             }
-            let quads = self.console(text, graph).quads;
+            let mut c = self.console(text, graph);
+            if !deals.is_empty() {
+                self.deals(&mut c, deals);
+            }
+            let quads = c.quads;
             self.old[k] = now;
             changed.push(Page { k, quads, scene: None });
         }
@@ -494,6 +504,37 @@ impl Painter {
             self.graph(&mut c, g, u);
         }
         c
+    }
+    /// The contracts of a station as a table, in the rows that Sim::touch_station knows.
+    fn deals(&mut self, c: &mut Canvas, all: &[Deal]) {
+        let (t, u) = (theme(), c.w / 640.);
+        let (first, rows) = nominal::station::BOARD;
+        let (title, who, pay) = (20. * u, 372. * u, c.w - 14. * u);
+        let top = first as f32 * 20. * u;
+        let head = top - 11. * u;
+        for (name, x, al) in [("CONTRACT", title, Align::Left), ("FACTION", who, Align::Left), ("PAYS", pay, Align::Right)] {
+            c.text(&mut self.fonts, Face::Head, name, 12. * u, x, head, al, t.dim);
+        }
+        let end = top + (all.len() * rows) as f32 * 20. * u - 8. * u;
+        for x in [who - 16. * u, 528. * u] {
+            c.rect(Box2 { x, y: head - 7. * u, w: 1.5 * u, h: end - head + 7. * u }, 0., [t.dim[0], t.dim[1], t.dim[2], 0.4]);
+        }
+        for (k, d) in all.iter().enumerate() {
+            let y = top + (k * rows) as f32 * 20. * u;
+            let (fill, ink) = match (d.mine, d.hunt) {
+                (true, _) => (t.on, t.on_text),
+                (_, true) => (t.bad, t.bad_text),
+                _ => (t.row, t.text),
+            };
+            let b = Box2 { x: 6. * u, y: y + u, w: c.w - 12. * u, h: 23. * u };
+            c.rect(b, 0., fill);
+            let (mid, px) = (b.y + b.h * 0.5, 17. * u);
+            let name = if d.mine { format!(">> {}", d.title) } else { d.title.clone() };
+            c.text(&mut self.fonts, Face::Text, &name, px, title, mid, Align::Left, ink);
+            c.text(&mut self.fonts, Face::Text, &d.faction, px, who, mid, Align::Left, ink);
+            c.text(&mut self.fonts, Face::Text, &format!("{:.0} CR", d.pays), px, pay, mid, Align::Right, ink);
+            c.text(&mut self.fonts, Face::Text, &d.what, 16. * u, title, y + 36. * u, Align::Left, t.dim);
+        }
     }
     /// What was drawn in the last minute, as a column for each second with every kind of
     /// equipment on top of the others, and a line along the top for all of it.
@@ -713,10 +754,10 @@ impl Painter {
         if figure {
             self.figure(&mut c, s, [30. * u, 28. * u], u);
         }
-        if let Some(task) = hud.task.as_ref().filter(|_| !lists && !covered) {
+        if !lists && !covered && !(hud.task.is_empty() && hud.notes.is_empty()) {
             let seated = crate::hud::on_glass(s);
             let y = if gauges || seated { 102. } else { 28. } * u;
-            self.task(&mut c, task, [30. * u + aside, y], seated, dt, u);
+            self.task(&mut c, (&hud.task, &hud.notes), [30. * u + aside, y], seated, dt, u);
         }
         self.leave(&mut c, dt, u);
         if !covered && hud.lists[1].is_empty() {
@@ -1282,7 +1323,7 @@ impl Painter {
         }
     }
     /// What to do next, in lines of about the same length under a small heading.
-    fn task(&mut self, c: &mut Canvas, text: &str, [x, y]: [f32; 2], flat: bool, dt: Option<f32>, u: f32) {
+    fn task(&mut self, c: &mut Canvas, (text, notes): (&str, &[(u32, String)]), [x, y]: [f32; 2], flat: bool, dt: Option<f32>, u: f32) {
         let t = theme();
         let px = 21. * u;
         // It comes in again when it changes.
@@ -1293,7 +1334,7 @@ impl Painter {
         self.since(TASK.to_owned(), dt);
         let words: Vec<&str> = text.split(' ').collect();
         let wide = |f: &mut Type, w: &[&str]| f.width(Face::Text, &w.join(" "), px);
-        let mut lines = vec![text.to_owned()];
+        let mut lines: Vec<String> = Some(text.to_owned()).filter(|t| !t.is_empty()).into_iter().collect();
         if !flat && wide(&mut self.fonts, &words) > 400. * u {
             // Where the longer one of the two is shortest.
             let cost = |f: &mut Type, k: usize| wide(f, &words[..k]).max(wide(f, &words[k..]));
@@ -1302,14 +1343,30 @@ impl Painter {
                 lines = vec![words[..=k].join(" "), words[k + 1..].join(" ")];
             }
         }
-        let long = lines.iter().map(|l| self.fonts.width(Face::Text, l, px)).fold(0., f32::max);
+        // At the helm there is only space for one line of them above the cameras.
+        let notes = match flat && notes.len() > 1 {
+            true => {
+                let all: Vec<&str> = notes.iter().map(|n| n.1.as_str()).collect();
+                let urgent = notes.iter().any(|n| n.0 == 2);
+                vec![(if urgent { 2 } else { 1 }, all.join("   /   "))]
+            }
+            false => notes.to_vec(),
+        };
+        let lines: Vec<(u32, String)> = lines.into_iter().map(|l| (3, l)).chain(notes).collect();
+        let long = lines.iter().map(|l| self.fonts.width(Face::Text, &l.1, px)).fold(0., f32::max);
         let b = Box2 { x: c.snap(x), y: c.snap(y), w: long + 30. * u, h: (29. + 23. * lines.len() as f32) * u };
         self.build(c, b, t.plate, Some(t.on), u);
         let head = self.typed("NEXT", 0, 4);
         c.text(&mut self.fonts, Face::Bold, head, 13. * u, b.x + 16. * u, b.y + 13. * u, Align::Left, t.on);
-        for (k, l) in lines.iter().enumerate() {
+        for (k, (style, l)) in lines.iter().enumerate() {
             let l = self.typed(l, 0, l.len());
-            c.text(&mut self.fonts, Face::Text, l, px, b.x + 16. * u, b.y + (33. + 23. * k as f32) * u, Align::Left, t.text);
+            let ink = match style {
+                2 => t.bad,
+                4 => t.soft,
+                1 => t.on,
+                _ => t.text,
+            };
+            c.text(&mut self.fonts, Face::Text, l, px, b.x + 16. * u, b.y + (33. + 23. * k as f32) * u, Align::Left, ink);
         }
         (self.moment, self.dotted) = (None, false);
     }

@@ -894,7 +894,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     gpu.painter.tidy();
     let charts = game.sim.ship.pods.iter().any(|p| p.mount.nav.is_some());
     let mut pages = match styles::styled() {
-        true => gpu.painter.consoles(words, hud.graph.as_ref(), charts),
+        true => gpu.painter.consoles(words, hud.graph.as_ref(), &hud.deals, charts),
         false => Vec::new(),
     };
     let mut scenes = Vec::new();

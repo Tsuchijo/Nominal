@@ -1,6 +1,6 @@
 //! What the ship's sensors see, and which of it the ship is locked onto. The
 //! helm, the guns and the sensor station all share one lock.
-use crate::{ship::Device, sim::Sim};
+use crate::{arm::Held, ship::Device, sim::Sim};
 use glam::{Quat, Vec3};
 use std::sync::atomic::{AtomicU32, Ordering};
 /// Sensor range, in metres.
@@ -117,7 +117,7 @@ impl Sim {
                 true => "DRONE",
                 false if b.owner == crate::freight::FREIGHT => "CONTAINER",
                 false if b.owner == crate::cart::CART => "CART",
-                false if self.is_rock(b) => "ROCK",
+                false if self.is_rock(b) => self.rock_name(b),
                 false => "WRECKAGE",
             };
             add(Target::Wreck(b.id), name, b.pos, b.velocity, size);
@@ -253,10 +253,24 @@ impl Sim {
             "POINT TO STEER"
         });
     }
+    /// Whether the arm of this ship holds something. It goes wherever the ship does, so there
+    /// is no catching up with it and no turning toward it.
+    fn in_tow(&self, t: Target) -> bool {
+        let held = self.arm.as_ref().and_then(|a| a.hold).map(|h| h.what);
+        held.is_some_and(|h| t == match h {
+            Held::Ship(n) => Target::Ship(n),
+            Held::Piece(id) => Target::Wreck(id),
+            Held::Item(id) => Target::Item(id),
+        })
+    }
     /// Turn the nose toward the lock and keep it there.
     pub fn toggle_follow(&mut self) {
-        if self.locked().is_none() {
+        let Some(b) = self.locked() else {
             self.notify("LOCK ONTO SOMETHING FIRST");
+            return;
+        };
+        if self.in_tow(b.target) {
+            self.notify("YOUR OWN ARM HOLDS THAT");
             return;
         }
         self.follow = !self.follow;
@@ -280,6 +294,8 @@ impl Sim {
             self.follow = false;
             self.announce("CONTACT LOST");
         }
+        let target = target.filter(|b| !self.in_tow(b.target));
+        self.follow &= target.is_some();
         self.flight.reference = target.map_or(Vec3::ZERO, |b| b.velocity);
         if let Some(b) = target.filter(|_| self.follow) {
             let f = &mut self.flight;

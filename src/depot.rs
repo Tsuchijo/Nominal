@@ -271,7 +271,7 @@ impl Sim {
         let bank = self.job.as_ref().map_or(0., |j| j.bank);
         let (mut list, mut bill, mut lack) = (Vec::new(), 0., None);
         for kind in (0..catalog().items.len()).filter(|k| only.is_none_or(|o| o == *k)) {
-            let Some(price) = cost(kind) else { continue };
+            let Some(price) = cost(kind).filter(|_| self.withheld(kind).is_none()) else { continue };
             for _ in 0..self.short_of(kind) {
                 if bill + price > bank {
                     lack = Some("NOT ENOUGH CREDITS FOR THE REST");

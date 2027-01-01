@@ -1,7 +1,8 @@
-//! The hand drill, for asteroids. It cracks the stone around a place into clean chunks
-//! and leaves whatever metal and ice is in there whole. Scrap it hardly gets into.
+//! The hand drill, for asteroids. It cracks the rock, metal or ice around a place into
+//! clean chunks, and leaves whatever else is in there whole. Metal takes longer and ice
+//! gives way at once. Scrap it hardly gets into.
 use crate::{
-    asteroid::{ore_of, ROCK},
+    asteroid::{ore_of, ICE, METAL, ORES, ROCK},
     flight::Input,
     fracture::Body,
     sim::{Mode, Sim, Tool, DT},
@@ -20,8 +21,25 @@ pub struct Bite {
     ship: usize,
     body: Option<u32>,
     at: Vec3,
+    /// What it is held on, and whether that can be cracked.
+    of: u8,
     stone: bool,
     time: f32,
+}
+impl Bite {
+    /// Seconds until that gives way.
+    fn needs(&self) -> f32 {
+        DRILL_TIME.get()
+            * match ore_of(self.of) {
+                Some(METAL) => DRILL_METAL.get(),
+                Some(ICE) => DRILL_ICE.get(),
+                _ => 1.,
+            }
+    }
+}
+/// What the drill calls it.
+pub fn named(of: u8) -> &'static str {
+    ore_of(of).map_or("ROCK", |k| ORES[k].name)
 }
 /// The middle of the chunk that belongs to a box of the grid. Every rock has the same
 /// ones, so cracks meet wherever somebody drills next to an older place.
@@ -36,9 +54,9 @@ fn seed(g: IVec3, wide: f32) -> Vec3 {
     };
     (g.as_vec3() + Vec3::new(roll(), roll(), roll()) * 0.7 + 0.15) * wide
 }
-/// The cells of stone between chunks around a place, and between stone and ore. On the
-/// surface only, those from one distance to another, or otherwise all of them.
-fn cracks(get: impl Fn(IVec3) -> u8, at: Vec3, ring: Option<(f32, f32)>) -> Vec<IVec3> {
+/// The cells of one material between chunks around a place, and between it and others. On
+/// the surface only, those from one distance to another, or otherwise all of them.
+fn cracks(get: impl Fn(IVec3) -> u8, of: u8, at: Vec3, ring: Option<(f32, f32)>) -> Vec<IVec3> {
     let (radius, wide) = (DRILL_RADIUS.get(), DRILL_CHUNK.get());
     let far = radius + wide;
     let (lo, hi) = ((at - far).floor().as_ivec3(), (at + far).ceil().as_ivec3());
@@ -79,7 +97,7 @@ fn cracks(get: impl Fn(IVec3) -> u8, at: Vec3, ring: Option<(f32, f32)>) -> Vec<
             for x in lo.x..=hi.x {
                 let c = IVec3::new(x, y, z);
                 let off = (c.as_vec3() + 0.5).distance(at);
-                if off > far || ring.is_some_and(|(a, b)| off <= a || off > b) || get(c) != ROCK {
+                if off > far || ring.is_some_and(|(a, b)| off <= a || off > b) || get(c) != of {
                     continue;
                 }
                 if ring.is_some() && sides.clone().all(|d| get(c + d) != 0) {
@@ -88,7 +106,7 @@ fn cracks(get: impl Fn(IVec3) -> u8, at: Vec3, ring: Option<(f32, f32)>) -> Vec<
                 // One layer of cells on one side of the border closes it everywhere.
                 let own = owner(c);
                 let next = |k: usize| k != own && (within(own) || within(k));
-                let parted = || sides.clone().any(|d| ore_of(get(c + d)).is_some());
+                let parted = || sides.clone().any(|d| !matches!(get(c + d), 0) && get(c + d) != of);
                 if IVec3::AXES.into_iter().any(|d| next(owner(c + d))) || within(own) && parted() {
                     out.push(c);
                 }
@@ -105,14 +123,21 @@ fn cell(v: &Volume, c: IVec3) -> u8 {
     if crate::inside(c) { v.get(c) } else { 0 }
 }
 impl Sim {
-    /// Share of the work done, and whether it is on stone.
-    pub fn drilled(&self) -> Option<(f32, bool)> {
-        self.bite.map(|b| (b.time / DRILL_TIME.get(), b.stone))
+    /// Share of the work done, the seconds left, and what is about to crack. Nothing for
+    /// scrap.
+    pub fn drilled(&self) -> Option<(f32, f32, Option<&'static str>)> {
+        self.bite.map(|b| (b.time / b.needs(), b.needs() - b.time, b.stone.then(|| named(b.of))))
     }
-    /// What the drill is held against, if it reaches anything: the hit, and whether that
-    /// is stone or something in it.
-    pub fn aimed_stone(&self) -> Option<(crate::encounter::Strike, bool)> {
-        let hit = self.scrap_ahead(DRILL_REACH.get())?;
+    /// What the drill is held against, if it reaches anything: the hit, and the material
+    /// if that is part of an asteroid.
+    pub fn aimed_stone(&self) -> Option<(crate::encounter::Strike, Option<u8>)> {
+        // Scrap, or the rock that somebody has built into. Nothing else gets through that.
+        let dug = |h: &crate::encounter::Strike| h.body.is_none() && self.stony(h.ship) && {
+            let (v, c) = (self.vessel(h.ship).map_or(&self.hull, |o| &o.hull), h.at.floor().as_ivec3());
+            cell(v, c) == ROCK
+        };
+        let rock = || self.reach(self.pos, self.basis()[0], DRILL_REACH.get()).filter(dug);
+        let hit = self.scrap_ahead(DRILL_REACH.get()).or_else(rock)?;
         let c = hit.at.floor().as_ivec3();
         let m = match hit.body.map(|id| self.debris.find(id)) {
             Some(Some(i)) => {
@@ -123,7 +148,7 @@ impl Sim {
             None if hit.ship == self.slot => cell(&self.hull, c),
             None => self.vessel(hit.ship).map_or(0, |o| cell(&o.hull, c)),
         };
-        Some((hit, m == ROCK || ore_of(m).is_some()))
+        Some((hit, (m == ROCK || ore_of(m).is_some()).then_some(m)))
     }
     /// Hold the drill on stone until it cracks.
     pub(crate) fn step_drill(&mut self, i: Input) {
@@ -131,36 +156,46 @@ impl Sim {
         if !i.trigger || self.mode != Mode::Suit || self.tool != Tool::Drill {
             return;
         }
-        let Some((hit, stone)) = self.aimed_stone() else {
+        let Some((hit, of)) = self.aimed_stone() else {
             if self.remaining <= 0. {
-                self.notify(format!("GET CLOSER TO ROCK   /   THE DRILL REACHES {:.1} M", DRILL_REACH.get() * 0.05));
+                self.notify(format!("GET CLOSER TO THE ASTEROID   /   THE DRILL REACHES {:.1} M", DRILL_REACH.get() * 0.05));
             }
             return;
         };
         let same = |b: &Bite| {
-            (b.ship, b.body) == (hit.ship, hit.body) && b.at.distance(hit.at) < DRILL_RADIUS.get() * 0.5
+            (b.ship, b.body, b.of) == (hit.ship, hit.body, of.unwrap_or(0)) && b.at.distance(hit.at) < DRILL_RADIUS.get() * 0.5
         };
-        let new = Bite { ship: hit.ship, body: hit.body, at: hit.at, stone, time: 0. };
+        let new = Bite { ship: hit.ship, body: hit.body, at: hit.at, of: of.unwrap_or(0), stone: of.is_some(), time: 0. };
         let mut b = last.filter(same).unwrap_or(new);
-        let step = |t: f32| (t / DRILL_TIME.get() * STEPS).floor() / STEPS;
+        let needs = b.needs();
+        let step = |t: f32| (t / needs * STEPS).floor() / STEPS;
         let from = step(b.time);
-        b.time += DT;
+        // Better bits for everybody, if the ship makes them.
+        b.time += DT * self.keenness();
         let to = step(b.time);
         let [d, right, up] = self.basis();
         let (s, c) = (crate::maths::sin(b.time * 40.), crate::maths::cos(b.time * 40.));
         self.sparkle(self.pos + d * (hit.range - 0.6) + (right * c + up * s) * 1.2, 0.05);
-        let done = b.time >= DRILL_TIME.get();
+        let done = b.time >= needs;
         if !done {
             self.bite = Some(b);
         }
         if !b.stone {
             if done {
                 self.chip(&hit);
-                self.notify("THE DRILL IS MADE FOR ROCK   /   USE A LASER ON SCRAP");
+                self.notify("THE DRILL IS MADE FOR ASTEROIDS   /   USE A LASER ON SCRAP");
             }
             return;
         }
         if !done && from == to {
+            return;
+        }
+        // Ice does the rest by itself. The cracks go on for as long as the drill is held.
+        if ore_of(b.of) == Some(ICE) {
+            match b.body {
+                Some(_) => self.jar(b.body, b.at, hit.dir, ICE_DRILL.get()),
+                None => self.aboard(b.ship, |s| s.jar(None, b.at, hit.dir, ICE_DRILL.get())),
+            }
             return;
         }
         let ring = (!done).then(|| (from * DRILL_RADIUS.get(), to * DRILL_RADIUS.get()));
@@ -168,12 +203,12 @@ impl Sim {
             let Some(k) = self.debris.find(id) else { return };
             let body = &self.debris.bodies[k];
             let get = |c: IVec3| if inside(body, c) { self.debris.cell(body, c) } else { 0 };
-            let all = cracks(get, b.at, ring);
+            let all = cracks(get, b.of, b.at, ring);
             self.debris.clear(k, &all);
             all.len()
         } else {
             self.aboard(b.ship, |s| {
-                let all = cracks(|c| cell(&s.hull, c), b.at, ring);
+                let all = cracks(|c| cell(&s.hull, c), b.of, b.at, ring);
                 for c in &all {
                     s.hull.set(*c, 0);
                 }

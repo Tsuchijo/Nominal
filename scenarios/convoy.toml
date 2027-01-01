@@ -88,11 +88,13 @@ mark = "Captain Oda's distress call"
 id = "fight"
 task = "Keep the raiders off the freighters Long Haul and Second Wind"
 go = "lead"
+fails = "you leave, or both freighters are lost"
 
 [[stage]]
 id = "last"
 task = "One more raider. Finish it before it gets to the freighters"
 go = "lead"
+fails = "you leave, or both freighters are lost"
 
 [[stage]]
 id = "over"

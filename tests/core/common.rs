@@ -17,11 +17,14 @@ pub fn supplied(mut s: Sim) -> Sim {
     }
     s
 }
-/// The next jump goes to one of these, right next to the station.
+/// The next jump goes to one of these, right next to the station. Nobody stops them on the
+/// way: which scenario comes up where changes with every one that is added.
 pub fn lead(s: &mut Sim, kind: nominal::journey::Kind) {
+    s.job.as_mut().unwrap().story.quiet = true;
     if kind == nominal::journey::Kind::Freight || kind == nominal::journey::Kind::Bounty {
         let all = &s.job.as_ref().unwrap().offers;
-        let fits = |c: &nominal::station::Contract| (c.freight > 0) == (kind == nominal::journey::Kind::Freight);
+        let freight = kind == nominal::journey::Kind::Freight;
+        let fits = |p: &nominal::station::Post| matches!(p, nominal::station::Post::Job(c) if (c.freight > 0) == freight);
         let k = all.iter().position(fits).expect("a contract");
         s.choose(k);
     }

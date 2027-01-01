@@ -118,6 +118,8 @@ pub enum Device {
     Arm,
     /// Only draws power while it rolls slugs.
     Crafter,
+    /// Melts ice.
+    Refinery,
     /// Chargers and clamps of a drone bay.
     Drones,
     /// The station of the repair bots.
@@ -167,7 +169,7 @@ impl Device {
             Device::Cannon | Device::Tube => 8.,
             Device::Chain | Device::PointDefense => 6.,
             Device::LifeSupport => 5.,
-            Device::Guidance | Device::Crafter | Device::Medbay => 4.,
+            Device::Guidance | Device::Crafter | Device::Refinery | Device::Medbay => 4.,
             Device::Rcs | Device::Evaporator | Device::Arm | Device::Drones | Device::Bots => 3.,
         }
     }

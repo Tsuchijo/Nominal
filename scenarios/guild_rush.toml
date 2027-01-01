@@ -1,0 +1,103 @@
+title = "Rush Order"
+summary = "A foundry furnace is running dry. 10 t of metal within eight minutes, or it pays a lot less."
+notes = """
+A job from the mining guild that only pays. The time runs from when the crew gets to the
+rock, and not while they travel. Metal from anywhere counts, so a crew with a full hold can
+be quick. Too late still pays, but hardly more than the metal is worth. Leaving the rock
+with too little ends it. Can be taken again.
+"""
+
+[start]
+kind = "board"
+brief = "10 t of metal in 8 minutes"
+faction = "Mining guild"
+repeat = true
+
+[[site]]
+id = "rock"
+name = "Furnace Rock"
+at = [-6, 2, -80]
+rocks = [{ of = "metal", size = 60 }]
+
+[[stage]]
+id = "go"
+task = "Fly to the metal rock for the foundry. The clock starts when you get there"
+go = "rock"
+mark = "Metal for the foundry"
+
+[[stage]]
+id = "cut"
+task = "Load 10 t of metal and dock at any station before the time runs out"
+go = "station"
+need = { ore = { of = "metal", t = 10 } }
+limit = 480
+fails = "you leave the rock with less"
+
+[[stage]]
+id = "late"
+task = "The furnace went cold. Bring 10 t of metal to any station for half the pay"
+go = "station"
+need = { ore = { of = "metal", t = 10 } }
+fails = "you leave the rock with less"
+
+[[talk]]
+id = "warn"
+who = "Mining guild"
+text = "Mining guild, for the foundry. The furnace has eight minutes of metal left in it, and a cold furnace is a very large paperweight. 10 tonnes, any size, any shape. Nobody will look at it before it melts."
+
+[[talk.option]]
+text = "Keep it hot"
+
+[[talk]]
+id = "soon"
+who = "Mining guild"
+text = "The foundry again. Three minutes of metal left. They have started to throw in the chairs."
+
+[[talk.option]]
+text = "Not the good chairs"
+
+[[talk]]
+id = "cold"
+who = "Mining guild"
+text = "It went out. They will take the 10 tonnes anyway, they have to start over with something. Half the pay, and nowhere to sit."
+
+[[talk.option]]
+text = "We will bring it"
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "rock" }, { after = 3 }]
+do = [{ stage = "cut" }, { call = "warn" }]
+
+[[rule]]
+stage = ["cut"]
+when = ["docked", { ore = { of = "metal", t = 10 } }]
+do = [
+  { hand_in = { of = "metal", t = 10 } },
+  { pay = 14000 },
+  { win = "Still hot. The foundry sends its thanks" },
+]
+
+[[rule]]
+stage = ["cut", "late"]
+when = ["leaving", { not = { ore = { of = "metal", t = 10 } } }]
+do = [{ fail = "You left the rock with less than 10 tonnes, so there is no pay. Metal that you have is yours to sell. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["cut"]
+when = [{ after = 300 }]
+do = [{ call = "soon" }]
+
+[[rule]]
+stage = ["cut"]
+when = [{ after = 480 }]
+do = [{ stage = "late" }, { call = "cold" }]
+
+[[rule]]
+stage = ["late"]
+when = ["docked", { ore = { of = "metal", t = 10 } }]
+do = [
+  { hand_in = { of = "metal", t = 10 } },
+  { pay = 7000 },
+  { win = "Late, but it melts all the same" },
+]

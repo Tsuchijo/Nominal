@@ -1,0 +1,62 @@
+title = "Mining guild"
+notes = """
+PLACEHOLDER. The rep of the miners' guild, in its office at the station where every run
+begins, and nowhere else. All that Hollis does is explain what the guild is. The words here
+only hold the place until somebody writes the lore.
+The jobs of the guild are guild_*.toml. They hang on the board of every station with the
+other contracts, and nobody has to talk to Hollis first.
+"""
+
+[start]
+kind = "always"
+
+[[stage]]
+id = "on"
+task = "Nothing to do"
+
+[[person]]
+id = "hollis"
+name = "Hollis, mining guild"
+at = "station"
+room = "MINING GUILD"
+talk = ["hello"]
+
+[[talk]]
+id = "hello"
+who = "hollis"
+text = "Welcome to the mining guild. I am Hollis. If you want to know what we do here, ask."
+
+[[talk.option]]
+text = "What is the mining guild?"
+to = "what"
+
+[[talk.option]]
+text = "How do we work for you?"
+to = "work"
+
+[[talk.option]]
+text = "Another time"
+
+[[talk]]
+id = "what"
+who = "hollis"
+text = "We are the people who dig in asteroids for a living. The guild finds them work, and sends help when something goes wrong out there."
+
+[[talk.option]]
+text = "How do we work for you?"
+to = "work"
+
+[[talk.option]]
+text = "Good to know"
+
+[[talk]]
+id = "work"
+who = "hollis"
+text = "Our jobs are on the contracts board of every station, next to all the others. Each one says what it pays. And we look after crews who do good work for us."
+
+[[talk.option]]
+text = "What is the mining guild?"
+to = "what"
+
+[[talk.option]]
+text = "We will have a look"

@@ -517,6 +517,9 @@ impl Sim {
         }
         let (eye, turn) = self.drone_view(k)?;
         let hit = self.reach(eye, turn * Vec3::NEG_Z, REACH)?;
+        if let Some(n) = self.parted(&hit) {
+            return Some((false, self.part_tag(n)));
+        }
         let i = self.debris.find(hit.body?)?;
         Some((false, self.describe(&self.debris.bodies[i])))
     }
@@ -571,6 +574,10 @@ impl Sim {
         match (d.hold, d.ready()) {
             (Hold::Hand, _) if !d.state.hand => self.notify("MANIPULATOR DESTROYED"),
             (Hold::Hand, _) => {
+                let part = self.with_drone(k, |s| s.aimed_part().filter(|_| s.grab.is_none())).flatten();
+                if part.is_some_and(|n| !self.free_part(n)) {
+                    return;
+                }
                 if self.with_drone(k, |s| s.work_piece()) == Some(false) {
                     self.notify("NOTHING WITHIN 2.6 M TO GRAB");
                 }

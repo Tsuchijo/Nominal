@@ -1,0 +1,10 @@
+# Where a shift of the miners' guild lives inside the rock that they work on, see
+# scenarios/guild_trapped.toml. No engine needed. It is kept small, since the rock around it
+# and its tunnel have to fit in the space that a ship can take.
+!STYLE station
+COMMAND_DECK -1 0 0 0
+HUB -1 0 3 0
+HUB 0 0 3 0
+AIRLOCK 1 0 3 3
+@REACTOR_UNIT_HEAVY -1 0 3 aft 3080 0 0
+@LIFE_UNIT 0 0 3 aft 3080 0 0

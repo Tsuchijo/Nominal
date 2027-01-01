@@ -247,16 +247,23 @@ impl Bench {
             })
             .collect();
         let items = &nominal::modules::catalog().items;
-        let items: Vec<String> = items.iter().map(|i| quoted(&i.id)).collect();
+        let all_items: Vec<String> = items.iter().map(|i| quoted(&i.id)).collect();
         let hall = quest::ship("station").flatten();
-        let hall: Vec<String> = hall.iter().flat_map(rooms).map(quoted).collect();
+        let mut hall: Vec<String> = hall.iter().flat_map(rooms).map(quoted).collect();
+        // Those who rent a unit are at some of the stations.
+        let specs = &nominal::modules::catalog().specs;
+        hall.extend(specs.iter().filter(|m| m.lot.is_some()).map(|m| quoted(m.name)));
+        let gear = specs.iter().filter(|m| m.locked.is_some()).map(|m| quoted(m.id));
+        let goods = items.iter().filter(|i| i.locked.is_some()).map(|i| quoted(&i.id));
+        let locked: Vec<String> = gear.chain(goods).collect();
         format!(
-            "{{\"scenarios\":[{}],\"ships\":[{}],\"items\":[{}],\"station\":[{}],\
+            "{{\"scenarios\":[{}],\"ships\":[{}],\"items\":[{}],\"station\":[{}],\"locked\":[{}],\
              \"limits\":{{\"answers\":{},\"text\":{},\"reply\":{},\"party\":{}}}}}",
             all.join(","),
             ships.join(","),
-            items.join(","),
+            all_items.join(","),
             hall.join(","),
+            locked.join(","),
             quest::ANSWERS,
             quest::TEXT,
             quest::REPLY,

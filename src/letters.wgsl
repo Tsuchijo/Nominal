@@ -37,7 +37,7 @@ fn askew(at:vec2f,size:vec2f,harm:vec3f,time:f32)->vec2f{
 }
 // How much of a letter covers a place in its cell, both ways from 0 to 1. The font is
 // distances to the outlines, after all of the text. `soft` is a pixel, in cells.
-const FONT=16888u;
+const FONT=17656u;
 fn letter(c:u32,p:vec2f,soft:f32)->f32{
     let q=clamp(p*32.-.5,vec2f(0),vec2f(30.999));
     let i=vec2u(q);let f=fract(q);

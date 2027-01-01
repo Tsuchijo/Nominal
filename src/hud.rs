@@ -17,19 +17,20 @@ pub const FONT: &[u8; 128 * 1024] = include_bytes!("font.bin");
 pub const WORDS: usize = LABELS + LABEL * nominal::camera::SCREENS;
 /// The same with all pages of the sensor station, for the walls of a viewing room, and
 /// everything after those.
-pub const MOST: usize = PRESS + 768;
+pub const MOST: usize = REFINE + 768;
 /// The panel of the repair bots, a page after all others.
 pub const BOTS: usize = WORDS + 4 * 768;
 /// And that of the depot.
 pub const DEPOT: usize = BOTS + 768;
-/// The small screens of the crafter and the compactor use a corner of theirs.
+/// The small screens of the crafter, the compactor and the refinery use a corner of theirs.
 pub const CRAFT: usize = DEPOT + 768;
 pub const PRESS: usize = CRAFT + 768;
+pub const REFINE: usize = PRESS + 768;
 /// A line of text along the top of each screen at the helm.
 const LABELS: usize = 256 + 100 * 56 + 6 * 32 * 24;
 const LABEL: usize = 40;
 // The shaders have the same numbers, and FONT in letters.wgsl comes after the last page.
-const _: () = assert!(WORDS == 10744 && BOTS == 13816 && DEPOT == 14584 && MOST == 16888);
+const _: () = assert!(WORDS == 10744 && BOTS == 13816 && DEPOT == 14584 && MOST == 17656);
 pub enum Kind {
     /// On a room of the plans.
     Room,
@@ -65,11 +66,15 @@ pub struct Hud {
     pub lists: [Vec<(u32, String, String)>; 2],
     /// What to do next, and below the money at the upper right: name, value, and whether it
     /// stands out. The second is how much of the toll is there, from 0 to 1.
-    pub task: Option<String>,
+    pub task: String,
+    /// How far along that is and what may go wrong, each with its style.
+    pub notes: Vec<(u32, String)>,
     pub purse: (Vec<(&'static str, String, bool)>, f32),
     pub menu: Option<Menu>,
     pub pause: Option<Pause>,
     pub graph: Option<Graph>,
+    /// What hangs on the contracts board of the station.
+    pub deals: Vec<Deal>,
     /// Where the crosshair goes, as shares of the picture, if that is not the middle.
     pub aim: Option<[f32; 2]>,
     /// What became of their shots: where, as shares of the picture, what, and how far along
@@ -81,6 +86,56 @@ pub struct Hud {
     /// Somebody is on the radio, and the line that what they say ends above.
     pub caller: Option<usize>,
 }
+/// One entry of the contracts board. What it is, who it is for and what it pays have a
+/// column each.
+#[derive(Clone, PartialEq)]
+pub struct Deal {
+    pub title: String,
+    pub what: String,
+    /// Empty for nobody in particular.
+    pub faction: String,
+    pub pays: f32,
+    /// The crew has taken it.
+    pub mine: bool,
+    /// There will be a fight.
+    pub hunt: bool,
+}
+impl Deal {
+    fn new(s: &Sim, post: &nominal::station::Post) -> Self {
+        use nominal::station::Post;
+        match post {
+            Post::Job(c) => {
+                let what = if c.bounty > 0. {
+                    match c.loot > 0. {
+                        true => format!("HER GOLD IS WORTH {:.0} CR", c.loot),
+                        false => format!("HER PARTS ARE WORTH {:.0} CR", c.value),
+                    }
+                } else {
+                    terms(c)[0].trim().into()
+                };
+                Self {
+                    title: c.title(),
+                    what,
+                    faction: String::new(),
+                    pays: if c.bounty > 0. { c.bounty } else { c.value },
+                    mine: s.run().is_some_and(|r| r.find(c).is_some()),
+                    hunt: c.bounty > 0.,
+                }
+            }
+            Post::Task(n) => {
+                let q = &nominal::quest::quests()[*n];
+                Self {
+                    title: q.title.clone(),
+                    what: q.start.brief.clone(),
+                    faction: q.start.faction.clone(),
+                    pays: q.pays(),
+                    mine: s.task_of(*n).is_some(),
+                    hunt: false,
+                }
+            }
+        }
+    }
+}
 impl Hud {
     fn new() -> Self {
         Self {
@@ -88,11 +143,13 @@ impl Hud {
             bars: Vec::new(),
             tags: Vec::new(),
             lists: Default::default(),
-            task: None,
+            task: String::new(),
+            notes: Vec::new(),
             purse: Default::default(),
             menu: None,
             pause: None,
             graph: None,
+            deals: Vec::new(),
             aim: None,
             hits: Vec::new(),
             said: None,
@@ -473,7 +530,11 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
                 let mark = if held { '>' } else { ' ' };
                 (
                     if held { 3 } else { 4 },
-                    format!("  {mark} {:16.16}{n:>3}{:>7} ", m.name, if e.free(m) { "FREE".into() } else { format!("{:.0}", m.cost) }),
+                    format!("  {mark} {:16.16}{n:>3}{:>7} ", m.name, match e.barred(m) {
+                        Some(_) => "LOCKED".into(),
+                        None if e.free(m) => "FREE".into(),
+                        None => format!("{:.0}", m.cost),
+                    }),
                 )
             }
             Line::Back => (1, " <  BACK TO THE PARTS".into()),
@@ -641,6 +702,9 @@ fn yard(h: &mut Hud, s: &Sim, e: &Editor) {
             true => " FREE    YOU HAVE ONE".into(),
             false => format!(" COSTS      {:9.0} CR", m.cost),
         });
+        if let Some(who) = e.barred(m) {
+            side(h, 2, format!(" LOCKED  /  {who}"));
+        }
     }
     if shown.is_some() {
         side(
@@ -1370,10 +1434,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 x += text.len() + 1;
             }
             if s.hook.is_some() {
-                h.center(47, 4, if s.reeled() { " WASD   LET GO OF THE LINE " } else { " H   LET GO OF THE LINE " });
+                h.center(48, 4, if s.reeled() { " WASD   LET GO OF THE LINE " } else { " H   LET GO OF THE LINE " });
             } else if s.wants_line() && s.grab.is_none() {
                 if let Some(far) = s.hook_range().filter(|f| *f > 60.) {
-                    h.center(47, 4, &format!(" H   GRAPPLE {:.0} M ", far * 0.05));
+                    h.center(48, 4, &format!(" H   GRAPPLE {:.0} M ", far * 0.05));
                 }
             }
             if let Some((at, new)) = s.label_offer().filter(|_| s.aimed_crafter().is_none()) {
@@ -1441,10 +1505,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     h.center(51, 4, " HOLD ON THE BASE OF A FIRE ");
                 } else if s.tool == Tool::Drill {
                     match (s.drilled(), s.aimed_stone()) {
-                        (Some((t, true)), _) => h.bar("CRACKING THE ROCK", t, Some((1. - t) * nominal::tune::DRILL_TIME.get())),
-                        (Some(_), _) | (_, Some((_, false))) => h.center(51, 4, " THE DRILL HARDLY GETS INTO SCRAP "),
-                        (_, Some(_)) => h.center(51, 3, " HOLD TO CRACK THE ROCK "),
-                        _ => h.center(51, 4, " THE DRILL BREAKS UP ROCK, FROM UP CLOSE "),
+                        (Some((t, left, Some(of))), _) => h.bar(&format!("CRACKING THE {of}"), t, Some(left)),
+                        (Some(_), _) | (_, Some((_, None))) => h.center(51, 4, " THE DRILL HARDLY GETS INTO SCRAP "),
+                        (_, Some((_, Some(of)))) => h.center(51, 3, &format!(" HOLD TO CRACK THE {} ", nominal::drill::named(of))),
+                        _ => h.center(51, 4, " THE DRILL BREAKS UP ASTEROIDS, FROM UP CLOSE "),
                     }
                 } else if s.tool != Tool::Saw {
                     h.line(78, 53, 4, &format!(" {:.0} CM WIDE ", s.radius * 10.));
@@ -1466,6 +1530,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 }
             } else if let Some(g) = s.grab {
                 let text = match (s.hopper_ahead(), s.hopper_takes(g.id)) {
+                    (Some(p), Ok(())) if grid.pods[p].system == System::Refinery => " MELT IT DOWN ".to_owned(),
                     (Some(_), Ok(())) => " COMPACT IT ".to_owned(),
                     (Some(_), Err(why)) => format!(" {why} "),
                     _ if s.at_cart() => format!(" LET GO{} ", cart_keys(s)),
@@ -1502,6 +1567,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Feed(k) => {
                             format!(" PUT THE {} IN ", nominal::asteroid::ORES[k].name)
                         }
+                        Offer::Melt => " PUT THE ICE IN ".to_owned(),
                         Offer::Scrap => " PUT THE SCRAP IN   /   FOR NEW BOTS ".to_owned(),
                         Offer::Drone(k) => format!(" LOAD DRONE {} ", k + 1),
                         Offer::Rewire => " RESTOCK WIRE ".to_owned(),
@@ -1572,6 +1638,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let text = s.describe(&s.debris.bodies[i]);
                 let keys = if s.at_cart() { cart_keys(s) } else { "" };
                 h.center(51, 3, &format!(" GRAB   {text}{keys} "));
+            } else if let Some(n) = s.aimed_part() {
+                h.center(51, 3, &format!(" GRAB   {} ", s.part_tag(n)));
             } else if s.aimed_bunk() {
                 h.center(51, 4, " F   CHANGE YOUR LOOK ");
             } else if let Some((pod, k, _)) = s.aimed_rack().filter(|_| s.crew.changing.is_none()) {
@@ -1612,7 +1680,6 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     }
                     State::Empty => (4, "BRING METAL CUBES".to_owned()),
                     State::NoPower => (2, "NO POWER".to_owned()),
-                    State::Full if r.item.is_none() => (4, "THE TANKS ARE FULL".to_owned()),
                     State::Full => (2, "CLEAR ITS TRAY".to_owned()),
                     State::Busy(t) => (
                         3,
@@ -1627,6 +1694,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 if s.tool == Tool::Hands {
                     h.center(45, 4, " CLICK TO MAKE SOMETHING ELSE ");
                 }
+            } else if s.aimed_refinery().is_some() {
+                use nominal::refine::State;
+                let (now, most) = s.icebox();
+                let (style, text) = match s.refining() {
+                    State::NoPower => (2, "NO POWER".to_owned()),
+                    State::Empty => (4, "BRING ICE, IN CUBES OR PIECES".to_owned()),
+                    State::Full => (4, "THE TANKS ARE FULL".to_owned()),
+                    State::Runs(t) => (3, format!("{t:.1} T OF FUEL A MINUTE")),
+                };
+                h.center(51, style, &format!(" {now:.1} OF {most:.0} T OF ICE   /   {text} "));
             } else if let Some(pod) = s.aimed_socket() {
                 if let Some(p) = s.back.filter(|p| p.spec().ported() && s.free_socket().is_some()) {
                     let covers = match p.spec().quencher {
@@ -2121,6 +2198,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
 fn body(h: &mut Hud, s: &Sim) {
     let c = &s.crew;
     let b = &c.health;
+    // The panel of the task may take a line more than the letters do.
+    let more = if crate::styles::styled() && !s.task_notes().is_empty() { 2 } else { 0 };
+    let under = (8 + 2 * briefing(s).len() + more).max(12);
     if s.mode == Mode::Suit && c.mask > 0. {
         let t = c.mask.ceil() as u32;
         h.line(
@@ -2132,13 +2212,13 @@ fn body(h: &mut Hud, s: &Sim) {
     }
     // paint.rs shows how each part is.
     if let Some(p) = b.mending {
-        h.line(2, 14, 3, &format!(" HEALING   /   {} ", p.name()));
+        h.line(2, under + 2, 3, &format!(" HEALING   /   {} ", p.name()));
     } else if b.open.contains(&true) {
         if s.timer % 0.6 < 0.4 {
-            h.line(2, 14, 2, " HEAVY BLEEDING   /   USE A MEDKIT ");
+            h.line(2, under + 2, 2, " HEAVY BLEEDING   /   USE A MEDKIT ");
         }
     } else if b.bleed > 0.0004 {
-        h.line(2, 14, 2, " BLEEDING   /   USE A MEDKIT ");
+        h.line(2, under + 2, 2, " BLEEDING   /   USE A MEDKIT ");
     }
     let load = c.load;
     if load > 2. {
@@ -2166,7 +2246,7 @@ fn body(h: &mut Hud, s: &Sim) {
     }
     if !s.fires.is_empty() {
         let n = s.fires.len();
-        h.line(2, 12, 2, &format!(" FIRE ABOARD   {n} "));
+        h.line(2, under, 2, &format!(" FIRE ABOARD   {n} "));
     }
     if s.trip().is_none() {
         let left: Vec<_> = s.fights().filter(|f| !f.won).collect();
@@ -2243,17 +2323,29 @@ fn radio(h: &mut Hud, s: &Sim) -> bool {
     // The screens of a desk have more along their lower edge.
     let low = if s.on_screens() { 40 } else { 46 };
     h.caller = s.caller().filter(|_| s.chatting().is_none()).map(|_| low);
-    let Some((who, (text, _))) = s.caller().zip(s.heard()) else { return false };
-    let mut all = vec![(3, format!("RADIO   /   {who}"))];
-    all.extend(wrap(text, 48).into_iter().map(|l| (1, l)));
+    let call = s.caller().zip(s.heard());
+    // They fill up letter by letter.
+    let mut left = if call.is_some() { s.crawled() } else { usize::MAX };
+    let all = match (call, s.word()) {
+        (Some((who, (text, _))), _) => {
+            let said = wrap(text, 48).into_iter().map(|l| (1, l));
+            std::iter::once((3, format!("RADIO   /   {who}"))).chain(said).collect::<Vec<_>>()
+        }
+        // How something ended.
+        (_, Some(w)) => {
+            let mut all = vec![(if w.won { 3 } else { 2 }, w.head())];
+            all.extend(wrap(&w.text, 48).into_iter().map(|l| (1, l)));
+            all.extend(w.had.iter().map(|l| (4, l.clone())));
+            all
+        }
+        _ => return false,
+    };
     // Above whatever is said face to face, and otherwise above the keys.
     let end = match s.chatting() {
         Some((_, text, answers)) => 48usize.saturating_sub(2 * (1 + wrap(text, 60).len() + answers.len())),
         None => low,
     };
     let top = end.saturating_sub(2 * all.len());
-    // They fill up letter by letter.
-    let mut left = s.crawled();
     for (k, (style, text)) in all.iter().enumerate() {
         let row = top + 2 * k;
         if k == 0 || left >= text.len() {
@@ -2273,14 +2365,23 @@ fn radio(h: &mut Hud, s: &Sim) -> bool {
     }
     true
 }
-/// What the job has brought in so far, and the way to and from it. True on the
-/// way, when there is nothing else to do.
+/// What there is to do, over several lines if it is long, and how far along it is.
+fn briefing(s: &Sim) -> Vec<(u32, String)> {
+    let task = s.task().into_iter().flat_map(|t| wrap(t, 48)).map(|l| (3, l));
+    let notes = s.task_notes().into_iter().flat_map(|(n, l)| {
+        let all = if l.len() > 48 { wrap(&l, 48) } else { vec![l] };
+        all.into_iter().map(move |l| ([4, 1, 2][n as usize], l))
+    });
+    task.chain(notes).collect()
+}
 /// With a gap between the thousands.
 fn grouped(n: f32) -> String {
     let all = format!("{:.0}", n.abs());
     let digits = all.chars().enumerate().flat_map(|(k, c)| (k > 0 && (all.len() - k) % 3 == 0).then_some(' ').into_iter().chain([c]));
     format!("{}{}", if n <= -0.5 { "-" } else { "" }, digits.collect::<String>())
 }
+/// What the job has brought in so far, and the way to and from it. True on the
+/// way, when there is nothing else to do.
 fn job(h: &mut Hud, s: &Sim) -> bool {
     use nominal::station::{Dock, Leg, Place};
     let Some(j) = &s.job else { return false };
@@ -2294,6 +2395,9 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
                 let left = (nominal::station::SPOOL - t.t).ceil().max(1.);
                 h.center(22, 3, &format!(" LEAVING FOR {to} IN {left:.0} "));
                 h.center(24, 4, " STAY IN YOUR SEATS   /   F CALLS IT OFF ");
+                if let Some(title) = s.spoils() {
+                    h.center(27, 2, &format!(" {title} FAILS IF YOU LEAVE NOW "));
+                }
             }
             Leg::Burn if t.pass.is_some() => {
                 h.center(22, 3, &format!(" ENTERING THE WORMHOLE   /   {:.0} M/S ", s.trip_speed()));
@@ -2324,13 +2428,13 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         }
         return true;
     }
-    // A long one goes over several lines.
     let styled = crate::styles::styled();
     if styled {
-        h.task = s.task().map(str::to_owned);
+        h.task = s.task().unwrap_or_default().to_string();
+        h.notes = briefing(s).into_iter().filter(|l| l.0 != 3).collect();
     } else {
-        for (k, l) in s.task().iter().flat_map(|t| wrap(t, 48)).enumerate() {
-            h.line(2, 8 + 2 * k, 3, &format!(" {l} "));
+        for (k, (style, l)) in briefing(s).iter().enumerate() {
+            h.line(2, 8 + 2 * k, *style, &format!(" {l} "));
         }
     }
     if let Some(who) = s.caller().filter(|_| s.call().is_some_and(|c| !c.open)) {
@@ -2391,9 +2495,19 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
             }
         }
         Place::Wreck if s.mining_here() => {
-            let have = s.metal_aboard();
-            let all = nominal::asteroid::tonnes(&j.metals);
-            format!(" ABOARD {tonnes:.1} T   METAL {have:.2} OF {all:.0} T   {value:.0} CR ")
+            match nominal::asteroid::present(&j.metals).first() {
+                Some(&k) => {
+                    // A little of something is not rounded to a whole tonne.
+                    let fine = if j.metals[k] < 10. { 1 } else { 0 };
+                    let (name, all) = (nominal::asteroid::ORES[k].name, j.metals[k]);
+                    // What is aboard is then under the task, next to what that takes.
+                    match s.counted() == Some(k) {
+                        true => format!(" {all:.fine$} T OF {name} IN ALL   {value:.0} CR "),
+                        false => format!(" {name} ABOARD {:.1} OF {all:.fine$} T   {value:.0} CR ", s.ore_in_hand(k).0),
+                    }
+                }
+                None => format!(" ONLY ROCK   /   ABOARD {tonnes:.1} T   {value:.0} CR "),
+            }
         }
         Place::Wreck => format!(" ABOARD {tonnes:.1} T   {share:.0} %   {value:.0} CR "),
         Place::Station => format!(" ABOARD {tonnes:.1} T   {value:.0} CR "),
@@ -2407,12 +2521,27 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
                 true => rows.extend([("DELIVERED", format!("{} OF {all}", haul.paid.len()), false), ("EARNED", grouped(haul.earned), false)]),
                 false => rows.push(("LOADED", format!("{} OF {all}", s.stowed()), false)),
             }
+        } else if j.place == Place::Wreck && s.mining_here() {
+            rows.push(match nominal::asteroid::present(&j.metals).first() {
+                Some(&k) => {
+                    let fine = if j.metals[k] < 10. { 1 } else { 0 };
+                    let all = j.metals[k];
+                    // What is aboard is then in the task, next to what that takes.
+                    let text = match s.counted() == Some(k) {
+                        true => format!("{all:.fine$} T IN ALL"),
+                        false => format!("{:.1} OF {all:.fine$} T", s.ore_in_hand(k).0),
+                    };
+                    (nominal::asteroid::ORES[k].name, text, false)
+                }
+                None => ("ASTEROID", "ONLY ROCK".into(), false),
+            });
+            if value > 0.5 {
+                rows.push(("WORTH", grouped(value), false));
+            }
         } else if tonnes > 0.05 {
             // Nothing aboard is nothing to tell.
             rows.push(("ABOARD", format!("{tonnes:.1} T"), false));
-            if j.place == Place::Wreck && s.mining_here() {
-                rows.push(("METAL", format!("{:.2} OF {:.0} T", s.metal_aboard(), nominal::asteroid::tonnes(&j.metals)), false));
-            } else if j.place == Place::Wreck {
+            if j.place == Place::Wreck {
                 rows.push(("OF THE WRECK", format!("{share:.0} %"), false));
             }
             rows.push(("WORTH", grouped(value), false));
@@ -2497,7 +2626,13 @@ pub fn terms(c: &nominal::station::Contract) -> [String; 2] {
             format!("  ALL DELIVERED {:9.0} CR", c.value),
         ]
     } else if c.rock() {
-        [ores(&c.metals), format!("  IF YOU GET IT ALL {:7.0} CR", c.value)]
+        match nominal::asteroid::present(&c.metals).first() {
+            Some(&k) => [
+                format!("  ABOUT {:.0} T OF {}", c.metals[k], nominal::asteroid::ORES[k].name),
+                format!("  IF YOU GET IT ALL {:7.0} CR", c.value),
+            ],
+            None => ["  NOTHING IN IT TO SELL".into(), "  SMALL ONES AROUND IT MAY BE".into()],
+        }
     } else {
         [
             format!("  PARTS THAT MAY WORK  {:7}", c.parts),
@@ -2505,25 +2640,9 @@ pub fn terms(c: &nominal::station::Contract) -> [String; 2] {
         ]
     }
 }
-/// What is in an asteroid, on one line of the board. Without the tonnes if there is
-/// no room for them.
-fn ores(m: &nominal::asteroid::Metals) -> String {
-    let all = nominal::asteroid::present(m);
-    let name = |k: &usize| nominal::asteroid::ORES[*k].short;
-    let full: Vec<_> = all
-        .iter()
-        .map(|k| format!("{:.0} T {}", m[*k], name(k)))
-        .collect();
-    let full = format!("  {}", full.join(", "));
-    if full.len() <= 31 {
-        return full;
-    }
-    let names: Vec<_> = all.iter().map(name).collect();
-    format!("  {}", names.join(", "))
-}
 /// The screens of the station, in place of those of a ship.
 fn station(h: &mut Hud, s: &Sim) {
-    use nominal::station::BOARD;
+    use nominal::station::{Post, BOARD};
     let Some(j) = s.job.as_ref().filter(|_| s.on_station_deck()) else {
         return;
     };
@@ -2533,20 +2652,27 @@ fn station(h: &mut Hud, s: &Sim) {
         }
     }
     h.screen(2, 0, 3, " CONTRACTS     /   TOUCH ONE");
-    for (k, c) in j.offers.iter().enumerate() {
+    // A table does not fit into the letters of the screen. See paint.rs.
+    if crate::styles::styled() {
+        h.deals = j.offers.iter().map(|p| Deal::new(s, p)).collect();
+    }
+    for (k, post) in j.offers.iter().enumerate().filter(|_| !crate::styles::styled()) {
         let row = BOARD.0 + k * BOARD.1;
-        let mine = j.run.find(c).is_some();
-        let what = match mine {
-            true => format!(">>{}", c.title()),
-            false => format!(" {}", c.title()),
+        let (mine, title, lines, style) = match post {
+            Post::Job(c) => (j.run.find(c).is_some(), c.title(), terms(c), if c.bounty > 0. { 5 } else { 4 }),
+            Post::Task(n) => {
+                let q = &nominal::quest::quests()[*n];
+                let who = match q.start.faction.as_str() {
+                    "" => "PAYS".into(),
+                    f => format!("{f} PAYS"),
+                };
+                let lines = [format!("  {}", q.start.brief), format!("  {who} {:>1$.0} CR", q.pays(), 26usize.saturating_sub(who.len()))];
+                (s.task_of(*n).is_some(), q.title.clone(), lines, 4)
+            }
         };
-        let style = match mine {
-            true => 3,
-            false if c.bounty > 0. => 5,
-            false => 4,
-        };
-        h.screen(2, row, style, &what);
-        for (n, l) in terms(c).iter().enumerate() {
+        let (mark, style) = if mine { (">>", 3) } else { (" ", style) };
+        h.screen(2, row, style, &format!("{mark}{title}"));
+        for (n, l) in lines.iter().enumerate() {
             h.screen(2, row + 1 + n, 1, l);
         }
     }
@@ -2558,9 +2684,7 @@ fn station(h: &mut Hud, s: &Sim) {
         h.screen(2, row + 1, if short { 5 } else { 1 }, &format!("  THE TOLL {toll:8.0} CR"));
         h.screen(2, row + 2, if short { 5 } else { 1 }, &format!("  YOU HAVE {:8.0} CR", j.bank));
     }
-    h.screen(2, 20, 1, " TAKE AS MANY AS YOU LIKE.");
-    h.screen(2, 21, 1, " THEY ARE MARKED ON THE MAP OF");
-    h.screen(2, 22, 1, " YOUR SHIP.");
+    h.screen(2, 22, 1, " TAKE ANY. THEY GO ON YOUR MAP.");
     shop(h, s, j.bank);
     h.screen(0, 0, 3, " SHIPYARD      /    BERTH 1");
     let (parts, mass) = s.other.as_ref().map_or((0, 0.), |o| {
@@ -2644,8 +2768,13 @@ fn station(h: &mut Hud, s: &Sim) {
 fn shop(h: &mut Hud, s: &Sim, bank: f32) {
     use nominal::shop::{LIST, TURN};
     h.screen(4, 0, 3, &format!(" SUPPLIES  /  YOU HAVE {bank:.0} CR"));
-    for (n, (_, name, price)) in s.price_list().enumerate() {
+    for (n, (_, name, price, barred)) in s.price_list().enumerate() {
         let row = LIST.0 + n * LIST.1;
+        if let Some(who) = barred {
+            h.screen(4, row, 1, &format!(" {name:22.22}{:>8}", "LOCKED"));
+            h.screen(4, row + 1, 1, &format!("   ASK THE {who}"));
+            continue;
+        }
         let style = if price <= bank { 4 } else { 1 };
         h.screen(4, row, style, &format!(" {name:22.22}{price:5.0} CR"));
         let text = if price <= bank {
@@ -2805,12 +2934,12 @@ fn depot(h: &mut Hud, s: &Sim) {
         n => put(BUY + 1, 0..32, 5, &format!(" {n} SHORT{bill:>19.0} CR ")),
     }
 }
-/// The small screens on the arms of the crafter and the compactor.
+/// The small screens on the arms of the crafter, the compactor and the refinery.
 fn machines(h: &mut Hud, s: &Sim) {
     use nominal::{asteroid::{tonnes, ICE, METAL}, craft::State};
     const WIDE: usize = 16;
     h.grid.resize(MOST, 0);
-    for c in &mut h.grid[CRAFT..PRESS + 768] {
+    for c in &mut h.grid[CRAFT..REFINE + 768] {
         *c = b' ' as u32 + 256;
     }
     let mut put = |page: usize, row: usize, from: usize, style: u32, text: &str| {
@@ -2825,7 +2954,6 @@ fn machines(h: &mut Hud, s: &Sim) {
     let (style, text, done) = match state {
         State::Empty => (5, format!("NEEDS {}", if r.ore == ICE { "ICE" } else { "METAL" }), 0.),
         State::NoPower => (5, "NO POWER".into(), 0.),
-        State::Full if r.item.is_none() => (5, "TANKS FULL".into(), 1.),
         State::Full => (5, "CLEAR ITS TRAY".into(), 0.),
         State::Busy(t) => (4, format!("{:.0} S LEFT", t.ceil()), 1. - t / r.time),
     };
@@ -2836,6 +2964,25 @@ fn machines(h: &mut Hud, s: &Sim) {
     put(CRAFT, 4, 1, 3, &" ".repeat(bar(done)));
     put(CRAFT, 6, 0, 1, &format!(" METAL {:>6.1} T", s.press.stock[METAL]));
     put(CRAFT, 7, 0, 1, &format!(" WATER {:>6.1} T", s.press.stock[ICE]));
+    {
+        use nominal::refine::State;
+        let (now, most) = s.icebox();
+        let (fuel, tanks) = (s.ship.fuel(), s.ship.tankage());
+        let (style, text) = match s.refining() {
+            State::NoPower => (5, "NO POWER".to_owned()),
+            State::Empty => (5, "NEEDS ICE".into()),
+            State::Full => (4, "TANKS FULL".into()),
+            State::Runs(t) => (4, format!("{t:.1} T/MIN")),
+        };
+        put(REFINE, 0, 0, 3, " ICE REFINERY   ");
+        put(REFINE, 2, 0, style, &format!(" {text:15}"));
+        put(REFINE, 3, 0, 1, &format!(" ICE  {now:>4.1}/{most:.0} T"));
+        put(REFINE, 4, 1, 7, &" ".repeat(14));
+        put(REFINE, 4, 1, 3, &" ".repeat(bar(now / most.max(0.1))));
+        put(REFINE, 6, 0, 1, &format!(" FUEL {fuel:>4.1}/{tanks:.0} T"));
+        put(REFINE, 7, 1, 7, &" ".repeat(14));
+        put(REFINE, 7, 1, 3, &" ".repeat(bar(fuel / tanks.max(0.1))));
+    }
     let (now, most) = s.hoppers();
     put(PRESS, 0, 0, 3, " COMPACTOR      ");
     if most <= 0. {

@@ -40,6 +40,10 @@ kind = "ambush"      # see below
 chance = 0.3         # for each trip
 after = 1            # trips the crew has to have made first
 repeat = true        # may come up again
+# For kind = "board" only:
+# brief = "3 t of ice in one piece"  # up to 30 letters, next to what it pays
+# faction = "Mining guild"           # who it is for, up to 14 letters
+# needs = "guild_core"               # only once that one has been won
 
 [[site]]             # a ship or place that the crew comes to
 id = "ship"
@@ -87,6 +91,7 @@ do = [{ fail = "No toll today" }]
 | `ambush` | On the way to somewhere else. The crew stops at the site of the first stage |
 | `signal` | About ten seconds after a trip, away from other scenarios. Usually with a call |
 | `item` | When somebody picks up `item`. The `ships` listed carry it, with `chance` |
+| `board` | When the crew takes it off the contracts board of a station. Up to two hang there at a time, different ones after each trip. The board shows the title and `brief`, the `faction` it is for in a column of its own, and the most that any `pay` in the file pays, so leave other rewards out of the text until they have it. One that fails can be taken again, and one that was won only with `repeat` |
 | `always` | With the game, and it never ends. For people at the station |
 | `manual` | Only from another scenario, with `{ start = "name" }` |
 
@@ -98,7 +103,14 @@ do = [{ fail = "No toll today" }]
   free to take apart).
 - `crew`: how many people are aboard, up to 12. `skill`: `regular` or `veteran`.
 - `rock = true`: built into an asteroid with a tunnel to its airlock. No weapon gets
-  through. Its ship needs an airlock and no engine.
+  through, only drills and charges. Its ship needs an airlock and no engine. With
+  `buried = true` its tunnel has caved in, and somebody has to dig first. Keep such a place
+  small: 3 tiles across with the airlock on the side, and 4 long.
+- `rocks = [{ of = "ice", size = 80, at = [0, 10, -90] }]`: asteroids around it, `of` rock,
+  metal, ice or gold, with a radius in cells of 5 cm. `heart = { of = "gold", t = 1.5 }`
+  hides one lump of something else inside. They count as ships for the limit of seven. A
+  site without `ship` is the first of its asteroids, and that one needs no `at`.
+- `dry = true`: no fuel in its tanks, though everything but the engines works.
 - `with = ["other", "third"]`: sites that are in the same place, so there can be up to
   seven ships besides the crew's. The stage's `go` names the first of them. Put them at
   least 45 m apart; fights begin better at 200 m and more.
@@ -107,7 +119,8 @@ do = [{ fail = "No toll today" }]
 - `bounty`: paid when its crew is beaten. `turn`: degrees to the left.
 
 **person**: a name for one of the crew of a site, or for somebody `at = "station"`.
-`room` is the name of a room from `--ships`. `talk` lists what they say when spoken to
+`room` is the name of a room from `--ships`, or of something that rents a unit, such as
+`MINING GUILD`. Then they are only at the stations that have it. `talk` lists what they say when spoken to
 with F; the first one whose `if` holds is used. `stages` limits when somebody is there.
 
 **stage**: `task` is what the crew reads, up to 84 letters. `go` is a site or
@@ -116,11 +129,22 @@ course. `mark` is what the map calls that site, up to 32 letters, and later stag
 the same `go` keep it. Name it after what the crew knows, such as "Captain Oda's distress
 call". A stage without `go` ends the task when the crew leaves the site.
 
+Three more, all optional, tell the crew how they are doing. They are under the task in the
+visor and in the objectives on the map:
+
+- `need = { ore = { of = "metal", t = 10 } }`: how much it takes, as `ore`, `piece` or
+  `fuel`. It shows what they have of it. If it fails, so does the message about it.
+- `limit = 480`: a countdown in seconds. It stops during trips. It only shows the time, so
+  add a rule with `{ after = 480 }` that does something.
+- `fails = "you leave without it"`: what spoils it, after the words "fails if", up to 44
+  letters. If a rule of the stage fails it with `"leaving"`, the exit ring warns the crew.
+
 A place on the map is only somewhere to go. The crew reads `task` while they are there, and
 elsewhere only once they have something in hand to finish: after they have been to one
 site and `go` is another one, or a station.
 
-**talk**: `text` has up to 270 letters, and up to 4 options of 56 letters. `do` happens
+**talk**: `text` has up to 270 letters, and up to 4 options of 56 letters. There can be
+8 in the file if some have an `if`; the first 4 that apply show. `do` happens
 as soon as it is said. An option can have `to` (the next talk), `if` and `do`. Without
 `to` the talk ends. The same talks work over the radio and face to face.
 
@@ -150,6 +174,11 @@ as soon as it is said. An option can have `to` (the next talk), `if` and `do`. W
 | `{ holding = "ITEM" }` | somebody has it in hand |
 | `{ dead = "person" }` | they are dead |
 | `"leaving"` | the crew leaves the site |
+| `{ ore = { of = "metal", t = 12 } }` | so many tonnes are aboard the crew's ship or in the bay of the station, all together |
+| `{ piece = { of = "gold", t = 1.2 } }` | the same, in one piece |
+| `{ fuel = { ship = "site", t = 6 } }` | that ship has so many tonnes in its tanks |
+| `{ done = "scenario" }`, `{ active = "scenario" }` | another scenario has been won, or is going on |
+| `{ unlocked = "ID" }` | the crew is cleared for a module or item that is `locked` |
 | `{ not = ... }`, `{ any = [...] }` | the opposite, or at least one of them |
 
 ## Effects, for `do`
@@ -167,9 +196,11 @@ as soon as it is said. An option can have `to` (the next talk), `if` and `do`. W
 | `{ arrive = "site" }` | another ship takes the place of the first one here |
 | `{ pay = 9000 }`, `{ fine = 2000 }` | credits |
 | `{ give = "ITEM" }`, `{ take = "ITEM" }` | an item appears by the crew, or goes |
+| `{ hand_in = { of = "metal", t = 12 } }` | so much ore goes to whoever asked for it, the largest pieces first |
+| `{ unlock = "ID" }` | the crew is cleared for a `locked` module or item for the rest of the run |
 | `{ flag = "x" }`, `{ unflag = "x" }` | something to remember |
 | `{ start = "scenario" }` | another scenario begins |
-| `{ win = "text" }`, `{ fail = "text" }` | it is over |
+| `{ win = "text" }`, `{ fail = "text" }` | it is over. Up to 210 letters, which everybody reads as a message from the `faction` |
 
 ## Many ships
 
@@ -186,6 +217,13 @@ them. `board` and `ride` are for the first ship if none is named.
 Hostile ships go for whoever is nearest: the crew, or a friendly ship. Friendly ships that
 have a gunner shoot back, and wary ones stay out of it. A friendly ship can be lost, so
 think about `{ beaten = "that ship" }`.
+
+## Mining
+
+The jobs of the miners' guild, `guild_*.toml`, are examples of all of this. They are on the
+board of every station. `mining_guild.toml` has its rep, who is only at the first station and
+whose words are still a placeholder. A crew that blows everything up must not be left with a
+job that it cannot finish: leaving without enough should fail it, with a message that says so.
 
 ## Looks
 
@@ -204,7 +242,8 @@ main README.
 - Whoever is attacked while peaceful fights back by itself. Add a rule for `"attacked"`
   so that the task changes too.
 - Give every scenario a `win` or a `fail`, also for a crew that never answers and for one
-  that flies away.
+  that flies away. Say in a `fail` what was missing and what it means for the pay. After a
+  trip it waits until the crew has arrived.
 - Pay on the scale of the rest of the game: a wreck or a bounty brings in 10 000 CR and
   more.
 - At most five tasks are on the board at once.

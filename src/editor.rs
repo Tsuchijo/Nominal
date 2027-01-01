@@ -164,6 +164,8 @@ pub struct Editor {
     /// How many of each module the crew does not have to pay for: those in their ship, and
     /// those they salvaged.
     pub owned: std::collections::BTreeMap<&'static str, u32>,
+    /// Modules and items that somebody has cleared the crew for.
+    pub cleared: std::collections::BTreeSet<&'static str>,
     /// Which of the ships to begin with is shown, before a run. None in the yard.
     pub first: Option<usize>,
     /// Line of the main menu that Enter picks, and what the mouse is on there.
@@ -240,6 +242,7 @@ impl Editor {
         let mut e = Self {
             workshop: false,
             leaving: false,
+            cleared: Default::default(),
             owned: Default::default(),
             first: None,
             marked: 0,
@@ -304,7 +307,8 @@ impl Editor {
         let mut out = Vec::new();
         if let Some((m, stock)) = self.shelf() {
             let most = shelves(m).iter().map(|p| p.0).max();
-            let sold = |k: &usize| Some(c.items[*k].size) <= most && crate::depot::cost(*k).is_some();
+            let cleared = |k: &usize| c.items[*k].locked.is_none() || self.workshop || self.cleared.contains(c.items[*k].id.as_str());
+            let sold = |k: &usize| Some(c.items[*k].size) <= most && crate::depot::cost(*k).is_some() && cleared(k);
             let all = (0..c.items.len()).filter(|k| sold(k) || stock.contains(&(*k as u8 + 1)));
             out.push(Line::Back);
             out.extend(all.map(Line::Item));
@@ -328,6 +332,14 @@ impl Editor {
     pub fn free(&self, m: Module) -> bool {
         let own = self.owned.get(m.id).copied().unwrap_or(0) as usize;
         own > 0 && self.design.modules().filter(|o| o.id == m.id).count() < own
+    }
+    /// Whoever has to clear the crew first before they can have one more of a part.
+    pub fn barred(&self, m: Module) -> Option<&'static str> {
+        let who = m.locked.as_ref().filter(|_| !self.workshop && !self.cleared.contains(m.id));
+        match self.free(m) {
+            true => None,
+            false => who.and_then(|_| catalog().specs.iter().find(|s| s.id == m.id)?.locked.as_deref()),
+        }
     }
     /// Whether a part can be picked. Those of stations only in the workshop.
     pub fn offers(&self, i: usize) -> bool {
@@ -673,6 +685,9 @@ impl Editor {
     }
     fn refresh(&mut self) {
         let ghost = self.hover.filter(|_| !self.inspect).map(|h| {
+            if self.barred(self.module()).is_some() {
+                return Err("LOCKED   /   THE MINING GUILD CLEARS SHIPS FOR THIS");
+            }
             if self.module().mount.is_some() {
                 return self.mounting(h).map(Ghost::Gear);
             }

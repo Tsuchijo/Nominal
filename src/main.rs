@@ -97,7 +97,7 @@ const SIGHT: usize = GUN + 1;
 const PARTS_AT: usize = SIGHT + 1;
 /// Wreckage, torpedoes from several ships, weapons in hand, the robot arm, hull plates in
 /// three parts each, and the airbridge.
-const PIECES: usize = nominal::fracture::SHOWN
+const PIECES: usize = nominal::fracture::LIMIT
         + 2 * nominal::torpedo::SALVO
         + PEOPLE
         + nominal::bridge::MOST
@@ -1619,7 +1619,12 @@ impl Game {
             .map(|p| (p, 0))
             .chain(s.ship.pods.iter().filter_map(|p| Some((p.mount.panel?, own(p)))))
             .chain(s.ship.pods.iter().filter_map(|p| {
-                Some((p.mount.display?, if p.mount.hopper.is_some() { hud::PRESS } else { hud::CRAFT }))
+                let page = match p.system {
+                    System::Refinery => hud::REFINE,
+                    _ if p.mount.hopper.is_some() => hud::PRESS,
+                    _ => hud::CRAFT,
+                };
+                Some((p.mount.display?, page))
             }))
             .collect();
         if panels.len() > PANELS {
@@ -1976,7 +1981,7 @@ impl Game {
             (s.mode == Mode::Console(Role::Weapons) && !s.on_screens() && !behind) as u8 as f32,
             gun.is_some_and(|g| s.ship.pods[g.pod].terminal) as u8 as f32,
         ];
-        let shown = s.debris.shown(s.global(s.eye().0));
+        let shown = &s.debris.bodies;
         let bodies = shown.iter().map(|b| {
             let (center, rot) = b.relative(&s.flight);
             (center, rot, b.size, b.offset)
@@ -2333,8 +2338,8 @@ fn drone_view(s: &mut Sim, view: &str) {
     step(s, 1, still, false);
 }
 /// An asteroid: whole, cut open, from the helm, as a scan shows it, and a piece
-/// and cubes of it in the hangar.
-fn asteroid_view(s: &mut Sim, view: &str) {
+/// and cubes of it in the hangar. And a comet with its tail, from where a ship arrives.
+fn asteroid_view(s: &mut Sim, own: &nominal::parts::Design, view: &str) {
     use nominal::{
         parts::{Design, HULLS},
         sensors::Key,
@@ -2342,10 +2347,12 @@ fn asteroid_view(s: &mut Sim, view: &str) {
     let scan = view == "asteroid-scan";
     let name = if scan { "GUNSHIP" } else { "SALVAGE TUG" };
     let text = HULLS.iter().find(|p| p.0 == name).expect("a ship").1;
-    let design = Design::from_text(text).expect("a ship");
+    let design = if view == "refinery" { own.clone() } else { Design::from_text(text).expect("a ship") };
     // Which asteroid: one with metal if nothing else is asked for.
     let (view, round) = match view {
-        "asteroid-ice" => ("asteroid-cut", 1),
+        "asteroid-ice" => ("asteroid", 1),
+        "asteroid-rock" => ("asteroid", 3),
+        "comet" | "comet-near" | "comet-drill" | "comet-slug" | "comet-torpedo" => (view, 1),
         _ => (view, 0),
     };
     *s = Sim::mining(&design, 7, round, false);
@@ -2388,6 +2395,45 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let at = s.local(far + sun * 11.5);
             look(s, at, to);
         }
+        "comet" | "comet-near" => {
+            let to = far + Vec3::new(-16., -14., -5.);
+            let at = far + if view == "comet" { Vec3::new(6., 12., 75.) } else { Vec3::new(-3., 8., 22.) };
+            let (at, to) = (s.local(at), s.local(to));
+            look(s, at, to);
+        }
+        // Cracks in the ice, some way into it.
+        "comet-drill" | "comet-slug" | "comet-torpedo" => {
+            let sun = Vec3::new(1., 0.35, 0.8).normalize();
+            let arg = |n: usize, or: f32| std::env::var(["BLOWS", "WAIT"][n]).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+            let slot = s.other.as_ref().unwrap().slot;
+            for _ in 0..arg(0, 1.) as usize {
+                let (at, to) = (s.local(far + sun * 13.), s.local(far));
+                look(s, at, to);
+                s.try_aboard(slot, |s| {
+                    let (o, d) = (s.pos, s.basis()[0]);
+                    let hit = s.hull.pick(o, d).unwrap_or(o + d * 40.);
+                    match view {
+                        "comet-slug" => drop(s.gouge(hit, hit + d * 90., 2.2)),
+                        "comet-torpedo" => drop(s.gouge(hit, hit + d * 14., 16.)),
+                        _ => drop(s.gouge(hit, hit + d * 3., 4.)),
+                    }
+                });
+                let t = std::time::Instant::now();
+                let mut most = 0.;
+                for _ in 0..60 {
+                    let t = std::time::Instant::now();
+                    step(s, 1);
+                    most = f32::max(most, t.elapsed().as_secs_f32() * 1000.);
+                }
+                let left = s.try_aboard(slot, |s| s.hull.counts.iter().sum::<u32>());
+                let mut all: Vec<usize> = s.debris.bodies.iter().map(|b| b.cells).collect();
+                all.sort();
+                eprintln!("{:?} for a second, worst {most:.1} ms, hull {left:?}, pieces {all:?}", t.elapsed());
+            }
+            step(s, (arg(1, 0.) * 60.) as usize);
+            let (at, to) = (s.local(far + sun * 13.), s.local(far));
+            look(s, at, to);
+        }
         "asteroid-helm" => {
             s.pos = s.ship.pods[0].mount.seat;
             s.mode = Mode::Console(Role::Bridge);
@@ -2399,6 +2445,7 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             (s.pos, s.head) = (nav.seat, nav.view());
             s.mode = Mode::Console(Role::Nav);
             let o = s.other.as_ref().unwrap().slot;
+            s.press(Key::Page(nominal::sensors::Page::Tactical));
             s.press(Key::Scan(Some(o)));
             step(s, 2);
             step(s, 500);
@@ -2428,10 +2475,20 @@ fn asteroid_view(s: &mut Sim, view: &str) {
             let bay = s.ship.pods.iter().find_map(|p| p.hold).expect("a hangar");
             let middle = (bay.0 + bay.1).as_vec3() * 0.5;
             let floor = bay.0.y as f32;
+            if view == "refinery" {
+                s.ship.pods.iter_mut().for_each(|p| p.fuel *= 0.5);
+                s.press.ice = 4.2;
+                let p = s.ship.pods.iter().find(|p| p.system == System::Refinery).expect("a refinery");
+                let (c, out) = (p.center, p.normal.as_vec3());
+                step(s, 90);
+                s.debris.bodies.clear();
+                look(s, c + out * 58. + Vec3::new(-10., 14., -12.), c);
+                step(s, 1);
+                return;
+            }
             if view.starts_with("crafter") {
                 let k = match view {
-                    "crafter-foam" => 5,
-                    "crafter-fuel" => 4,
+                    "crafter-foam" => 6,
                     "crafter-plates" => 0,
                     _ => 1,
                 };
@@ -2443,9 +2500,6 @@ fn asteroid_view(s: &mut Sim, view: &str) {
                 let (c, out) = (p.center, p.normal.as_vec3());
                 s.press.product = k;
                 s.press.stock[r.ore] = r.need * 3.;
-                if r.item.is_none() {
-                    s.ship.pods.iter_mut().for_each(|p| p.fuel *= 0.5);
-                }
                 step(s, (60. * r.time * 1.3) as usize);
                 s.debris.bodies.clear();
                 look(s, c + out * 52. + Vec3::new(-14., 10., 0.), c);
@@ -3657,7 +3711,16 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         }
         // Into a unit from its door, by its name.
         _ if view.starts_with("unit-") => {
+            // The first station that has such a tenant.
+            let has = |s: &Sim| s.ship.pods.iter().any(|p| p.spec.name == &view[5..]);
+            for seed in 8..60 {
+                if has(s) {
+                    break;
+                }
+                *s = Sim::station(design, seed, false);
+            }
             s.crew.suited = true;
+            step(s, 30);
             let mut pods = s.ship.pods.iter();
             let p = pods.find(|p| p.spec.name == &view[5..]).expect("a unit of that name");
             let (c, hall) = (p.center + 0.5, room(s, "CONCOURSE"));
@@ -3775,6 +3838,12 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
         workshop::work();
         *s = Sim::scenario(design, 7, part.unwrap_or("real_distress"), None, false).expect("a scenario");
     }
+    if view == "nav-goals" {
+        *s = Sim::scenario(design, 7, "guild_rush", None, false).expect("a scenario");
+        for id in ["guild_core", "convoy"] {
+            s.begin(nominal::quest::find(id).expect("a scenario"));
+        }
+    }
     let hold = |s: &mut Sim, n: usize| {
         for _ in 0..n {
             if let Some(o) = s.other.as_mut().filter(|_| fight) {
@@ -3808,7 +3877,7 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
             run.systems[run.here].seen = true;
         }
     }
-    hold(s, if call { 700 } else { 5 });
+    hold(s, if call || view == "nav-goals" { 700 } else { 5 });
     if view == "nav-talk" {
         s.answer_call(0);
         hold(s, 80);
@@ -3938,6 +4007,9 @@ fn custom_view(
                 .chain(["RADIATOR", "HALLWAY", "HUB", "HOLD"])
             {
                 e.show(pick);
+                if part == Some(pick) && e.barred(e.module()).is_some() {
+                    break;
+                }
                 for n in 0..1600 {
                     let (x, y) = (n % 40 - 20, n / 40 - 20);
                     e.aim(Some([x as f32 / 20., y as f32 / 20.]));
@@ -4190,8 +4262,8 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
         "asteroid" | "asteroid-cut" | "asteroid-helm" | "asteroid-scan" | "ore"
-        | "asteroid-ice" | "crafter" | "crafter-plates" | "crafter-foam" | "crafter-fuel" => {
-            asteroid_view(s, view)
+        | "refinery" | "asteroid-ice" | "asteroid-rock" | "comet" | "comet-near" | "comet-drill" | "comet-slug" | "comet-torpedo" | "crafter" | "crafter-plates" | "crafter-foam" => {
+            asteroid_view(s, &design, view)
         }
         "depot" | "depot-near" | "outpost" | "freighter" => freight_view(s, &design, view),
         _ if view.starts_with("figures") => {
@@ -4202,6 +4274,47 @@ fn custom_view(
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         _ if view.starts_with("unit-") => station_view(s, &design, view),
+        // What a job takes, the warning before it is given up, and what comes of that.
+        "task" | "task-leave" | "task-failed" => {
+            use nominal::station::{Dock, Leg};
+            *s = Sim::scenario(&design, 5, "guild_rush", None, false).expect("a scenario");
+            s.pos = s.ship.pods[0].mount.seat;
+            s.mode = Mode::Console(Role::Bridge);
+            (0..240).for_each(|_| s.step(Default::default()));
+            if view == "task" {
+                return;
+            }
+            let to = s.run().unwrap().stops.iter().position(|t| t.kind == nominal::journey::Kind::Station);
+            s.chart(to.expect("a station"));
+            let job = s.job.as_mut().unwrap();
+            job.dock = Dock::Away;
+            s.flight.pos = job.gate + Vec3::X;
+            let mut left = false;
+            while !left || s.trip().is_some_and(|t| view == "task-failed" || t.leg != Leg::Spool || t.t < 2.) {
+                s.step(Default::default());
+                left |= s.trip().is_some();
+            }
+            (0..60).for_each(|_| s.step(Default::default()));
+        }
+        // scenario-NAME or scenario-NAME@STAGE, seen from EYE toward TO in metres.
+        _ if view.starts_with("scenario-") => {
+            let (id, stage) = view[9..].split_once('@').map_or((&view[9..], None), |(a, b)| (a, Some(b)));
+            *s = Sim::scenario(&design, 5, id, stage, false).expect("a scenario");
+            for _ in 0..240 {
+                s.step(Default::default());
+            }
+            let spot = |name: &str| {
+                let text = std::env::var(name).ok()?;
+                Some(Vec3::from_slice(&text.split(',').map(|n| n.parse().expect("a number")).collect::<Vec<f32>>()))
+            };
+            let first = s.other.as_ref().map_or(Vec3::NEG_Z, |o| o.flight.pos);
+            let (at, to) = (spot("EYE").unwrap_or(first + Vec3::new(18., 9., 24.)), spot("TO").unwrap_or(first));
+            s.crew.suited = true;
+            s.mode = Mode::Suit;
+            s.pos = s.local(at);
+            s.head = nominal::camera::level((s.local(to) - s.pos).normalize());
+            s.step(Default::default());
+        }
         // The whole of a ship file from outside, from one of a few sides.
         _ if view.starts_with("portrait") => {
             *s = Sim::from_design(&design);

@@ -11,13 +11,18 @@ use glam::{IVec3, Vec3};
 /// takes to flow together between them, and how rough it is.
 const REACH: f32 = 84.;
 const BLEND: f32 = 26.;
+/// How much longer the tunnel of a place is that is buried, and from where to where in front of
+/// its door that is full of rubble.
+const LONGER: f32 = 40.;
+const RUBBLE: (f32, f32) = (20., 78.);
 const ROUGH: f32 = 15.;
 /// Shells of rooms end this far from their middle.
 const SHELL: i32 = 28;
 /// Radius of the tunnel to the airlock.
 const TUNNEL: f32 = 27.;
-/// The rooms of a design inside a rock of their own.
-pub(crate) fn dig(design: &Design, seed: u32) -> Sim {
+/// The rooms of a design inside a rock of their own. If they are buried, the tunnel has caved
+/// in, and only its mouth is left to show where it was.
+pub(crate) fn dig(design: &Design, seed: u32, buried: bool) -> Sim {
     let mut s = Sim::furnish(design, false);
     let g = crate::parts::GRID;
     let all = (0..g.element_product()).map(|i| IVec3::new(i % g.x, i / g.x % g.y, i / g.x / g.y));
@@ -30,7 +35,7 @@ pub(crate) fn dig(design: &Design, seed: u32) -> Sim {
         .iter()
         .map(|d| (d.at, d.out.as_vec3()))
         .collect();
-    pack(&mut s.hull, &rooms, &doors, seed);
+    pack(&mut s.hull, &rooms, &doors, seed, buried);
     s.blueprint = s.hull.cells.clone();
     s.stone = true;
     s.hull.discard_undo();
@@ -43,9 +48,12 @@ pub(crate) fn dig(design: &Design, seed: u32) -> Sim {
     }
     s
 }
-fn pack(v: &mut Volume, rooms: &[IVec3], doors: &[(Vec3, Vec3)], seed: u32) {
+fn pack(v: &mut Volume, rooms: &[IVec3], doors: &[(Vec3, Vec3)], seed: u32, buried: bool) {
     let middle = |t: IVec3| (t * TILE + TILE / 2).as_vec3() + 0.5;
-    let mids: Vec<Vec3> = rooms.iter().map(|t| middle(*t)).collect();
+    let mut mids: Vec<Vec3> = rooms.iter().map(|t| middle(*t)).collect();
+    if buried {
+        mids.extend(doors.iter().map(|(at, out)| *at + *out * LONGER));
+    }
     let far = (REACH + ROUGH) as i32 + 2;
     let lo = mids.iter().fold(Vec3::INFINITY, |a, b| a.min(*b)).as_ivec3() - far;
     let hi = mids.iter().fold(Vec3::ZERO, |a, b| a.max(*b)).as_ivec3() + far;
@@ -79,10 +87,17 @@ fn pack(v: &mut Volume, rooms: &[IVec3], doors: &[(Vec3, Vec3)], seed: u32) {
                     let along = (p - *at).dot(*out);
                     let off = (p - *at - *out * along).length();
                     // A little wider toward the mouth.
-                    along > -8. && off < TUNNEL + along.max(0.) * 0.12
+                    let full = buried && (RUBBLE.0..RUBBLE.1).contains(&(along + bumps(p / 9., seed) * 6.));
+                    along > -8. && off < TUNNEL + along.max(0.) * 0.12 && !full
                 });
+                // What was left of the lining, in the paint of the guild.
+                let rim = |(at, out): &(Vec3, Vec3)| {
+                    let along = (p - *at).dot(*out);
+                    let off = (p - *at - *out * along).length() - TUNNEL - along.max(0.) * 0.12;
+                    buried && along > RUBBLE.1 - 4. && (0. ..2.5).contains(&off) && along.rem_euclid(14.) < 4.
+                };
                 if !open {
-                    v.set(c, ROCK);
+                    v.set(c, if doors.iter().any(rim) { 5 } else { ROCK });
                 }
             }
         }

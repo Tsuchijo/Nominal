@@ -4,19 +4,20 @@ use glam::Vec3;
 use crate::{asteroid::ORES, items::Item, modules::catalog, salvage::Worth, sim::Sim};
 /// What there is to buy, by item id, and the price of each. A metal always costs
 /// more than the buyer next door pays for it.
-pub const STOCK: [(&str, f32); 24] = [
+pub const STOCK: [(&str, f32); 25] = [
     ("FOAM", 150.),
     ("PLATES", 300.),
     ("MEDKIT", 250.),
     ("OXYGEN_PACK", 150.),
     ("DOOR_SEAL", 250.),
-    ("METAL_CUBE", 2600.),
+    ("METAL_CUBE", 900.),
     ("AMMO", 400.),
     ("SHELLS", 700.),
     ("SLUGS", 900.),
     ("TORPEDO", 1500.),
     ("HEAVY_SHELL", 1300.),
     ("CHARGE", 600.),
+    ("BLASTING_CHARGE", 900.),
     ("ROUNDS", 150.),
     ("PISTOL", 500.),
     ("SHOTGUN", 900.),
@@ -44,12 +45,18 @@ pub(crate) fn goods(kind: usize) -> Item {
     item
 }
 impl Sim {
-    /// What is on the page of the price list that shows.
-    pub fn price_list(&self) -> impl Iterator<Item = (usize, &'static str, f32)> {
+    /// Whoever has to clear the crew for an item first.
+    pub fn withheld(&self, kind: usize) -> Option<&'static str> {
+        let i = &catalog().items[kind];
+        i.locked.as_deref().filter(|_| !self.unlocked(&i.id))
+    }
+    /// What is on the page of the price list that shows: number, name, price, and who has to
+    /// clear the crew for it first.
+    pub fn price_list(&self) -> impl Iterator<Item = (usize, &'static str, f32, Option<&'static str>)> + '_ {
         let page = self.job.as_ref().map_or(0, |j| j.page);
         let all = STOCK.iter().enumerate().filter_map(|(k, (id, price))| {
             let kind = crate::modules::item(id)?;
-            Some((k, catalog().items[kind].name.as_str(), *price))
+            Some((k, catalog().items[kind].name.as_str(), *price, self.withheld(kind)))
         });
         all.skip(page * PAGE).take(PAGE)
     }
@@ -84,6 +91,9 @@ impl Sim {
             return;
         };
         let spec = &catalog().items[kind];
+        if let Some(who) = self.withheld(kind) {
+            return self.notify(format!("{}   /   THE {who} HAS TO CLEAR YOU FOR IT", spec.name));
+        }
         let bank = self.job.as_ref().map_or(0., |j| j.bank);
         if bank < price {
             let text = format!("{} COSTS {price:.0} CR   /   YOU HAVE {bank:.0}", spec.name);

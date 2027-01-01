@@ -141,7 +141,7 @@ impl Ship {
             out.0 += match p.system {
                 System::Reactor => h * (0.15 + 0.85 * busy),
                 // Guns only heat up while firing.
-                System::Crafter => 0.,
+                System::Crafter | System::Refinery => 0.,
                 s if s.weapon() && s != System::Torpedo => 0.,
                 System::Engine => {
                     let k = (0..3).find(|&k| p.facing[k] != 0).unwrap_or(2);
@@ -308,9 +308,9 @@ impl Sim {
                 System::Helm if live(ship, Device::Guidance, i) => 1.,
                 System::PointDefense if live(ship, Device::PointDefense, i) => 1.,
                 System::LifeSupport if live(ship, Device::LifeSupport, i) => 1.,
-                System::Crafter => {
+                System::Crafter | System::Refinery => {
                     let own = |c: &&crate::ship::Circuit| {
-                        c.device == Device::Crafter && c.pod == p.spec.id && c.live
+                        matches!(c.device, Device::Crafter | Device::Refinery) && c.pod == p.spec.id && c.live
                     };
                     let mw = ship.circuits.iter().find(own).map_or(0., |c| c.mw);
                     mw / p.stats.get(Stat::Draw).max(0.1)

@@ -3,10 +3,8 @@
 use crate::{brick_origin, flight::Flight, sim::DT, Volume, BRICKS, CELLS, DIM};
 use glam::{IVec3, Quat, Vec3};
 use std::collections::HashMap;
-/// Most pieces at once.
+/// Most pieces at once. The shader has room for all of them.
 pub const LIMIT: usize = 400;
-/// Most of them to draw. The shader has room for this many.
-pub const SHOWN: usize = 200;
 /// Below this many cells a piece is a chunk. Chunks bump into hulls and into larger
 /// pieces, but not into each other: nobody would notice, and there are many of them.
 const CHUNK: usize = 1000;
@@ -303,7 +301,13 @@ impl Debris {
     fn claim(&mut self, need: usize) -> usize {
         let at = self.gap(need).expect("room in the atlas");
         let last = self.bodies.iter().map(|b| b.offset + bytes(b.size)).max();
-        self.packed.truncate(last.unwrap_or(self.base).max(self.base));
+        let end = last.unwrap_or(self.base).max(self.base);
+        self.packed.truncate(end);
+        // What was there may have changed right before it went, and cannot be drawn any more.
+        self.touched.retain_mut(|t| {
+            t.1 = t.1.min(end);
+            t.0 < t.1
+        });
         if self.packed.len() < at + need {
             self.packed.resize(at + need, 0);
         }
@@ -344,18 +348,6 @@ impl Debris {
         }
         out.sort_unstable();
         out
-    }
-    /// The pieces to draw from some place: all of them if there is room, or else those
-    /// that look the largest from there. They stay in order.
-    pub fn shown(&self, eye: Vec3) -> Vec<&Body> {
-        let mut all: Vec<_> = self.bodies.iter().enumerate().collect();
-        if all.len() > SHOWN {
-            let look = |b: &Body| b.radius() / b.pos.distance(eye).max(0.1);
-            all.sort_by(|a, b| look(b.1).total_cmp(&look(a.1)));
-            all.truncate(SHOWN);
-            all.sort_unstable_by_key(|b| b.0);
-        }
-        all.into_iter().map(|b| b.1).collect()
     }
     pub fn find(&self, id: u32) -> Option<usize> {
         self.bodies.iter().position(|b| b.id == id)
@@ -926,10 +918,11 @@ impl Debris {
     }
 }
 fn setting(f: &Flight) -> Setting {
+    let (at, turn) = f.soon(DT);
     Setting {
         cell: f.pivot,
-        at: f.pos,
-        turn: f.attitude,
+        at,
+        turn,
         velocity: f.velocity,
         spin: f.omega,
     }

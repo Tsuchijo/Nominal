@@ -154,6 +154,8 @@ pub struct Charge {
     /// Into the wall.
     pub dir: Vec3,
     pub left: f32,
+    /// Made for asteroids.
+    pub blast: bool,
 }
 impl Sim {
     pub fn weapon(&self) -> Option<Make> {
@@ -311,7 +313,9 @@ impl Sim {
         let Some(hit) = self.aimed_wall() else {
             return false;
         };
+        let blast = self.carry.is_some_and(|i| self.items[i].spec().blast);
         self.charges.push(Charge {
+            blast,
             slot: hit.ship,
             at: hit.at - hit.dir,
             dir: hit.dir,
@@ -332,7 +336,7 @@ impl Sim {
         });
         for c in due {
             // The ship may have gone while it burned down.
-            self.try_aboard(c.slot, |s| s.breach_wall(c));
+            self.try_aboard(c.slot, |s| if c.blast { s.blast_rock(c) } else { s.breach_wall(c) });
         }
     }
     fn breach_wall(&mut self, c: Charge) {

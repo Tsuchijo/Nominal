@@ -53,6 +53,17 @@ stats! {
     Scrap "scrap" "COMPACTOR" "T" 0.0 true;
     // How many rooms its life support keeps in air.
     Rooms "rooms" "AIR FOR" "ROOMS" 0.0 true;
+    // Ice that a refinery melts, how much of it ends up as fuel, and how much it holds.
+    Melt "melt" "MELTS" "T/MIN" 0.10 true;
+    Yield "yield" "YIELD" "%" 0.03 true;
+    Icebox "icebox" "ICE HOLD" "T" 0.0 true;
+    // How much faster every drill of the ship gets, how far loose ore is pulled in from, and
+    // how hard a gun cracks asteroids.
+    Bits "bits" "DRILLS" "% UP" 0.10 true;
+    Pull "pull" "REACH" "M" 0.10 true;
+    Crack "crack" "CRACKING" "X" 0.10 true;
+    // How much more it does to whatever the ship runs into.
+    Ram "ram" "RAMMING" "X" 0.08 true;
     // How many circuits have a place on its panel.
     Breakers "breakers" "BREAKERS" "" 0.0 true;
 }
@@ -151,6 +162,8 @@ pub enum System {
     Viewing,
     /// Makes supplies out of metal and water in a hangar.
     Crafter,
+    /// Turns ice into fuel. See refine.rs.
+    Refinery,
     /// Where the repair bots live. See bots.rs.
     RepairStation,
     /// A surgeon in the wall. See medbay.rs.
@@ -202,7 +215,7 @@ impl System {
         match self {
             System::Helm | System::Arm | System::ArmStation => 1,
             System::WeaponsStation => 4,
-            System::DroneStation | System::RepairStation | System::Crafter | System::Depot | System::Medbay => 2,
+            System::DroneStation | System::RepairStation | System::Crafter | System::Refinery | System::Depot | System::Medbay => 2,
             // As many as the desk has screens for.
             System::DroneBay => crate::camera::MOST,
             System::Reactor => 3,
@@ -392,6 +405,7 @@ struct Raw {
     open: bool,
     #[serde(default)]
     retired: bool,
+    locked: Option<String>,
     lot: Option<String>,
     #[serde(default)]
     odds: f32,
@@ -466,6 +480,8 @@ pub struct Spec {
     pub keep: Vec<Block>,
     /// Only for ships that already have it. Left out of the parts list.
     pub retired: bool,
+    /// Who has to clear a crew before a yard sells it to them. See quarry.rs.
+    pub locked: Option<String>,
     /// The empty unit on a station that this can move into, and how likely it is to turn
     /// up there, next to the others. See lots.rs.
     pub lot: Option<String>,
@@ -524,6 +540,7 @@ impl Spec {
                     | System::Tank
                     | System::Battery
                     | System::Crafter
+                    | System::Refinery
             )
             && wide.x.max(wide.z) <= INDOORS
     }
@@ -599,6 +616,11 @@ pub struct ItemSpec {
     /// Blows a way through a wall.
     #[serde(default)]
     pub charge: bool,
+    /// Made for asteroids rather than for walls.
+    #[serde(default)]
+    pub blast: bool,
+    /// Who has to clear a crew before a shop sells it to them.
+    pub locked: Option<String>,
     /// Boards up a doorway.
     #[serde(default)]
     pub seal: bool,
@@ -697,10 +719,16 @@ pub fn material(name: &str) -> Option<u8> {
         "radiator" => 24,
         "solar" => 25,
         "leaf" => 246,
+        "ice" => 249,
+        "metal" => 250,
+        "rock" => 254,
+        "gold" => 255,
         _ => return None,
     })
 }
-pub const FIXTURES: [&str; 42] = [
+pub const FIXTURES: [&str; 44] = [
+    "guild office",
+    "refinery arm",
     "crafter arm",
     "bay crafter arm",
     "reactor unit",
@@ -1117,6 +1145,7 @@ fn build(raw: Raw) -> Result<Spec, String> {
         bulk,
         keep,
         retired: raw.retired,
+        locked: raw.locked,
         lot: raw.lot,
         odds: raw.odds,
         fixtures: raw.fixtures,

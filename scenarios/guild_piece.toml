@@ -1,0 +1,75 @@
+title = "One Piece"
+summary = "The shipwrights want a slab of 12 t of metal without a seam in it."
+notes = """
+A job from the mining guild. A metal asteroid cracks along its seams, so the crew has to
+plan where. Leaving the rock without the slab ends it. A slab from anywhere else counts as
+well. Clears the crew for the ORE COLLECTOR when it is done, and nothing says so before.
+"""
+
+[start]
+kind = "board"
+brief = "12 t of metal in one piece"
+faction = "Mining guild"
+
+[[site]]
+id = "rock"
+name = "Bright Rock"
+at = [6, -2, -80]
+rocks = [{ of = "metal", size = 62 }]
+
+[[stage]]
+id = "go"
+task = "Fly to the metal rock that the shipwrights picked"
+go = "rock"
+mark = "Metal for the shipwrights"
+
+[[stage]]
+id = "cut"
+task = "Cut 12 t of metal off in one piece, and bring it aboard"
+go = "rock"
+need = { piece = { of = "metal", t = 12 } }
+fails = "you leave without it in one piece"
+
+[[stage]]
+id = "home"
+task = "Bring the slab of 12 t to any station in one piece"
+go = "station"
+need = { piece = { of = "metal", t = 12 } }
+fails = "it breaks or gets lost on the way"
+
+[[talk]]
+id = "warn"
+who = "Mining guild"
+text = "Mining guild here. One slab, 12 tonnes, no cracks in it. It is about as tall as you and a half. Drill a line of holes around it before you let it go, and think about where it fits in your ship."
+
+[[talk.option]]
+text = "Measure twice, crack once"
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "rock" }, { after = 3 }]
+do = [{ stage = "cut" }, { call = "warn" }]
+
+[[rule]]
+stage = ["cut"]
+when = ["leaving", { piece = { of = "metal", t = 12 } }]
+do = [{ stage = "home" }]
+
+[[rule]]
+stage = ["cut"]
+when = ["leaving"]
+do = [{ fail = "You left the rock without 12 tonnes in one piece, so there is no pay. Metal that you have is yours to sell. The job goes back on the contracts board" }]
+
+[[rule]]
+when = ["docked", { piece = { of = "metal", t = 12 } }]
+do = [
+  { hand_in = { of = "metal", t = 12 } },
+  { pay = 5000 },
+  { unlock = "ORE_COLLECTOR" },
+  { win = "One slab, no seams. Every shipyard will sell you an ORE COLLECTOR now" },
+]
+
+[[rule]]
+stage = ["home"]
+when = ["docked", { after = 20 }, { not = { piece = { of = "metal", t = 12 } } }]
+do = [{ fail = "The slab did not arrive in one piece, so there is no pay. The job goes back on the contracts board" }]

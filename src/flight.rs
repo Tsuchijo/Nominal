@@ -45,6 +45,8 @@ pub struct Flight {
     pub view: Quat,
     /// Side of the ship that is kept toward a target.
     pub bow: Vec3,
+    /// Loose pieces have moved on in this tick, and this ship has not yet.
+    pub(crate) due: bool,
 }
 /// Farthest the pilot can point ahead of the nose, in radians.
 const LEAD: f32 = 0.5;
@@ -114,6 +116,7 @@ impl Default for Flight {
             finesse: 1.,
             view: Quat::IDENTITY,
             bow: Vec3::NEG_Z,
+            due: false,
         }
     }
 }
@@ -331,8 +334,17 @@ impl Flight {
         // Aim for the same speed, or a long correction would wear the spin down.
         axis * spin.length() * rate.signum() - spin
     }
+    /// Where it is once everything has moved on in this tick. What comes off it has to begin
+    /// there, or a fast ship leaves it behind by as far as it goes in a tick.
+    pub(crate) fn soon(&self, dt: f32) -> (Vec3, Quat) {
+        match self.due {
+            true => (self.pos + self.velocity * dt, (Quat::from_scaled_axis(self.omega * dt) * self.attitude).normalize()),
+            false => (self.pos, self.attitude),
+        }
+    }
     /// Drift for one tick.
     pub fn coast(&mut self, dt: f32) {
+        self.due = false;
         let turned = |w: Vec3, t: f32| (Quat::from_scaled_axis(w * t) * self.attitude).normalize();
         if self.inertia == Mat3::IDENTITY || self.omega == Vec3::ZERO {
             self.attitude = turned(self.omega, dt);

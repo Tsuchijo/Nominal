@@ -1,0 +1,75 @@
+title = "Party Ice"
+summary = "A sculptor at the guild wants a block of 3 t of ice without a crack in it. It is for a party."
+notes = """
+A job from the mining guild that only pays. Ice cracks far from where it is hit, so the
+trick is to get a large block off a comet before the next crack runs through it. Leaving
+the comet without the block ends it. Can be taken again.
+"""
+
+[start]
+kind = "board"
+brief = "3 t of ice in one piece"
+faction = "Mining guild"
+repeat = true
+
+[[site]]
+id = "comet"
+name = "Clear Comet"
+at = [6, 3, -80]
+rocks = [{ of = "ice", size = 72 }]
+
+[[stage]]
+id = "go"
+task = "Fly to the comet with the clear ice"
+go = "comet"
+mark = "Ice for the guild party"
+
+[[stage]]
+id = "cut"
+task = "Break 3 t of ice off in one piece, and bring it aboard"
+go = "comet"
+need = { piece = { of = "ice", t = 3 } }
+fails = "you leave without it in one piece"
+
+[[stage]]
+id = "home"
+task = "Bring the block of 3 t to any station in one piece"
+go = "station"
+need = { piece = { of = "ice", t = 3 } }
+fails = "it breaks or gets lost on the way"
+
+[[talk]]
+id = "warn"
+who = "Mining guild"
+text = "Mining guild, the party committee. 3 tonnes in one block, a cube that comes up to your chin. Every blow sends a crack somewhere, so start far from the piece you want. And do not put it next to the reactor."
+
+[[talk.option]]
+text = "One block, on the rocks"
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "comet" }, { after = 3 }]
+do = [{ stage = "cut" }, { call = "warn" }]
+
+[[rule]]
+stage = ["cut"]
+when = ["leaving", { piece = { of = "ice", t = 3 } }]
+do = [{ stage = "home" }]
+
+[[rule]]
+stage = ["cut"]
+when = ["leaving"]
+do = [{ fail = "You left the comet without 3 tonnes in one block, so there is no pay and no party. Ice that you have is yours. The job goes back on the contracts board" }]
+
+[[rule]]
+when = ["docked", { piece = { of = "ice", t = 3 } }]
+do = [
+  { hand_in = { of = "ice", t = 3 } },
+  { pay = 6000 },
+  { win = "The sculptor cried a little. It is going to be a drill bit" },
+]
+
+[[rule]]
+stage = ["home"]
+when = ["docked", { after = 20 }, { not = { piece = { of = "ice", t = 3 } } }]
+do = [{ fail = "The block did not arrive in one piece, so there is no pay. The job goes back on the contracts board" }]

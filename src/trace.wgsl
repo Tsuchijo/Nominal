@@ -1363,8 +1363,20 @@ fn albedo(h:Hit)->vec3f{
     let at=home(h);let c=vec3u(at.p-at.n*0.01);
     if(h.m>=2000u){return coat(h.m-2000u);}
     // The rock, the metal and the ice of asteroids.
-    if(h.m==250u){return vec3f(.5,.54,.6)*(.75+.35*f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.);}
-    if(h.m==249u){return vec3f(.3,.58,.74)*(.8+.3*f32(hash(c.x/2u+(c.y/2u)*192u+(c.z/2u)*24576u)&255u)/255.);}
+    if(h.m==250u){
+        // Dark iron with rust in patches. Crystals of nickel cross it in bright lines.
+        let bit=f32(hash(c.x+c.y*192u+c.z*24576u)&255u)/255.;
+        let patch_=f32(hash(c.x/4u+(c.y/4u)*192u+(c.z/4u)*24576u)&255u)/255.;
+        let line=(c.x+2u*c.y+c.z)%37u<2u||(c.x+1024u-c.y+2u*c.z)%43u<2u;
+        let base=select(vec3f(.075,.08,.09),vec3f(.085,.055,.04),patch_>.8);
+        return select(base,vec3f(.2,.205,.225),line&&patch_<.7)*(.6+.6*bit);
+    }
+    if(h.m==249u){
+        // Clear and blue, with frost on it.
+        let bit=f32(hash(c.x/2u+(c.y/2u)*192u+(c.z/2u)*24576u)&255u)/255.;
+        let frost=f32(hash(c.x/5u+(c.y/5u)*192u+(c.z/5u)*24576u)&255u)/255.;
+        return mix(vec3f(.05,.16,.26),vec3f(.13,.25,.33),frost*frost)*(.7+.5*bit);
+    }
     if(h.m==254u){
         let fleck=f32(hash(c.x/3u+(c.y/3u)*192u+(c.z/3u)*24576u)&255u)/255.;
         return vec3f(.075,.062,.052)*(.6+.7*fleck);
@@ -2184,7 +2196,7 @@ fn light_one(id:vec2u){
     let still=mark>0.&&!more&&is_airy(a);
     if(more||still){put_more(i);if(still){kept[i].w=a.w|(1u<<13u);}}
     note(i);
-    if(is_airy(kept[i])){put(i,c,depth,guide);}else{keep_sample(i,c,select(guide,-1.,mark>0.&&!scoped(mark)));}
+    if(is_airy(kept[i])){put(i,c,depth,guide);}else{keep_sample(i,c,select(guide,-1.,mark>0.));}
 }
 @compute @workgroup_size(8,8)
 fn air(@builtin(global_invocation_id) id:vec3u){

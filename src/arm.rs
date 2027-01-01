@@ -364,6 +364,23 @@ impl Sim {
         a.moved = (a.at - from) / DT;
         self.arm = Some(a);
     }
+    /// The ships whose arms hold this one, and how.
+    pub(crate) fn arms_on(&self, slot: usize) -> Vec<(usize, Hold)> {
+        let arms = self.others().map(|o| (o.slot, &o.arm)).chain([(self.slot, &self.arm)]);
+        let holds = arms.filter_map(|(n, a)| Some((n, a.as_ref()?.hold?)));
+        holds.filter(|h| h.1.what == Held::Ship(slot)).collect()
+    }
+    /// Let them hold on to it now that it is a loose piece, whose middle is this far from the
+    /// one it had, in cells.
+    pub(crate) fn regrip(&mut self, arms: Vec<(usize, Hold)>, id: u32, by: Vec3) {
+        for (n, h) in arms {
+            self.try_aboard(n, |s| {
+                if let Some(a) = &mut s.arm {
+                    a.hold = Some(Hold { what: Held::Piece(id), off: h.off + h.turn * by, ..h });
+                }
+            });
+        }
+    }
     /// Pull whatever the gripper holds along with it.
     pub(crate) fn step_hold(&mut self) {
         let Some((hold, at, turn, velocity)) = self

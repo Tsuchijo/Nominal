@@ -442,6 +442,9 @@ impl Sim {
         let Some(muzzle) = self.muzzle(k) else {
             return;
         };
+        if self.ship.pods[self.guns[k].pod].stats.get(Stat::Crack) > 0. {
+            return self.bore(k, muzzle);
+        }
         let g = &mut self.guns[k];
         let dir = g.ahead();
         let clear = if g.outside { 2. } else { 55. };
@@ -490,7 +493,7 @@ impl Sim {
         self.burst("cut", by, end, -(self.flight.attitude * way), Vec3::ZERO, 1.);
         let piece = hit.body.and_then(|id| self.debris.find(id));
         let name = match piece {
-            Some(i) if self.is_rock(&self.debris.bodies[i]) => "ROCK",
+            Some(i) if self.is_rock(&self.debris.bodies[i]) => self.rock_name(&self.debris.bodies[i]),
             _ if hit.body.is_some() => "SCRAP",
             _ => self.aboard(hit.ship, |s| s.name_at(hit.at)),
         };
@@ -559,12 +562,12 @@ impl Sim {
     pub(crate) fn name_at(&self, p: Vec3) -> &'static str {
         match self.ship.tile_pod(p) {
             Some(i) => self.ship.pods[i].spec.name,
-            None if self.ship.pods.is_empty() => "ROCK",
+            None if self.ship.pods.is_empty() => crate::drill::named(self.hull.get(p.floor().as_ivec3())),
             None => "HULL",
         }
     }
     /// Burn everyone in the way of the beam except whoever aims it.
-    fn scorch(&mut self, line: (Vec3, Vec3), far: f32, harm: f32) {
+    pub(crate) fn scorch(&mut self, line: (Vec3, Vec3), far: f32, harm: f32) {
         let end = line.0 + line.1 * far;
         self.hit_bot(self.global(line.0), self.global(end), BEAM_WIDTH.get(), harm);
         for (who, part, _) in self.people_on(line.0, end, BEAM_WIDTH.get()) {

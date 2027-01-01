@@ -88,7 +88,7 @@ stats = { mass = 1 }
 id = "CRAFTER_UNIT"
 name = "CRAFTER"
 group = "INSIDE"
-note = "MAKES PLATES, SEALS, AMMO, FUEL AND FOAM OUT OF METAL AND ICE. REPAIR BOTS FILL YOUR SHELVES FROM IT"
+note = "MAKES PLATES, SEALS, AMMO AND FOAM OUT OF METAL AND ICE. REPAIR BOTS FILL YOUR SHELVES FROM IT"
 system = "crafter"
 mount = "large"
 interior = true

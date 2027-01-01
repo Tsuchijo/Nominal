@@ -48,6 +48,7 @@ impl Sim {
         let n = self.hull.cut(a, b, r);
         if n > 0 {
             self.din("damage", (a + b) * 0.5, n as f32);
+            self.jar(None, a, b - a, n as f32 * ICE_BLOW.get());
         }
         let Some(i) = pod.filter(|_| n > 0) else {
             return n;

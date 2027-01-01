@@ -1,0 +1,165 @@
+title = "Trapped Shift"
+summary = "The tunnel of a mine has caved in with three people behind it, and their air runs out."
+notes = """
+A job from the mining guild. The mine is dug into rock, and its tunnel is full of it. The
+crew digs or blasts through to the airlock and goes in, and the three follow them out. They
+have eight minutes of air from when the crew gets there. Clears the crew for the BIT FORGE
+when it is done, and nothing says so before.
+"""
+
+[start]
+kind = "board"
+brief = "Dig 3 people out of a mine"
+faction = "Mining guild"
+needs = "guild_core"
+
+[[site]]
+id = "mine"
+name = "Number Nine"
+ship = "dig_site"
+side = "friendly"
+rock = true
+buried = true
+crew = 3
+at = [0, 0, -110]
+turn = -90
+
+[[person]]
+id = "ansa"
+name = "Foreman Ansa"
+at = "mine"
+talk = ["riding", "found"]
+
+[[stage]]
+id = "go"
+task = "Fly to the mine Number Nine. Its people have little air left"
+go = "mine"
+mark = "Number Nine, caved in"
+
+[[stage]]
+id = "dig"
+task = "Dig through the tunnel with the orange frame to the airlock, and go inside"
+go = "mine"
+limit = 480
+fails = "you leave, or their air runs out"
+
+[[stage]]
+id = "out"
+task = "Wait near the mine while its people come over to your ship"
+go = "mine"
+fails = "you leave without them"
+
+[[stage]]
+id = "home"
+task = "Bring the shift from Number Nine to any station and dock"
+go = "station"
+fails = "none of them gets there alive"
+
+[[talk]]
+id = "hail"
+who = "ansa"
+text = "Is somebody out there? Number Nine, three of us, all well, all breathing too much. The tunnel is solid rock from the orange frame to a few metres from our door. Eight minutes of air. If you blast, tell us to stand back first."
+
+[[talk.option]]
+text = "Stand back. We are digging"
+
+[[talk]]
+id = "four"
+who = "ansa"
+text = "Four minutes. We can hear you through the wall. Teo is singing along to your drill. Please hurry, for all of our sakes."
+
+[[talk.option]]
+text = "Nearly there"
+
+[[talk]]
+id = "found"
+who = "ansa"
+text = "You are the best thing that ever came through that door. Go ahead, we will follow you out."
+
+[[talk.option]]
+text = "This way"
+
+[[talk]]
+id = "coming"
+who = "ansa"
+text = "We are coming out! Suits on, singing off. Stay close to the rock, we will fly over to you."
+
+[[talk.option]]
+text = "The airlock is open for you"
+
+[[talk]]
+id = "safe"
+who = "ansa"
+text = "All three aboard. Take us to any station that is not inside a rock."
+
+[[talk.option]]
+text = "Hold on to something"
+
+[[talk]]
+id = "riding"
+who = "ansa"
+text = "Windows! You have windows. I am never complaining about a view again."
+if = ["riding"]
+
+[[talk.option]]
+text = "Enjoy it"
+
+[[rule]]
+stage = ["go"]
+when = [{ at = "mine" }, { after = 3 }]
+do = [{ stage = "dig" }, { call = "hail" }]
+
+[[rule]]
+stage = ["dig"]
+when = [{ after = 240 }]
+do = [{ call = "four" }]
+
+[[rule]]
+stage = ["dig"]
+when = [{ after = 360 }]
+do = [{ notice = "NUMBER NINE HAS AIR FOR TWO MORE MINUTES" }]
+
+[[rule]]
+stage = ["dig"]
+when = [{ after = 480 }, { not = { aboard = "mine" } }]
+do = [{ fail = "The air in Number Nine ran out before you got to them. There is no pay for that. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["dig"]
+when = [{ aboard = "mine" }]
+do = [{ stage = "out" }, { call = "coming" }, { ride = { ship = "mine", crew = 3 } }]
+
+[[rule]]
+stage = ["dig", "out"]
+when = ["leaving"]
+do = [{ fail = "You left the shift behind in Number Nine, so there is no pay. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["dig", "out"]
+when = [{ beaten = "mine" }, { not = "riding" }]
+do = [{ fail = "Nobody is left alive in Number Nine, so there is no pay. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["out"]
+when = ["boarded", "riding"]
+do = [{ stage = "home" }, { call = "safe" }]
+
+[[rule]]
+stage = ["out"]
+when = ["lost"]
+do = [{ fail = "None of the shift made it across, so there is no pay. The job goes back on the contracts board" }]
+
+[[rule]]
+stage = ["home"]
+when = ["docked", "riding"]
+do = [
+  "disembark",
+  { pay = 9000 },
+  { unlock = "BIT_FORGE" },
+  { win = "The shift is safe. Every shipyard will sell you a BIT FORGE now" },
+]
+
+[[rule]]
+stage = ["home"]
+when = [{ not = "riding" }]
+do = [{ fail = "The shift from Number Nine did not make it, so there is no pay. The job goes back on the contracts board" }]
