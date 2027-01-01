@@ -2012,6 +2012,13 @@ fn picked(o:vec3f,d:vec3f)->bool{
         let inv=1./select(d,vec3f(1e-7),abs(d)<vec3f(1e-7));
         return slab(o,inv,cam.box_lo.xyz,cam.box_hi.xyz).w<1e9;
     }
+    // A suit, which is the last of the people.
+    if(cam.box_lo.w>999.){
+        // The helmet is hollow, but not for this.
+        let glass=handles.people[13].visor;let to=glass.xyz-o;let far=dot(to,d);
+        if(helmeted(13u)&&far>0.&&dot(to,to)-far*far<glass.w*glass.w){return true;}
+        return person_at(13u,o,d,Hit(vec3f(0.),vec3f(0.),0u,1e5,0u)).t<1e5;
+    }
     return thing(u32(cam.box_lo.w)-1u,o,d,Hit(vec3f(0.),vec3f(0.),0u,1e5,0u)).t<1e5;
 }
 // A line around the shape of it, just outside.

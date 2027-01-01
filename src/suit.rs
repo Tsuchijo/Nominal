@@ -63,6 +63,10 @@ pub struct Footing {
     coast: Option<Coast>,
     /// Where the crew member stands or holds on, while staying put.
     plant: Option<Vec3>,
+    /// Seconds that the line of the grapple has not got them any farther.
+    pub(crate) stuck: f32,
+    /// It has got them as far as it can, and whether they have let go of the keys since.
+    pub(crate) reeled: Option<bool>,
 }
 impl Footing {
     /// Neither feet nor a push off a wall decide where they go.
@@ -234,19 +238,20 @@ impl Sim {
         self.velocity += up * (pace - rising + lift.dot(up) * DT).clamp(-LEGS * DT, LEGS * DT);
     }
     pub(crate) fn step_suit(&mut self, i: Input, ship: &Motion) {
-        let speed = if i.fast { 98. } else { 48. }
-            * match self.carry.map(|i| self.items[i].spec().size) {
+        // How much of their speed is left with all that they carry.
+        let ease = match self.carry.map(|i| self.items[i].spec().size) {
                 // Freight is slow to get moving and slow to stop.
                 Some(crate::modules::Size::Medium) => 0.7,
                 Some(crate::modules::Size::Large) => 0.45,
                 _ => self.burden(),
             }
             * self.crew.health.pace(self.gravity().is_some());
+        let speed = if i.fast { 98. } else { 48. } * ease;
         let r = self.pos - self.flight.pivot;
         let lift = (self.velocity - ship.carry(r, self.velocity, DT).1) / DT;
         match self.gravity() {
             Some(down) => self.walk(i, down, speed, lift),
-            None => self.float(i, speed, lift),
+            None => self.float(i, speed, ease, lift),
         }
         self.haul_in();
         self.travel(ship);
@@ -257,6 +262,19 @@ impl Sim {
     }
     fn at_wall(&self) -> bool {
         self.hull.solid_at(self.pos, ARM)
+    }
+    /// Out in the open: how fast they move past the nearest ship, in metres per second,
+    /// metres that X needs to stop that, and whether its hull is closer than that.
+    pub fn rushing(&self) -> Option<(f32, f32, bool)> {
+        if self.mode != Mode::Suit || self.bay().is_some() || self.on_bridge() || self.gravity().is_some() {
+            return None;
+        }
+        let v = self.velocity + self.flight.spin().cross(self.pos - self.flight.pivot);
+        let speed = v.length();
+        // With a moment to think about it.
+        let stop = speed * speed / (2. * JETS) + speed * 0.3;
+        let ahead = || self.strike(self.pos, v / speed, stop).is_some();
+        Some((speed * 0.05, stop * 0.05, speed > 100. && ahead()))
     }
     /// Whether the crew member holds on to something they could push off from.
     pub fn braced(&self) -> bool {
@@ -286,7 +304,7 @@ impl Sim {
         true
     }
     /// Look around and move without any up or down.
-    fn float(&mut self, i: Input, speed: f32, lift: Vec3) {
+    fn float(&mut self, i: Input, speed: f32, ease: f32, lift: Vec3) {
         let w = self.flight.spin();
         let r = self.pos - self.flight.pivot;
         let need = w.cross(w.cross(r)).length();
@@ -335,6 +353,9 @@ impl Sim {
         } else if self.assist {
             let goal = stick * speed + still;
             self.velocity += ((goal - self.velocity) * 0.18).clamp_length_max(JETS * DT);
+        } else if self.bay().is_none() {
+            // Nothing holds them back out there. Stopping is up to them.
+            self.velocity += stick * DT * 115. * ease;
         } else {
             // Jets cannot add speed past the limit, but do not take any away.
             let next = self.velocity + stick * DT * 115.;

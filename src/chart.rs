@@ -23,6 +23,7 @@ use nominal::{
     sim::{Mode, Sim, SCOPE as LENS},
     space::{Dice, Planet},
     track::{Blip, Target},
+    switches::{Button, Work},
     wardrobe::Look,
 };
 use std::{f32::consts::TAU, time::Instant};
@@ -302,10 +303,42 @@ impl Nav {
             "ESC" => self.go(s, Do::Back),
             "F" => self.wants.push(Action::Interact),
             "V" => self.go(s, Do::Cut),
+            "+" | "-" => self.zoom(s, if name == "+" { 1.3 } else { -1.3 }),
+            "R" => self.reset(s),
             "NEXT" | "PREV" => self.walk(if name == "NEXT" { 1 } else { -1 }),
             _ => return false,
         }
         true
+    }
+    /// The mouse was clicked while they look around the room. The keypad works this view.
+    /// The ship does the rest.
+    pub fn touch(&mut self, s: &Sim) {
+        match s.aimed_handle().filter(|_| s.nav_lit() && !s.crew.suited).map(|w| w.work) {
+            Some(Work::Sensor(Button::Page(Page::System))) => self.system = None,
+            Some(Work::Sensor(Button::Step(by))) => self.walk(by),
+            Some(Work::Sensor(b @ (Button::Zoom(_) | Button::Reset))) => {
+                self.key(s, b.key());
+            }
+            _ => {}
+        }
+        self.wants.push(Action::Primary);
+    }
+    /// Let go of the ball.
+    pub fn rest(&mut self) {
+        self.drag = None;
+    }
+    /// The view of this page as it was to begin with.
+    fn reset(&mut self, s: &Sim) {
+        let start = base(s, self.page);
+        let to = match s.subject().filter(|_| self.close.is_some()) {
+            Some(o) => Cam { dist: long(o.girth) * 1.6 + 4., focus: off(s, o, (o.girth.0 + o.girth.1) * 0.5), ..start },
+            None => start,
+        };
+        let k = self.page as usize;
+        self.goals[k] = Some(to);
+        // The short way around.
+        let c = &mut self.cams[k];
+        c.yaw -= ((c.yaw - to.yaw) / TAU).round() * TAU;
     }
     /// Pick the next of all that there is.
     fn walk(&mut self, by: i32) {
@@ -660,7 +693,7 @@ impl Painter {
             return (c, dark);
         }
         if own {
-            nav.hover = nav.under(s, u);
+            nav.hover = nav.under(s, u).filter(|_| !s.glancing());
         } else {
             // The trackball turns it.
             let mut b = base(s, page);
@@ -709,7 +742,7 @@ impl Painter {
         }
         // The card is in front of them.
         nav.buttons.extend(goals);
-        if own {
+        if own && !s.glancing() {
             // The cursor, on top of everything.
             let ([x, y], q) = (nav.at(), std::f32::consts::FRAC_1_SQRT_2);
             for (r, ink) in [(12.5, INK), (9., PICK)] {
@@ -961,9 +994,11 @@ impl Painter {
         // Pages.
         let px = 14. * u;
         let mouse = nav.at();
-        let wide: Vec<f32> = PAGES.iter().map(|p| self.fonts.width(Face::Bold, p.1, px) + 34. * u).collect();
+        let wide: Vec<f32> = PAGES.iter().map(|p| self.fonts.width(Face::Bold, p.1, px) + 50. * u).collect();
         let mut x = left - 6. * u;
-        for ((p, name), w) in PAGES.iter().zip(wide) {
+        // On the radio those keys are answers.
+        let answers = s.heard().map_or(0, |h| h.1.len());
+        for (k, ((p, name), w)) in PAGES.iter().zip(wide).enumerate() {
             let b = Box2 { x, y: 16. * u, w, h: 32. * u };
             let hot = within(&b, mouse);
             let (fill, ink) = match (*p == page, hot) {
@@ -972,15 +1007,22 @@ impl Painter {
                 _ => (faint(PLATE, 0.75), TEXT),
             };
             c.rect(b, 0., fill);
-            c.text(&mut self.fonts, Face::Bold, name, px, x + w * 0.5, b.y + b.h * 0.5, Align::Middle, ink);
+            c.text(&mut self.fonts, Face::Bold, name, px, x + w - 11. * u, b.y + b.h * 0.5, Align::Right, ink);
+            let cap = faint(ink, if k < answers { 0.25 } else { 1. });
+            self.cap(c, Button::Page(*p).key(), x + 10. * u, b.y + b.h * 0.5, px, cap, u);
             nav.buttons.push((b, "", Do::Press(Key::Page(*p))));
             x += w + 2. * u;
         }
         y = self.radio(c, nav, s, [left, y], u, own.then_some(a.time));
         self.word(c, s, [left, y], u);
         let back = nav.close.is_some() || page == Page::System && nav.system.is_some();
-        let mut all = vec![("CLICK", "Select"), ("DRAG", "Orbit"), ("WHEEL", "Zoom")];
+        let mut all = vec![("CLICK", "Select"), ("DRAG", "Orbit"), ("WHEEL", "Zoom"), ("R", "Reset view")];
+        if s.glancing() {
+            // The mouse has other things to do.
+            all.drain(..2);
+        }
         all.extend(nav.close.is_some().then_some(("V", "Cutaway")));
+        all.push(("ALT", if s.glancing() { "Back to the screen" } else { "Look around" }));
         all.push(("ESC", if back { "Back" } else { "Stand up" }));
         self.hints(c, &all, u);
         // What has just come of something.

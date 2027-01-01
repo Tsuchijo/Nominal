@@ -86,8 +86,16 @@ fn inked(p:vec2f,w:Handle,soft:f32)->f32{
     let half=w.size.xy;
     if(w.at.w>5.5){
         // A key.
-        let l=min(.9*half.y,(2.*half.x-.45)/w.size.z);
-        return engraved((p-vec2f(0.,.12*half.y))/vec2f(l,l*1.15),w.label,0u,w.size.z,soft/l);
+        let l=min(.72*half.y,(2.*half.x-.4)/w.size.z);
+        var ink=engraved((p-vec2f(0.,-.14*half.y))/vec2f(l,l*1.15),w.label,0u,w.size.z,soft/l);
+        // What does the same on the keyboard, in a frame in the upper left corner.
+        if(letters(w.words,0u)>0.){
+            let q=p-vec2f(.55-half.x,half.y-.46);
+            let b=max(abs(q.x),abs(q.y));
+            ink=max(ink,clamp(.5-(abs(b-.33)-.03)/max(soft,.004),0.,1.));
+            ink=max(ink,engraved(q/.56,w.words,0u,1.,soft/.56));
+        }
+        return ink;
     }
     if(w.at.w>3.5){
         // The tag of a shelf: a padlock, and what is behind it.

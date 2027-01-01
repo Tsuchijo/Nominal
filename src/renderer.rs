@@ -814,7 +814,9 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         false => gpu.start.elapsed().as_secs_f32(),
     };
     // Whoever sits at the sensor station looks at space from there.
-    let seated = game.yard.is_none() && chart::open(&game.sim);
+    // Without glass the page is all over the window, so that goes when they look around.
+    let about = game.sim.glancing();
+    let seated = game.yard.is_none() && chart::open(&game.sim) && (styles::styled() || !about);
     {
         let Game { nav, sim, .. } = &mut *game;
         nav.step(sim, (!still).then_some(time - gpu.drawn));
@@ -866,7 +868,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
             .write_buffer(&gpu.handles, 0, bytemuck::cast_slice(&handles));
         gpu.thrown = handles;
     }
-    let mut hud = hud::draw(&game.sim, game.overlay && !seated, game.yard.as_ref(), &game.notes);
+    let mut hud = hud::draw(&game.sim, game.overlay && (!seated || about), game.yard.as_ref(), &game.notes);
     if game.yard.is_none() {
         hud.voices(&game.voices);
     }
@@ -910,7 +912,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     }
     gpu.charted = seated && !glassy;
     let visor = if seated {
-        let Game { nav, sim, scope, .. } = &mut *game;
+        let Game { nav, sim, scope, overlay, .. } = &mut *game;
         // The page is on the glass in front of them. A look without such glass has it all
         // over the window.
         let (size, u) = match glassy {
@@ -925,7 +927,10 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         if glassy {
             // It is laid over the picture each time, so nothing has to be traced again.
             pages.push(quads::Page { k: 4, quads: c.quads, scene: scope.is_none().then_some(show) });
-            quads::Canvas::new(wide, tall)
+            match about {
+                true => gpu.painter.visor([wide, tall], &hud, sim, false, *overlay, dt),
+                false => quads::Canvas::new(wide, tall),
+            }
         } else {
             c
         }

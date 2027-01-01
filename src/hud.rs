@@ -64,6 +64,12 @@ pub struct Hud {
     pub tags: Vec<Tag>,
     /// Lists at the left and at the right, with small letters: style, name and value.
     pub lists: [Vec<(u32, String, String)>; 2],
+    /// What to do next, and below the money at the upper right: name, value, and whether it
+    /// stands out. The second is how much of the toll is there, from 0 to 1.
+    pub task: String,
+    /// How far along that is and what may go wrong, each with its style.
+    pub notes: Vec<(u32, String)>,
+    pub purse: (Vec<(&'static str, String, bool)>, f32),
     pub menu: Option<Menu>,
     pub pause: Option<Pause>,
     pub graph: Option<Graph>,
@@ -137,6 +143,9 @@ impl Hud {
             bars: Vec::new(),
             tags: Vec::new(),
             lists: Default::default(),
+            task: String::new(),
+            notes: Vec::new(),
+            purse: Default::default(),
             menu: None,
             pause: None,
             graph: None,
@@ -1354,7 +1363,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             let all = grid.pods.iter().enumerate();
             all.filter(|(_, p)| p.system == System::PointDefense)
         };
-        if guards().next().is_some() && s.mode != Mode::Suit {
+        if guards().next().is_some() && s.mode != Mode::Suit && !glass {
             let left: f32 = guards().map(|(_, p)| p.rounds).sum();
             let more = guards()
                 .map(|(i, _)| s.reserve(i).count())
@@ -1378,10 +1387,18 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                     }
                 };
             if s.other.is_some() {
-                h.line(2, 49, if s.mine { 4 } else { 2 }, &format!(" {} ", s.name));
+                h.line(2, 49, if s.mine || s.peace { 4 } else { 2 }, &format!(" {} ", s.name));
             }
             let suit = if s.crew.suited { "/  SUITED " } else { "" };
-            h.line(2, 53, 3, &format!(" {zone} {suit}"));
+            let quiet = if crate::styles::styled() { 1 } else { 3 };
+            h.line(2, 53, quiet, &format!(" {zone} {suit}"));
+            if let Some((speed, stop, fast)) = s.rushing() {
+                let help = if s.assist { "" } else { "  ASSIST OFF" };
+                h.line(2, 45, if fast { 2 } else { quiet }, &format!(" {speed:.1} M/S{help} "));
+                if fast {
+                    h.center(41, 2, &format!(" TOO FAST   /   X STOPS IN {stop:.0} M "));
+                }
+            }
             // Hands and the two loops of the belt, with the one in use lit.
             let mut x = 2;
             let loops = s.belt.iter().map(|t| t.map_or("EMPTY", tool_name));
@@ -1417,10 +1434,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 x += text.len() + 1;
             }
             if s.hook.is_some() {
-                h.center(47, 4, " H   LET GO OF THE LINE ");
+                h.center(48, 4, if s.reeled() { " WASD   LET GO OF THE LINE " } else { " H   LET GO OF THE LINE " });
             } else if s.wants_line() && s.grab.is_none() {
                 if let Some(far) = s.hook_range().filter(|f| *f > 60.) {
-                    h.center(47, 4, &format!(" H   GRAPPLE {:.0} M ", far * 0.05));
+                    h.center(48, 4, &format!(" H   GRAPPLE {:.0} M ", far * 0.05));
                 }
             }
             if let Some((at, new)) = s.label_offer().filter(|_| s.aimed_crafter().is_none()) {
@@ -1716,8 +1733,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 let to = if w.on { off } else { on };
                 let text = match s.on_station_deck() {
                     true => " STATION STAFF ONLY ".to_owned(),
-                    false if on.is_empty() => format!(" PRESS {} ", w.label),
-                    false => format!(" {}   /   TURN {to} ", w.label),
+                    false => match w.work {
+                        nominal::switches::Work::Sensor(b) => format!(" {} ", b.does()),
+                        _ => format!(" {}   /   TURN {to} ", w.label),
+                    },
                 };
                 h.center(51, 3, &text);
             } else if s.aimed_seat().is_some() {
@@ -1797,7 +1816,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         _ => "",
                     },
                 };
-                h.center(51, 3, label);
+                match label.strip_prefix(" TAKE ") {
+                    Some(what) => h.center(51, 3, &format!(" F   TAKE {what}")),
+                    None => h.center(51, 3, label),
+                }
             }
             if let Some((state, act)) = s.service_text() {
                 h.center(46, 4, &format!(" {state} "));
@@ -2016,7 +2038,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             }
         }
         // The whole window is its screen. See chart.rs.
-        Mode::Console(Role::Nav) => {}
+        Mode::Console(Role::Nav) => {
+            let text = s.aimed_handle().map(|w| match w.work {
+                nominal::switches::Work::Sensor(b) => b.does(),
+                _ => w.label.to_owned(),
+            });
+            if let Some(text) = text {
+                h.center(50, 3, &format!(" {text} "));
+            }
+            h.center(53, 4, " ALT BACK TO THE SCREEN   CLICK KEYS AND SWITCHES   F LEAVE ");
+        }
         _ => {
             let locked = s.locked().filter(|_| s.sensing());
             let over = locked.map_or("THE STARS", |b| b.name);
@@ -2167,7 +2198,9 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
 fn body(h: &mut Hud, s: &Sim) {
     let c = &s.crew;
     let b = &c.health;
-    let under = (8 + 2 * briefing(s).len()).max(12);
+    // The panel of the task may take a line more than the letters do.
+    let more = if crate::styles::styled() && !s.task_notes().is_empty() { 2 } else { 0 };
+    let under = (8 + 2 * briefing(s).len() + more).max(12);
     if s.mode == Mode::Suit && c.mask > 0. {
         let t = c.mask.ceil() as u32;
         h.line(
@@ -2341,6 +2374,12 @@ fn briefing(s: &Sim) -> Vec<(u32, String)> {
     });
     task.chain(notes).collect()
 }
+/// With a gap between the thousands.
+fn grouped(n: f32) -> String {
+    let all = format!("{:.0}", n.abs());
+    let digits = all.chars().enumerate().flat_map(|(k, c)| (k > 0 && (all.len() - k) % 3 == 0).then_some(' ').into_iter().chain([c]));
+    format!("{}{}", if n <= -0.5 { "-" } else { "" }, digits.collect::<String>())
+}
 /// What the job has brought in so far, and the way to and from it. True on the
 /// way, when there is nothing else to do.
 fn job(h: &mut Hud, s: &Sim) -> bool {
@@ -2389,10 +2428,14 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         }
         return true;
     }
-    let bank = format!(" BANK {:.0} CR ", j.bank);
-    h.line(98 - bank.len(), 8, 4, &bank);
-    for (k, (style, l)) in briefing(s).iter().enumerate() {
-        h.line(2, 8 + 2 * k, *style, &format!(" {l} "));
+    let styled = crate::styles::styled();
+    if styled {
+        h.task = s.task().unwrap_or_default().to_string();
+        h.notes = briefing(s).into_iter().filter(|l| l.0 != 3).collect();
+    } else {
+        for (k, (style, l)) in briefing(s).iter().enumerate() {
+            h.line(2, 8 + 2 * k, *style, &format!(" {l} "));
+        }
     }
     if let Some(who) = s.caller().filter(|_| s.call().is_some_and(|c| !c.open)) {
         if s.timer % 0.8 < 0.55 && s.mode != Mode::Console(Role::Nav) {
@@ -2469,10 +2512,46 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         Place::Wreck => format!(" ABOARD {tonnes:.1} T   {share:.0} %   {value:.0} CR "),
         Place::Station => format!(" ABOARD {tonnes:.1} T   {value:.0} CR "),
     };
-    h.line(98 - text.len(), 6, 3, &text);
     let toll = j.run.toll();
-    let text = format!(" {:.0} CR   TOLL {toll:.0} ", j.bank);
-    h.line(98 - text.len(), 8, if j.bank >= toll { 3 } else { 4 }, &text);
+    if styled {
+        let mut rows = vec![("CREDITS", grouped(j.bank), true), ("TOLL", grouped(toll), false)];
+        if let (Place::Wreck, true, Some(haul)) = (j.place, s.at_depot(), s.haul()) {
+            let all = haul.crates.len();
+            match haul.unloading {
+                true => rows.extend([("DELIVERED", format!("{} OF {all}", haul.paid.len()), false), ("EARNED", grouped(haul.earned), false)]),
+                false => rows.push(("LOADED", format!("{} OF {all}", s.stowed()), false)),
+            }
+        } else if j.place == Place::Wreck && s.mining_here() {
+            rows.push(match nominal::asteroid::present(&j.metals).first() {
+                Some(&k) => {
+                    let fine = if j.metals[k] < 10. { 1 } else { 0 };
+                    let all = j.metals[k];
+                    // What is aboard is then in the task, next to what that takes.
+                    let text = match s.counted() == Some(k) {
+                        true => format!("{all:.fine$} T IN ALL"),
+                        false => format!("{:.1} OF {all:.fine$} T", s.ore_in_hand(k).0),
+                    };
+                    (nominal::asteroid::ORES[k].name, text, false)
+                }
+                None => ("ASTEROID", "ONLY ROCK".into(), false),
+            });
+            if value > 0.5 {
+                rows.push(("WORTH", grouped(value), false));
+            }
+        } else if tonnes > 0.05 {
+            // Nothing aboard is nothing to tell.
+            rows.push(("ABOARD", format!("{tonnes:.1} T"), false));
+            if j.place == Place::Wreck {
+                rows.push(("OF THE WRECK", format!("{share:.0} %"), false));
+            }
+            rows.push(("WORTH", grouped(value), false));
+        }
+        h.purse = (rows, j.bank / toll.max(1.));
+    } else {
+        h.line(98 - text.len(), 6, 3, &text);
+        let text = format!(" {:.0} CR   TOLL {toll:.0} ", j.bank);
+        h.line(98 - text.len(), 8, if j.bank >= toll { 3 } else { 4 }, &text);
+    }
     let dead = s.crew.lost || s.mate.as_ref().is_some_and(|m| m.crew.lost);
     if dead && s.mate.is_some() {
         h.center(14, 2, " ONE OF YOU IS DEAD   /   BACK AT THE NEXT STATION ");
@@ -2509,7 +2588,8 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         h.center(row, 3, &format!(" {}   {:.0} CR A TONNE ", o.name, o.pay));
     }
     if s.mode == Mode::Console(Role::Bridge) && s.goal().is_some() {
-        h.line(2, 6, 4, " J   LOCK ONTO THE EXIT ");
+        // Over the keys, clear of the switches and the first of the small screens.
+        h.line(2, 51, 4, " J   LOCK ONTO THE EXIT ");
     }
     false
 }
@@ -3191,7 +3271,7 @@ fn lock_text(s: &Sim) -> Option<String> {
 }
 /// Whether what the pilot has to know is on the large screen rather than the visor. That
 /// takes one that works.
-fn on_glass(s: &Sim) -> bool {
+pub(crate) fn on_glass(s: &Sim) -> bool {
     let room = s.screen_room().0;
     s.mode == Mode::Console(Role::Bridge) && s.on_screens() && room.is_some_and(|r| s.ship.picture(r))
 }
@@ -3235,6 +3315,11 @@ fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
         let text = format!("COOLANT {hot:.0} C");
         h.glass(s, [-edge, 0.84], style(hot > 90.), text, |k| Kind::Gauge(hot / 120., k));
         h.glass(s, [-edge, 0.45], 1, format!("HEAT SEEN FROM {:.0} M", (s.glow() * 0.1).round() * 10.), left);
+        let guards = s.ship.pods.iter().enumerate().filter(|(_, p)| p.system == System::PointDefense);
+        let guards = guards.map(|(i, p)| (p.rounds, s.reserve(i).count())).reduce(|a, b| (a.0 + b.0, a.1.max(b.1)));
+        if let Some((left, more)) = guards {
+            h.glass(s, [edge, 0.45], style(left < 1.), format!("POINT DEFENSE {left:.0} + {more} CASES"), right);
+        }
         if let Some((name, t)) = s.ship.hottest().filter(|p| p.1 > 85.) {
             h.glass(s, [-edge, 0.58], 2, format!("{name}  {t:.0} C"), left);
         }
@@ -3260,7 +3345,7 @@ fn track(h: &mut Hud, s: &Sim) {
     let home = s.flight.pos;
     let gone = s.global(s.pos).distance(home);
     if s.mode == Mode::Suit && gone > 20. && !mark(h, s, s.name, home, false) {
-        h.center(46, 2, &format!(" {}   {gone:.0} M   TURN AROUND ", s.name));
+        h.center(43, 2, &format!(" {}   {gone:.0} M   TURN AROUND ", s.name));
     }
     if s.mode == Mode::Console(Role::Weapons) {
         // Only a system sensor can tell what runs over there.
