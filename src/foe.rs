@@ -479,7 +479,7 @@ impl Sim {
     }
     /// Whether the ship in front holds its fire for now.
     fn truce(&self) -> bool {
-        self.truce > 0. || self.prey.is_none() || self.trip().is_some()
+        self.truce > 0. || self.prey.is_none() || self.nav.dark || self.trip().is_some()
     }
     /// What the pilot of the ship in front does with it, if it is not the crew's and
     /// one is at the helm.
@@ -506,7 +506,8 @@ impl Sim {
             return Some(still);
         };
         let f = &self.flight;
-        let to = o.flight.pos - f.pos;
+        // They go by where they saw it last.
+        let to = self.hunch().unwrap_or(o.flight.pos) - f.pos;
         let (range, way) = (to.length(), to.normalize_or(Vec3::Z));
         let here = f.attitude.inverse() * way;
         let goal = (f.attitude * Quat::from_rotation_arc(bow, here)).normalize();
@@ -585,6 +586,9 @@ impl Sim {
         let there = self.prey.is_some_and(|n| self.vessel(n).is_some_and(|o| !o.derelict));
         if home && (!there || turn % CHOOSE < DT) {
             self.prey = self.pick_prey();
+        }
+        if home {
+            self.look_out();
         }
         // Players they might see.
         let mut prey: Vec<(usize, Frame)> = self.folk();
@@ -1460,7 +1464,10 @@ impl Sim {
         if self.truce() {
             return;
         }
-        let (target, real) = (o.flight.pos, o.flight.velocity);
+        if !self.sure_enough() {
+            return;
+        }
+        let (target, real) = (self.hunch().unwrap_or(o.flight.pos), o.flight.velocity);
         let speed = f.course.map_or(real, |v| v + (real - v) * (DT / NOTICE));
         f.course = Some(speed);
         if let Some(t) = self.guiding() {

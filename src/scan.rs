@@ -8,7 +8,7 @@ use crate::{
     modules::System,
     salvage::SCRAP,
     sensors::tiles_of,
-    ship::{Device, Pod},
+    ship::{Device, Pod, Power},
     sim::{Sim, DT},
     station::Place,
     systems::DENSITY,
@@ -39,6 +39,18 @@ pub struct Part {
     /// Share of it that is left.
     pub left: f32,
     pub price: f32,
+}
+/// A part that the gunners see on their screen, by what the system sensor found.
+#[derive(Clone, Copy, Debug)]
+pub struct Mark {
+    pub pod: usize,
+    pub name: &'static str,
+    /// The middle of it in cells of this ship, and how large it is.
+    pub at: Vec3,
+    pub size: f32,
+    pub power: Power,
+    /// Whoever is at the sensors wants this one hit.
+    pub picked: bool,
 }
 /// Parts of one kind.
 #[derive(Clone, Debug)]
@@ -114,12 +126,12 @@ impl Sim {
     /// nearest.
     pub fn subject(&self) -> Option<&Vessel> {
         if let Some(Target::Ship(n)) = self.lock {
-            if let Some(o) = self.vessel(n) {
+            if let Some(o) = self.vessel(n).filter(|o| self.shows(o)) {
                 return Some(o);
             }
         }
         let far = |o: &&Vessel| o.flight.pos.distance_squared(self.flight.pos);
-        self.others().min_by(|a, b| far(a).total_cmp(&far(b)))
+        self.others().filter(|o| self.shows(o)).min_by(|a, b| far(a).total_cmp(&far(b)))
     }
     pub fn subject_link(&self) -> Option<Link> {
         Some(Link::new(&self.flight, &self.subject()?.flight))
@@ -189,12 +201,19 @@ impl Sim {
         let Some(reach) = self.scanned().filter(|_| self.life_sensor()) else {
             return Vec::new();
         };
+        // Nobody looks into a ship that they have not found.
+        let hidden: Vec<usize> = self.others().filter(|o| !self.shows(o)).map(|o| o.slot).collect();
+        let links = self.links();
+        let unfound = |p: Vec3| {
+            let mut all = links.iter().filter(|l| hidden.contains(&l.0));
+            all.any(|(n, l)| self.vessel(*n).is_some_and(|o| o.ship.tile_pod(l.point(p)).is_some()))
+        };
         let alive: Vec<usize> = self.living().iter().map(|p| p.0).collect();
         let all = self.folk().into_iter();
         all.filter(|(id, f)| {
             let near = self.global(f.eye).distance(self.flight.pos) <= reach;
             let own = self.ship.tile_pod(f.eye).is_some();
-            *id != self.id && near && alive.contains(id) && (inside || !own)
+            *id != self.id && !unfound(f.eye) && near && alive.contains(id) && (inside || !own)
         })
         .map(|(id, f)| (f, id >= FOE))
         .collect()
@@ -210,6 +229,36 @@ impl Sim {
         let all = o.shell.iter().map(|b| (*b / crate::parts::TILE, 0));
         all.collect()
     }
+    /// Whether the system sensor has been over all of the ship that is looked at. Nothing
+    /// else can tell what has power over there.
+    pub fn knows_power(&self) -> bool {
+        self.system_sensor() && self.read() && self.depth() >= 1. && !self.surveying_rock()
+    }
+    /// Its guns, engines, reactors and helm, for the gunners.
+    pub fn painted(&self) -> Vec<Mark> {
+        let (Some(o), Some(link)) = (self.subject().filter(|_| self.knows_power()), self.subject_link()) else {
+            return Vec::new();
+        };
+        let all = o.ship.pods.iter().enumerate().filter(|(_, p)| {
+            let counts = matches!(p.system, System::PointDefense | System::Engine | System::Reactor | System::Helm);
+            (counts || p.system.weapon()) && !p.wrecked
+        });
+        let all = all.filter_map(|(pod, p)| {
+            let (at, size) = match p.bounds {
+                Some((a, b)) => ((a + b).as_vec3() * 0.5, (b - a).as_vec3().max_element() * 0.5),
+                None => (p.center, 22.),
+            };
+            Some(Mark {
+                pod,
+                name: p.spec.name,
+                at: link.back(at),
+                size: size.clamp(8., 30.),
+                power: o.ship.power_of(pod)?,
+                picked: self.nav.mark == Some((o.slot, pod)),
+            })
+        });
+        all.collect()
+    }
     /// What the system sensor found.
     pub fn survey_of_other(&self) -> Option<&Survey> {
         let same = self.subject().map(|o| o.slot) == self.nav.subject;
@@ -220,7 +269,7 @@ impl Sim {
     pub(crate) fn step_scan(&mut self) {
         let reach = self.scanned().unwrap_or(-1.);
         let near = |o: &&Vessel| o.flight.pos.distance(self.flight.pos) <= reach;
-        let near: Vec<usize> = self.others().filter(near).map(|o| o.slot).collect();
+        let near: Vec<usize> = self.others().filter(near).filter(|o| self.shows(o)).map(|o| o.slot).collect();
         near.into_iter().for_each(|n| self.nav.name(n));
         let read = self.read();
         let subject = self.subject().map(|o| (o.slot, o.flight.pos.distance(self.flight.pos)));

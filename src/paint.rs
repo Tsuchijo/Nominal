@@ -742,7 +742,8 @@ impl Painter {
                 Kind::Glass(side, k) => self.glass(c, &r, [x, y], side, None, k * u),
                 Kind::Gauge(part, k) => self.glass(c, &r, [x, y], -1, Some(part), k * u),
                 Kind::Hoop => {
-                    let ink = rgb(0x8FD8FF, 1.);
+                    // Red for a part that is to be hit.
+                    let ink = if t.style == 2 { rgb(0xFF6A45, 1.) } else { rgb(0x8FD8FF, 1.) };
                     c.text(&mut self.fonts, Face::Text, &r.text, 17. * u, x + 8. * u, y + 6. * u, Align::Left, ink);
                 }
             }

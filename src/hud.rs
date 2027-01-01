@@ -1069,7 +1069,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
             " DRIVE  {:8} {}",
             if !grid.live(Device::Propulsion) {
                 "OFF"
-            } else if grid.rows().iter().any(|r| r.starting) {
+            } else if grid.rows().iter().any(|r| r.drive && r.starting) {
                 "STARTING"
             } else if grid.live(Device::Boost) {
                 "BOOST"
@@ -1126,12 +1126,14 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         } else {
             format!("{:w$} {:10.10} {mw} MW", "", c.label, w = COLUMNS)
         };
+        let started = format!(" {:2.0} % ", (c.up * 100.).min(99.));
         let (style, state) = match (c.live, c.requested) {
             (true, _) => (6, " LIVE "),
             _ if c.broken => (8, "BROKEN"),
             (_, false) => (7, " OFF  "),
             _ if c.fault == Some(Fault::Hot) => (8, " HOT  "),
             _ if c.fault == Some(Fault::Dry) => (8, "NOFUEL"),
+            _ if c.starting => (7, started.as_str()),
             // Nothing is wrong with it, but there is no power.
             _ if grid.tripped || !grid.supply => (7, "NO PWR"),
             _ => (7, " WAIT "),
@@ -2862,7 +2864,7 @@ fn engine(h: &mut Hud, s: &Sim, mut row: usize) {
     let on = grid.live(Device::Propulsion);
     let state = match on {
         false => "OFF",
-        _ if grid.rows().iter().any(|r| r.starting) => "STARTING",
+        _ if grid.rows().iter().any(|r| r.drive && r.starting) => "STARTING",
         _ if grid.live(Device::Boost) => "OVERDRIVE",
         _ => "ONLINE",
     };
@@ -3070,7 +3072,7 @@ fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
     let grid = &s.ship;
     let (style, drive) = match grid.live(Device::Propulsion) {
         false => (2, "OFF"),
-        _ if grid.rows().iter().any(|r| r.starting) => (2, "STARTING"),
+        _ if grid.rows().iter().any(|r| r.drive && r.starting) => (2, "STARTING"),
         _ if grid.live(Device::Boost) => (1, "BOOST"),
         _ => (1, "ONLINE"),
     };
@@ -3091,6 +3093,7 @@ fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
         let hot = s.coolant;
         let text = format!("COOLANT {hot:.0} C");
         h.glass(s, [-edge, 0.84], style(hot > 90.), text, |k| Kind::Gauge(hot / 120., k));
+        h.glass(s, [-edge, 0.45], 1, format!("HEAT SEEN FROM {:.0} M", (s.glow() * 0.1).round() * 10.), left);
         if let Some((name, t)) = s.ship.hottest().filter(|p| p.1 > 85.) {
             h.glass(s, [-edge, 0.58], 2, format!("{name}  {t:.0} C"), left);
         }
@@ -3106,7 +3109,7 @@ fn track(h: &mut Hud, s: &Sim) {
     }
     let name = s.other_name();
     // The one that was picked first.
-    let rest = s.others().filter(|v| v.slot != o.slot);
+    let rest = s.others().filter(|v| v.slot != o.slot && s.shows(v));
     for v in std::iter::once(o).chain(rest) {
         let locked = s.lock == Some(nominal::track::Target::Ship(v.slot));
         let style = if s.friendly(v.slot) { 4 } else { 2 };
@@ -3119,14 +3122,24 @@ fn track(h: &mut Hud, s: &Sim) {
         h.center(46, 2, &format!(" {}   {gone:.0} M   TURN AROUND ", s.name));
     }
     if s.mode == Mode::Console(Role::Weapons) {
+        // Only a system sensor can tell what runs over there.
+        let mut text = format!(" {name} ");
+        let knows = s.knows_power() || o.derelict;
+        for (part, up) in o.vital().into_iter().filter(|_| knows) {
+            text += &format!("  {part} {} ", if up { "UP" } else { "DOWN" });
+        }
         // Under the large screen, or in the corner without one.
-        let (mut x, y) = if s.on_screens() { (32, 46) } else { (2, 7) };
-        h.line(x, y, 4, &format!(" {name} "));
-        x += name.len() + 3;
-        for (name, up) in o.vital() {
-            let text = format!(" {name} {} ", if up { "UP" } else { "DOWN" });
-            h.line(x, y, if up { 2 } else { 3 }, &text);
-            x += text.len() + 1;
+        match s.on_screens() {
+            true => h.center(46, 2, &text),
+            false => h.line(2, 7, 2, &text),
+        }
+        // What whoever is at the sensors wants to be hit.
+        let down = s.sight().map_or(glam::Vec3::NEG_Y, |v| v.1 * glam::Vec3::NEG_Y);
+        for m in s.painted().into_iter().filter(|m| m.picked && s.on_screens()) {
+            if let Some((p, _)) = crate::radar::spot(s, m.at + down * (m.size + 12.)) {
+                let text = format!("{}  {}", m.name, m.power.name());
+                h.tags.push(Tag { at: place(p), style: 2, text, kind: Kind::Hoop });
+            }
         }
         let guards = s.guards().len();
         if s.on_screens() && s.defense_sensor() && s.read() {

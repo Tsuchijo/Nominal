@@ -174,6 +174,8 @@ pub(crate) fn wire(circuits: &mut Vec<Circuit>, guns: &mut usize, id: u16, modul
             row: rank * 10,
             mw,
             requested,
+            fed: false,
+            up: requested as u8 as f32,
             live: false,
         })
     };
@@ -214,6 +216,8 @@ pub(crate) fn wire(circuits: &mut Vec<Circuit>, guns: &mut usize, id: u16, modul
                 row: 30,
                 mw: draw * 0.6,
                 requested: false,
+                fed: false,
+                up: 0.,
                 live: false,
             });
         }
@@ -299,6 +303,8 @@ pub(crate) fn wire(circuits: &mut Vec<Circuit>, guns: &mut usize, id: u16, modul
             row: 0,
             mw,
             requested: true,
+            fed: false,
+            up: 1.,
             live: false,
         });
     }

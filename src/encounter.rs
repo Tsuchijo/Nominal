@@ -979,8 +979,8 @@ impl Sim {
     }
 }
 impl Vessel {
-    /// Whether the ship can still act: power, drive and helm.
-    pub fn vital(&self) -> [(&'static str, bool); 3] {
+    /// Whether the ship can still act: power, drive, helm and guns.
+    pub fn vital(&self) -> [(&'static str, bool); 4] {
         use crate::ship::Device;
         let helm = self
             .ship
@@ -991,6 +991,7 @@ impl Vessel {
             ("POWER", self.ship.supply && !self.ship.tripped),
             ("DRIVE", self.ship.live(Device::Propulsion)),
             ("HELM", helm && self.ship.live(Device::Guidance)),
+            ("GUNS", !self.ship.disarmed()),
         ]
     }
 }

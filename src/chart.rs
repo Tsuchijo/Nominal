@@ -18,7 +18,7 @@ use nominal::{
     life::Supply,
     scan::Pick,
     sensors::{wrap, Key, Page, PAGES},
-    ship::Role,
+    ship::{Power, Role},
     sim::{Mode, Sim, SCOPE as LENS},
     space::{Dice, Planet},
     track::{Blip, Target},
@@ -1179,6 +1179,9 @@ impl Sheet<'_> {
         for r in [250., 500., 1000., 2000.] {
             v.ring(c, Vec3::ZERO, [Vec3::X * r, Vec3::Z * r], 96, 1.1 * u, |_, _| faint(LINE, 0.3));
         }
+        // How far off this ship can be seen.
+        let r = s.glow();
+        v.ring(c, Vec3::ZERO, [Vec3::X * r, Vec3::Z * r], 96, 1.8 * u, |_, _| faint(BAD, 0.55));
         let all: Vec<Blip> = if s.sensing() { s.contacts() } else { Vec::new() };
         for b in &all {
             let at = b.pos - s.flight.pos;
@@ -1214,6 +1217,7 @@ impl Sheet<'_> {
         match nav.pick {
             Some(Item::Own) => {
                 card.title = s.name.into();
+                card.facts.push((format!("Seen from {}", metres(s.glow())), TEXT));
                 if !s.known() {
                     let sure = s.unsure(Key::TakeOver);
                     card.acts.push(("ENTER", if sure { "Press again" } else { "Take over the doors" }.into(), Do::Press(Key::TakeOver)));
@@ -1226,6 +1230,14 @@ impl Sheet<'_> {
                 let locked = s.lock == Some(t);
                 card.acts.push(("ENTER", if locked { "Unlock" } else { "Lock on" }.into(), Do::Press(Key::Lock(t))));
                 if let Target::Ship(n) = t {
+                    if let Some(o) = s.vessel(n).filter(|o| !o.derelict) {
+                        let heat = match o.glow() {
+                            g if g < 300. => "Running cold",
+                            g if g < 700. => "Running warm",
+                            _ => "Running hot",
+                        };
+                        card.facts.push((heat.into(), TEXT));
+                    }
                     card.acts.push(("I", "Scan the hull".into(), Do::Press(Key::Scan(Some(n)))));
                 }
             }
@@ -1292,6 +1304,17 @@ impl Sheet<'_> {
                         true => ("Broken".into(), BAD),
                         false => (money(p.price), TEXT),
                     });
+                    if let Pick::Part(pod) = p.pick {
+                        if let Some(power) = o.ship.power_of(pod).filter(|_| s.knows_power()) {
+                            let name = power.name();
+                            let text = format!("{}{}", &name[..1], name[1..].to_lowercase());
+                            now.facts.push((text, if power == Power::On { BAD } else { DIM }));
+                        }
+                        if let Some(m) = s.painted().iter().find(|m| m.pod == pod) {
+                            let text = if m.picked { "Take the mark off" } else { "Mark for the guns" };
+                            now.acts.push(("ENTER", text.into(), Do::Press(Key::Mark(pod))));
+                        }
+                    }
                     card = Some(now);
                 }
             }
