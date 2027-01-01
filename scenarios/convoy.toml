@@ -1,16 +1,14 @@
 title = "Convoy Run"
 summary = "Raiders are going after a convoy of two freighters."
 notes = """
-Many ships in one place: two freighters and their armed escort against three raiders, the
-last of which comes late. The convoy's guns shoot at the raiders and the other way round.
+Many ships in one place: two freighters and their armed escort against two raiders. The convoy's guns shoot at the raiders and the other way round.
 The pay goes by how many freighters are left.
 """
 
 [start]
 kind = "signal"
 after = 2
-chance = 0.3
-repeat = true
+chance = 0.1
 
 [[site]]
 id = "lead"
@@ -57,16 +55,6 @@ at = [180, 60, -640]
 bounty = 4000
 crew = 4
 
-[[site]]
-id = "late"
-name = "Black Dog"
-ship = "armed_raider"
-side = "hostile"
-at = [0, 120, 600]
-bounty = 6000
-crew = 5
-turn = 180
-
 [[person]]
 id = "oda"
 name = "Captain Oda"
@@ -80,7 +68,7 @@ task = "Answer the call at the sensor station"
 
 [[stage]]
 id = "go"
-task = "Help the convoy. It is marked on your map"
+task = "Help the convoy escape the raiders!"
 go = "lead"
 mark = "Captain Oda's distress call"
 
@@ -92,49 +80,31 @@ fails = "you leave, or both freighters are lost"
 
 [[stage]]
 id = "last"
-task = "One more raider. Finish it before it gets to the freighters"
+task = "One more raider left."
 go = "lead"
 fails = "you leave, or both freighters are lost"
 
 [[stage]]
 id = "over"
-task = "The convoy is safe. Leave through the ring when you are ready"
+task = "The convoy is safe."
 
 [[talk]]
 id = "plea"
 who = "oda"
-text = "Freighter Long Haul to any armed ship. There are raiders on our tail, and our one escort cannot hold them all. 5000 credits for each freighter that is still flying at the end."
+text = "Freighter Long Haul to any armed ship. There are raiders on our tail, we need any backup from friendly ships immediately!."
 
 [[talk.option]]
 text = "Hold on. We are on our way"
-do = [
-  { stage = "go" },
-]
+do = [{ stage = "go" }]
 
 [[talk.option]]
 text = "This is not our fight"
 do = [{ fail = "The convoy was left to the raiders" }]
 
 [[talk]]
-id = "warn"
-who = "oda"
-text = "One more on the scope, coming in from behind you! That one has bigger guns."
-
-[[talk.option]]
-text = "We see it"
-
-[[talk]]
-id = "both"
-who = "oda"
-text = "That was the last of them, and we are all still here. I did not think I would get to say that. Your 5000 for each of us is on its way."
-
-[[talk.option]]
-text = "Fly safe, Long Haul"
-
-[[talk]]
 id = "one"
 who = "Convoy"
-text = "They are gone. We lost a ship today, but not all of them. Here are your 5000."
+text = "They are gone but we lost a good ship today. Here's 5000 credits for your help."
 
 [[talk.option]]
 text = "We are sorry about the others"
@@ -142,7 +112,7 @@ text = "We are sorry about the others"
 [[talk]]
 id = "aboard"
 who = "oda"
-text = "You came over here in the middle of all this? Mind the crates."
+text = "You came over here in the middle of all this?"
 
 [[talk.option]]
 text = "Just looking"
@@ -180,12 +150,8 @@ do = [{ fail = "You left the convoy to the raiders" }]
 
 [[rule]]
 stage = ["fight"]
-when = [{ any = [{ after = 100 }, { beaten = "wolf" }, { beaten = "jackal" }] }]
-do = [
-  { stage = "last" },
-  { join = "late" },
-  { call = "warn" },
-]
+when = [{ any = [{ beaten = "wolf" }, { beaten = "jackal" }] }]
+do = [{ stage = "last" }]
 
 [[rule]]
 stage = ["last"]
@@ -197,7 +163,6 @@ when = [
 do = [
   { stage = "over" },
   { pay = 10000 },
-  { call = "both" },
   { approach = "guard" },
 ]
 

@@ -46,7 +46,7 @@ go = "raider"
 
 [[stage]]
 id = "fight"
-task = "Fight the raiders off, or fly into the ring to get away"
+task = "Fight the raiders off"
 go = "raider"
 
 [[talk]]

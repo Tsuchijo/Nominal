@@ -498,10 +498,9 @@ Its jobs hang on the contracts board of every station, up to two at a time betwe
 | TRAPPED SHIFT, after CORE SAMPLE | Dig three people out of a mine before their air runs out | 9000 CR |
 | CLAIM JUMPERS, after ONE PIECE | Mine beside a rig and keep raiders off it | 15 000 CR |
 | PARTY ICE | A block of 3 t of ice in one piece | 6000 CR |
-| RUSH ORDER | 10 t of metal within eight minutes of getting to the rock | 14 000 CR, or 7000 if it is late |
 | SQUATTERS | Dig into a mine and clear it of four pirates | 14 000 CR |
 
-The last three come up again after you did them. The others can be taken again until they went well.
+The last two come up again after you did them. The others can be taken again until they went well.
 
 Leaving the place without what the job takes fails it, and the exit ring warns you while it spools up. The guild then tells you what was missing. What you have on board is still yours to sell.
 

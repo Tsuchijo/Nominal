@@ -59,4 +59,4 @@ do = [
 [[rule]]
 stage = ["dig"]
 when = ["leaving"]
-do = [{ fail = "You left and the squatters are still in Number Four, so there is no pay. The job goes back on the contracts board" }]
+do = [{ fail = "You left and the squatters are still in Number Four." }]

@@ -8,7 +8,7 @@ Nobody comes. A raider arrives instead, and attacks.
 [start]
 kind = "signal"
 after = 1
-chance = 0.35
+chance = 0.05
 
 [[site]]
 id = "decoy"
@@ -42,7 +42,7 @@ task = "Answer the mayday at the sensor station"
 
 [[stage]]
 id = "go"
-task = "Fly to the Hollow Reed. It is marked on your map"
+task = "Fly to the Hollow Reed."
 go = "decoy"
 mark = "Pilot Dell's distress call"
 
@@ -53,7 +53,7 @@ go = "decoy"
 
 [[stage]]
 id = "trap"
-task = "It was a trap. Fight, or fly into the ring to get away"
+task = "It was a trap!"
 go = "raider"
 
 [[talk]]
@@ -64,9 +64,7 @@ text = "Mayday, mayday. This is the Hollow Reed. Our reactor is gone and we are 
 [[talk.option]]
 text = "We hear you. We are on our way"
 to = "bless"
-do = [
-  { stage = "go" },
-]
+do = [{ stage = "go" }]
 
 [[talk.option]]
 text = "What happened to your reactor?"
@@ -79,14 +77,12 @@ do = [{ fail = "You left the Hollow Reed to somebody else" }]
 [[talk]]
 id = "story"
 who = "bait"
-text = "It just, uh, stopped. One moment it was there and then it wasn't. Look, does it matter? Are you coming or not?"
+text = "It just, uh, stopped. One moment it was there, next it wasn't. Look, does it matter? Are you coming or not?"
 
 [[talk.option]]
 text = "We are on our way"
 to = "bless"
-do = [
-  { stage = "go" },
-]
+do = [{ stage = "go" }]
 
 [[talk.option]]
 text = "Something is off. We will pass"
@@ -103,14 +99,14 @@ text = "Hold on"
 [[talk]]
 id = "stay"
 who = "bait"
-text = "There you are! Do not dock, the lock is jammed. Stay right where you are and power down your guns, they scare the boy. We will put our suits on and come over to you."
+text = "There you are! Do not dock, the lock is jammed. Stay right where you are and power down your guns. We will put our suits on and come over to you."
 
 [[talk.option]]
 text = "We will wait here"
 to = "good"
 
 [[talk.option]]
-text = "What boy? You said nothing about a boy"
+text = "Why do we need to power down our guns?"
 to = "boy"
 
 [[talk]]
@@ -124,7 +120,7 @@ text = "Standing by"
 [[talk]]
 id = "boy"
 who = "bait"
-text = "Did I not? Well, there is one. Just keep still, all right? It will not be long now."
+text = "Why so many questions? Just sit tight while we come over. It won't be long now..."
 
 [[talk.option]]
 text = "Standing by"

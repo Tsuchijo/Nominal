@@ -205,7 +205,7 @@ as soon as it is said. An option can have `to` (the next talk), `if` and `do`. W
 ## Many ships
 
 Several ships are in one place when a site lists others in `with`, or when they come later
-with `join`. `convoy.toml` and `scavengers.toml` are examples.
+with `join`. `convoy.toml`, `scavengers.toml` and `guild_claim.toml` are examples.
 
 Everything about "the ship here" can name one: `{ beaten = "escort" }`,
 `{ aboard = "escort" }`, `{ hostile = "escort" }`, `{ leave = "escort" }`,
@@ -242,8 +242,10 @@ main README.
 - Whoever is attacked while peaceful fights back by itself. Add a rule for `"attacked"`
   so that the task changes too.
 - Give every scenario a `win` or a `fail`, also for a crew that never answers and for one
-  that flies away. Say in a `fail` what was missing and what it means for the pay. After a
-  trip it waits until the crew has arrived.
+  that flies away. After a trip it waits until the crew has arrived.
+- Keep tasks and messages to what happened or what to do. A `fail` says what went wrong, and
+  not that there is no pay or that the job is on the board again. A task does not say that
+  the place is on the map or that the ring is the way out.
 - Pay on the scale of the rest of the game: a wreck or a bounty brings in 10 000 CR and
   more.
 - At most five tasks are on the board at once.

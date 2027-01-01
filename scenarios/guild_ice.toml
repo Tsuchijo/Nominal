@@ -41,28 +41,40 @@ fails = "it breaks or gets lost on the way"
 [[talk]]
 id = "warn"
 who = "Mining guild"
-text = "Mining guild, the party committee. 3 tonnes in one block, a cube that comes up to your chin. Every blow sends a crack somewhere, so start far from the piece you want. And do not put it next to the reactor."
+text = "Mining guild party committee here. Get us a 3 ton block of ice in one piece and we'll pay you handsomely. Just make sure, not a single crack!"
 
 [[talk.option]]
 text = "One block, on the rocks"
 
 [[rule]]
 stage = ["go"]
-when = [{ at = "comet" }, { after = 3 }]
-do = [{ stage = "cut" }, { call = "warn" }]
+when = [
+  { at = "comet" },
+  { after = 3 },
+]
+do = [
+  { stage = "cut" },
+  { call = "warn" },
+]
 
 [[rule]]
 stage = ["cut"]
-when = ["leaving", { piece = { of = "ice", t = 3 } }]
+when = [
+  "leaving",
+  { piece = { of = "ice", t = 3 } },
+]
 do = [{ stage = "home" }]
 
 [[rule]]
 stage = ["cut"]
 when = ["leaving"]
-do = [{ fail = "You left the comet without 3 tonnes in one block, so there is no pay and no party. Ice that you have is yours. The job goes back on the contracts board" }]
+do = [{ fail = "You left the comet without 3 tonnes in one block, so there is no pay and no party." }]
 
 [[rule]]
-when = ["docked", { piece = { of = "ice", t = 3 } }]
+when = [
+  "docked",
+  { piece = { of = "ice", t = 3 } },
+]
 do = [
   { hand_in = { of = "ice", t = 3 } },
   { pay = 6000 },
@@ -71,5 +83,9 @@ do = [
 
 [[rule]]
 stage = ["home"]
-when = ["docked", { after = 20 }, { not = { piece = { of = "ice", t = 3 } } }]
-do = [{ fail = "The block did not arrive in one piece, so there is no pay. The job goes back on the contracts board" }]
+when = [
+  "docked",
+  { after = 20 },
+  { not = { piece = { of = "ice", t = 3 } } },
+]
+do = [{ fail = "The block did not arrive in one piece, so there is no pay." }]

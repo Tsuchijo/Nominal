@@ -17,11 +17,11 @@ id = "barge"
 name = "Long Thaw"
 ship = "ice_barge"
 side = "friendly"
-dry = true
-crew = 2
 at = [26, 0, -90]
+crew = 2
+dry = true
+rocks = [{ at = [4, 12, -84], of = "ice", size = 92 }]
 turn = 90
-rocks = [{ of = "ice", size = 92, at = [4, 12, -84] }]
 
 [[person]]
 id = "wren"
@@ -50,23 +50,15 @@ task = "The Long Thaw can fly again. Leave when you are ready"
 [[talk]]
 id = "hail"
 who = "wren"
-text = "Long Thaw here. We parked beside a mountain of fuel and cannot reach any of it, our drill crew went home in the boat. The stills are on top of the hull, they take pieces up to your height. 6 tonnes in the tanks and we are off."
+text = "Long Thaw here. We parked beside a mountain of fuel and cannot reach any of it. The stills are on top of the hull. 6 tonnes in the tanks and we are off."
 
 [[talk.option]]
 text = "Warm up the stills"
 
 [[talk]]
-id = "half"
-who = "wren"
-text = "Half way there! I have lights on that I forgot we had."
-
-[[talk.option]]
-text = "Keep them on"
-
-[[talk]]
 id = "thanks"
 who = "wren"
-text = "That is 6 tonnes. Hear that? That is an engine. The guild has paid you, and it was worth every credit."
+text = "That is 6 tonnes and we are off to the closest station. The guild has paid you, and it was worth every credit."
 
 [[talk.option]]
 text = "Fly safe, Long Thaw"
@@ -74,20 +66,21 @@ text = "Fly safe, Long Thaw"
 [[talk]]
 id = "inside"
 who = "wren"
-text = "Come in, it is almost warm in here. Put your hand on that pipe. No, the other one. There, that is you, doing that."
+text = "Please stop dallying and help us leave this frozen belt!"
 
 [[talk.option]]
 text = "Cosy"
 
 [[rule]]
 stage = ["go"]
-when = [{ at = "barge" }, { after = 3 }]
-do = [{ stage = "fill" }, { call = "hail" }]
-
-[[rule]]
-stage = ["fill"]
-when = [{ fuel = { ship = "barge", t = 3 } }]
-do = [{ call = "half" }]
+when = [
+  { at = "barge" },
+  { after = 3 },
+]
+do = [
+  { stage = "fill" },
+  { call = "hail" },
+]
 
 [[rule]]
 stage = ["fill"]
@@ -106,12 +99,12 @@ do = [{ fail = "You turned on the Long Thaw. The guild does not pay for that" }]
 [[rule]]
 stage = ["fill"]
 when = [{ beaten = "barge" }]
-do = [{ fail = "Nobody is left on the Long Thaw, so there is no pay. The job goes back on the contracts board" }]
+do = [{ fail = "Nobody is left on the Long Thaw." }]
 
 [[rule]]
 stage = ["fill"]
 when = ["leaving"]
-do = [{ fail = "You left the Long Thaw without the fuel that she needs, so there is no pay. The job goes back on the contracts board" }]
+do = [{ fail = "You left the Long Thaw without the fuel that she needs." }]
 
 [[rule]]
 stage = ["over"]
