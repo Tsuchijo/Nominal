@@ -67,6 +67,9 @@ pub struct Hud {
     pub graph: Option<Graph>,
     /// Where the crosshair goes, as shares of the picture, if that is not the middle.
     pub aim: Option<[f32; 2]>,
+    /// The line that is still being said, and how many of its letters are there. It is as wide
+    /// as all of it from the beginning, so that it stays in its place.
+    pub said: Option<(usize, usize)>,
 }
 impl Hud {
     fn new() -> Self {
@@ -79,6 +82,7 @@ impl Hud {
             pause: None,
             graph: None,
             aim: None,
+            said: None,
         }
     }
     /// All text on the grids, and pictures.
@@ -2187,8 +2191,24 @@ fn radio(h: &mut Hud, s: &Sim) -> bool {
         None => 46,
     };
     let top = end.saturating_sub(2 * all.len());
+    // They fill up letter by letter.
+    let mut left = s.crawled();
     for (k, (style, text)) in all.iter().enumerate() {
-        h.center(top + 2 * k, *style, &format!(" {text} "));
+        let row = top + 2 * k;
+        if k == 0 || left >= text.len() {
+            h.center(row, *style, &format!(" {text} "));
+        } else {
+            match crate::styles::styled() {
+                true => h.center(row, *style, &format!(" {text} ")),
+                false => h.center(row, *style, &format!(" {:1$} ", &text[..left], text.len())),
+            }
+            h.said = Some((row, left));
+            break;
+        }
+        if k > 0 {
+            left -= text.len();
+            left = left.saturating_sub(1);
+        }
     }
     true
 }

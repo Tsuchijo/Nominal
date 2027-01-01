@@ -37,23 +37,19 @@ const STEEL: u8 = 15;
 const GLOW: u8 = 26;
 const GLASS: u8 = 27;
 const UNLIT: u8 = 28;
-/// What is being said, since when, and since when there has been a picture at all.
+/// Who is on the radio, and since when there has been a picture of them.
 #[derive(Default)]
 pub struct Line {
-    what: Option<(u32, usize)>,
-    since: f32,
+    who: Option<u32>,
     first: f32,
 }
 impl Line {
-    /// Seconds since this was begun and since the call was taken. None before that.
-    pub fn hear(&mut self, what: Option<(u32, usize)>, now: f32) -> Option<(f32, f32)> {
-        if self.what.map(|w| w.0) != what.map(|w| w.0) || now < self.first {
-            self.first = now;
+    /// Seconds since the call was taken. None before that.
+    pub fn hear(&mut self, who: Option<u32>, now: f32) -> Option<f32> {
+        if self.who != who || now < self.first {
+            (self.who, self.first) = (who, now);
         }
-        if self.what != what || now < self.since {
-            (self.what, self.since) = (what, now);
-        }
-        what.map(|_| (now - self.since, now - self.first))
+        who.map(|_| now - self.first)
     }
 }
 pub struct Face {

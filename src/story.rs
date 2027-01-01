@@ -151,6 +151,8 @@ pub struct Call {
     pub open: bool,
     /// Seconds that it has been ringing.
     pub age: f32,
+    /// Seconds since they began to say this, or since it was answered.
+    pub said: f32,
 }
 #[derive(Default)]
 pub struct Story {

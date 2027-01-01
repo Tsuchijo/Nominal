@@ -200,7 +200,7 @@ Sit down and the mouse moves a cursor on its glass, with the room around you sti
   - A **defense sensor** (small) shows gunners what point defense covers. On the large screen at the guns, yellow lines go around the cone that each turret can hit, out to 120 m. Turrets that are switched off or empty have none. A gap in the lines is where its own hull is in the way, so a torpedo gets through there. The lines get brighter while the turret is locking onto a torpedo, and turn red once it can fire. The hull scan says when you are in reach of it yourself.
 - **LIFE SUPPORT** The rooms of the ship. Those in trouble are red and say why. Pick one to see its air and temperature, to turn its oxygen valve, or to vent it.
 
-When somebody calls on the radio it shows up at the top left of every page. C answers, and the numbers pick what you say. A hologram shows who is speaking, the same person that you would meet aboard, and only static in their shape until you answer. Everyone else sees the hologram on the screen and what the caller says, but not the answers.
+When somebody calls on the radio it shows up at the top left of every page. C answers, and the numbers pick what you say. A hologram shows who is speaking, the same person that you would meet aboard, and only static in their shape until you answer. Their words come up letter by letter, but you can answer before they are done. Everyone else sees the hologram on the screen and what the caller says, but not the answers.
 
 What you found stays up to date for as long as the ship is within 2 km. Sensors need power, and can be shot off.
 

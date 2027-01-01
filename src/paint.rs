@@ -245,6 +245,8 @@ pub struct Painter {
     vitals: Vitals,
     /// What is being said on the radio.
     pub(crate) line: crate::portrait::Line,
+    /// As in Hud.
+    said: Option<(usize, usize)>,
 }
 /// The figure of the crew member at the top left. It only comes up when it matters.
 #[derive(Default)]
@@ -300,7 +302,7 @@ impl Vitals {
 impl Painter {
     pub fn new() -> Self {
         crate::portrait::models();
-        Self { fonts: Type::new(), old: vec![vec![]; PAGES], vitals: Vitals::default(), line: Default::default() }
+        Self { fonts: Type::new(), old: vec![vec![]; PAGES], vitals: Vitals::default(), line: Default::default(), said: None }
     }
     /// Letters for the names on the screens at the helm, LETTER dots a side.
     pub fn shapes(&self) -> Vec<u32> {
@@ -543,6 +545,7 @@ impl Painter {
     pub fn visor(&mut self, size: [f32; 2], hud: &Hud, s: &Sim, yard: bool, overlay: bool, dt: Option<f32>) -> Canvas {
         let (words, [w, h]) = (hud.words(), size);
         let mut c = Canvas::new(w, h);
+        self.said = hud.said;
         self.vitals.step(s, dt);
         // Everything is laid out for 1600 by 900.
         let u = h / 900.;
@@ -893,10 +896,17 @@ impl Painter {
         let b = Box2 { x: c.snap(x), y: c.snap(mid - 14. * u), w: wide, h: 28. * u };
         let ink = self.back(c, b, r.style, u);
         let mut at = b.x + pad;
+        let mut left = self.said.filter(|s| s.0 == r.row && r.style == 1).map_or(usize::MAX, |s| s.1);
         for (cap, s) in &bits {
+            if left == 0 {
+                break;
+            }
+            let part = s.get(..left).unwrap_or(s);
+            left = left.saturating_sub(s.len() + 1);
             at += gap + if *cap {
                 self.cap(c, s, at, b.y + b.h * 0.5, px, ink, u)
             } else {
+                let s = part;
                 c.text(&mut self.fonts, face, s, size, at, b.y + b.h * 0.5, Align::Left, ink)
             };
         }

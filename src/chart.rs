@@ -918,8 +918,8 @@ impl Painter {
     }
     /// Only there while there is a call. The answers are for whoever sits here.
     fn radio(&mut self, c: &mut Canvas, nav: &mut Nav, s: &Sim, [x, y]: [f32; 2], u: f32, time: Option<f32>) {
-        let call = s.call().filter(|c| c.open).map(|c| (c.uid, c.talk));
-        let heard = self.line.hear(call, s.timer);
+        let call = s.call().filter(|c| c.open);
+        let taken = self.line.hear(call.map(|c| c.uid), s.timer);
         let Some(who) = s.caller() else { return };
         let own = time.is_some();
         let (text, acts): (String, Vec<(&'static str, String)>) = match s.heard() {
@@ -941,13 +941,13 @@ impl Painter {
         // Whoever it is, with their mouth moving for as long as they speak. On the glass, which
         // costs more to draw again, they only move meanwhile.
         let long = (text.len() as f32 / 17.).max(1.5);
-        let said = heard.map_or(0., |h| h.0);
+        let said = call.map_or(0., |c| c.said);
         let face = portrait::Face {
             look: Look::npc(Some(who), 0, 0),
             time: time.unwrap_or(said.min(long)),
             open: if said > 0. && said < long { figure::speak(said) } else { 0. },
             mood: if s.pleading() { -0.6 } else { 0. },
-            shown: heard.map(|h| h.1 / 0.7),
+            shown: taken.map(|t| t / 0.7),
         };
         let at = [x + 14. * u, y + 12. * u];
         let b = Box2 { x: at[0], y: at[1], w: wide, h: high };
@@ -957,8 +957,16 @@ impl Painter {
         let mut row = y + 24. * u;
         c.text(&mut self.fonts, Face::Head, who, 13. * u, side, row, Align::Left, ON);
         row += 28. * u;
+        // It comes up letter by letter, with a block of light at its end.
+        let mut left = s.crawled();
         for l in &lines {
-            c.text(&mut self.fonts, Face::Clean, l, px, side, row, Align::Left, TEXT);
+            let part = l.get(..left).unwrap_or(l);
+            let wide = c.text(&mut self.fonts, Face::Clean, part, px, side, row, Align::Left, TEXT);
+            if left <= l.len() {
+                c.rect(Box2 { x: side + wide + 2. * u, y: row - 6.5 * u, w: 8. * u, h: 13. * u }, 0., PICK);
+                break;
+            }
+            left -= l.len() + 1;
             row += 22. * u;
         }
         row = y + top + 6. * u;
@@ -1397,12 +1405,13 @@ impl Glass {
     /// Those that look different now. They are looked at a few times a second.
     /// `glass` is whether that of the station is among them.
     pub fn fresh(&mut self, p: &mut Painter, s: &Sim, glass: bool) -> Vec<(usize, Canvas, Scene)> {
-        const EVERY: f32 = 0.25;
+        // More often while words come up.
+        let every = if s.crawling() { 0.08 } else { 0.25 };
         if !glass {
             // Something else is drawn there meanwhile.
             self.old.remove(&4);
         }
-        if self.last.is_some_and(|t| t.elapsed().as_secs_f32() < EVERY) {
+        if self.last.is_some_and(|t| t.elapsed().as_secs_f32() < every) {
             return Vec::new();
         }
         self.last = Some(Instant::now());
