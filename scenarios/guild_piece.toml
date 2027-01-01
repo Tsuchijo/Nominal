@@ -40,7 +40,7 @@ fails = "it breaks or gets lost on the way"
 [[talk]]
 id = "warn"
 who = "Mining guild"
-text = "Mining guild here. Get us a 12 ton slab of metal in one piece and we'll pay you double for it. Just make sure its in ONE PIECE."
+text = "Mining guild here. Get us a 12 ton slab of metal in one piece and we'll pay you double for it. Just make sure it's in ONE PIECE."
 
 [[talk.option]]
 text = "Got it. One slab coming up!"

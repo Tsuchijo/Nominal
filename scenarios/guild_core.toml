@@ -48,7 +48,7 @@ task = "The core is with the guild"
 [[talk]]
 id = "warn"
 who = "Mining guild"
-text = "Mining guild here. The our scans say there should be a solid gold core hidden in that rocky carapace. Carefully free it from the rock and take it to the nearest station. We want at least 1.2 tonnes of it in one lump, and we do not pay for less."
+text = "Mining guild here. Our scans say there should be a solid gold core hidden in that rocky carapace. Carefully free it from the rock and take it to the nearest station. We want at least 1.2 tonnes of it in one lump, and we do not pay for less."
 
 [[talk.option]]
 text = "Slow and careful"
@@ -104,12 +104,12 @@ when = [
   "leaving",
   { ore = { of = "gold", t = 0.3 } },
 ]
-do = [{ fail = "The core is in pieces, and we need it whole, so there is no pay." }]
+do = [{ fail = "The core is in pieces, and we need it whole." }]
 
 [[rule]]
 stage = ["cut"]
 when = ["leaving"]
-do = [{ fail = "You left the rock without the core, so there is no pay." }]
+do = [{ fail = "You left the rock without the core." }]
 
 [[rule]]
 stage = ["home"]

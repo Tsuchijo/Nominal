@@ -87,7 +87,7 @@ text = "Shout if you see anything"
 [[talk]]
 id = "warn"
 who = "bo"
-text = "Two Pirates! straight ahead. Get everybody inside, and keep them off us!"
+text = "Two pirates! Straight ahead. Get everybody inside, and keep them off us!"
 
 [[talk.option]]
 text = "We are on it"
@@ -132,7 +132,7 @@ do = [
 [[rule]]
 stage = ["dig", "fight"]
 when = ["leaving"]
-do = [{ fail = "You left the Deep Pockets to the raiders, so there is no pay." }]
+do = [{ fail = "You left the Deep Pockets to the raiders." }]
 
 [[rule]]
 stage = ["dig", "fight"]
@@ -142,7 +142,7 @@ do = [{ fail = "The Deep Pockets is lost, and the claim with her." }]
 [[rule]]
 stage = ["dig", "fight", "load"]
 when = [{ attacked = "rig" }]
-do = [{ fail = "You turned on the Deep Pockets. The guild does not pay for that" }]
+do = [{ fail = "You turned on the Deep Pockets." }]
 
 [[rule]]
 stage = ["fight"]
@@ -162,7 +162,7 @@ when = [
   "leaving",
   { not = { ore = { of = "metal", t = 12 } } },
 ]
-do = [{ fail = "The raiders are beaten, but you left with less than 12 tonnes, so there is no pay." }]
+do = [{ fail = "The raiders are beaten, but you left with less than 12 tonnes." }]
 
 [[rule]]
 stage = ["load"]

@@ -257,7 +257,13 @@ const BUILD: f32 = 0.3;
 const TASK: &str = "task";
 /// Before the names of things out there.
 const TAG: &str = "@";
+/// How large the names of what is out there are.
+const TAG_SIZE: f32 = 19.;
 const LEAVE: f32 = 0.15;
+/// Whether a line is something that somebody says, below the middle.
+fn spoken(r: &Run) -> bool {
+    r.style == 1 && r.row > 41
+}
 const FORGET: f32 = 0.45;
 /// How much of a block is there, from 0 to 1. They start at the upper left.
 fn block(age: f32, along: f32) -> f32 {
@@ -632,7 +638,7 @@ impl Painter {
         if !crate::styles::styled() {
             // The letters come from display.wgsl. This is what does not fit their grid.
             if yard || overlay {
-                self.tags(&mut c, &hud.tags, cell, pitch, dt, u);
+                self.tags(&mut c, &hud.tags, Vec::new(), cell, pitch, dt, u);
             }
             if overlay && !yard && words[256] != 0 {
                 // Below the last line of text there.
@@ -677,7 +683,7 @@ impl Painter {
             return c;
         }
         if yard {
-            self.tags(&mut c, &hud.tags, cell, pitch, dt, u);
+            self.tags(&mut c, &hud.tags, Vec::new(), cell, pitch, dt, u);
             self.yard(&mut c, &all, u, cell, pitch);
             return c;
         }
@@ -695,8 +701,16 @@ impl Painter {
         // Lists take the place of everything at the upper left.
         let lists = !hud.lists[0].is_empty();
         all.retain(|r| !lists || r.col > 3 || r.row >= 45);
-        // What moves goes below what does not.
-        self.tags(&mut c, &hud.tags, cell, pitch, dt, u);
+        // What moves goes below what does not, and names keep clear of the lines in the middle.
+        let mut lines = Vec::new();
+        for r in all.iter().filter(|r| (3..=41).contains(&r.row)) {
+            if (r.col as f32 + r.text.len() as f32 * 0.5 - 50.).abs() <= 1. {
+                let wide = self.fonts.width(Face::Text, r.text.trim(), 21. * u) + 26. * u;
+                let mid = (r.row as f32 + 0.5) * pitch;
+                lines.push(Box2 { x: (w - wide) * 0.5, y: mid - 15. * u, w: wide, h: 30. * u });
+            }
+        }
+        self.tags(&mut c, &hud.tags, lines, cell, pitch, dt, u);
         self.lists(&mut c, hud, u);
         let figure = aim && !covered && !lists;
         let show = self.vitals.show;
@@ -724,6 +738,8 @@ impl Painter {
             } else if to >= 97 {
                 self.come(&mut c, r, [w - 30. * u, y], Align::Right, dt, u);
             } else if ((from + to) as f32 * 0.5 - 50.).abs() <= 1. || r.row > 41 || r.row < 3 {
+                // What somebody says stays in the middle however long it is.
+                let (from, to) = if spoken(r) { (50, 50) } else { (from, to) };
                 let x = if from < 20 { 30. * u } else if to > 80 { w - 30. * u } else { w * 0.5 };
                 let al = if from < 20 { Align::Left } else if to > 80 { Align::Right } else { Align::Middle };
                 // What somebody says has a way of its own to come up.
@@ -732,7 +748,7 @@ impl Painter {
                     _ => self.come(&mut c, r, [x, y], al, dt, u),
                 }
             } else {
-                self.tag(&mut c, r, (from + to) as f32 * 0.5 * cell, y, u);
+                self.tag(&mut c, r, (from + to) as f32 * 0.5 * cell, y, 0., u);
             }
         }
         if walking {
@@ -763,8 +779,8 @@ impl Painter {
         if !covered && hud.lists[1].is_empty() {
             self.purse(&mut c, &hud.purse, u);
         }
-        if let Some(row) = hud.caller.filter(|_| s.crew.suited || s.synth()) {
-            self.caller(&mut c, s, [w * 0.5 - 300. * u, row as f32 * pitch], u);
+        if let Some((row, aside)) = hud.caller.filter(|_| s.crew.suited || s.synth()) {
+            self.caller(&mut c, s, [w * 0.5 - aside * u, row as f32 * pitch], u);
         }
         if aim {
             self.works(&mut c, hud, dt, u);
@@ -853,12 +869,34 @@ impl Painter {
             }
         }
     }
-    fn tags(&mut self, c: &mut Canvas, tags: &[Tag], cell: f32, pitch: f32, dt: Option<f32>, u: f32) {
+    /// Names and readouts that hang on something in view, clear of what is `taken` already.
+    fn tags(&mut self, c: &mut Canvas, tags: &[Tag], mut taken: Vec<Box2>, cell: f32, pitch: f32, dt: Option<f32>, u: f32) {
         c.loose = true;
         let name = |t: &Tag| format!("{TAG}{}", Self::name(&t.text));
         let now: Vec<String> = tags.iter().map(name).collect();
         self.ages.retain(|a| !a.0.starts_with(TAG) || now.contains(&a.0));
+        // Names of what is close together stand on top of each other. The highest are drawn
+        // first, or their lines would go over the ones below.
+        let mut order: Vec<(usize, f32)> = Vec::new();
         for (k, t) in tags.iter().enumerate() {
+            let mut up = 0.;
+            if matches!(t.kind, Kind::Pointer) {
+                let (b, ..) = self.tag_box(c, &t.text, t.at.x * cell, t.at.y * pitch, u);
+                let gap = 4. * u;
+                let over = |up: f32, o: &&Box2| {
+                    let y = b.y - up;
+                    b.x < o.x + o.w + gap && o.x < b.x + b.w + gap && y < o.y + o.h + gap && o.y < y + b.h + gap
+                };
+                while let Some(o) = taken.iter().find(|o| over(up, o)) {
+                    up = b.y + b.h + gap * 1.1 - o.y;
+                }
+                taken.push(Box2 { y: b.y - up, ..b });
+            }
+            order.push((k, up));
+        }
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (k, up) in order {
+            let t = &tags[k];
             let r = Run { row: 0, col: 0, style: t.style, text: t.text.clone() };
             let (x, y) = (t.at.x * cell, t.at.y * pitch);
             match t.kind {
@@ -867,7 +905,7 @@ impl Painter {
                     // Several may have the same name.
                     let first = !now[..k].contains(&now[k]);
                     self.since(now[k].clone(), if first { dt } else { Some(0.) });
-                    self.tag(c, &r, x, y, u);
+                    self.tag(c, &r, x, y, up, u);
                     (self.moment, self.dotted) = (None, false);
                 }
                 Kind::Glass(side, k) => self.glass(c, &r, [x, y], side, None, k * u),
@@ -1103,7 +1141,7 @@ impl Painter {
     fn plate(&mut self, c: &mut Canvas, r: &Run, x: f32, mid: f32, al: Align, u: f32) {
         let parts = pieces(r);
         // Many keys in a row are a legend, which is set small and quiet.
-        let long = r.text.len() > 60;
+        let long = r.text.len() > 60 && !spoken(r);
         let px = if long { 16. } else { 19. } * u;
         let (pad, gap) = (13. * u, if long { 12. } else { 10. } * u);
         // A key starts a piece of its own, or a longer one.
@@ -1191,30 +1229,37 @@ impl Painter {
         }
         c.text(&mut self.fonts, Face::Text, value, px, left + ahead + 10. * u, mid, Align::Left, ink);
     }
-    /// The name of something out there, over a pointer to it.
-    fn tag(&mut self, c: &mut Canvas, r: &Run, x: f32, mid: f32, u: f32) {
-        let t = theme();
-        let text = r.text.trim();
+    /// Where such a name goes: its plate, the middle of it, how wide the distance is, and
+    /// both parts of the text.
+    fn tag_box(&mut self, c: &Canvas, text: &str, x: f32, mid: f32, u: f32) -> (Box2, f32, f32, String, String) {
+        let text = text.trim();
         // The distance goes in a color of its own.
         let split = text.len() > 2 && text.ends_with(" M");
         let (name, far) = match text[..text.len() - if split { 2 } else { 0 }].rsplit_once(' ') {
-            Some((n, d)) if split => (n.trim(), format!("{d} m")),
-            _ => (text, String::new()),
+            Some((n, d)) if split => (n.trim().to_owned(), format!("{d} m")),
+            _ => (text.to_owned(), String::new()),
         };
-        let px = 19. * u;
-        let (a, b) = (self.fonts.width(Face::Text, name, px), self.fonts.width(Face::Text, &far, px));
+        let px = TAG_SIZE * u;
+        let (a, b) = (self.fonts.width(Face::Text, &name, px), self.fonts.width(Face::Text, &far, px));
         let gap = if far.is_empty() { 0. } else { 14. * u };
         let wide = a + b + gap + 24. * u;
         let x = x.clamp(wide * 0.5 + 8. * u, c.w - wide * 0.5 - 8. * u);
-        let y = mid - 16. * u;
-        let plate = Box2 { x: c.snap(x - wide * 0.5), y: c.snap(y - 14. * u), w: wide, h: 28. * u };
+        (Box2 { x: x - wide * 0.5, y: mid - 30. * u, w: wide, h: 28. * u }, x, b, name, far)
+    }
+    /// The name of something out there, over a pointer to it, and as far above as it takes
+    /// to stay clear of other names.
+    fn tag(&mut self, c: &mut Canvas, r: &Run, x: f32, mid: f32, up: f32, u: f32) {
+        let t = theme();
+        let (plate, x, b, name, far) = self.tag_box(c, &r.text, x, mid, u);
+        let (px, wide) = (TAG_SIZE * u, plate.w);
+        let plate = Box2 { x: c.snap(plate.x), y: c.snap(plate.y - up), ..plate };
         let line = t.on;
         c.line([x, plate.y + plate.h], [x, mid + 14. * u], 2. * u, line);
         c.arc([x, mid + 16. * u], 0.1, 7. * u, 0., 1., line);
         let ink = self.back(c, plate, if r.style == 2 { 2 } else { 1 }, u);
         let m = plate.y + plate.h * 0.5;
         let whole = name.len() + far.len();
-        let part = self.typed(name, 0, whole);
+        let part = self.typed(&name, 0, whole);
         c.text(&mut self.fonts, Face::Text, part, px, plate.x + 12. * u, m, Align::Left, ink);
         let quiet = if r.style == 2 { ink } else { t.soft };
         let part = self.typed(&far, name.len(), whole);

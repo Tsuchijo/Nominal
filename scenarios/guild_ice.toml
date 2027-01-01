@@ -68,7 +68,7 @@ do = [{ stage = "home" }]
 [[rule]]
 stage = ["cut"]
 when = ["leaving"]
-do = [{ fail = "You left the comet without 3 tonnes in one block, so there is no pay and no party." }]
+do = [{ fail = "You left the comet without 3 tonnes in one block, so there is no party." }]
 
 [[rule]]
 when = [
@@ -88,4 +88,4 @@ when = [
   { after = 20 },
   { not = { piece = { of = "ice", t = 3 } } },
 ]
-do = [{ fail = "The block did not arrive in one piece, so there is no pay." }]
+do = [{ fail = "The block did not arrive in one piece." }]

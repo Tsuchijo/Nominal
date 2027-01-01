@@ -91,7 +91,7 @@ task = "The convoy is safe."
 [[talk]]
 id = "plea"
 who = "oda"
-text = "Freighter Long Haul to any armed ship. There are raiders on our tail, we need any backup from friendly ships immediately!."
+text = "Freighter Long Haul to any armed ship. There are raiders on our tail, we need any backup from friendly ships immediately!"
 
 [[talk.option]]
 text = "Hold on. We are on our way"

@@ -94,7 +94,7 @@ do = [
 [[rule]]
 stage = ["fill", "over"]
 when = [{ attacked = "barge" }]
-do = [{ fail = "You turned on the Long Thaw. The guild does not pay for that" }]
+do = [{ fail = "You turned on the Long Thaw." }]
 
 [[rule]]
 stage = ["fill"]
