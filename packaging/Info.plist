@@ -24,6 +24,8 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Nominal uses your local network to find and play against a friend.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Nominal lets you talk to your friend while you play together. Nothing is kept.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>LSAppNapIsDisabled</key>

@@ -20,6 +20,7 @@ mod diagnostics;
 mod graffiti;
 mod heavens;
 mod hud;
+mod mic;
 mod mixer;
 mod placeholder;
 mod portrait;
@@ -47,6 +48,10 @@ struct Game {
     overlay: bool,
     /// Whether the visor points out leaks.
     leak_vision: bool,
+    /// How far the mouth of the friend is open, while they talk to this player.
+    spoken: Option<f32>,
+    /// Who of the crew talks right now, and over what.
+    voices: Vec<(u32, String)>,
     /// Present while the shipyard is open. `sim` then holds the preview.
     yard: Option<Editor>,
     /// The next preview, while another thread is at work on it.
@@ -698,6 +703,7 @@ impl Game {
             g.says = says;
             let open = match () {
                 _ if limp => 0.12,
+                _ if f.is_none() && s.mate.as_ref().is_some_and(|f| f.id == m.id) && self.spoken.is_some() => self.spoken.unwrap_or(0.),
                 _ if says.is_some() && g.since < 3.5 => figure::speak(g.time),
                 _ if mood < 0. => 0.7,
                 _ if mood > 0. => 0.25,
@@ -2124,6 +2130,8 @@ fn setup(win: Option<Arc<Window>>, width: Option<u32>, sheet: u32, sim: Sim) -> 
         sim,
         overlay: true,
         leak_vision: true,
+        spoken: None,
+        voices: Vec::new(),
         beyond: Default::default(),
         yard: None,
         build: None,

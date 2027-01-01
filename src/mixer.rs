@@ -26,7 +26,21 @@ pub struct Tone {
     pub high: [f32; 2],
     pub rate: f32,
 }
+/// How whoever talks gets to the ear: from their mouth, out of the loudspeakers of the
+/// ship, and over a radio.
+#[derive(Clone, Copy, Debug)]
+pub struct Talk {
+    pub near: Tone,
+    pub deck: Tone,
+    pub radio: f32,
+}
 pub enum Order {
+    /// More of what somebody says, as many samples a second as voice.rs has.
+    Say(Vec<f32>),
+    /// How it sounds from now on.
+    Tune(Talk),
+    /// Nothing more comes of it, with static if it was over the air.
+    Cut(bool),
     /// Once, after so many seconds.
     Play(Arc<Clip>, Tone, f32),
     /// Over and over for as long as this keeps coming. The number tells them apart.
@@ -69,7 +83,155 @@ impl Voice {
         b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)))
     }
 }
+/// Seconds that are kept in hand against a bad connection, and the most there may be.
+const AHEAD: f32 = 0.08;
+const BEHIND: f32 = 0.45;
+/// Seconds that a radio hisses after the last word, and that static lasts and fades.
+const SQUELCH: f32 = 0.07;
+const STATIC: (f32, f32) = (1.1, 0.7);
+/// Keeps what is between two pitches, in hertz.
+#[derive(Default)]
+struct Band {
+    low: [f32; 2],
+    high: [f32; 2],
+}
+impl Band {
+    fn pass(&mut self, x: f32, (from, to): (f32, f32), dt: f32) -> f32 {
+        let share = |f: f32| 1. - (-std::f32::consts::TAU * f * dt).exp();
+        let (a, b) = (share(from), share(to));
+        let mut x = x;
+        for l in &mut self.low {
+            *l += (x - *l) * a;
+            x -= *l;
+        }
+        for h in &mut self.high {
+            *h += (x - *h) * b;
+            x = *h;
+        }
+        x
+    }
+}
+/// Somebody who talks.
+struct Talker {
+    queue: std::collections::VecDeque<f32>,
+    /// Between the second and the third of them.
+    at: f32,
+    /// Seconds since more came in, and whether any of it plays.
+    idle: f32,
+    plays: bool,
+    talk: Talk,
+    goal: Talk,
+    memory: [f32; 2],
+    bands: [Band; 3],
+    /// What the walls send back of the loudspeakers.
+    echo: Vec<f32>,
+    tick: usize,
+    squelch: f32,
+    rush: f32,
+    crackle: f32,
+    dice: u32,
+}
+impl Talker {
+    fn new() -> Self {
+        let none = Tone { low: [0.; 2], high: [0.; 2], rate: 1. };
+        let talk = Talk { near: none, deck: none, radio: 0. };
+        Self {
+            queue: Default::default(),
+            at: 0.,
+            idle: 0.,
+            plays: false,
+            talk,
+            goal: talk,
+            memory: [0.; 2],
+            bands: Default::default(),
+            echo: vec![0.; 4096],
+            tick: 0,
+            squelch: 0.,
+            rush: 0.,
+            crackle: 1.,
+            dice: 0x1234_5679,
+        }
+    }
+    fn noise(&mut self) -> f32 {
+        self.dice ^= self.dice << 13;
+        self.dice ^= self.dice >> 17;
+        self.dice ^= self.dice << 5;
+        self.dice as f32 / u32::MAX as f32 * 2. - 1.
+    }
+    /// The next of what they say, or None while they are silent.
+    fn next(&mut self, dt: f32) -> Option<f32> {
+        let rate = nominal::voice::RATE as f32;
+        self.idle += dt;
+        let have = self.queue.len() as f32 / rate;
+        if !self.plays {
+            // The end of something short comes without waiting for more.
+            self.plays = self.queue.len() > 3 && (have >= AHEAD || self.idle > AHEAD);
+        }
+        if !self.plays {
+            return None;
+        }
+        if self.queue.len() < 4 {
+            (self.plays, self.squelch) = (false, SQUELCH);
+            self.queue.clear();
+            return None;
+        }
+        let q = &self.queue;
+        let (a, b, c, d, t) = (q[0], q[1], q[2], q[3], self.at);
+        let x = b + 0.5 * t * (c - a + t * (2. * a - 5. * b + 4. * c - d + t * (3. * (b - c) + d - a)));
+        self.at += rate * dt;
+        while self.at >= 1. {
+            self.at -= 1.;
+            self.queue.pop_front();
+        }
+        Some(x)
+    }
+    fn add(&mut self, f: &mut [f32], dt: f32, ease: f32, split: f32) {
+        if self.queue.is_empty() && !self.plays && self.squelch <= 0. && self.rush <= 0. {
+            return;
+        }
+        let said = self.next(dt);
+        let (now, goal) = (&mut self.talk, &self.goal);
+        for (n, g) in [(&mut now.near, &goal.near), (&mut now.deck, &goal.deck)] {
+            for k in 0..2 {
+                n.low[k] += (g.low[k] - n.low[k]) * ease;
+                n.high[k] += (g.high[k] - n.high[k]) * ease;
+            }
+        }
+        now.radio += (goal.radio - now.radio) * ease;
+        let talk = self.talk;
+        let x = said.unwrap_or(0.);
+        self.memory[0] += (x - self.memory[0]) * split;
+        self.memory[1] += (self.memory[0] - self.memory[1]) * split;
+        let low = self.memory[1];
+        let deck = (self.bands[0].pass(x, (320., 4200.), dt) * 2.6).tanh() * 0.5;
+        let back = self.echo[(self.tick + self.echo.len() - (0.055 / dt).min(4000.) as usize) % self.echo.len()];
+        let deck = deck + back * 0.3;
+        let n = self.echo.len();
+        self.echo[self.tick % n] = deck;
+        self.tick = self.tick.wrapping_add(1);
+        self.squelch -= dt;
+        let hiss = if said.is_some() { 0.012 } else if self.squelch > 0. { 0.09 } else { 0. };
+        let hiss = self.noise() * hiss;
+        let mut radio = (self.bands[1].pass(x, (420., 2900.), dt) * 3.2).tanh() * 0.5 + hiss;
+        let mut burst = 0.;
+        if self.rush > 0. {
+            self.rush -= dt;
+            // It comes and goes in crackles.
+            if self.noise() > 1. - 60. * dt {
+                self.crackle = 0.25 + 0.75 * self.noise().abs();
+            }
+            let n = self.noise() * self.crackle;
+            burst = self.bands[2].pass(n, (500., 5200.), dt) * 1.1 * (self.rush / STATIC.1).min(1.);
+        }
+        radio += burst;
+        for k in 0..2.min(f.len()) {
+            f[k] += low * talk.near.low[k] + (x - low) * talk.near.high[k];
+            f[k] += (deck + burst) * (0.35 * talk.deck.low[k] + 0.65 * talk.deck.high[k]) + radio * talk.radio;
+        }
+    }
+}
 pub struct Mixer {
+    talker: Talker,
     orders: Receiver<Order>,
     voices: Vec<Voice>,
     rate: f32,
@@ -78,7 +240,7 @@ pub struct Mixer {
 impl Mixer {
     pub fn new(rate: f32) -> (Sender<Order>, Self) {
         let (send, orders) = channel();
-        (send, Self { orders, voices: Vec::with_capacity(MOST + 1), rate, limit: 1. })
+        (send, Self { talker: Talker::new(), orders, voices: Vec::with_capacity(MOST + 1), rate, limit: 1. })
     }
     fn obey(&mut self, o: Order) {
         let quiet = |t: Tone| Tone { low: [0.; 2], high: [0.; 2], ..t };
@@ -100,7 +262,29 @@ impl Mixer {
                     self.voices.push(v);
                 }
             },
-            Order::Hush => self.voices.clear(),
+            Order::Hush => {
+                self.voices.clear();
+                self.talker = Talker::new();
+            }
+            Order::Say(more) => {
+                let t = &mut self.talker;
+                t.queue.extend(more);
+                t.idle = 0.;
+                // After a stall all of it comes at once.
+                let rate = nominal::voice::RATE as f32;
+                if t.queue.len() as f32 > BEHIND * rate {
+                    t.queue.drain(..t.queue.len() - (AHEAD * rate) as usize);
+                }
+            }
+            Order::Tune(talk) => self.talker.goal = talk,
+            Order::Cut(on_air) => {
+                let t = &mut self.talker;
+                t.queue.clear();
+                t.plays = false;
+                if on_air {
+                    t.rush = STATIC.0 + STATIC.1;
+                }
+            }
         }
         if self.voices.len() > MOST {
             let faint = (0..self.voices.len()).min_by(|a, b| self.voices[*a].strength().total_cmp(&self.voices[*b].strength()));
@@ -156,6 +340,9 @@ impl Mixer {
             }
         }
         self.voices.retain(|v| v.left > 0.);
+        for f in out.chunks_exact_mut(channels) {
+            self.talker.add(f, dt, ease, split);
+        }
         // Many things at once would be more than a loudspeaker can do.
         for f in out.chunks_exact_mut(channels) {
             let top = f.iter().fold(0f32, |a, x| a.max(x.abs()));

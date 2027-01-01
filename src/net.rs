@@ -146,6 +146,8 @@ pub struct Net {
     ready: [Option<String>; 2],
     shift: Option<Match>,
     events: Vec<Event>,
+    /// What the other side has said since it was last asked for.
+    said: VecDeque<Vec<f32>>,
     /// Address typed so far while looking for a host.
     pub address: String,
     note: String,
@@ -166,6 +168,7 @@ impl Net {
             ready: [None, None],
             shift: None,
             events: Vec::new(),
+            said: VecDeque::new(),
             address: String::new(),
             note: String::new(),
         }
@@ -317,6 +320,17 @@ impl Net {
         if let Stage::Linked(w) = &self.stage {
             w.send(kind, body);
         }
+    }
+    /// Send some of what this side says, and take what has come in from the other.
+    pub fn say(&self, packet: &[u8]) {
+        if self.playing() {
+            let mut out = vec![self.round];
+            out.extend(packet);
+            self.send(Kind::Voice, &out);
+        }
+    }
+    pub fn said(&mut self) -> impl Iterator<Item = Vec<f32>> + '_ {
+        self.said.drain(..)
     }
     /// Say that this side is ready, with the ship it has, or take that back.
     pub fn set_ready(&mut self, design: Option<&Design>) {
@@ -532,6 +546,13 @@ impl Net {
                 let m = self.shift.as_mut()?;
                 let (&used, body) = body.split_first()?;
                 m.turns.push_back((used, Frame::decode(body)?));
+            }
+            Kind::Voice => {
+                // Nobody has listened for a while.
+                if self.said.len() > 50 {
+                    self.said.pop_front();
+                }
+                self.said.push_back(crate::voice::unpack(body)?);
             }
             Kind::Check => {
                 let m = self.shift.as_mut()?;

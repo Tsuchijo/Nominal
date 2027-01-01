@@ -342,6 +342,8 @@ pub struct Ship {
     pub tiles: Vec<u16>,
     /// Emergency light of each tile that has one: its place in `tiles` and a cell.
     pub beacons: Vec<(usize, IVec3)>,
+    /// The loudspeaker beside each of them: a cell of it, and what that is made of.
+    pub speakers: Vec<(IVec3, u8)>,
     /// The grilles under the air pipes, by pod and the middle of each.
     pub vents: Vec<(usize, IVec3)>,
     /// The camera in each room, for the sensor station.
@@ -731,6 +733,7 @@ impl Ship {
         Self {
             tiles: Vec::new(),
             beacons: Vec::new(),
+            speakers: Vec::new(),
             vents: Vec::new(),
             eyes: Vec::new(),
             seams,

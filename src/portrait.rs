@@ -14,6 +14,10 @@ use std::sync::OnceLock;
 const WIDE: usize = 76;
 const TALL: usize = 88;
 pub const STEP: f32 = 2.;
+/// Seconds that somebody takes to say something aloud.
+pub fn aloud(text: &str) -> f32 {
+    (text.len() as f32 / 17.).max(1.5)
+}
 pub const SIZE: [f32; 2] = [WIDE as f32 * STEP, TALL as f32 * STEP];
 /// Cells between two of them, and how high the middle is above the eyes.
 const CELLS: f32 = 0.235;
@@ -61,6 +65,8 @@ pub struct Face {
     pub mood: f32,
     /// How much of the picture is there, from the bottom. None while it only rings.
     pub shown: Option<f32>,
+    /// How bright all of it is.
+    pub power: f32,
 }
 fn noise(a: u32, b: u32) -> f32 {
     let mut x = a.wrapping_mul(0x9e37_79b1) ^ b.wrapping_mul(0x85eb_ca77);
@@ -370,7 +376,7 @@ impl Face {
         for y in 0..TALL {
             let high = 1. - (y as f32 + 0.5) / TALL as f32;
             // It fades out at the bottom, where the light comes from.
-            let mut power = flicker * ease(0., 0.2, high);
+            let mut power = self.power * flicker * ease(0., 0.2, high);
             power *= 1. + 0.3 * (1. - (high - band).abs() / 0.06).max(0.);
             let edge = self.shown.map_or(0., |s| s * 1.1 - high);
             if self.shown.is_some() && edge < 0. {

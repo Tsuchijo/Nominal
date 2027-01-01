@@ -940,7 +940,7 @@ impl Painter {
         c.rect(Box2 { x, y, w: 4. * u, h }, 0., ON);
         // Whoever it is, with their mouth moving for as long as they speak. On the glass, which
         // costs more to draw again, they only move meanwhile.
-        let long = (text.len() as f32 / 17.).max(1.5);
+        let long = portrait::aloud(&text);
         let said = call.map_or(0., |c| c.said);
         let face = portrait::Face {
             look: Look::npc(Some(who), 0, 0),
@@ -948,6 +948,7 @@ impl Painter {
             open: if said > 0. && said < long { figure::speak(said) } else { 0. },
             mood: if s.pleading() { -0.6 } else { 0. },
             shown: taken.map(|t| t / 0.7),
+            power: 1.,
         };
         let at = [x + 14. * u, y + 12. * u];
         let b = Box2 { x: at[0], y: at[1], w: wide, h: high };

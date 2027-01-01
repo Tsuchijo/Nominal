@@ -70,6 +70,8 @@ pub struct Hud {
     /// The line that is still being said, and how many of its letters are there. It is as wide
     /// as all of it from the beginning, so that it stays in its place.
     pub said: Option<(usize, usize)>,
+    /// Somebody is on the radio, and the line that what they say ends above.
+    pub caller: Option<usize>,
 }
 impl Hud {
     fn new() -> Self {
@@ -83,6 +85,7 @@ impl Hud {
             graph: None,
             aim: None,
             said: None,
+            caller: None,
         }
     }
     /// All text on the grids, and pictures.
@@ -95,6 +98,16 @@ impl Hud {
         }
         for (k, c) in text.bytes().take(100 - x).enumerate() {
             self.grid[256 + y * 100 + x + k] = c as u32 + color * 256;
+        }
+    }
+    /// Who talks right now, at the lower right.
+    pub fn voices(&mut self, all: &[(u32, String)]) {
+        if self.pause.is_some() {
+            return;
+        }
+        for (k, (style, text)) in all.iter().enumerate() {
+            let text = format!(" {text} ");
+            self.line(98 - text.len(), 50 - 2 * k, *style, &text);
         }
     }
     fn bar(&mut self, name: impl Into<String>, done: f32, left: Option<f32>) {
@@ -253,6 +266,8 @@ pub const KEYS: [Keys; 3] = [
         ("O", "THIRD PERSON"),
         ("U", "FREE CAMERA"),
         ("P", "PICTURE"),
+        ("HOLD Y", "TALK TO CREW"),
+        ("M", "MICROPHONE"),
     ]),
 ];
 fn pause(h: &mut Hud, s: &Sim, notes: &[(u32, String)]) {
@@ -2180,15 +2195,16 @@ fn radio(h: &mut Hud, s: &Sim) -> bool {
     if s.help || s.paused || s.trip().is_some() || s.mode == Mode::Console(Role::Nav) {
         return false;
     }
+    // The screens of a desk have more along their lower edge.
+    let low = if s.on_screens() { 40 } else { 46 };
+    h.caller = s.caller().filter(|_| s.chatting().is_none()).map(|_| low);
     let Some((who, (text, _))) = s.caller().zip(s.heard()) else { return false };
     let mut all = vec![(3, format!("RADIO   /   {who}"))];
     all.extend(wrap(text, 48).into_iter().map(|l| (1, l)));
     // Above whatever is said face to face, and otherwise above the keys.
     let end = match s.chatting() {
         Some((_, text, answers)) => 48usize.saturating_sub(2 * (1 + wrap(text, 60).len() + answers.len())),
-        // The screens of a desk have more along their lower edge.
-        None if s.on_screens() => 40,
-        None => 46,
+        None => low,
     };
     let top = end.saturating_sub(2 * all.len());
     // They fill up letter by letter.

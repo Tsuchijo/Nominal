@@ -753,7 +753,7 @@ pub fn assemble(design: &Design) -> Built {
             pods[i].mount.feed = (*c, *c);
         }
     }
-    let mut beacons = Vec::new();
+    let (mut beacons, mut speakers) = (Vec::new(), Vec::new());
     for part in &design.parts {
         let own: Vec<IVec3> = part.tiles().map(|t| t + shift).collect();
         let own = &own[..part.module.enclosed().len()];
@@ -762,7 +762,10 @@ pub fn assemble(design: &Design) -> Built {
         }
         for t in own {
             let tile = (t.x + GRID.x * (t.y + GRID.y * t.z)) as usize;
-            beacons.extend(beacon(&mut v, *t, &places, &vents).map(|c| (tile, c)));
+            if let Some((c, speaker)) = beacon(&mut v, *t, &places, &vents) {
+                beacons.push((tile, c));
+                speakers.push(speaker);
+            }
         }
     }
     // Whatever came later may have knocked a camera off its corner.
@@ -827,6 +830,7 @@ pub fn assemble(design: &Design) -> Built {
     let mut ship = Ship::wire(pods, circuits, seams, anchor);
     ship.tiles = tiles;
     ship.beacons = beacons;
+    ship.speakers = speakers;
     ship.vents = vents;
     ship.eyes = eyes;
     for p in &mut ship.pods {
@@ -1145,13 +1149,14 @@ fn lead(
     }
     Vec::new()
 }
-/// An emergency light on the ceiling, or else high up on a wall.
+/// An emergency light on the ceiling, or else high up on a wall, and the loudspeaker of the
+/// ship next to it. Where there is no room for one it is inside the light.
 fn beacon(
     v: &mut Volume,
     tile: IVec3,
     places: &[(Slot, Option<usize>)],
     vents: &[(usize, IVec3)],
-) -> Option<IVec3> {
+) -> Option<(IVec3, (IVec3, u8))> {
     let c = middle(tile);
     let top = near(0)
         .into_iter()
@@ -1174,7 +1179,29 @@ fn beacon(
             v.set(face + across(out, n, a, b), crate::beacon::LAMP);
         }
     }
-    Some(face)
+    // A dark box with slots, as wide as the light and twice as long.
+    let places = [(1, 0), (-1, 0), (0, 1), (0, -1)].map(|(x, y)| {
+        let cells = (2..=7).flat_map(move |far| (-1..=1).map(move |side| (far, side)));
+        cells.map(move |(far, side)| (far, side, x * far + y * side, y * far + x * side)).collect::<Vec<_>>()
+    });
+    let free = |all: &&Vec<(i32, i32, i32, i32)>| {
+        all.iter().all(|(.., a, b)| {
+            let q = face + across(out, 0, *a, *b);
+            let vent = vents.iter().any(|(_, p)| (*p - q).abs().max_element() < 5);
+            !vent && matches!(v.get(q - out), 1..=4) && (0..8).all(|n| v.get(q + out * n) == 0)
+        })
+    };
+    let Some(all) = places.iter().find(free) else {
+        return Some((face, (face, crate::beacon::LAMP)));
+    };
+    for (far, side, a, b) in all {
+        v.set(face + across(out, 0, *a, *b), crate::beacon::GRILLE);
+        if *side != 0 || far % 2 == 1 {
+            v.set(face + across(out, 1, *a, *b), crate::beacon::GRILLE);
+        }
+    }
+    let (.., a, b) = all[7];
+    Some((face, (face + across(out, 0, a, b), crate::beacon::GRILLE)))
 }
 /// Half the width of a loading port.
 const PORT: i32 = 5;

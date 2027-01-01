@@ -426,6 +426,7 @@ pub mod torpedo;
 pub mod track;
 pub mod tune;
 pub mod visor;
+pub mod voice;
 pub mod wardrobe;
 pub mod watch;
 pub mod weld;

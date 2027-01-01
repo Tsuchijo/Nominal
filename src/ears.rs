@@ -5,7 +5,7 @@
 //! No sound comes through a vacuum. What there is comes through the air of the rooms, through
 //! the metal of whatever somebody touches, or as a wave of gas from an explosion or a leak.
 use crate::{
-    mixer::{Order, Speaker, Tone},
+    mixer::{Order, Speaker, Talk, Tone},
     sounds::{self, By, Def, Store},
 };
 use glam::{Quat, Vec3};
@@ -65,6 +65,14 @@ const SELDOM: f32 = 4.;
 /// Cells that somebody goes with each step, at a walk and at a run, and what counts as one.
 const STRIDE: (f32, f32) = (15., 22.);
 const RUNS: f32 = 60.;
+/// Metres at which a loudspeaker of the ship has fallen to half, and somebody who talks.
+const SPEAKER: f32 = 9.;
+const TALKER: f32 = 4.;
+/// What a helmet leaves of whoever talks inside it, and how loud a radio is at the ear.
+const INSIDE: (f32, f32) = (0.6, 0.3);
+const RADIO: f32 = 0.75;
+/// Seconds after the last of it that somebody still counts as talking.
+const PAUSE: f32 = 0.4;
 /// Somewhere that a sound comes from.
 #[derive(Clone, Copy)]
 struct Spot {
@@ -94,6 +102,9 @@ struct Ear {
     /// How deaf they are after a blast, and whether they are out cold.
     dazed: f32,
     out: bool,
+    /// What the loudspeakers of the ship would get to them: lows, highs, and how far to the
+    /// right. None without any, such as at a station.
+    speakers: Option<(f32, f32, f32)>,
 }
 /// How a sound gets to the ear: lows, highs, how far to the right, and how late.
 #[derive(Clone, Copy, Default)]
@@ -214,6 +225,11 @@ pub struct Ears {
     creak: f32,
     spark: f32,
     tired: f32,
+    /// When the friend was last heard talking, whether that was over the air, and whether
+    /// they were alive.
+    talked: f32,
+    on_air: bool,
+    alive: bool,
     /// Print what is heard, and the loops that were in the last picture.
     log: bool,
     held: HashSet<u64>,
@@ -250,6 +266,7 @@ impl Ears {
                 joined: Vec::new(),
                 dazed: 0.,
                 out: false,
+                speakers: None,
             },
             deck: None,
             me: None,
@@ -260,6 +277,9 @@ impl Ears {
             creak: 20.,
             spark: 3.,
             tired: 0.,
+            talked: -10.,
+            on_air: false,
+            alive: true,
             log: std::env::var_os("NOMINAL_SOUND_LOG").is_some(),
             held: HashSet::new(),
         }
@@ -303,6 +323,11 @@ impl Ears {
             self.seen = newest(s);
         }
         self.clock = s.timer;
+        if s.mate.is_some() {
+            // They go on talking over a menu.
+            self.listen(s);
+            self.friend(s);
+        }
         if s.paused || s.help {
             return;
         }
@@ -340,7 +365,122 @@ impl Ears {
             joined: s.joined(),
             dazed: (crew.health.daze * 1.2 - 0.1).clamp(0., 1.),
             out: crew.health.out() || crew.lost,
+            speakers: None,
         };
+        self.ear.speakers = self.loudspeakers(s);
+    }
+    /// What comes out of all of them together, which say the same at the same time.
+    fn loudspeakers(&self, s: &Sim) -> Option<(f32, f32, f32)> {
+        if s.ship.speakers.is_empty() {
+            return None;
+        }
+        let (mut low, mut high, mut side) = (0f32, 0f32, 0f32);
+        // Of all those behind walls only the nearest counts, or a big ship would hum with them.
+        let mut behind = (0f32, 0f32);
+        for cell in s.speakers() {
+            let Some((l, h, from)) = self.through_air(s, &self.cell(s, cell), SPEAKER) else { continue };
+            let open = s.ship.tile_pod(cell).is_some_and(|i| self.ear.ways.get(i).is_some_and(|w| w.is_some()));
+            if !open {
+                behind = (behind.0.max(l), behind.1.max(h));
+                continue;
+            }
+            side += (from - self.ear.at).normalize_or_zero().dot(self.ear.right) * l * l;
+            low += l * l;
+            high += h * h;
+        }
+        let side = 0.75 * side / (low + behind.0 * behind.0).max(1e-6);
+        let all = |a: f32, b: f32| (a + b * b).sqrt().min(1.1);
+        Some((all(low, behind.0), all(high, behind.1), side))
+    }
+    /// How loud something gets through the air: lows, highs, and where it seems to come from.
+    fn through_air(&self, s: &Sim, p: &Spot, reach: f32) -> Option<(f32, f32, Vec3)> {
+        let e = &self.ear;
+        let straight = p.at.distance(e.at);
+        let there = if p.own { e.air } else { s.air_near(p.cell, 14.) };
+        if e.air < THIN || there < THIN {
+            return None;
+        }
+        let much = (e.air * there).sqrt().min(1.);
+        let room = s.ship.tile_pod(p.cell);
+        let way = room.and_then(|i| *e.ways.get(i)?);
+        let (far, low, high, from) = match way {
+            _ if p.own => (0.2, 1., 1., p.at),
+            Some(Way { far, door: Some(door) }) => (far + door.distance(p.cell) * CELL, 1., 0.6, s.global(door)),
+            Some(_) => (straight, 1., 1., p.at),
+            None => (straight, WALL.0, WALL.1, p.at),
+        };
+        let g = much / (1. + far / reach);
+        // Highs get lost on the way, and thin air has few of them.
+        let dry = 1. / (1. + far / (reach * 4.));
+        Some((g * low, g * high * dry * much, from))
+    }
+    /// What a helmet, ringing ears and a blackout leave of it.
+    fn dulled(&self, out: (f32, f32), helmet: bool) -> [f32; 2] {
+        let e = &self.ear;
+        let (low, high) = if helmet && e.helmet { HELMET } else { (1., 1.) };
+        let (a, b) = if e.out { (0.2, 0.01) } else { (1., 1.) };
+        [out.0 * low * a * (1. - 0.5 * e.dazed), out.1 * high * b * (1. - 0.9 * e.dazed)]
+    }
+    /// Some of what the friend says, as it comes in.
+    pub fn said(&mut self, samples: Vec<f32>) {
+        // Their last words can arrive after the end of them.
+        if !self.alive {
+            return;
+        }
+        self.talked = self.begun.elapsed().as_secs_f32();
+        self.speaker.give(Order::Say(samples));
+    }
+    /// Whether they talk right now, and if so, whether that is over the air.
+    pub fn talking(&self) -> Option<bool> {
+        (self.begun.elapsed().as_secs_f32() - self.talked < PAUSE).then_some(self.on_air)
+    }
+    /// Whether the two of them need a radio or the loudspeakers.
+    pub fn apart(&self) -> bool {
+        self.on_air
+    }
+    /// How the friend gets to the ear: straight from their mouth in the same room, and
+    /// anywhere else over the radio of a suit or the loudspeakers of the ship.
+    fn friend(&mut self, s: &Sim) {
+        let Some(m) = &s.mate else { return };
+        let died = self.alive && m.crew.lost;
+        self.alive = !m.crew.lost;
+        if died {
+            // Cut off in the middle of a word.
+            let cut = self.on_air && self.now - self.talked < PAUSE + 0.3;
+            self.speaker.give(Order::Cut(cut));
+        }
+        let aboard = m.slot == s.slot;
+        let room = |p| s.ship.tile_pod(p);
+        let air = aboard && self.ear.air >= THIN && s.air_near(m.pos, 0.) >= THIN;
+        let here = air && room(m.pos).is_some() && room(m.pos) == room(s.pos);
+        let quiet = Tone { low: [0.; 2], high: [0.; 2], rate: 1. };
+        let spread = |[low, high]: [f32; 2], side: f32| {
+            let side = side.clamp(-0.9, 0.9);
+            let ears = [(1. - side).sqrt(), (1. + side).sqrt()];
+            Tone { low: ears.map(|e| e * low), high: ears.map(|e| e * high), rate: 1. }
+        };
+        let mut talk = Talk { near: quiet, deck: quiet, radio: 0. };
+        if aboard && !s.crew.lost {
+            if let Some((low, high, from)) = self.through_air(s, &self.cell(s, m.pos), TALKER) {
+                let covered = m.crew.suited && !m.look.is_some_and(|l| l.synth());
+                let (a, b) = if covered { INSIDE } else { (1., 1.) };
+                let side = (from - self.ear.at).normalize_or_zero().dot(self.ear.right) * 0.75;
+                talk.near = spread(self.dulled((low * a, high * b), true), side);
+            }
+        }
+        if !here {
+            match self.ear.speakers {
+                _ if self.ear.radio || s.crew.lost => talk.radio = RADIO * self.dulled((1., 1.), false)[1],
+                Some((low, high, side)) => talk.deck = spread(self.dulled((low, high), true), side),
+                // A station has nothing of the kind, so there it is a small radio in a pocket.
+                None => talk.radio = 0.6 * RADIO * self.dulled((1., 1.), false)[1],
+            }
+        }
+        if s.crew.lost {
+            talk.radio = RADIO;
+        }
+        self.on_air = !here;
+        self.speaker.give(Order::Tune(talk));
     }
     // Places.
     fn here(&self, s: &Sim) -> Spot {
@@ -371,10 +511,7 @@ impl Ears {
         // Squares, since these add up as powers do.
         let (mut out, mut inside) = ((0f32, 0f32), (0f32, 0f32));
         let (mut side, mut sides, mut late) = (0f32, 0f32, 0f32);
-        let mut aim = |to: Vec3, much: f32, wide: f32| {
-            side += to.normalize_or_zero().dot(e.right) * wide * much;
-            sides += much;
-        };
+        let to_right = |at: Vec3| (at - e.at).normalize_or_zero().dot(e.right);
         let own = |low: f32, high: f32, to: &mut (f32, f32)| {
             to.0 += low * low;
             to.1 += high * high;
@@ -385,31 +522,26 @@ impl Ears {
         for by in &d.by {
             match by {
                 By::Flat | By::Helmet => own(1., 1., &mut inside),
-                By::Alarm if e.radio => own(1., 1., &mut inside),
-                By::Alarm => own(e.air.min(1.).sqrt(), e.air.min(1.), &mut out),
+                // Out of the loudspeakers of the ship. A suit picks it up on its radio where
+                // they cannot be heard.
+                By::Alarm => match e.speakers {
+                    Some((low, high, to)) if low > 0.12 => {
+                        own(low, high, &mut out);
+                        side += to * low;
+                        sides += low;
+                    }
+                    _ if e.radio => own(0.5, RADIO, &mut inside),
+                    Some((low, high, _)) => own(low, high, &mut out),
+                    None => own(e.air.min(1.).sqrt(), e.air.min(1.), &mut out),
+                },
                 By::Touch if p.own => own(0.9, if e.air < THIN { 0.3 } else { 0.8 }, &mut inside),
                 By::Touch => {}
                 By::Air => {
-                    let there = if p.own { e.air } else { s.air_near(p.cell, 14.) };
-                    if e.air < THIN || there < THIN {
-                        continue;
-                    }
-                    let much = (e.air * there).sqrt().min(1.);
-                    let room = s.ship.tile_pod(p.cell);
-                    let way = room.and_then(|i| *e.ways.get(i)?);
-                    let (far, low, high, from) = match way {
-                        _ if p.own => (0.2, 1., 1., p.at),
-                        Some(Way { far, door: Some(door) }) => {
-                            (far + door.distance(p.cell) * CELL, 1., 0.6, s.global(door))
-                        }
-                        Some(_) => (straight, 1., 1., p.at),
-                        None => (straight, WALL.0, WALL.1, p.at),
-                    };
-                    let g = much / (1. + far / d.reach);
-                    // Highs get lost on the way, and thin air has few of them.
-                    let dry = 1. / (1. + far / (d.reach * 4.));
-                    own(g * low, g * high * dry * much, &mut out);
-                    aim(from - e.at, g * low, if p.own { 0. } else { 0.75 });
+                    let Some((low, high, from)) = self.through_air(s, p, d.reach) else { continue };
+                    own(low, high, &mut out);
+                    let to = (from - e.at).normalize_or_zero().dot(e.right);
+                    side += to * if p.own { 0. } else { 0.75 } * low;
+                    sides += low;
                 }
                 By::Hull => {
                     if !p.ship.is_some_and(linked) || felt == 0. {
@@ -418,7 +550,8 @@ impl Ears {
                     let share = if p.ship == Some(e.slot) { 1. } else { 0.4 };
                     let g = felt * share / (1. + straight / (d.reach * 3.));
                     own(g, g * DULL, if e.touch && e.air < THIN { &mut inside } else { &mut out });
-                    aim(p.at - e.at, g, 0.35);
+                    side += to_right(p.at) * 0.35 * g;
+                    sides += g;
                 }
                 By::Gas => {
                     // In a room it goes by the air there instead.
@@ -434,7 +567,8 @@ impl Ears {
                         let lies = p.jet.map_or(1., |j| (e.at - p.at).normalize_or_zero().dot(j).max(0.).powi(6));
                         let g = spread(straight) * lies * if clear { 1. } else { 0.2 };
                         own(g, g * 0.6, &mut out);
-                        aim(p.at - e.at, g, 0.6);
+                        side += to_right(p.at) * 0.6 * g;
+                        sides += g;
                     }
                     if felt > 0. && p.jet.is_none() {
                         // It washes over the hull around them.
@@ -442,7 +576,8 @@ impl Ears {
                         let far = p.cell.distance(p.cell.clamp(lo, hi.max(lo))) * CELL;
                         let g = spread(far) * felt / (1. + straight / (d.reach * 8.));
                         own(g, g * DULL * 0.5, &mut out);
-                        aim(p.at - e.at, g, 0.35);
+                        side += to_right(p.at) * 0.35 * g;
+                        sides += g;
                     }
                     if !d.looped {
                         late = late.max(straight / GAS);

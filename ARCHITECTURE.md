@@ -214,6 +214,10 @@ din.rs is what the rules know of sounds: Sim::din writes down what happened, whe
 
 ears.rs belongs to the window. Ears::step looks at the game once for each picture. It compares the ship and whoever plays with how they were before, and picks sounds from sounds.toml by size and condition. Ears::heard works out how much gets to the ear, as lows and highs, for each way in `by`: air, hull, gas, touch, helmet, alarm or flat. Something that goes on has to be held every time, or it fades. Ears::take_turns has one alarm at a time from the ship and one from the suit.
 
+Alarms come from Ship::speakers, a box of material 4 that yard::beacon builds next to each emergency light, or the light itself where there is no room. Sim::speakers has those whose cell is still there. Ears::loudspeakers adds up what gets to the ear from all of them, with only the nearest of those behind walls. A suit falls back on its radio, and a place without any, such as a station, on the old way without a direction.
+
+mic.rs listens to the microphone on a thread of its own, from the first use of it in a shared shift to the end of that. voice.rs packs 20 ms of it into 163 bytes, and net.rs sends them as Kind::Voice between the controls. The rules never see them. Ears::friend decides each time how the friend gets to the ear, and the Talker in mixer.rs plays all three ways at once, each as loud as that says. It keeps 80 ms in hand against a bad connection.
+
 mixer.rs mixes all of it on the thread of the loudspeaker. sounds.rs reads recordings, trims and levels them, and watches the folder. build.rs puts what is in sounds/ into the program for games that run elsewhere. placeholder.rs makes stand-ins from the recipes in placeholders.toml. soundpage.rs serves the page of --sounds with the server of workshop.rs. To add a sound, add it to sounds.toml and play it in ears.rs. A recipe is optional.
 
 ## The look

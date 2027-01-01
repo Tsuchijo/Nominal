@@ -669,6 +669,9 @@ impl Painter {
         if figure {
             self.figure(&mut c, s, [30. * u, 28. * u], u);
         }
+        if let Some(row) = hud.caller.filter(|_| s.crew.suited || s.synth()) {
+            self.caller(&mut c, s, [w * 0.5 - 300. * u, row as f32 * pitch], u);
+        }
         if aim {
             self.bars(&mut c, hud, u);
             let at = hud.aim.unwrap_or([0.5; 2]);
@@ -989,6 +992,34 @@ impl Painter {
         c.text(&mut self.fonts, Face::Clean, "DONE", 17. * u, to + wide + 9. * u, m, Align::Left, t.soft);
     }
     /// Hands, both loops of the belt, the back and the pockets.
+    /// Whoever is on the radio, as a hologram in the helmet beside what they say. Its lower
+    /// right corner is at `to`. It goes a few seconds after they have said it.
+    fn caller(&mut self, c: &mut Canvas, s: &Sim, to: [f32; 2], u: f32) {
+        use crate::portrait::{aloud, Face as Portrait, SIZE};
+        const STAYS: f32 = 3.;
+        const FADES: f32 = 0.6;
+        let (Some(who), Some(call)) = (s.caller(), s.call()) else { return };
+        let taken = self.line.hear(call.open.then_some(call.uid), s.timer);
+        let long = s.heard().map_or(0., |h| aloud(h.0));
+        let left = if call.open { long + STAYS - call.said } else { FADES };
+        if left <= 0. {
+            return;
+        }
+        let face = Portrait {
+            look: nominal::wardrobe::Look::npc(Some(who), 0, 0),
+            time: s.timer,
+            open: if call.open && call.said < long { nominal::figure::speak(call.said) } else { 0. },
+            mood: if s.pleading() { -0.6 } else { 0. },
+            shown: taken.map(|t| t / 0.7),
+            power: 0.85 * (left / FADES).min(1.),
+        };
+        let u = u * 0.95;
+        let b = Box2 { x: to[0] - SIZE[0] * u, y: to[1] - SIZE[1] * u, w: SIZE[0] * u, h: SIZE[1] * u };
+        let ink = |a: f32| [0.49, 0.95, 0.86, a * face.power];
+        c.rect(b, 0., [0.01, 0.02, 0.025, 0.45 * face.power]);
+        c.rect(Box2 { y: b.y + b.h - 2. * u, h: 2. * u, ..b }, 0., ink(0.8));
+        face.draw(c, [b.x, b.y], u, ink(1.));
+    }
     fn belt(&mut self, c: &mut Canvas, s: &Sim, u: f32) {
         let t = theme();
         let name = |k: Option<Tool>| k.map_or("", crate::hud::tool_name);

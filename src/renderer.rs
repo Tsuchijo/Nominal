@@ -860,6 +860,9 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         gpu.thrown = handles;
     }
     let mut hud = hud::draw(&game.sim, game.overlay && !seated, game.yard.as_ref(), &game.notes);
+    if game.yard.is_none() {
+        hud.voices(&game.voices);
+    }
     if let Some((does, done)) = &game.held {
         hud.hold(&game.sim, does, *done);
     }
