@@ -267,6 +267,7 @@ impl Volume {
         None
     }
 }
+pub mod hits;
 pub mod scene;
 pub mod flight;
 pub mod journey;

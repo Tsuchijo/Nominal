@@ -212,6 +212,8 @@ sparks.wgsl draws streaks as quads over the finished picture, in pixels of the w
 
 ## Sound
 
+hits.rs has what became of the shots of the crew. Sim::score writes down who fired, where it landed, and whether it did harm, met armor or was shot down. Only the window of whoever fired goes by it, for a mark and a sound, so it is not in the digest either.
+
 din.rs is what the rules know of sounds: Sim::din writes down what happened, where, and how large it was, but never which weapon or tool it was. Like bursts, dins are not in the digest. din.rs also has how air connects places, and alarms.rs what is wrong with a ship or a suit, as names of alarms. Nothing in the rules depends on either.
 
 ears.rs belongs to the window. Ears::step looks at the game once for each picture. It compares the ship and whoever plays with how they were before, and picks sounds from sounds.toml by size and condition. Ears::heard works out how much gets to the ear, as lows and highs, for each way in `by`: air, hull, gas, touch, helmet, alarm or flat. Something that goes on has to be held every time, or it fades. Ears::take_turns has one alarm at a time from the ship and one from the suit.

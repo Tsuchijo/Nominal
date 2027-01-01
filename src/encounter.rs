@@ -336,6 +336,10 @@ impl Sim {
     pub fn vessel(&self, slot: usize) -> Option<&Vessel> {
         self.others().find(|v| v.slot == slot)
     }
+    /// Whether a ship belongs to the crew.
+    pub(crate) fn ours(&self, slot: usize) -> bool {
+        self.vessel(slot).map_or(self.mine, |o| o.mine)
+    }
     /// The numbers of the others.
     pub fn slots_beside(&self) -> Vec<usize> {
         self.others().map(|v| v.slot).collect()

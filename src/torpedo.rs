@@ -112,6 +112,7 @@ pub struct Ordnance {
     pub bursts: crate::burst::Bursts,
     pub(crate) fuses: Vec<crate::cookoff::Fuse>,
     pub dins: crate::din::Dins,
+    pub scores: crate::hits::Scores,
     /// Fragments have had their move in this tick, and the ships have not.
     pub(crate) moved: bool,
     fired: u32,
@@ -123,6 +124,7 @@ impl Ordnance {
             fired: self.fired,
             bursts: std::mem::take(&mut self.bursts),
             dins: std::mem::take(&mut self.dins),
+            scores: std::mem::take(&mut self.scores),
             ..Default::default()
         };
     }
@@ -411,7 +413,11 @@ impl Sim {
         self.visit_all(|s| s.blast(t.pos, ahead));
         self.doer = 0;
         let nose = self.flight.attitude.inverse() * ahead;
-        let struck = self.strike(self.local(t.pos), nose, TORPEDO_FUSE.get() * 1.5).is_some();
+        let struck = self.strike(self.local(t.pos), nose, TORPEDO_FUSE.get() * 1.5);
+        if let Some(hit) = &struck {
+            self.score_ship(t.operator, hit, false);
+        }
+        let struck = struck.is_some();
         self.blow(t.pos, 6., f32::MAX);
         self.each_crew(|s| {
             if s.mode != Mode::Suit {
@@ -452,6 +458,7 @@ impl Sim {
     pub(crate) fn shoot_down(&mut self, i: usize) {
         let t = self.ordnance.torpedoes.swap_remove(i);
         self.burst("blast", "WARHEAD", t.pos, t.rotation * Vec3::NEG_Z, t.velocity * 0.5, 1.);
+        self.score(t.operator, crate::hits::Outcome::Lost, t.pos, t.velocity * 0.5);
         self.each_crew(|s| s.notify(format!("{} SHOT DOWN", t.name())));
     }
     fn step_frags(&mut self) {
@@ -471,6 +478,7 @@ impl Sim {
             let far = hit.as_ref().map_or(1., part_of);
             let hit = hit.map(|h| h.0);
             if self.hit_drone(from, f.pos, if f.splinter { (3., 0.8) } else { (f.bite.0.min(8.), f.bite.1.min(1.8)) }) {
+                self.score(f.by, crate::hits::Outcome::Hit, f.pos, Vec3::ZERO);
                 return false;
             }
             if self.hit_bot(from, f.pos, f.swath.min(1.), f.harm).is_some() {
@@ -505,6 +513,7 @@ impl Sim {
             if self.stony(h.ship) {
                 return false;
             }
+            self.score_ship(f.by, &h, false);
             let end = self.aboard(h.ship, |s| {
                 s.burst_here("hit", "FRAGMENT", h.at - h.dir, -h.dir, 1.);
                 let tough = s.ship.toughness(h.at);

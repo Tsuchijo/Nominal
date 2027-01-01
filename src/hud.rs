@@ -1,4 +1,5 @@
 use nominal::{
+    hits::Outcome,
     editor::Editor,
     meter::{Draw, BURNERS, KINDS, SPAN},
     items::Offer,
@@ -67,6 +68,9 @@ pub struct Hud {
     pub graph: Option<Graph>,
     /// Where the crosshair goes, as shares of the picture, if that is not the middle.
     pub aim: Option<[f32; 2]>,
+    /// What became of their shots: where, as shares of the picture, what, and how far along
+    /// its time is, from 0 to 1.
+    pub hits: Vec<([f32; 2], Outcome, f32)>,
     /// The line that is still being said, and how many of its letters are there. It is as wide
     /// as all of it from the beginning, so that it stays in its place.
     pub said: Option<(usize, usize)>,
@@ -84,6 +88,7 @@ impl Hud {
             pause: None,
             graph: None,
             aim: None,
+            hits: Vec::new(),
             said: None,
             caller: None,
         }
@@ -1265,6 +1270,16 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
         h.grid[256] = 2;
         let at = crate::radar::project(s.lens(), turn, s.onlook_aim() - eye).map(place);
         h.aim = Some(at.map_or([-1.; 2], |p| [p.x / 100., p.y / 56.]));
+    }
+    if gun.is_some() || s.guiding().is_some() || s.mode == Mode::Suit {
+        // Where the large screen is, for what cannot be seen on it.
+        let middle = crate::radar::frame(s).filter(|_| s.on_screens()).and_then(|(spot, _)| spot(glam::Vec2::ZERO));
+        for (hit, age) in s.scored() {
+            let at = s.local(hit.at + hit.drift * age);
+            let at = crate::radar::spot(s, at).map(|p| p.0).or(middle).unwrap_or_default();
+            let p = place(at);
+            h.hits.push(([p.x / 100., p.y / 56.], hit.what, age / hit.what.stays()));
+        }
     }
     if s.design.is_some() && !s.on_station_deck() {
         let glass = on_glass(s);

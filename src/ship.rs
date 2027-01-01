@@ -918,6 +918,16 @@ impl Ship {
         };
         plain * if plated { PLATE } else { 1. }
     }
+    /// Whether armor covers `p`, of its own or that of a room.
+    pub fn armored(&self, p: Vec3) -> bool {
+        let cell = p.floor().as_ivec3();
+        let made = |i: usize| self.pods[i].kind.contains("ARMOR");
+        match (self.gear_at(cell), self.tile_pod(p)) {
+            (Some(i), _) => made(i),
+            (None, Some(i)) => made(i) || self.pods[i].plated(cell),
+            (None, None) => self.pods.iter().any(|q| q.plated(cell)),
+        }
+    }
     /// Whether a room's screens show anything. They need its console and power.
     pub fn picture(&self, pod: usize) -> bool {
         let p = &self.pods[pod];

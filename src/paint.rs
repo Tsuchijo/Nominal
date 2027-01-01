@@ -9,6 +9,7 @@ use crate::{
 };
 use fontdue::{Font, FontSettings, Metrics};
 use nominal::{
+    hits::Outcome,
     body::{self, Part},
     meter::{KINDS, SPAN},
     sim::{Mode, Sim, Tool},
@@ -565,6 +566,9 @@ impl Painter {
                 self.crosshair(&mut c, [x * w, y * h], u);
             }
             if overlay && !yard {
+                self.hits(&mut c, hud, u);
+            }
+            if overlay && !yard {
                 self.lists(&mut c, hud, u);
                 if words[256] != 0 && s.mirror.is_none() {
                     self.bars(&mut c, hud, u);
@@ -676,6 +680,7 @@ impl Painter {
             self.bars(&mut c, hud, u);
             let at = hud.aim.unwrap_or([0.5; 2]);
             self.crosshair(&mut c, [at[0] * w, at[1] * h], u);
+            self.hits(&mut c, hud, u);
         }
         c
     }
@@ -833,6 +838,41 @@ impl Painter {
             c.line([e, y + 7. * u], [e - sx * 4. * u, y + 7. * u], 1.8 * u, t.on);
         }
         c.rect(Box2 { x: x - 1.5 * u, y: y - 1.5 * u, w: 3. * u, h: 3. * u }, 0., t.on);
+    }
+    /// Marks where shots landed: a cross for harm, a diamond for armor, and a large red cross
+    /// for what was shot down.
+    fn hits(&mut self, c: &mut Canvas, hud: &Hud, u: f32) {
+        for ([x, y], what, t) in &hud.hits {
+            let (x, y) = (x * c.w, y * c.h);
+            let clear = 1. - t * t;
+            // It opens a little as it goes.
+            let out = 1. + 0.35 * t;
+            match what {
+                Outcome::Hit => {
+                    for (a, b) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                        let p = |r: f32| [x + a * r * out * u, y + b * r * out * u];
+                        c.line(p(7.), p(19.), 6.5 * u, rgb(0x000000, 0.5 * clear));
+                        c.line(p(7.), p(19.), 3.4 * u, rgb(0xFFF3D6, clear));
+                    }
+                }
+                Outcome::Armor => {
+                    let r = 15. * out * u;
+                    let all = [[x, y - r], [x + r, y], [x, y + r], [x - r, y]];
+                    for (wide, ink) in [(6.5, rgb(0x000000, 0.5 * clear)), (3.2, rgb(0x8FD8FF, clear))] {
+                        for k in 0..4 {
+                            c.line(all[k], all[(k + 1) % 4], wide * u, ink);
+                        }
+                    }
+                }
+                Outcome::Lost => {
+                    let ink = rgb(0xFF5A3C, clear);
+                    let r = 15. * u;
+                    c.line([x - r, y - r], [x + r, y + r], 3.4 * u, ink);
+                    c.line([x + r, y - r], [x - r, y + r], 3.4 * u, ink);
+                    c.text(&mut self.fonts, Face::Bold, "INTERCEPTED", 17. * u, x, y + 32. * u, Align::Middle, ink);
+                }
+            }
+        }
     }
     /// The background of a line. Gives the color of its text.
     fn back(&mut self, c: &mut Canvas, b: Box2, style: u32, u: f32) -> Rgba {

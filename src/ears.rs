@@ -10,6 +10,7 @@ use crate::{
 };
 use glam::{Quat, Vec3};
 use nominal::{
+    hits::Outcome,
     airlock::Phase,
     arms::Rounds,
     burst::Burst,
@@ -208,7 +209,7 @@ pub struct Ears {
     now: f32,
     dt: f32,
     clock: f32,
-    seen: (u32, u32),
+    seen: (u32, u32, u32),
     last: HashMap<usize, f32>,
     dice: u32,
     ear: Ear,
@@ -250,7 +251,7 @@ impl Ears {
             now: 0.,
             dt: 0.,
             clock: 0.,
-            seen: (0, 0),
+            seen: (0, 0, 0),
             last: HashMap::new(),
             dice: 0x9e37_79b9,
             ear: Ear {
@@ -315,7 +316,7 @@ impl Ears {
         self.now = now;
         let newest = |s: &Sim| {
             let o = &s.ordnance;
-            (o.bursts.all.back().map_or(0, |b| b.number), o.dins.all.back().map_or(0, |d| d.number))
+            (o.bursts.all.back().map_or(0, |b| b.number), o.dins.all.back().map_or(0, |d| d.number), o.scores.all.back().map_or(0, |h| h.number))
         };
         // Another game, or a jump in this one.
         if s.timer < self.clock || s.timer > self.clock + 2. {
@@ -335,7 +336,15 @@ impl Ears {
         let was = std::mem::take(&mut self.held);
         let bursts: Vec<Burst> = s.ordnance.bursts.all.iter().filter(|b| b.number > self.seen.0).copied().collect();
         let dins: Vec<Din> = s.ordnance.dins.all.iter().filter(|d| d.number > self.seen.1).copied().collect();
+        let scores = s.ordnance.scores.all.iter().filter(|h| h.number > self.seen.2 && h.who == s.id);
+        let scores: Vec<Outcome> = scores.map(|h| h.what).collect();
         self.seen = newest(s);
+        // One of each at most, however many fragments there were.
+        for (what, id) in [(Outcome::Hit, "hit_confirm"), (Outcome::Armor, "hit_armor"), (Outcome::Lost, "hit_lost")] {
+            if scores.contains(&what) {
+                self.play(s, id, self.cell(s, s.pos), 1.);
+            }
+        }
         bursts.iter().for_each(|b| self.burst(s, b));
         dins.iter().for_each(|d| self.din(s, d));
         self.watch_ship(s);
@@ -1229,9 +1238,7 @@ impl Ears {
             let text = now.message.as_str();
             if text.starts_with("LOCKED   /") {
                 self.play(s, "door_denied", here, 1.);
-            } else if text.starts_with("HIT") {
-                self.play(s, "hit_confirm", here, 1.);
-            } else if text != was.message {
+            } else if text != was.message && !text.starts_with("HIT") && !text.starts_with("HULL HOLDS") {
                 self.play(s, "note", here, 1.);
             }
         }

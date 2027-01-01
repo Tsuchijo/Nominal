@@ -1019,12 +1019,34 @@ reach = 6
 id = "hit_confirm"
 group = "Weapons"
 title = "You hit something"
-like = "A tiny tick, well out of the way of everything else."
-when = "The game tells whoever fired that they hit."
-length = "0.03 to 0.1 s"
+like = "A short, dry crunch with a tick on top. It may come many times a second."
+when = "A shot of theirs harms a ship, a drone, a bot or somebody. Only whoever fired hears it."
+length = "0.05 to 0.15 s"
+takes = 3
 by = ["flat"]
-volume = -14
+volume = -11
 gap = 0.08
+[[sound]]
+id = "hit_armor"
+group = "Weapons"
+title = "You hit armor"
+like = "A hard, high ping, as of a hammer on thick plate. It should be clear at once that this is not the other one."
+when = "A shot of theirs lands on armor or bounces off. Only whoever fired hears it."
+length = "0.1 to 0.3 s"
+takes = 3
+by = ["flat"]
+volume = -12
+gap = 0.1
+[[sound]]
+id = "hit_lost"
+group = "Weapons"
+title = "Your shot was intercepted"
+like = "Two low, dull buzzes, going down. A plain no."
+when = "A torpedo or heavy shell of theirs is shot down. Only whoever fired hears it."
+length = "0.3 to 0.6 s"
+by = ["flat"]
+volume = -9
+gap = 0.3
 
 # ---------------------------------------------------------------- Engines and power
 [[sound]]
