@@ -540,7 +540,7 @@ impl Sim {
         let suited = self.body_of(who).is_some_and(|c| c.suited);
         // The suit of a synth has no helmet.
         let own = if who == self.id { self.look } else { self.mate.as_ref().filter(|m| m.id == who).and_then(|m| m.look) };
-        let open = part == Part::Head && own.is_some_and(|l| l.synth());
+        let open = part == Part::Head && own.is_some_and(|l| l.machine());
         let share = match part {
             _ if !small || !suited || open => 1.,
             Part::Head => PEOPLE_HELMET.get(),

@@ -216,12 +216,14 @@ A locked door has an orange strip instead of a mint one. It opens with G for the
 - **Cut its power.** A lock lets go when the rooms on both sides have none.
 - **Take the doors over.** Take the seat at the ship's own sensor station and press Enter twice. They then open for you, and the locked ones no longer open for its crew.
 
-The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: a fox, a cat, a synth or a weasel, the color and shade of your fur or scales, your hair or crest, your eyes or screen, and your suit. A synth can also pick the metal of its skull, shoulders and knees. The game remembers it. Everybody else you meet, on stations, on missions and among raiders, is one of the four as well, and somebody with a name always looks the same.
+The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: a fox, a cat, a synth, a weasel or a telly, the color and shade of your fur or scales, your hair or crest, your eyes or screen, and your suit. A synth can also pick the metal of its skull, shoulders and knees, and a telly its paint, its aerial and the case of its set. The game remembers it. Everybody else you meet, on stations, on missions and among raiders, is one of the five as well, and somebody with a name always looks the same.
 
 A SYNTH is a lizard that is partly machine, with screens for eyes on both sides of its head and a band that joins them. It plays by other rules:
 
 - It does not breathe. It runs on a battery of five minutes, shown on the visor, that charges in about 20 seconds in any room with power, and beside an oxygen station that has some. It only runs down away from your ship: outside, and aboard others without power. Empty, it has 30 seconds left.
 - Open space hurts it as much as anybody, so it needs a suit out there. The suit leaves its head free, and does not protect it from bullets. A suit from any rack will do.
+
+A TELLY is a robot with a television for a head, and shows on it how it feels: it smiles, blinks, squints at its work, and has a wave for a mouth when it speaks. It beams when money comes in, scowls or winces in a fight, puts up a warning in a room with fire or a leak, and a battery when its own is low. Left alone for a while, it goes over to a screen saver. It runs on a battery and wears a suit by the same rules as a synth.
 
 Ships saved with the older one-tile bridge still load and fly. They have no radar and look out through their own screen, so they need no cameras. Ships saved with a command deck before there were cameras need at least one added in the yard before they can fly.
 
@@ -494,7 +496,7 @@ Everything that flies through a ship can hit you, on whatever part of your body 
 | Lost arms and legs | At nothing left, a hit blows an arm or a leg off. It bleeds heavily and kills in about a minute, and only a MEDKIT stops that. The station gives you a new one |
 | Bleeding | Drains the torso until it stops or a MEDKIT stops it |
 | Open space | Kills in about 20 seconds without a suit, however much oxygen you have |
-| No power | Only for a synth: 30 seconds after its battery is empty, away from your ship |
+| No power | Only for a synth or a telly: 30 seconds after its battery is empty, away from your ship |
 | No oxygen | A suit has four minutes. EMERGENCY OXYGEN gives two more in thin air, but it is no suit |
 | Gunfire | A suit stops half of what a pistol or a shotgun does, and its helmet more. It is no help against ship guns, splinters or the beam |
 | Heat | A burning or overheated room burns you, less so in a suit |

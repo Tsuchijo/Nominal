@@ -144,6 +144,15 @@ pub enum Piece {
     WeaselForeLeft(Fist),
     WeaselHock,
     WeaselFoot,
+    /// And of a robot with a screen for a face. It has the legs of a person, and no tail.
+    TellyTorso,
+    TellyUpper,
+    TellyFore(Fist),
+    TellyForeLeft(Fist),
+    TellyThigh,
+    TellyShin,
+    TellyHock,
+    TellyFoot,
 }
 /// Nobody's head at all, for a suit on its rack.
 pub const EMPTY: u8 = HAIRS as u8;
@@ -154,11 +163,15 @@ pub const SYNTH: u8 = 2 * CAT;
 pub const CRESTS: u8 = 4;
 /// And for that of a weasel.
 pub const WEASEL: u8 = 3 * CAT;
-const PIECES: [Piece; 43 + 3 * HAIRS as usize] = {
+/// And for that of a robot, with an aerial on top.
+pub const TELLY: u8 = 4 * CAT;
+pub const AERIALS: u8 = 4;
+const PIECES: [Piece; 60 + 3 * HAIRS as usize] = {
     use {Fist::*, Piece::*};
     [Head(0), Head(1), Head(2), Head(3), Head(4), Head(5), Head(6), Head(7), Head(EMPTY), Head(16), Head(17), Head(18), Head(19), Head(20), Head(21), Head(22), Head(23), Torso, Tail(0), Tail(1), Upper, Fore(Loose), Fore(Round), Fore(Flat), ForeLeft(Loose), ForeLeft(Round), ForeLeft(Flat), Thigh, Shin, Hock, Foot,
         Head(32), Head(33), Head(34), Head(35), Head(SYNTH + EMPTY), Tail(2), SynthTorso, SynthUpper, SynthFore(Loose), SynthFore(Round), SynthFore(Flat), SynthForeLeft(Loose), SynthForeLeft(Round), SynthForeLeft(Flat), SynthThigh, SynthShin, SynthHock, SynthFoot,
-        Head(48), Head(49), Head(50), Head(51), Head(52), Head(53), Head(54), Head(55), Tail(3), WeaselTorso, WeaselFore(Loose), WeaselFore(Round), WeaselFore(Flat), WeaselForeLeft(Loose), WeaselForeLeft(Round), WeaselForeLeft(Flat), WeaselHock, WeaselFoot]
+        Head(48), Head(49), Head(50), Head(51), Head(52), Head(53), Head(54), Head(55), Tail(3), WeaselTorso, WeaselFore(Loose), WeaselFore(Round), WeaselFore(Flat), WeaselForeLeft(Loose), WeaselForeLeft(Round), WeaselForeLeft(Flat), WeaselHock, WeaselFoot,
+        Head(64), Head(65), Head(66), Head(67), Head(TELLY + EMPTY), TellyTorso, TellyUpper, TellyFore(Loose), TellyFore(Round), TellyFore(Flat), TellyForeLeft(Loose), TellyForeLeft(Round), TellyForeLeft(Flat), TellyThigh, TellyShin, TellyHock, TellyFoot]
 };
 /// Pieces that somebody is drawn with.
 pub const COUNT: usize = 15;
@@ -181,6 +194,12 @@ const RUMP: Vec3 = Vec3::new(0., -12.6, 1.6);
 const ARM: (f32, f32) = (4.4, 4.2);
 const LEG: (f32, f32) = (5.1, 5.2);
 const HOCK: f32 = 3.9;
+/// The same for somebody whose heels are on the ground.
+const FLAT: ((f32, f32), f32, f32) = ((5.4, 5.4), 1.2, 0.);
+/// Lengths of a leg, as above, and how far its last part leans.
+fn legs(kin: u8) -> ((f32, f32), f32, f32) {
+    if kin == TELLY / CAT { FLAT } else { (LEG, HOCK, LEAN) }
+}
 /// How far that leans back over the toes, standing.
 const LEAN: f32 = 0.55;
 /// From the joint of the toes to the sole.
@@ -202,6 +221,15 @@ impl Piece {
             Piece::ForeLeft(f) if kin == WEASEL / CAT => Piece::WeaselForeLeft(f),
             Piece::Hock if kin == WEASEL / CAT => Piece::WeaselHock,
             Piece::Foot if kin == WEASEL / CAT => Piece::WeaselFoot,
+            Piece::Torso if kin == TELLY / CAT => Piece::TellyTorso,
+            Piece::Upper if kin == TELLY / CAT => Piece::TellyUpper,
+            Piece::Fore(f) if kin == TELLY / CAT => Piece::TellyFore(f),
+            Piece::ForeLeft(f) if kin == TELLY / CAT => Piece::TellyForeLeft(f),
+            Piece::Thigh if kin == TELLY / CAT => Piece::TellyThigh,
+            Piece::Shin if kin == TELLY / CAT => Piece::TellyShin,
+            Piece::Hock if kin == TELLY / CAT => Piece::TellyHock,
+            Piece::Foot if kin == TELLY / CAT => Piece::TellyFoot,
+            Piece::Tail(_) if kin == TELLY / CAT => Piece::Head(TELLY + EMPTY),
             _ if kin != SYNTH / CAT => self,
             Piece::Torso => Piece::SynthTorso,
             Piece::Upper => Piece::SynthUpper,
@@ -223,10 +251,18 @@ impl Piece {
             Piece::WeaselFore(f) | Piece::WeaselForeLeft(f) => Piece::Fore(f),
             Piece::WeaselHock => Piece::Hock,
             Piece::WeaselFoot => Piece::Foot,
+            Piece::TellyTorso => Piece::Torso,
+            Piece::TellyUpper => Piece::Upper,
+            Piece::TellyFore(f) | Piece::TellyForeLeft(f) => Piece::Fore(f),
+            Piece::TellyThigh => Piece::Thigh,
+            Piece::TellyShin => Piece::Shin,
+            Piece::TellyHock => Piece::Hock,
+            Piece::TellyFoot => Piece::Foot,
             p => p,
         };
         match (self, suited) {
-            (Piece::Head(h), _) if h == SYNTH + EMPTY => return (v(-1, -1, -1), v(1, 1, 1)),
+            (Piece::Head(h), _) if h == SYNTH + EMPTY || h == TELLY + EMPTY => return (v(-1, -1, -1), v(1, 1, 1)),
+            (Piece::Head(h), _) if h >= TELLY => return (v(-7, -5, -5), v(7, 11, 7)),
             (Piece::Head(h), _) if (SYNTH..WEASEL).contains(&h) => return (v(-7, -8, -8), v(7, 5, 11)),
             _ => {}
         }
@@ -261,14 +297,15 @@ impl Piece {
     /// Voxels to a cell for somebody of this grain.
     fn grain(self, grain: i32) -> i32 {
         match self {
-            Piece::Fore(_) | Piece::ForeLeft(_) | Piece::WeaselFore(_) | Piece::WeaselForeLeft(_) | Piece::SynthFore(_) | Piece::SynthForeLeft(_) | Piece::SynthFoot if grain != SMOOTH => FINGERS,
+            Piece::Fore(_) | Piece::ForeLeft(_) | Piece::WeaselFore(_) | Piece::WeaselForeLeft(_) | Piece::SynthFore(_) | Piece::SynthForeLeft(_) | Piece::SynthFoot | Piece::TellyFoot | Piece::TellyFore(_) | Piece::TellyForeLeft(_) if grain != SMOOTH => FINGERS,
             _ => grain,
         }
     }
     fn look(self, p: Vec3, suited: bool, grain: i32) -> u8 {
         let a = Vec3::new(p.x.abs(), p.y, p.z);
         match self {
-            Piece::Head(h) if h == SYNTH + EMPTY => 0,
+            Piece::Head(h) if h == SYNTH + EMPTY || h == TELLY + EMPTY => 0,
+            Piece::Head(h) if h >= TELLY => telly_head(a, p, h - TELLY),
             Piece::Head(h) if (SYNTH..WEASEL).contains(&h) => synth_head(a, p, grain, h - SYNTH).unwrap_or(0),
             Piece::Head(EMPTY) => helmet(p).filter(|_| suited).unwrap_or(0),
             Piece::Head(h) if suited => helmet(p).or_else(|| face(a, p, true, grain, h)).unwrap_or(0),
@@ -370,6 +407,61 @@ impl Piece {
             Piece::WeaselForeLeft(f) => socks(Piece::ForeLeft(f).look(p, suited, grain)),
             Piece::WeaselHock => socks(Piece::Hock.look(p, suited, grain)),
             Piece::WeaselFoot => socks(Piece::Foot.look(p, suited, grain)),
+            Piece::TellyTorso if suited => pack(a, p),
+            // A neck of metal rings, and nothing of fur.
+            Piece::TellyTorso => match jumpsuit(a, p) {
+                _ if a.x < 1. && p.z.abs() < 1. && (-6. ..-3.).contains(&p.y) => ribbed(p.y),
+                FUR if p.y < -4. && p.z < -1. => DARK,
+                FUR | PALE => 0,
+                ink => ink,
+            },
+            Piece::TellyUpper if suited => Piece::Upper.look(p, suited, grain),
+            // Short sleeves, and a joint at the elbow.
+            Piece::TellyUpper => match Piece::Upper.look(p, suited, grain) {
+                CLOTH if p.y < -4. => DARK,
+                CLOTH if p.y < -3. => METAL,
+                CLOTH if p.y < -2. => TRIM,
+                ink => ink,
+            },
+            Piece::TellyForeLeft(f) => Piece::TellyFore(f).look(Vec3::new(-p.x, p.y, p.z), suited, grain),
+            Piece::TellyFore(f) => match Piece::Fore(f).look(p, suited, grain) {
+                ink if suited => ink,
+                // A shell in their color, and hands of metal.
+                CLOTH => FUR,
+                TRIM => DARK,
+                FUR => METAL,
+                PAD => DARK,
+                ink => ink,
+            },
+            Piece::TellyThigh => match suited {
+                true if limb(p, FLAT.0.0, 2.1, 1.75, grain) => SUIT,
+                false if limb(p, FLAT.0.0, 1.85, 1.5, grain) => CLOTH,
+                _ => 0,
+            },
+            Piece::TellyShin => match suited {
+                true if blob(p, [0., -0.2, -1.3], [1.3, 1.1, 0.8], 0.3) => BAND,
+                true if limb(p, FLAT.0.1, 1.75, 1.6, grain) => if p.y < -4.4 { METAL } else { SUIT },
+                true => 0,
+                // A plate over the knee, trousers down to the middle, and a shell below.
+                _ if blob(p, [0., -0.4, -1.3], [1.1, 1.2, 0.7], 0.3) => STEEL,
+                _ if !limb(p, FLAT.0.1, 1.5, 1.4, grain) => 0,
+                _ if p.y > -1. => CLOTH,
+                _ if p.y > -2. => TRIM,
+                _ if p.y < -5. => DARK,
+                _ => FUR,
+            },
+            Piece::TellyHock => match limb(p, FLAT.1, 1.2, 1.2, grain) {
+                true => if suited { BAND } else { METAL },
+                false => 0,
+            },
+            // A boot with a toe cap.
+            Piece::TellyFoot => match blob(p, [0., 0., -0.9], [if suited { 1.7 } else { 1.45 }, 0.98, 2.6], 0.4) && !(p.z < -2. && p.y > 0.4) {
+                false => 0,
+                true if p.y < -0.1 && suited || p.y < -0.5 => DARK,
+                true if suited => BAND,
+                true if p.z < -2. => STEEL,
+                true => FUR,
+            },
             Piece::SynthTorso => synth_torso(a, p, suited),
             Piece::SynthForeLeft(f) => {
                 if claws(Vec3::new(-p.x, p.y, p.z), f, suited) {
@@ -971,6 +1063,54 @@ fn synth_torso(a: Vec3, p: Vec3, suited: bool) -> u8 {
         true => CLOTH,
     }
 }
+/// The head of a robot: a box for the screen, which trace.wgsl draws in front of it, the
+/// back of the tube behind that, and an aerial.
+fn telly_head(a: Vec3, p: Vec3, style: u8) -> u8 {
+    let aerial = match style {
+        // Two rods in a V, a mast with a lamp, or a dish that looks ahead.
+        0 => {
+            let rod = bar(a, [0.6, 4., 1.5], [4.6, 9.4, 1.5], 0.62);
+            let foot = boxed(a, [0., 4., 0.], [2., 5., 3.]);
+            if bar(a, [4.6, 9.4, 1.5], [4.8, 9.6, 1.5], 0.9) { STEEL } else if foot { DARK } else if rod { METAL } else { 0 }
+        }
+        1 => match () {
+            _ if boxed(p, [-4., 4., 1.], [-3., 9., 2.]) => METAL,
+            _ if boxed(p, [-4., 9., 1.], [-3., 10., 2.]) => GLOW,
+            _ => 0,
+        },
+        2 => match () {
+            _ if boxed(a, [0., 4., 1.], [1., 6., 3.]) => DARK,
+            _ if boxed(a, [0., 7., -1.], [1., 8., 0.]) => GLOW,
+            _ if a.x < 3. && (5. ..10.).contains(&p.y) && !(a.x > 2. && (p.y < 6. || p.y > 9.)) => match p.z {
+                z if (1. ..2.).contains(&z) => METAL,
+                z if (0. ..1.).contains(&z) && (a.x > 2. || p.y < 6. || p.y > 9.) => METAL,
+                _ => 0,
+            },
+            _ => 0,
+        },
+        _ => 0,
+    };
+    if aerial != 0 {
+        return aerial;
+    }
+    // Knobs on one side.
+    if (5. ..6.).contains(&p.x) && (-3. ..-2.).contains(&p.z) && ((-2. ..-1.).contains(&p.y) || (1. ..2.).contains(&p.y)) {
+        return METAL;
+    }
+    let corner = a.x > 4. && p.y.abs() > 3.;
+    match p.z {
+        // The front edge is rounded, and a chin below the glass has a speaker and a lamp.
+        z if (-4. ..1.).contains(&z) => match a.x < 5. && p.y.abs() < 4. && !corner {
+            false => 0,
+            true if z < -3. && p.y < -2. && p.y > -3. && p.x > 0. && p.x < 4. => DARK,
+            true if z < -3. && p.y < -2. && p.y > -3. && (-4. ..-3.).contains(&p.x) => GLOW,
+            true => STEEL,
+        },
+        z if (1. ..3.).contains(&z) && a.x < 4. && p.y.abs() < 3. => if z > 2. && a.x < 3. || p.y > 2. { DARK } else { STEEL },
+        z if (3. ..5.).contains(&z) && a.x < 2. && p.y.abs() < 2. => if z < 4. { DARK } else { METAL },
+        _ => 0,
+    }
+}
 /// The foot of a large lizard: three long toes with a claw on each, and one more at the heel.
 /// Boots leave room for all of them.
 fn synth_foot(a: Vec3, p: Vec3, suited: bool, grain: i32) -> u8 {
@@ -1199,7 +1339,7 @@ fn place(piece: Piece, suited: bool, grain: i32) -> (IVec3, usize) {
 }
 /// Bytes of all models of one kind.
 pub fn bytes(grain: i32) -> usize {
-    let (size, at) = place(Piece::Foot, true, grain);
+    let (size, at) = place(PIECES[PIECES.len() - 1], true, grain);
     let each = if grain == SMOOTH { 2 } else { 1 };
     at + (size.element_product() as usize).next_multiple_of(4) * each
 }
@@ -1375,6 +1515,8 @@ pub struct Act {
     pub gaze: Vec3,
     /// How far the mouth is open.
     pub open: f32,
+    /// What a robot has on its screen.
+    pub show: crate::telly::Show,
     /// Where the right hand holds something, and the left one.
     pub hold: [Option<Vec3>; 2],
     /// What the palms are on, and how far they are there already, 0 to 1.
@@ -1409,6 +1551,7 @@ impl Default for Act {
             mood: 0.,
             gaze: Vec3::ZERO,
             open: 0.,
+            show: Default::default(),
             hold: [None; 2],
             grip: [None; 2],
             clasp: [Clasp::Loose; 2],
@@ -1521,12 +1664,16 @@ pub fn stray(arm: bool, left: bool, at: Vec3, turn: Quat, suited: bool, grain: i
     match (arm, left) {
         (true, true) => vec![put(Piece::ForeLeft(Fist::Loose), 3.)],
         (true, false) => vec![put(Piece::Fore(Fist::Loose), 3.)],
-        _ => vec![put(Piece::Shin, 4.5), put(Piece::Hock, 4.5 - LEG.1), put(Piece::Foot, 4.5 - LEG.1 - HOCK)],
+        _ => {
+            let ((_, shin), hock, _) = legs(kin);
+            vec![put(Piece::Shin, 4.5), put(Piece::Hock, 4.5 - shin), put(Piece::Foot, 4.5 - shin - hock)]
+        }
     }
 }
 /// Every piece of somebody, the head first.
 pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
     let kin = act.hair / CAT;
+    let (leg_, hock_, lean) = legs(kin);
     let put = |piece: Piece, joint: Vec3, turn: Quat| -> Placed {
         let piece = piece.of(kin);
         let (lo, hi) = piece.bounds(act.suited);
@@ -1572,13 +1719,13 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
         // turn of the foot. First off the floor:
         let mut leg = {
             let (hips, knees, ankles, apart) = if act.sit.is_some() {
-                (1.42, 1.75, LEAN + 0.33, 0.06)
+                (1.42, 1.75, lean + 0.33, 0.06)
             } else if let Some(up) = up {
                 // One knee goes up in a jump. Both legs reach for the floor after that.
                 let (hips, knees) = if k == 0 { (1.05, 1.45) } else { (0.05, 0.6) };
                 let hips = 0.5 + 0.1 * side + (hips - 0.5 - 0.1 * side) * up;
                 let knees = 0.85 + (knees - 0.85) * up;
-                (hips, knees, knees - hips + LEAN + 0.25, 0.08)
+                (hips, knees, knees - hips + lean + 0.25, 0.08)
             } else {
                 // The way a body rests with nothing pulling on it, with a slow kick, and
                 // straighter at speed.
@@ -1586,19 +1733,21 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
                 let bent = 1. - 0.75 * rush;
                 (0.72 * bent + 0.16 * kick, 1.35 * bent + 0.2 - 0.14 * kick, 0.95 * bent + 0.1, 0.1)
             };
+            // Feet that stand flat hang down a little.
+            let ankles = if kin == TELLY / CAT && act.sit.is_none() { 0.25 * ankles } else { ankles };
             let base = match act.sit {
                 Some(_) => t,
                 None => f.legs,
             };
             let thigh = base * Quat::from_rotation_z(side * apart) * Quat::from_rotation_x(hips);
-            let knee = thigh * Vec3::NEG_Y * LEG.0;
+            let knee = thigh * Vec3::NEG_Y * leg_.0;
             let shin = thigh * Quat::from_rotation_x(-knees);
             let hock = shin * Quat::from_rotation_x(ankles);
             let sole = match act.sit {
                 Some(_) => t,
-                None => hock * Quat::from_rotation_x(-LEAN - 0.35),
+                None => hock * Quat::from_rotation_x(-lean - 0.35),
             };
-            (knee.normalize(), hip + knee + shin * Vec3::NEG_Y * LEG.1, hock * Vec3::NEG_Y, sole)
+            (knee.normalize(), hip + knee + shin * Vec3::NEG_Y * leg_.1, hock * Vec3::NEG_Y, sole)
         };
         // Then on it, and anywhere in between.
         if let Some(floor) = act.floor.filter(|_| act.sit.is_none()) {
@@ -1612,19 +1761,19 @@ pub fn pose(f: &Frame, head: Quat, act: &Act, grain: i32) -> [Placed; COUNT] {
             let toes = round * own(Vec3::new(if kin == 2 { 2.9 } else { 1.9 }, SOLE - floor + rise, -0.7)) - way * turn.cos() * step;
             // On the way forward the heel comes up and the toes hang.
             let lift = turn.sin().max(0.) * (step / 5. + act.shuffle * 0.5) + 0.7 * hurt;
-            let hock = round * Quat::from_rotation_x(LEAN + 0.55 * lift);
-            let ankle = world(toes + hock * Vec3::Y * HOCK);
+            let hock = round * Quat::from_rotation_x(lean + 0.55 * lift);
+            let ankle = world(toes + hock * Vec3::Y * hock_);
             let sole = t * round * Quat::from_rotation_x(-0.6 * lift);
             leg.0 = leg.0.lerp(t * Quat::from_rotation_y(act.twist * 0.7) * own(Vec3::new(0.12, 0., -1.)), weight);
             leg.1 = leg.1.lerp(ankle, weight);
             // The ankle may not get all the way there.
-            let (_, end) = reach(hip, leg.1, LEG, leg.0);
+            let (_, end) = reach(hip, leg.1, leg_, leg.0);
             leg.2 = leg.2.lerp((world(toes) - end).normalize_or(t * Vec3::NEG_Y), weight);
             leg.3 = leg.3.slerp(sole, weight);
         }
         let (bend, ankle, down, sole) = leg;
-        let (knee, ankle) = reach(hip, ankle, LEG, bend);
-        let toes = ankle + down.normalize_or(t * Vec3::NEG_Y) * HOCK;
+        let (knee, ankle) = reach(hip, ankle, leg_, bend);
+        let toes = ankle + down.normalize_or(t * Vec3::NEG_Y) * hock_;
         out[3 + k] = put(Piece::Thigh, hip, along(knee - hip, t));
         out[5 + k] = put(Piece::Shin, knee, along(ankle - knee, t));
         out[7 + k] = put(Piece::Hock, ankle, along(toes - ankle, t));

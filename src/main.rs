@@ -2,6 +2,7 @@ use bevy_app::{App, Update};
 use bevy_ecs::prelude::*;
 use glam::Vec3;
 use nominal::{
+    telly::Show,
     editor::{self, Editor},
     encounter::Link,
     figure::{self, Act, Clasp, Livery},
@@ -246,6 +247,10 @@ struct Gait {
     time: f32,
     mood: f32,
     open: f32,
+    /// Seconds that a robot still beams, and how long nothing has happened to it.
+    joy: f32,
+    still: f32,
+    bank: f32,
     /// What they are saying, and for how long they have.
     says: Option<nominal::talk::Chat>,
     since: f32,
@@ -484,17 +489,26 @@ impl Game {
                 let kind = if smooth { 1. } else if grain != p.grain { grain as f32 } else { 0. };
                 put(9 + 3 * k, size.as_vec3().extend(kind + 100. * hurt));
             }
+            // All the way is for somebody who is out, which a screen shows.
+            let out = p.act.limp && p.act.shut >= 1.;
+            // A robot has no tail, so what its screen shows goes there.
+            let telly = p.act.hair / figure::CAT == figure::TELLY / figure::CAT;
+            if telly && !p.arms && p.stray.is_none() && !figure::missing(0, &p.act) {
+                let Act { show, time, shut, mood, gaze, open, .. } = p.act;
+                let mug = nominal::telly::Mug { show, time, shut, mood, gaze, open, out };
+                for (k, row) in mug.screen().rows().into_iter().enumerate() {
+                    put(7 + 3 * 2 + k, row.into());
+                }
+            }
             // The part after the point is how far the mouth is open.
             let headless = !p.arms && p.stray.is_none() && figure::missing(0, &p.act);
             let suited = p.act.suited && !p.arms && p.stray.is_none();
             let visor = suited as u8 as f32 + 0.4 * p.act.open.clamp(0., 1.);
             put(0, middle.extend(round));
             // Eyes are closed by the part after the point.
-            // All the way is for somebody who is out, which the screen of a synth shows.
-            let out = p.act.limp && p.act.shut >= 1.;
             let count = parts.len() as f32 + 0.9 * p.act.shut + if out { 0.09 } else { 0. };
             let kin = p.act.hair / figure::CAT;
-            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * kin as u32 + 16384 * p.skull) as f32, visor, fine));
+            put(1, glam::Vec4::new(count, (p.livery.code() + 16 * p.fur + 512 * p.eyes + 4096 * (kin as u32 % 4) + 16384 * p.skull + 131072 * (kin as u32 / 4)) as f32, visor, fine));
             let (ball, _, glass) = figure::BALL;
             // Without a head there is no glass or face either.
             let far = Vec3::Y * if headless { 1e4 } else { 0. };
@@ -538,7 +552,7 @@ impl Game {
             let own = nominal::body::Frame { trunk: rack.turn, legs: rack.turn, ..own };
             let frame = link.map_or(own, |l| own.moved(l, true));
             let livery = Livery::Crew(suit.color);
-            let act = Act { hair: figure::EMPTY + if suit.synth { figure::SYNTH } else { 0 }, ..act };
+            let act = Act { hair: figure::EMPTY + figure::CAT * suit.shape, ..act };
             Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, skull: 0, name: "", stray: None }
         };
         let mut out = Vec::new();
@@ -664,6 +678,9 @@ impl Game {
             let fresh = Gait {
                 mood,
                 open: 0.,
+                joy: 0.,
+                still: 0.,
+                bank: s.job.as_ref().map_or(0., |j| j.bank),
                 says,
                 since: 0.,
                 fall: 0.,
@@ -986,8 +1003,25 @@ impl Game {
                     grip[k] = None;
                 }
             }
+            // What a robot has to show.
+            let bank = s.job.as_ref().map_or(0., |j| j.bank);
+            g.joy = if bank > g.bank + 0.5 { 5. } else { (g.joy - step).max(0.) };
+            g.bank = bank;
+            let busy = seated || says.is_some() || g.speed != Vec3::ZERO || g.turning || laden || m.input.trigger || g.open > 0.;
+            g.still = if busy { 0. } else { g.still + step };
+            let bad = link.is_none() && s.ship.tile_pod(m.pos).is_some_and(|i| s.burning(i) || s.dumping(i));
+            let own = f.is_none() && look.is_some_and(|l| l.machine());
+            let show = match () {
+                _ if m.crew.lost => Show::Off,
+                _ if own && m.crew.charge <= nominal::locker::RESERVE => Show::Battery,
+                _ if bad => Show::Alarm,
+                _ if g.joy > 0. && livery != Livery::Raider => Show::Joy,
+                _ if g.still > 45. && g.time.rem_euclid(60.) < 20. => Show::Saver,
+                _ => Show::Face,
+            };
             gaits.insert(m.id, g);
             let act = Act {
+                show,
                 wounds,
                 gaze: pupils.extend(g.focus),
                 grip,
@@ -3246,6 +3280,40 @@ fn figures_view(game: &mut Game, view: &str) {
                 _ => (Vec3::new(32., 1., 77.), Vec3::new(32., 0., 48.)),
             };
         }
+        // Robots with every aerial from all sides, one in a suit, and what their screens show.
+        "figures-tv" | "figures-tv-face" | "figures-tv-more" => {
+            for k in 0..5 {
+                let x = 8. + 12. * k as f32;
+                let toward = front - ((x - 32.) / 36.).atan();
+                let turn = match view {
+                    "figures-tv" => [toward, toward - 0.7, 1.6, 0.5, toward + 0.3][k],
+                    _ => toward + 0.15,
+                };
+                let whole = view == "figures-tv";
+                let act = Act { hair: figure::TELLY + [0, 1, 2, 0, 3][k], suited: whole && k == 4, ..plain };
+                let act = match (view, k) {
+                    ("figures-tv-face", 1) => Act { open: 0.5, ..act },
+                    ("figures-tv-face", 2) => Act { show: Show::Joy, ..act },
+                    ("figures-tv-face", 3) => Act { mood: 1., ..act },
+                    ("figures-tv-face", 4) => Act { mood: -0.6, ..act },
+                    ("figures-tv-more", 0) => Act { mood: -1., open: 0.3, ..act },
+                    ("figures-tv-more", 1) => Act { show: Show::Alarm, ..act },
+                    ("figures-tv-more", 2) => Act { show: Show::Battery, ..act },
+                    ("figures-tv-more", 3) => Act { show: Show::Saver, time: 3., ..act },
+                    ("figures-tv-more", _) => Act { shut: 1., limp: true, ..act },
+                    _ => act,
+                };
+                let mut p = stand(x, 48., turn, act, Livery::Crew(k as u8), figure::grain());
+                p.fur = [4, 10, 16, 1, 19][k];
+                p.eyes = [3, 2, 0, 5, 1][k];
+                p.skull = [1, 4, 2, 5, 7][k];
+                out.push(p);
+            }
+            (at, to) = match view {
+                "figures-tv" => (Vec3::new(32., -4., 84.), Vec3::new(32., -7., 48.)),
+                _ => (Vec3::new(32., 2., 77.), Vec3::new(32., 1., 48.)),
+            };
+        }
         // A jump from start to end, and somebody afloat, still and at speed.
         "figures-jump" => {
             let off = |lift: f32, rise: f32| Act { lift, rise: Some(rise), ..plain };
@@ -4617,7 +4685,7 @@ fn custom_view(
             }
             if view.ends_with("own") {
                 s.act(nominal::coop::Action::Wear([4, 2, 1, 0]));
-                s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100., synth: false });
+                s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100., shape: 0 });
             }
             if view.ends_with("use") {
                 let log = |s: &Sim, what| eprintln!("{what}: suited {} rack {:?} message {}", s.crew.suited, s.ship.pods[pod].suits[k], s.message);

@@ -462,7 +462,7 @@ impl Client {
         }
         if self.mic.talking() {
             let m = game.sim.mate.as_ref();
-            let suited = m.is_some_and(|m| m.crew.suited || m.look.is_some_and(|l| l.synth()));
+            let suited = m.is_some_and(|m| m.crew.suited || m.look.is_some_and(|l| l.machine()));
             let way = how(self.ears.apart(), suited);
             game.voices.push((4, format!("YOU ARE TALKING   /   {way}")));
         }

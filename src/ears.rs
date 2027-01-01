@@ -471,7 +471,7 @@ impl Ears {
         let mut talk = Talk { near: quiet, deck: quiet, radio: 0. };
         if aboard && !s.crew.lost {
             if let Some((low, high, from)) = self.through_air(s, &self.cell(s, m.pos), TALKER) {
-                let covered = m.crew.suited && !m.look.is_some_and(|l| l.synth());
+                let covered = m.crew.suited && !m.look.is_some_and(|l| l.machine());
                 let (a, b) = if covered { INSIDE } else { (1., 1.) };
                 let side = (from - self.ear.at).normalize_or_zero().dot(self.ear.right) * 0.75;
                 talk.near = spread(self.dulled((low * a, high * b), true), side);

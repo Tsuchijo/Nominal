@@ -7,6 +7,7 @@ use glam::{Quat, Vec2, Vec3};
 use nominal::{
     body::Frame,
     figure::{self, Act, Placed, CAT, EYE, GRAIN, LID},
+    telly,
     wardrobe::Look,
 };
 use std::sync::OnceLock;
@@ -127,6 +128,9 @@ impl Face {
     fn mouth(&self, p: Vec3, m: u8) -> u8 {
         let open = (self.open / 0.4).min(1.);
         let a = p.x.abs();
+        if self.look.telly() {
+            return m;
+        }
         if self.look.synth() {
             let front = p.z < -5.95;
             if !matches!(m, FUR | PALE | HAIR | STEEL) || p.z > -0.05 || p.y > 0.1 {
@@ -179,6 +183,9 @@ impl Face {
     fn features(&self, o: Vec3, d: Vec3) -> Option<Hit> {
         if self.look.synth() {
             return self.machine(o, d);
+        }
+        if self.look.telly() {
+            return self.screen(o, d);
         }
         let (cat, masked, shut) = (self.kin() == 1, self.kin() == 3, self.shut());
         let mut best: Option<Hit> = None;
@@ -235,6 +242,20 @@ impl Face {
             put((t, side * n.x + Vec3::Y * n.y + way * n.z, m));
         }
         best
+    }
+    /// The face of a robot, which is the same as in person.
+    fn screen(&self, o: Vec3, d: Vec3) -> Option<Hit> {
+        use telly::{Mug, DOT, GLASS, TALL, WIDE};
+        let half = Vec3::new(WIDE as f32, TALL as f32, 0.8 / DOT) * 0.5 * DOT;
+        let from = o - GLASS - Vec3::Z * 0.4;
+        let (t, n) = slab(from, d, half)?;
+        if n.z > -0.5 {
+            return Some((t, n, self::GLASS));
+        }
+        let at = from + d * t;
+        let (x, y) = (((half.x - at.x) / DOT).floor() as i32, ((half.y - at.y) / DOT).floor() as i32);
+        let mug = Mug { time: self.time, shut: self.shut(), mood: self.mood, open: self.open, ..Default::default() };
+        Some((t, n, if mug.screen().lit(x, y) { GLOW } else { UNLIT }))
     }
     /// The muzzle and the screen of a synth.
     fn machine(&self, o: Vec3, d: Vec3) -> Option<Hit> {
