@@ -42,6 +42,8 @@ pub(crate) struct Gpu {
     /// Those last drawn, and when.
     thrown: Vec<[u32; 4]>,
     drawn: f32,
+    /// Time in the game at the last picture.
+    ticked: f32,
     start: std::time::Instant,
     /// Bricks of all ships, and where in there each brick of each ship is.
     cells: w::Buffer,
@@ -491,7 +493,7 @@ impl Gpu {
         let sparks = sparks(&device, format);
         let used = buffers(&[&params, &window, &kept, &fogs]);
         let sparks = (bind(&device, &sparks.get_bind_group_layout(0), used), sparks);
-        let pace = pace::Pace::new(&device, &queue, [width, height], fixed || screen.is_none());
+        let pace = pace::Pace::new(&device, &queue, [width, height], fixed || screen.is_none(), screen.is_some());
         Self {
             pace,
             frame: 0,
@@ -524,6 +526,7 @@ impl Gpu {
             parts: Vec::new(),
             thrown: Vec::new(),
             drawn: 0.,
+            ticked: 0.,
             start: std::time::Instant::now(),
             cells,
             counts,
@@ -607,6 +610,7 @@ fn tracer_source(compact: bool) -> String {
     let shader = format!(
         "{}\n{LETTERS}\nfn paint(k:u32)->vec3f{{switch k{{\n{colors}default:{{return vec3f(.8);}}\n}}}}\n",
         (styles::file("trace.wgsl", include_str!("trace.wgsl")) + &styles::file("fog.wgsl", include_str!("fog.wgsl")) + heavens::SOURCE)
+            .replace("CLOUD_COUNT", &format!("{}u", fx::CLOUDS))
             .replace("AIR_ROWS", &format!("{}u", fx::AIR_ROWS))
             .replace("GRAIN", &fx::GRAIN.to_string())
             .replace("GUN_ROWS", &(3 * GUNS).to_string())
@@ -814,7 +818,9 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         false => gpu.start.elapsed().as_secs_f32(),
     };
     // Whoever sits at the sensor station looks at space from there.
-    let seated = game.yard.is_none() && chart::open(&game.sim);
+    // Without glass the page is all over the window, so that goes when they look around.
+    let about = game.sim.glancing();
+    let seated = game.yard.is_none() && chart::open(&game.sim) && (styles::styled() || !about);
     {
         let Game { nav, sim, .. } = &mut *game;
         nav.step(sim, (!still).then_some(time - gpu.drawn));
@@ -826,7 +832,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         let jets = game.jets();
         let Game { fx, sim, streaks, yard, .. } = &mut *game;
         fx.step(sim, still);
-        let rows = fx.rows(sim, &jets);
+        let rows = fx.rows(sim, &jets, (gpu.pace.coarse * 20.).round() / 20.);
         *streaks = rows.quads;
         if yard.is_some() {
             streaks.clear();
@@ -854,7 +860,10 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     gpu.queue
         .write_buffer(&gpu.leaks, 0, bytemuck::cast_slice(&leaks));
     // Without a screen nothing is seen to move.
-    let dt = gpu.screen.is_some().then_some(time - gpu.drawn);
+    let ticked = std::mem::replace(&mut gpu.ticked, game.sim.timer);
+    // Nobody walks on while the game is paused. With a friend it goes on behind the card.
+    let stopped = (game.sim.paused || game.sim.help) && ticked == game.sim.timer;
+    let dt = gpu.screen.is_some().then_some(if stopped { 0. } else { time - gpu.drawn });
     gpu.drawn = time;
     let handles = game.handles(dt);
     if gpu.thrown != handles {
@@ -863,7 +872,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
             .write_buffer(&gpu.handles, 0, bytemuck::cast_slice(&handles));
         gpu.thrown = handles;
     }
-    let mut hud = hud::draw(&game.sim, game.overlay && !seated, game.yard.as_ref(), &game.notes);
+    let mut hud = hud::draw(&game.sim, game.overlay && (!seated || about), game.yard.as_ref(), &game.notes);
     if game.yard.is_none() {
         hud.voices(&game.voices);
     }
@@ -907,7 +916,7 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
     }
     gpu.charted = seated && !glassy;
     let visor = if seated {
-        let Game { nav, sim, scope, .. } = &mut *game;
+        let Game { nav, sim, scope, overlay, .. } = &mut *game;
         // The page is on the glass in front of them. A look without such glass has it all
         // over the window.
         let (size, u) = match glassy {
@@ -922,7 +931,10 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         if glassy {
             // It is laid over the picture each time, so nothing has to be traced again.
             pages.push(quads::Page { k: 4, quads: c.quads, scene: scope.is_none().then_some(show) });
-            quads::Canvas::new(wide, tall)
+            match about {
+                true => gpu.painter.visor([wide, tall], &hud, sim, false, *overlay, dt),
+                false => quads::Canvas::new(wide, tall),
+            }
         } else {
             c
         }

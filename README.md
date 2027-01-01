@@ -80,7 +80,7 @@ Crates that you leave behind are sent on, and wait at the next station you come 
 
 ## Shipyard
 
-Click the desk in the station's SHIPYARD to see the plans of your ship and change them, or press **B** anywhere on the station to save the walk. Your ship has to be in its berth, with nobody in it and no scrap left aboard.
+Click the desk in the station's SHIPYARD to see the plans of your ship and change them, or press **B** anywhere on the station to save the walk. Your ship has to be in its berth, with nobody in it and no scrap left aboard. The last bit in the compactor, too little for a cube, and the metal and ice in the crafter do not count. They go into the changed ship, or are sold if it has no such machine.
 
 Every part shows its price in the list. The note at the top says what the order comes to, and under BILL what that is made up of: parts, supplies, repairs, fuel and work. Old parts count against new ones.
 
@@ -191,7 +191,7 @@ Every new ship is built around one, two tiles wide and three long. It is meant t
 
 ### The sensor station
 
-Sit down and the mouse moves a cursor on its glass, with the room around you still in view. The four pages all work like the shipyard: click to select, drag to turn the view, and scroll to zoom. What you can do with the thing you picked is on a card beside it, with a key for each. The tabs or 1 to 4 change the page, the arrows go from one thing to the next, and Esc goes back or stands up. Whoever else is in the room sees the same page on the glass. The trackball and the keypad below it work on foot.
+Sit down and the mouse moves a cursor on its glass, with the room around you still in view. The four pages all work like the shipyard: click to select, drag to turn the view, and scroll to zoom. What you can do with the thing you picked is on a card beside it, with a key for each. The tabs or 1 to 4 change the page, the arrows go from one thing to the next, R resets the view, and Esc goes back or stands up. Hold Alt to look around the room and click the keys of the keypad, or tap it to keep looking until you tap it again. Whoever else is in the room sees the same page on the glass. The trackball and the keypad below it work on foot.
 
 - **SYSTEM** and **SECTOR** The [maps](#the-journey). A [call](#people-and-tasks) or contract has a red ring, and X on its card takes a call off the map.
 - **TACTICAL** The ship and everything around it, as it is out there. The rings are 250 m, 500 m, 1 km and 2 km away. Lines lead from each contact to the plane of the ship. The sensors sweep out to 2 km by themselves. Enter locks the ship onto what you picked.
@@ -504,7 +504,7 @@ Everything that flies through a ship can hit you, on whatever part of your body 
 | Dead bodies | Keep shooting and they come apart until nothing is left. Whoever dies at a console leaves it to the next one |
 | G force | More than 4 g for long darkens your view, then knocks you out, then kills. Ease off in time |
 
-Click with a MEDKIT in hand to patch yourself up, or look at your friend to patch them up. The station's deck heals you for free.
+Click with a MEDKIT in hand to patch yourself up, or look at your friend to patch them up. The station's deck heals you for free, and every station has a MEDBAY off the hall.
 
 A MEDBAY is a surgeon built into the wall of a room. Stand in front of it: it stops all bleeding at once, then heals one part of the body at a time, the head and the torso first. The figure on your visor shows which. It needs power, and it cannot bring back a lost arm or leg.
 
@@ -567,7 +567,7 @@ Hatches start shut and have windows. A hole then empties one room rather than th
 | R | At the helm: free spin. On foot: change what is in your hands for the item ahead, or put it into the slot there. Hold it to drop it |
 | Hold 1 to 6 | Change what is in your hands, on your belt, on your back or in that pocket for the item ahead |
 | N | At the helm, blue hoops along the way the ship drifts, with how far off they are and when it gets there. Each is as large as the ship looks along the chosen camera |
-| Alt | At the helm, a short press takes your hands off the stick, and another puts them back. In between the mouse looks around, and a click locks onto a ship on the large screen, picks a camera or throws a switch. Hold it for a quick look |
+| Alt | At the helm, a short press takes your hands off the stick, and another puts them back. In between the mouse looks around, and a click locks onto a ship on the large screen, picks a camera or throws a switch. Hold it for a quick look. At the sensor station it does the same for the cursor, and a click presses keys |
 | 1 / 2 / 3 | Empty hands / first tool on the belt / second tool |
 | 4 | Use what is on your back: set the charge, fit life support to a port, or get out the repair tool for a hull plate |
 | 5 / 6 | Put the small thing in your hands into a pocket, or take it out |

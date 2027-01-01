@@ -11,6 +11,8 @@ const MARKS: u32 = 2 * PASSES.len() as u32;
 /// Milliseconds the GPU may take. The rest of a frame is for the interface and other
 /// programs, at 60 pictures a second.
 const BUDGET: f32 = 12.5;
+/// Share of it that clouds and fires may take when there is not enough.
+const FOG: f32 = 0.2;
 /// The width is always 16 times a number from here on, and the height 9 times.
 const LEAST: u32 = 34;
 struct Read {
@@ -32,11 +34,15 @@ pub struct Pace {
     fixed: bool,
     /// Milliseconds of each pass, evened out.
     pub spent: [f32; PASSES.len()],
+    /// How much coarser fires are than they should be, up to 2, so that the rest of the
+    /// picture does not have to be. Only in a window.
+    pub coarse: f32,
+    window: bool,
     wait: u32,
 }
 impl Pace {
     /// `fixed` is for a size that was asked for, and for pictures without a window.
-    pub fn new(device: &w::Device, queue: &w::Queue, most: [u32; 2], fixed: bool) -> Self {
+    pub fn new(device: &w::Device, queue: &w::Queue, most: [u32; 2], fixed: bool, window: bool) -> Self {
         let clock = device.features().contains(w::Features::TIMESTAMP_QUERY).then(|| {
             let buffer = |usage| {
                 device.create_buffer(&w::BufferDescriptor {
@@ -67,7 +73,7 @@ impl Pace {
         let k = most[0] / 16;
         let k = if fixed { k } else { k.min(if clock.is_some() { 120 } else { 60 }) };
         let size = if fixed { most } else { [k * 16, k * 9] };
-        Self { clock, most, size, fixed, spent: [0.; PASSES.len()], wait: 0 }
+        Self { clock, most, size, fixed, spent: [0.; PASSES.len()], coarse: 0., window, wait: 0 }
     }
     /// Where a pass writes down when it begins and ends.
     pub fn marks(&self, pass: usize) -> Option<w::ComputePassTimestampWrites<'_>> {
@@ -114,6 +120,18 @@ impl Pace {
                     *old += (ms - *old) * 0.2;
                 }
             }
+        }
+        if self.window {
+            // Slowly, and with room in between, so that it settles. A GPU that has time to
+            // spare slows down, so milliseconds of one pass alone say little.
+            let ms = self.spent.iter().sum::<f32>();
+            let share = self.spent[6] / ms.max(0.1);
+            let change = match () {
+                _ if ms > BUDGET * 0.78 && share > FOG => 0.03,
+                _ if ms < BUDGET * 0.6 || share < FOG * 0.4 => -0.01,
+                _ => 0.,
+            };
+            self.coarse = (self.coarse + change).clamp(0., 2.);
         }
         self.wait = self.wait.saturating_sub(1);
         if self.fixed || !moving || self.wait > 0 {

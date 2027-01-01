@@ -4069,7 +4069,7 @@ fn custom_view(
             let nav = s.ship.pods[0].mount.nav.expect("a radar");
             (s.pos, s.head, s.mode) = (nav.seat, nav.view(), Mode::Console(Role::Nav));
             for _ in 0..30 {
-                s.step(nominal::flight::Input { axes: Vec3::new(0.7, 0., 0.4), ..Default::default() });
+                s.step(nominal::flight::Input { axes: Vec3::new(0.7, 0., 0.4), look: view == "nav-keys", ..Default::default() });
             }
             let find = |s: &Sim| s.switches().into_iter().find(|w| w.work == nominal::switches::Work::Sensor(Button::Step(1)));
             let to = find(s).expect("a keypad").plate;

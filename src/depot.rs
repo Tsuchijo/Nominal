@@ -158,7 +158,7 @@ impl Sim {
     /// Metals, scrap and crates of parts, with what waits in the machines.
     pub fn bulk(&self) -> Vec<Bulk> {
         let count = |id: &str| self.stores().chain(self.crated_goods()).filter(|i| i.spec().id == id).count();
-        let mut all = stored(&self.press, &self.piles, &self.items);
+        let mut all = stored(&self.press, &self.piles, &self.items, true);
         all.extend(self.crated_goods().filter_map(|i| i.worth.clone()));
         let sum = |f: &dyn Fn(&Worth) -> f32| all.iter().map(f).fold(0., |a, b| a + b);
         let metal = |k: usize| {

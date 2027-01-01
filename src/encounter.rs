@@ -215,7 +215,7 @@ impl Sim {
                 };
             }
             self.focus_view();
-            if self.mode != Mode::Console(Role::Nav) {
+            if self.mode != Mode::Console(Role::Nav) || i.look {
                 self.look_about(self.input);
             }
             if self.mode != Mode::Suit {

@@ -113,6 +113,26 @@ pub enum Button {
     /// The view as it was to begin with.
     Reset,
 }
+impl Button {
+    /// What does the same on the keyboard of whoever sits there.
+    pub fn key(self) -> &'static str {
+        match self {
+            Button::Page(p) => ["1", "2", "3", "4"][p as usize],
+            Button::Step(by) => if by < 0 { "<" } else { ">" },
+            Button::Zoom(by) => if by < 0 { "-" } else { "+" },
+            Button::Reset => "R",
+        }
+    }
+    /// What it does, for whoever looks at it.
+    pub fn does(self) -> String {
+        match self {
+            Button::Page(p) => format!("{} PAGE", crate::sensors::PAGES[p as usize].1),
+            Button::Step(by) => if by < 0 { "PREVIOUS" } else { "NEXT" }.into(),
+            Button::Zoom(by) => if by < 0 { "ZOOM OUT" } else { "ZOOM IN" }.into(),
+            Button::Reset => "RESET THE VIEW".into(),
+        }
+    }
+}
 /// In the order they stand in.
 pub const KEYPAD: [(Button, &str); 9] = [
     (Button::Page(Page::System), "SYSTEM"),
@@ -121,8 +141,8 @@ pub const KEYPAD: [(Button, &str); 9] = [
     (Button::Page(Page::Life), "LIFE"),
     (Button::Step(-1), "PREV"),
     (Button::Step(1), "NEXT"),
-    (Button::Zoom(-1), "ZOOM -"),
-    (Button::Zoom(1), "ZOOM +"),
+    (Button::Zoom(-1), "ZOOM"),
+    (Button::Zoom(1), "ZOOM"),
     (Button::Reset, "RESET"),
 ];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -153,7 +173,8 @@ impl Switch {
     pub fn words(&self) -> [&'static str; 2] {
         match self.work {
             Work::Airlock => ["AIR", "VACUUM"],
-            Work::Sensor(_) | Work::Spare => ["", ""],
+            Work::Sensor(b) => [b.key(), ""],
+            Work::Spare => ["", ""],
             _ => ["ON", "OFF"],
         }
     }
@@ -383,7 +404,7 @@ impl Sim {
     }
     /// The one under the crosshair, within reach.
     pub fn aimed_handle(&self) -> Option<Switch> {
-        if self.mode != Mode::Suit && !self.looking() {
+        if self.mode != Mode::Suit && !self.looking() && !self.glancing() {
             return None;
         }
         let (d, eye) = (self.aim(), self.viewpoint());
@@ -462,6 +483,10 @@ impl Sim {
     /// At the helm with eyes and hands off the stick, for the switches and screens.
     pub fn looking(&self) -> bool {
         self.mode == Mode::Console(Role::Bridge) && self.input.look && self.on_screens()
+    }
+    /// At the sensor station with eyes off the glass, for the keypad and the room.
+    pub fn glancing(&self) -> bool {
+        self.mode == Mode::Console(Role::Nav) && self.input.look
     }
     /// The small screen at the helm in the middle of the view.
     pub fn aimed_picture(&self) -> Option<usize> {
