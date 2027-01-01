@@ -117,7 +117,6 @@ impl Default for Debris {
                 crate::pack::model(),
                 crate::bridge::models(),
                 crate::bots::model(),
-                crate::locker::outline(),
             ]
             .concat();
         Self {

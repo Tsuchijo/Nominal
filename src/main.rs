@@ -444,11 +444,17 @@ impl Game {
             all.extend(self.strays());
             let mut suits = self.hung();
             suits.sort_by(|a, b| far(a).total_cmp(&far(b)));
-            suits.truncate(FOLK - all.len());
+            suits.truncate(FOLK - 1 - all.len().min(FOLK - 1));
             all.extend(suits);
+            all.truncate(FOLK - 1);
         }
         rows[0][1] = (all.len() as f32).to_bits();
-        for (p, a) in all.iter().zip(rows[FOLK_AT..].chunks_mut(FOLK_ROWS)) {
+        // The last place is for a suit that only has a line around it, see contour() in
+        // trace.wgsl.
+        let traced = self.rack_ahead().map(|(rack, suit)| Self::empty(None, &rack, &suit));
+        let places = (0..).zip(&all).chain(traced.iter().map(|p| (FOLK - 1, p)));
+        for (at, p) in places {
+            let a = &mut rows[FOLK_AT + at * FOLK_ROWS..][..FOLK_ROWS];
             let mut put = |i: usize, v: glam::Vec4| a[i] = v.to_array().map(f32::to_bits);
             let parts = figure::pose(&p.frame, p.head, &p.act, p.grain);
             // Arms are the last four. One that has nothing to do is not in view.
@@ -529,18 +535,27 @@ impl Game {
         };
         all.into_iter().filter_map(one).collect()
     }
+    /// A suit on a rack, which may be on another ship.
+    fn empty(link: Option<Link>, rack: &nominal::locker::Rack, suit: &nominal::locker::Suit) -> Posed {
+        let own = nominal::body::Frame::new(rack.eye, rack.turn, Default::default());
+        let own = nominal::body::Frame { trunk: rack.turn, legs: rack.turn, ..own };
+        let frame = link.map_or(own, |l| own.moved(l, true));
+        let hair = figure::EMPTY + if suit.synth { figure::SYNTH } else { 0 };
+        let act = Act { suited: true, limp: true, hair, floor: Some(25.4), ..Default::default() };
+        let livery = Livery::Crew(suit.color);
+        Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, skull: 0, name: "", stray: None }
+    }
+    /// The rack that a click would use, and the suit on it or the one that would go there.
+    fn rack_ahead(&self) -> Option<(nominal::locker::Rack, nominal::locker::Suit)> {
+        let s = &self.sim;
+        let free = s.mode == Mode::Suit && s.crew.changing.is_none() && !s.flying_free() && self.yard.is_none() && self.lineup.is_empty();
+        let (pod, k, rack) = s.aimed_rack().filter(|_| free)?;
+        let suit = s.ship.pods[pod].suits[k];
+        Some((rack, suit.unwrap_or(nominal::locker::Suit { synth: s.synth(), ..Default::default() })))
+    }
     /// Suits that nobody wears, on their racks nearby.
     fn hung(&self) -> Vec<Posed> {
         let s = &self.sim;
-        let act = Act { suited: true, limp: true, hair: figure::EMPTY, floor: Some(25.4), ..Default::default() };
-        let one = |link: Option<Link>, rack: &nominal::locker::Rack, suit: &nominal::locker::Suit| {
-            let own = nominal::body::Frame::new(rack.eye, rack.turn, Default::default());
-            let own = nominal::body::Frame { trunk: rack.turn, legs: rack.turn, ..own };
-            let frame = link.map_or(own, |l| own.moved(l, true));
-            let livery = Livery::Crew(suit.color);
-            let act = Act { hair: figure::EMPTY + if suit.synth { figure::SYNTH } else { 0 }, ..act };
-            Posed { arms: false, frame, head: frame.trunk, act, livery, grain: figure::grain(), fur: 0, eyes: 0, skull: 0, name: "", stray: None }
-        };
         let mut out = Vec::new();
         let ships = std::iter::once((None, &s.ship, &s.hull));
         let links = s.links();
@@ -555,7 +570,7 @@ impl Game {
                     if matches!(hull.get(rack.root), 0 | 14) {
                         continue;
                     }
-                    out.push(one(link, rack, suit));
+                    out.push(Self::empty(link, rack, suit));
                 }
             }
         }
@@ -1576,6 +1591,7 @@ impl Game {
         a[1] = s.flight.pivot.extend(0.).into();
         let picked = s.item_box().filter(|_| edit.is_none() && s.offer().is_none());
         let place = if edit.is_none() && picked.is_none() { s.place_ahead() } else { None };
+        let rack = if picked.is_none() && place.is_none() { self.rack_ahead() } else { None };
         let frame = match edit {
             Some(e) => e.frame(),
             // What a click or R would take, or else where what they hold would go.
@@ -1585,7 +1601,10 @@ impl Game {
                     let (lo, hi) = item.space(&s.slots);
                     Some((lo, hi, true))
                 }
-                _ => None,
+                _ => rack.as_ref().map(|(r, _)| {
+                    let (mid, half) = (r.eye - Vec3::Y * 9., Vec3::new(9., 18., 9.));
+                    (mid - half, mid + half, true)
+                }),
             },
         };
         let radar = s.ship.pods.iter().filter_map(|p| p.mount.nav);
@@ -1763,6 +1782,7 @@ impl Game {
         match &place {
             Some(Place::Slot(_)) => fixed[10][3] = count as f32 + 1.,
             Some(Place::Space(..)) => fixed[10][3] = -1.,
+            None if rack.is_some() => fixed[10][3] = 1000.,
             None => {}
         }
         let lit = s.ship.live(Device::Floodlight) as u8 as f32;
@@ -2060,25 +2080,6 @@ impl Game {
             let (mid, turn) = see(b.slung());
             bots.extend(nominal::pack::boxes(left).map(|(size, at, off)| (far, (mid + turn * off, turn, size, slab + at))));
         }
-        // Where a suit is missing.
-        let ghost = model + nominal::bots::model().len();
-        let own = std::iter::once((None, &s.ship, &s.hull));
-        for (slot, ship, hull) in own.chain(s.others().map(|o| (Some(o.slot), &o.ship, &o.hull))) {
-            for p in &ship.pods {
-                for (rack, suit) in p.mount.racks.iter().zip(&p.suits) {
-                    let Some(r) = rack.filter(|r| suit.is_none() && !matches!(hull.get(r.root), 0 | 14)) else { continue };
-                    let (at, turn) = match slot.map(|n| link(n)) {
-                        None => (r.outline(), r.turn),
-                        Some(Some(l)) => (l.back(r.outline()), (l.turn.inverse() * r.turn).normalize()),
-                        Some(None) => continue,
-                    };
-                    let far = at.distance(view);
-                    if far < 300. {
-                        bots.push((far, (at, turn, nominal::locker::OUTLINE, ghost)));
-                    }
-                }
-            }
-        }
         bots.sort_by(|a, b| a.0.total_cmp(&b.0));
         let bots = bots.into_iter().take(BOTS).map(|b| b.1);
         let tools = first..first + nominal::arms::bytes();
@@ -2106,7 +2107,7 @@ impl Game {
                 a[j + 2][3] = 1.;
             }
             // Tools have finer voxels.
-            if tools.contains(&offset) || offset == ghost {
+            if tools.contains(&offset) {
                 a[j + 2][3] = nominal::arms::FINE as f32;
             }
         }

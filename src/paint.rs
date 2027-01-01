@@ -253,16 +253,19 @@ struct Live {
 }
 /// Seconds until all of its blocks are in place, until they are gone again, and until it
 /// would come in anew. What blinks is never gone for that long.
-const BUILD: f32 = 0.2;
+const BUILD: f32 = 0.3;
 const TASK: &str = "task";
 /// Before the names of things out there.
 const TAG: &str = "@";
-const LEAVE: f32 = 0.1;
+const LEAVE: f32 = 0.15;
 const FORGET: f32 = 0.45;
-/// How much of a block is there, from 0 to 1. All of them come from the left, one column
-/// after another.
+/// How much of a block is there, from 0 to 1. They start at the upper left.
 fn block(age: f32, along: f32) -> f32 {
-    ((age - 0.1 * along) / 0.1).clamp(0., 1.)
+    ((age - (BUILD - 0.1) * along) / 0.1).clamp(0., 1.)
+}
+/// When it is the turn of each step along the way: two forward, one back.
+fn turn(step: usize) -> usize {
+    step / 3 * 3 + [0, 2, 1][step % 3]
 }
 pub struct Painter {
     pub(crate) fonts: Type,
@@ -971,8 +974,10 @@ impl Painter {
         let rows = (b.h / (14. * u)).round().max(1.) as usize;
         let size = b.h / rows as f32;
         let wide = (b.w / size).ceil() as usize;
+        // Two blocks to a step, or nobody would see them take turns.
+        let steps = ((wide + rows - 2) / 2 + 2) as f32;
         for (i, j) in (0..wide).flat_map(|i| (0..rows).map(move |j| (i, j))) {
-            let p = block(age, i as f32 / wide as f32);
+            let p = block(age, turn((i + j) / 2) as f32 / steps);
             if p <= 0. {
                 continue;
             }
@@ -980,7 +985,7 @@ impl Painter {
             // Their edges meet on whole pixels, or a line would show between them.
             let (l, r) = (c.snap(b.x + i as f32 * size), c.snap(b.x + (i + 1) as f32 * size).min(b.x + b.w));
             let (top, low) = (c.snap(b.y + j as f32 * size), c.snap(b.y + (j + 1) as f32 * size));
-            let q = Box2 { x: l - 22. * u * far, y: top, w: r - l, h: low - top };
+            let q = Box2 { x: l - 18. * u * far, y: top - 18. * u * far, w: r - l, h: low - top };
             c.rect(q, 0., [fill[0], fill[1], fill[2], fill[3] * p]);
         }
         if let Some(e) = edge {
@@ -991,7 +996,7 @@ impl Painter {
     /// How much of a text is there by now, if it follows on so many letters of `whole`.
     fn typed<'a>(&self, text: &'a str, before: usize, whole: usize) -> &'a str {
         let Some((t, out)) = self.moment else { return text };
-        let p = if out { 0. } else { ((t - 0.04) / (BUILD - 0.05)).clamp(0., 1.) };
+        let p = if out { 0. } else { ((t - 0.09) / (BUILD - 0.1)).clamp(0., 1.) };
         let n = ((whole as f32 * p).ceil() as usize).saturating_sub(before);
         text.char_indices().nth(n).map_or(text, |(k, _)| &text[..k])
     }
