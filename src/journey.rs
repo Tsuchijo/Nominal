@@ -15,7 +15,7 @@ use crate::{
     story::Goal,
     torpedo::noise,
     tune::{
-        HULL_RUIN, RUN_EMERGENCY, RUN_FITTING, RUN_FUEL, RUN_JUMP, RUN_REPAIR, RUN_STEP,
+        HULL_RUIN, RUN_EMERGENCY, RUN_EXPLORED, RUN_FITTING, RUN_FUEL, RUN_JUMP, RUN_REPAIR, RUN_STEP,
         RUN_TOLL, RUN_TRADE,
     },
 };
@@ -379,6 +379,10 @@ impl Run {
     pub fn far(&self, a: usize, b: usize) -> f32 {
         self.stops[a].pos.distance(self.stops[b].pos)
     }
+    /// The same by the fuel it takes, which is less to where the crew has docked before.
+    pub fn toil(&self, a: usize, b: usize) -> f32 {
+        self.far(a, b) * if self.stops[b].docked { RUN_EXPLORED.get() } else { 1. }
+    }
     /// The nearest station to a place, other than that itself.
     pub fn nearest(&self, from: usize) -> Option<usize> {
         let all = (0..self.stops.len()).filter(|k| *k != from && self.stops[*k].kind.port());
@@ -563,15 +567,16 @@ impl Sim {
     /// gets stuck.
     pub fn reaches(&self, to: usize) -> bool {
         let Some(run) = self.run() else { return false };
-        run.far(run.at, to) <= self.hop() || run.nearest(run.at) == Some(to)
+        run.toil(run.at, to) <= self.hop() || run.nearest(run.at) == Some(to)
     }
     /// Whether the fuel lasts to get there and on to a station again.
     pub fn round_trip(&self, to: usize) -> bool {
         let Some(run) = self.run() else { return true };
         let (now, full) = self.jump_range();
         let have = if run.stops[run.at].kind.port() { full } else { now };
-        let back = run.nearest(to).map_or(0., |k| run.far(to, k));
-        run.stops[to].kind.port() || run.far(run.at, to) + back < have
+        let ports = (0..run.stops.len()).filter(|k| *k != to && run.stops[*k].kind.port());
+        let back = ports.map(|k| run.toil(to, k)).reduce(f32::min).unwrap_or(0.);
+        run.stops[to].kind.port() || run.toil(run.at, to) + back < have
     }
     /// The place that the ring leads to, on the map.
     pub(crate) fn next_stop(&self) -> Option<usize> {
@@ -584,7 +589,7 @@ impl Sim {
     }
     /// Tonnes that the next jump takes.
     pub fn jump_fuel(&self) -> f32 {
-        let far = self.next_stop().zip(self.run()).map_or(0., |(k, r)| r.far(r.at, k));
+        let far = self.next_stop().zip(self.run()).map_or(0., |(k, r)| r.toil(r.at, k));
         far * self.thirst()
     }
     /// The same as a share of the tanks, for a mark on the gauge, and whether they have
@@ -612,7 +617,7 @@ impl Sim {
         let room = (most - have).max(0.) * 0.9999;
         let next = self.run().map_or(0., |r| {
             let hops = [r.dest, r.nearest(r.at)];
-            hops.into_iter().flatten().map(|k| r.far(r.at, k)).fold(0., f32::max)
+            hops.into_iter().flatten().map(|k| r.toil(r.at, k)).fold(0., f32::max)
         });
         let least = next * 1.15 * self.thirst() - have;
         let tonnes = (bank.max(0.) / RUN_FUEL.get()).max(least).min(room);

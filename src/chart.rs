@@ -1239,7 +1239,10 @@ impl Sheet<'_> {
                 card.facts.push(("You are here".into(), PICK));
             }
         } else if home {
-            let far = run.far(run.at, k);
+            let far = run.toil(run.at, k);
+            if p.docked {
+                card.facts.push((format!("Explored: {:.0} % fuel", nominal::tune::RUN_EXPLORED.get() * 100.), PICK));
+            }
             if !run.open(k) {
                 card.facts.push(("No containers aboard".into(), BAD));
             } else if !s.reaches(k) {
