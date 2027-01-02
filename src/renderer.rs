@@ -307,11 +307,11 @@ impl Gpu {
         let people = nominal::figure::atlas(smooth);
         let pieces = device.create_buffer(&w::BufferDescriptor {
             label: Some("Fragments"),
-            size: (nominal::fracture::BUDGET + people.len()) as u64,
+            size: (nominal::fracture::BUDGET + nominal::attire::ROOM + people.len()) as u64,
             usage: U::STORAGE | U::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&pieces, nominal::fracture::BUDGET as u64, &people);
+        queue.write_buffer(&pieces, (nominal::fracture::BUDGET + nominal::attire::ROOM) as u64, &people);
         let params = init(&[0; ROWS * 16], U::UNIFORM | U::COPY_DST);
         let leaks = init(&[0; LEAK_ROWS * 16], U::UNIFORM | U::COPY_DST);
         let handles = init(&[0; HANDLE_ROWS * 16], U::UNIFORM | U::COPY_DST);
@@ -949,6 +949,9 @@ pub(crate) fn draw(mut game: ResMut<Game>, mut gpu: ResMut<Gpu>) {
         for (k, scene, size) in &scenes {
             gpu.heavens.prepare(&gpu.device, &gpu.queue, *k, scene, *size, &game.sim.hull);
         }
+    }
+    if let Some((at, cells)) = nominal::attire::fresh() {
+        gpu.queue.write_buffer(&gpu.pieces, (nominal::fracture::BUDGET + at) as u64, &cells);
     }
     if game.sim.debris.dirty {
         gpu.queue

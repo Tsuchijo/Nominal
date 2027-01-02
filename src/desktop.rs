@@ -1374,7 +1374,12 @@ impl ApplicationHandler for Client {
                             // Everything else is for the body, which is left alone.
                             _ if s.flying_free() => {}
                             _ => {
+                                use nominal::wardrobe::{BACK, DOWN, ON, UP};
                                 let action = match k {
+                                    K::KeyW | K::ArrowUp if s.mirror.is_some() => Action::Draw(UP),
+                                    K::KeyS | K::ArrowDown if s.mirror.is_some() => Action::Draw(DOWN),
+                                    K::KeyA | K::ArrowLeft if s.mirror.is_some() => Action::Draw(BACK),
+                                    K::KeyD | K::ArrowRight if s.mirror.is_some() => Action::Draw(ON),
                                     K::KeyF => Action::Interact,
                                     K::KeyG => Action::Hatch,
                                     K::KeyZ => Action::Assist,

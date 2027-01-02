@@ -1278,31 +1278,91 @@ impl Painter {
         let part = self.typed(&far, name.len(), whole);
         c.text(&mut self.fonts, Face::Text, part, px, plate.x + wide - 12. * u - b, m, Align::Left, quiet);
     }
-    /// The colors of somebody who looks at themselves, and the keys for them.
+    /// What somebody who looks at themselves can change: a list under three headings, with the
+    /// row that the keys change opened up to show everything there is to choose from.
     fn wardrobe(&mut self, c: &mut Canvas, s: &Sim, u: f32) {
+        use nominal::wardrobe::Choice;
         let t = theme();
-        let (x, w, h) = (60. * u, 330. * u, 46. * u);
-        let rows = s.look.unwrap_or_default().rows();
-        let mut y = c.h * 0.5 - (10. + 26. * rows.len() as f32) * u;
+        let Some(mirror) = s.mirror else { return };
+        let look = s.look.unwrap_or_default();
+        let rows = look.rows();
+        let (x, w, h, more) = (56. * u, 372. * u, 37. * u, 26. * u);
+        let parts = rows.chunk_by(|a, b| a.part == b.part).count() as f32;
+        let tall = 48. * u + parts * 29. * u + rows.len() as f32 * (h + 3. * u) + more + 44. * u;
+        let mut y = ((c.h - tall) * 0.5).round();
         c.rect(Box2 { x, y, w, h: 38. * u }, 0., t.on);
         c.text(&mut self.fonts, Face::Bold, "YOUR LOOK", 19. * u, x + 14. * u, y + 19. * u, Align::Left, t.on_text);
-        y += 44. * u;
-        for (k, (name, now)) in rows.into_iter().enumerate() {
-            c.rect(Box2 { x, y, w, h }, 0., t.plate);
+        y += 42. * u;
+        let mut part = "";
+        for (k, r) in rows.iter().enumerate() {
+            if r.part != part {
+                part = r.part;
+                c.text(&mut self.fonts, Face::Bold, part, 14. * u, x + 3. * u, y + 17. * u, Align::Left, t.on);
+                let from = x + 3. * u + self.fonts.width(Face::Bold, part, 14. * u) + 10. * u;
+                c.rect(Box2 { x: from, y: y + 16. * u, w: x + w - from, h: 1.5 * u }, 0., t.dim);
+                y += 29. * u;
+            }
+            let on = mirror.row == k;
+            let b = Box2 { x, y, w, h: if on { h + more } else { h } };
+            c.rect(b, 0., t.plate);
+            if on {
+                c.frame(b, 0., 2. * u, t.on);
+            }
             let m = y + h * 0.5;
-            self.cap(c, &(k + 1).to_string(), x + 14. * u, m, 21. * u, t.on, u);
-            c.text(&mut self.fonts, Face::Clean, name, 20. * u, x + 54. * u, m, Align::Left, t.soft);
-            c.text(&mut self.fonts, Face::Bold, now, 20. * u, x + w - 16. * u, m, Align::Right, t.on);
-            y += h + 6. * u;
+            c.text(&mut self.fonts, Face::Clean, r.name, 19. * u, x + 16. * u, m, Align::Left, t.soft);
+            let ends = x + w - if on { 38. * u } else { 16. * u };
+            c.text(&mut self.fonts, Face::Bold, r.all[r.now], 19. * u, ends, m, Align::Right, if on { t.on } else { t.text });
+            let paint = |n: usize| -> Option<Rgba> {
+                let [r, g, b] = match r.what {
+                    Choice::Color if look.synth() => [[88, 150, 70], [40, 142, 138], [126, 92, 66], [122, 124, 128], [44, 42, 44], [226, 224, 218]][n],
+                    Choice::Color => [[168, 72, 40], [216, 132, 58], [126, 92, 66], [122, 124, 128], [44, 42, 44], [226, 224, 218]][n],
+                    Choice::Eyes => [[252, 200, 48], [238, 140, 36], [132, 204, 88], [84, 174, 240], [152, 104, 60], [248, 138, 172], [174, 118, 232], [186, 196, 202]][n],
+                    Choice::Skull => [[104, 107, 113], [172, 176, 180], [232, 232, 228], [46, 48, 52], [196, 156, 84], [186, 52, 42], [54, 112, 180], [68, 138, 94]][n],
+                    Choice::Suit => [[246, 140, 32], [36, 168, 214], [100, 188, 62], [243, 199, 48], [206, 46, 42], [140, 74, 200], [244, 128, 176], [230, 230, 228]][n],
+                    _ => return None,
+                };
+                Some([r as f32 / 255., g as f32 / 255., b as f32 / 255., 1.])
+            };
+            if let Some(ink) = paint(r.now).filter(|_| !on) {
+                // Beside the name of the color.
+                let wide = self.fonts.width(Face::Bold, r.all[r.now], 19. * u);
+                c.rect(Box2 { x: ends - wide - 24. * u, y: m - 7. * u, w: 14. * u, h: 14. * u }, 0., ink);
+            }
+            if on {
+                // Arrows on both sides of what it is now, and all that there is below.
+                let left = ends - self.fonts.width(Face::Bold, r.all[r.now], 19. * u) - 16. * u;
+                for (at, way) in [(left, -1.), (x + w - 22. * u, 1.)] {
+                    c.line([at - 4. * way * u, m - 7. * u], [at + 4. * way * u, m], 2.6 * u, t.on);
+                    c.line([at - 4. * way * u, m + 7. * u], [at + 4. * way * u, m], 2.6 * u, t.on);
+                }
+                let n = r.all.len() as f32;
+                let each = (w - 32. * u + 5. * u) / n;
+                for i in 0..r.all.len() {
+                    let now = i == r.now;
+                    let b = Box2 { x: x + 16. * u + i as f32 * each, y: y + h + 1. * u, w: each - 5. * u, h: 14. * u };
+                    match paint(i) {
+                        Some(ink) => {
+                            c.rect(b, 0., ink);
+                            if now {
+                                let b = Box2 { x: b.x - 2.5 * u, y: b.y - 2.5 * u, w: b.w + 5. * u, h: b.h + 5. * u };
+                                c.frame(b, 0., 2. * u, t.text);
+                            }
+                        }
+                        None => c.rect(Box2 { y: b.y + 5. * u, h: 5. * u, ..b }, 0., if now { t.on } else { t.dim }),
+                    }
+                }
+            }
+            y += b.h + 3. * u;
         }
+        y += 4. * u;
         let m = y + 18. * u;
         c.rect(Box2 { x, y, w, h: 36. * u }, 0., t.plate);
-        let to = x + 14. * u;
-        let wide = self.cap(c, "MOUSE", to, m, 18. * u, t.soft, u);
-        c.text(&mut self.fonts, Face::Clean, "TURN", 17. * u, to + wide + 9. * u, m, Align::Left, t.soft);
-        let to = x + w * 0.58;
-        let wide = self.cap(c, "F", to, m, 18. * u, t.soft, u);
-        c.text(&mut self.fonts, Face::Clean, "DONE", 17. * u, to + wide + 9. * u, m, Align::Left, t.soft);
+        let mut to = x + 12. * u;
+        for (key, what) in [("WASD", "CHANGE"), ("R", "RANDOM"), ("F", "DONE")] {
+            to += self.cap(c, key, to, m, 17. * u, t.soft, u) + 7. * u;
+            c.text(&mut self.fonts, Face::Clean, what, 16. * u, to, m, Align::Left, t.soft);
+            to += self.fonts.width(Face::Clean, what, 16. * u) + 16. * u;
+        }
     }
     /// Hands, both loops of the belt, the back and the pockets.
     /// Whoever is on the radio, as a hologram in the helmet beside what they say. Its lower
@@ -1379,9 +1439,9 @@ impl Painter {
             let px = size * (room / wide.max(1.)).min(1.);
             c.text(&mut self.fonts, Face::Clean, name, px, b.x + w - 11. * u, if k < 4 { m + 9. * u } else { m }, Align::Right, ink);
         }
-        // What they wear, above the hands.
+        // What they wear, beside the pockets and clear of where they are.
         let name = s.gear.map_or("", |k| nominal::modules::catalog().items[k].name.as_str());
-        let b = Box2 { x: (30. * u).round(), y: (c.h - 103. * u).round(), w, h: 21. * u };
+        let b = Box2 { x: (30. * u + 2. * (w + 9. * u)).round(), y: (c.h - 104. * u).round(), w, h: 21. * u };
         let bare = name.is_empty();
         c.rect(b, 0., if bare { [t.plate[0], t.plate[1], t.plate[2], t.plate[3] * 0.4] } else { t.plate });
         c.frame(b, 0., 1.6 * u, if bare { [t.dim[0], t.dim[1], t.dim[2], 0.45] } else { t.dim });

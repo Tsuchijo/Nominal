@@ -19,6 +19,7 @@ pub struct Limb {
     /// Whose it was.
     pub who: usize,
     pub part: Part,
+    pub made: crate::body::Make,
     pub suited: bool,
     /// The middle of it, in cells, with the end it came off at along +Y.
     pub pos: Vec3,
@@ -52,14 +53,14 @@ impl Sim {
     /// left.
     pub(crate) fn sever(&mut self, who: usize, part: Part) {
         let mut all = self.mate.as_deref().into_iter().chain(self.foes.iter().map(|f| &f.person));
-        let (slot, frame, velocity, suited) = match who == self.id {
+        let (slot, frame, velocity, suited, made) = match who == self.id {
             true => {
                 let f = Frame::new(self.pos, self.head, self.crew.posture);
-                (self.slot, f, self.velocity, self.crew.suited)
+                (self.slot, f, self.velocity, self.crew.suited, self.crew.health.made[part as usize])
             }
             false => {
                 let Some(m) = all.find(|m| m.id == who) else { return };
-                (m.slot, Frame::new(m.pos, m.head, m.crew.posture), m.velocity, m.crew.suited)
+                (m.slot, Frame::new(m.pos, m.head, m.crew.posture), m.velocity, m.crew.suited, m.crew.health.made[part as usize])
             }
         };
         drop(all);
@@ -78,6 +79,7 @@ impl Sim {
         let limb = Limb {
             who,
             part,
+            made,
             suited,
             pos: at + way * 3.,
             velocity: velocity + side * (26. + 10. * roll(1)) + way * 8. + frame.trunk * Vec3::new(0., 14. * roll(2), 16. * roll(3)),
@@ -85,7 +87,7 @@ impl Sim {
             spin: Vec3::new(roll(4), roll(5), roll(6)) * 5.,
             age: 0.,
         };
-        if slot == self.slot {
+        if slot == self.slot && made == crate::body::Make::Own {
             self.burst_here("wound", "LIMB", at, side, 1.);
         }
         let other = slot != self.slot;

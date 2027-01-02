@@ -221,7 +221,7 @@ impl Sim {
         self.velocity +=
             ((stroll + stay - along) * 0.25 + hold).clamp_length_max((JETS + lift.length()) * DT);
         if i.axes.y > 0. {
-            let leap = (2. * lift.length() * JUMP).sqrt();
+            let leap = (2. * lift.length() * JUMP * self.crew.health.leap()).sqrt();
             self.velocity += up * (leap - rising).max(0.);
             self.footing.jumping = true;
             self.footing.grounded = false;

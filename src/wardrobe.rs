@@ -2,8 +2,9 @@
 //! themselves from outside. Looks are kept between sessions, and go to a friend along
 //! with the controls.
 use crate::{
+    attire::{FACES, HATS, NECKS, OUTFITS},
     figure::{FURS, TAWNY},
-    sim::{Mode, Sim},
+    sim::{Mode, Sim, DT},
 };
 use glam::{IVec3, Quat, Vec3};
 /// Colors, as trace.wgsl has them.
@@ -29,6 +30,53 @@ const FAR: f32 = 28.;
 const CLOSE: f32 = 12.;
 /// Walking this far from the bunk is enough of it.
 const LEAVE: f32 = 8.;
+/// From how far they see only their face, and how fast the picture gets there.
+const FACE: f32 = 15.;
+const ZOOM: f32 = 5.;
+/// How many of each there are, in the order of `Look::digits`.
+const BASE: [u32; 10] = [
+    3 * FURS, EYES.len() as u32, SUITS.len() as u32, HAIR.len() as u32, KINDS.len() as u32,
+    SKULLS.len() as u32, OUTFITS.len() as u32, FACES.len() as u32, HATS.len() as u32, NECKS.len() as u32,
+];
+// It has to fit into what goes to a friend.
+const _: () = {
+    let (mut n, mut k) = (1u64, 0);
+    while k < BASE.len() {
+        n *= BASE[k] as u64;
+        k += 1;
+    }
+    assert!(n < 1 << 32);
+};
+/// What a row of the list is about.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Choice {
+    Kind,
+    Color,
+    Shade,
+    Hair,
+    Eyes,
+    Skull,
+    Face,
+    Hat,
+    Outfit,
+    Neck,
+    Suit,
+}
+/// A row: the heading it is under, its name, and which one of all there is.
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    pub part: &'static str,
+    pub name: &'static str,
+    pub all: &'static [&'static str],
+    pub now: usize,
+    pub what: Choice,
+}
+/// Keys while somebody looks at themselves, as `Action::Draw`.
+pub const UP: u8 = 11;
+pub const DOWN: u8 = 12;
+pub const BACK: u8 = 13;
+pub const ON: u8 = 14;
+pub const ANY: u8 = 15;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Look {
     /// Three shades of each color, as in figure.rs.
@@ -39,10 +87,15 @@ pub struct Look {
     pub kind: u8,
     /// Only synths and robots show it.
     pub skull: u8,
+    /// Clothes, and what is on the face, the head and around the neck. See attire.rs.
+    pub outfit: u8,
+    pub face: u8,
+    pub hat: u8,
+    pub neck: u8,
 }
 impl Default for Look {
     fn default() -> Self {
-        Self { fur: TAWNY as u8, eyes: 0, suit: 0, hair: 0, kind: 0, skull: 0 }
+        Self { fur: TAWNY as u8, eyes: 0, suit: 0, hair: 0, kind: 0, skull: 0, outfit: 0, face: 0, hat: 0, neck: 0 }
     }
 }
 /// How many hairstyles there are for a kind, or whatever it has in place of hair.
@@ -64,6 +117,8 @@ impl Look {
             // Nobody has to look after a battery without having asked for it.
             kind: [0, 1, crate::figure::WEASEL / crate::figure::CAT][crate::figure::fur(seed, 2) as usize % 3],
             skull: 0,
+            outfit: (crate::figure::fur(seed, 3) as usize % OUTFITS.len()) as u8,
+            ..Default::default()
         }
     }
     /// Everybody who is not played by anyone. Somebody with a name always looks the same.
@@ -75,7 +130,14 @@ impl Look {
         };
         // Those who were around before there were robots mostly stay what they are.
         let kind = if (luck >> 20) % 5 == 0 { TELLY } else { (luck % TELLY as u32) as u8 };
+        // Plain clothes are the most common, and few have anything on their faces.
+        let (a, b) = (luck.wrapping_mul(0x9e37_79b1) >> 8, luck.wrapping_mul(0x85eb_ca77) >> 8);
+        let some = |n: u32, one_in: u32, all: usize| if n % one_in == 0 { (1 + n / one_in % (all as u32 - 1)) as u8 } else { 0 };
         Self {
+            outfit: if a % 3 == 0 { 0 } else { (a / 3 % OUTFITS.len() as u32) as u8 },
+            face: some(a >> 10, 4, FACES.len()),
+            hat: some(b, 4, HATS.len()),
+            neck: some(b >> 10, 4, NECKS.len()),
             fur: fur as u8,
             eyes: (luck >> 4) as u8 % EYES.len() as u8,
             suit: 0,
@@ -88,21 +150,32 @@ impl Look {
     pub fn style(self) -> u8 {
         self.hair + crate::figure::CAT * self.kind
     }
-    /// The skull is in with the suit, as looks from before there were any have only that.
+    /// Everything in one number, where each choice has as many values as there are.
     pub fn bytes(self) -> [u8; 4] {
-        [self.fur, self.eyes, self.suit + SUITS.len() as u8 * self.skull, self.style()]
+        let n = self.digits().into_iter().zip(BASE).fold(0, |n, (d, all)| n * all + d as u32);
+        n.to_le_bytes()
     }
     /// None if there are no such colors.
     pub fn read(b: [u8; 4]) -> Option<Self> {
-        let [fur, eyes, suit, style] = b;
-        let (skull, suit) = (suit / SUITS.len() as u8, suit % SUITS.len() as u8);
-        let (kind, hair) = (style / crate::figure::CAT, style % crate::figure::CAT);
-        let good = (fur as u32) < 3 * FURS
-            && (eyes as usize) < EYES.len()
-            && (skull as usize) < SKULLS.len()
-            && (kind as usize) < KINDS.len()
-            && (hair as usize) < styles(kind);
-        good.then_some(Self { fur, eyes, suit, hair, kind, skull })
+        let mut n = u32::from_le_bytes(b);
+        let mut d = [0; 10];
+        for (d, all) in d.iter_mut().zip(BASE).rev() {
+            *d = (n % all) as u8;
+            n /= all;
+        }
+        (n == 0).then(|| Self::of(d)).flatten()
+    }
+    fn digits(self) -> [u8; 10] {
+        [self.fur, self.eyes, self.suit, self.hair, self.kind, self.skull, self.outfit, self.face, self.hat, self.neck]
+    }
+    fn of(d: [u8; 10]) -> Option<Self> {
+        let [fur, eyes, suit, hair, kind, skull, outfit, face, hat, neck] = d;
+        let good = d.into_iter().zip(BASE).all(|(d, all)| (d as u32) < all) && (hair as usize) < styles(kind);
+        good.then_some(Self { fur, eyes, suit, hair, kind, skull, outfit, face, hat, neck })
+    }
+    /// The same for attire.rs, without what has happened to them.
+    pub fn dress(self) -> crate::attire::Dress {
+        crate::attire::Dress { outfit: self.outfit, face: self.face, hat: self.hat, neck: self.neck, ..Default::default() }
     }
     pub fn synth(self) -> bool {
         self.kind == SYNTH
@@ -119,38 +192,54 @@ impl Look {
         let more = self.synth() && self.fur < 6;
         self.fur as u32 + if more { 3 * FURS } else { 0 }
     }
-    /// What there is to choose, and what is chosen.
-    pub fn rows(self) -> Vec<(&'static str, &'static str)> {
-        let (color, hair) = (self.fur as usize / 3, self.hair as usize);
+    /// What there is to choose, in the order of the list.
+    pub fn rows(self) -> Vec<Row> {
         let (synth, telly) = (self.synth(), self.telly());
+        let row = |part, name, all: &'static [&'static str], now: u8, what| Row { part, name, all, now: now as usize, what };
+        let (colors, color): (&[_], _) = if synth { (&SCALES, "SCALES") } else { (&FUR, if telly { "PAINT" } else { "FUR" }) };
+        let (styles, style): (&[_], _) = match () {
+            _ if synth => (&CRESTS, "CREST"),
+            _ if telly => (&AERIALS, "AERIAL"),
+            _ => (&HAIR, "HAIR"),
+        };
         let mut rows = vec![
-            ("KIND", KINDS[self.kind as usize]),
-            if synth { ("SCALES", SCALES[color]) } else { (if telly { "PAINT" } else { "FUR" }, FUR[color]) },
-            ("SHADE", SHADES[self.fur as usize % 3]),
-            if synth { ("CREST", CRESTS[hair]) } else if telly { ("AERIAL", AERIALS[hair]) } else { ("HAIR", HAIR[hair]) },
-            (if synth || telly { "SCREEN" } else { "EYES" }, EYES[self.eyes as usize]),
-            ("SUIT", SUITS[self.suit as usize]),
+            row("BODY", "KIND", &KINDS, self.kind, Choice::Kind),
+            row("BODY", color, colors, self.fur / 3, Choice::Color),
+            row("BODY", "SHADE", &SHADES, self.fur % 3, Choice::Shade),
+            row("HEAD", style, styles, self.hair, Choice::Hair),
+            row("HEAD", if self.machine() { "SCREEN" } else { "EYES" }, &EYES, self.eyes, Choice::Eyes),
         ];
-        if synth || telly {
-            rows.push((if telly { "CASE" } else { "SKULL" }, SKULLS[self.skull as usize]));
+        match self.machine() {
+            true => rows.push(row("HEAD", if telly { "CASE" } else { "SKULL" }, &SKULLS, self.skull, Choice::Skull)),
+            // There is no space for those on the heads of the others.
+            false => {
+                rows.push(row("HEAD", "FACE", &FACES, self.face, Choice::Face));
+                rows.push(row("HEAD", "HAT", &HATS, self.hat, Choice::Hat));
+            }
         }
+        rows.push(row("CLOTHES", "OUTFIT", &OUTFITS, self.outfit, Choice::Outfit));
+        rows.push(row("CLOTHES", "NECK", &NECKS, self.neck, Choice::Neck));
+        rows.push(row("CLOTHES", "SUIT", &SUITS, self.suit, Choice::Suit));
         rows
     }
-    fn next(&mut self, row: usize) {
-        let around = |n: u8, all: usize| (n + 1) % all as u8;
-        let (color, shade) = (self.fur / 3, self.fur % 3);
-        match row {
-            0 => {
-                self.kind = around(self.kind, KINDS.len());
-                self.hair %= styles(self.kind) as u8;
+    /// The one before or after in a row.
+    fn turn(&mut self, row: &Row, by: i32) {
+        let now = (row.now as i32 + by).rem_euclid(row.all.len() as i32) as u8;
+        match row.what {
+            Choice::Kind => {
+                self.kind = now;
+                self.hair %= styles(now) as u8;
             }
-            1 => self.fur = 3 * around(color, FUR.len()) + shade,
-            2 => self.fur = 3 * color + around(shade, 3),
-            3 => self.hair = around(self.hair, styles(self.kind)),
-            4 => self.eyes = around(self.eyes, EYES.len()),
-            5 => self.suit = around(self.suit, SUITS.len()),
-            6 if self.machine() => self.skull = around(self.skull, SKULLS.len()),
-            _ => {}
+            Choice::Color => self.fur = 3 * now + self.fur % 3,
+            Choice::Shade => self.fur = self.fur / 3 * 3 + now,
+            Choice::Hair => self.hair = now,
+            Choice::Eyes => self.eyes = now,
+            Choice::Skull => self.skull = now,
+            Choice::Face => self.face = now,
+            Choice::Hat => self.hat = now,
+            Choice::Outfit => self.outfit = now,
+            Choice::Neck => self.neck = now,
+            Choice::Suit => self.suit = now,
         }
     }
     pub fn store() -> Option<std::path::PathBuf> {
@@ -160,16 +249,19 @@ impl Look {
         }))
     }
     pub fn to_text(self) -> String {
-        let [fur, eyes, suit, style] = self.bytes();
-        format!("{fur} {eyes} {suit} {style}\n")
+        self.digits().map(|d| d.to_string()).join(" ") + "\n"
     }
     pub fn from_text(t: &str) -> Option<Self> {
         let all: Result<Vec<u8>, _> = t.split_whitespace().map(str::parse).collect();
-        match all.ok()?[..] {
-            // Before there were hairstyles.
-            [fur, eyes, suit] => Self::read([fur, eyes, suit, 0]),
-            [fur, eyes, suit, hair] => Self::read([fur, eyes, suit, hair]),
-            _ => None,
+        let all = all.ok()?;
+        match all[..] {
+            // Before there were clothes, and before there were hairstyles. The skull was in with
+            // the suit, and the kind with the hair.
+            [fur, eyes, suit] | [fur, eyes, suit, _] => {
+                let (style, suits) = (all.get(3).copied().unwrap_or(0), SUITS.len() as u8);
+                Self::of([fur, eyes, suit % suits, style % crate::figure::CAT, style / crate::figure::CAT, suit / suits, 0, 0, 0, 0])
+            }
+            _ => Self::of(all.try_into().ok()?),
         }
     }
     /// The one from last time.
@@ -195,6 +287,9 @@ pub struct Mirror {
     head: Quat,
     /// The suit is what they changed last, so it is on for as long as they look.
     pub suit: bool,
+    /// The row that the keys change, and how near the face is, 0 to 1.
+    pub row: usize,
+    near: f32,
 }
 impl Sim {
     /// Whether there is a bunk under the crosshair, within reach.
@@ -226,29 +321,61 @@ impl Sim {
             return self.notify("NOT ENOUGH SPACE TO CHANGE HERE");
         }
         let (at, head) = (self.pos, self.head);
-        self.mirror = Some(Mirror { at, way: best.0, far: best.1, head, suit: false });
+        self.mirror = Some(Mirror { at, way: best.0, far: best.1, head, suit: false, row: 0, near: 0. });
     }
-    /// Take the next color of a row.
-    pub(crate) fn restyle(&mut self, row: usize) {
+    /// One of the keys above, or the number of a row for the next one in that.
+    pub(crate) fn restyle(&mut self, key: u8) {
+        let Some(mut m) = self.mirror else { return };
         let mut look = self.look.unwrap_or_default();
-        look.next(row);
-        self.look = Some(look);
-        if let Some(m) = self.mirror.as_mut().filter(|_| row < 7) {
-            m.suit = row == 5;
+        let rows = look.rows();
+        m.row = m.row.min(rows.len() - 1);
+        let by = match key {
+            UP | DOWN => {
+                m.row = (m.row + if key == UP { rows.len() - 1 } else { 1 }) % rows.len();
+                0
+            }
+            BACK => -1,
+            ON => 1,
+            ANY => {
+                // All of it except what they are. Every time is different, but not by chance.
+                let seed = self.timer.to_bits() ^ 0x10c5;
+                let some = Look::npc(None, seed, self.id as u32);
+                let hair = some.hair % styles(look.kind) as u8;
+                look = Look { kind: look.kind, hair, suit: (crate::figure::fur(seed, 5) % SUITS.len() as u32) as u8, ..some };
+                0
+            }
+            n if n as usize <= rows.len() && n > 0 => {
+                m.row = n as usize - 1;
+                1
+            }
+            _ => 0,
+        };
+        if by != 0 {
+            look.turn(&rows[m.row], by);
         }
+        // Another kind may have fewer rows.
+        m.row = m.row.min(look.rows().len() - 1);
+        m.suit = look.rows()[m.row].what == Choice::Suit;
+        (self.look, self.mirror) = (Some(look), Some(m));
     }
     pub(crate) fn step_mirror(&mut self) {
         let Some(m) = self.mirror else { return };
         let gone = self.pos.distance(m.at) > LEAVE;
         if gone || self.mode != Mode::Suit || self.senseless() {
             self.mirror = None;
+            return;
         }
+        let face = self.look.unwrap_or_default().rows().get(m.row).is_some_and(|r| r.part == "HEAD");
+        let goal = face as u8 as f32;
+        let m = self.mirror.as_mut().expect("just seen");
+        m.near += (goal - m.near).clamp(-ZOOM * DT, ZOOM * DT) * 0.5;
     }
     /// Where somebody who looks at themselves sees that from.
     pub fn outside(&self) -> Option<(Vec3, Quat)> {
         let m = self.mirror?;
-        let eye = self.pos + m.way * m.far - Vec3::Y * 1.;
-        let to = self.pos - Vec3::Y * 6. - eye;
+        let s = m.near * m.near * (3. - 2. * m.near);
+        let eye = self.pos + m.way * (m.far + (FACE.min(m.far) - m.far) * s) - Vec3::Y * (1. - 1.5 * s);
+        let to = self.pos - Vec3::Y * 6. * (1. - s) - eye;
         Some((eye, crate::camera::level(to.normalize())))
     }
     /// The way they face in that picture.

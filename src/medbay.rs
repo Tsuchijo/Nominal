@@ -1,8 +1,10 @@
 //! A surgeon built into the wall: two arms that patch up whoever stands in front of them.
 //! It closes wounds first. Then it heals one part of the body at a time, the head and the
-//! torso before arms and legs. What has been blown off it cannot bring back.
+//! torso before arms and legs. In place of one that was blown off it puts on something simple
+//! for the time being. Stations sell better ones, which it fits for whoever brings them along.
 use crate::{
-    body::{Frame, Part, FOE, PARTS},
+    body::{Frame, Make, Part, FOE, PARTS},
+    modules::ItemSpec,
     encounter::Crew,
     modules::System,
     ship::Device,
@@ -31,6 +33,11 @@ pub struct Arm {
     pub tip: Vec3,
     pub busy: bool,
 }
+/// Whether somebody is where a surgeon gets to them.
+fn close(root: &Plate, pos: Vec3) -> bool {
+    let to = pos - root.at;
+    (0. ..DEEP).contains(&to.dot(root.out())) && to.dot(root.right).abs() < WIDE && to.dot(root.up).abs() < 40.
+}
 /// Length of either part of an arm.
 pub const REACH: f32 = 17.;
 impl Sim {
@@ -45,10 +52,8 @@ impl Sim {
         for pod in 0..self.ship.pods.len() {
             let Some(root) = self.ship.pods[pod].mount.surgeon.filter(|_| self.surgeon_live(pod)) else { continue };
             let near = |c: &crate::locker::Crew, pos: Vec3, mode: Mode| {
-                let to = pos - root.at;
-                let deep = to.dot(root.out());
-                let close = (0. ..DEEP).contains(&deep) && to.dot(root.right).abs() < WIDE && to.dot(root.up).abs() < 40.;
-                close && mode == Mode::Suit && !c.lost && c.health.treatable()
+                let needed = c.health.treatable() || PARTS.iter().any(|p| c.health.severed(*p));
+                close(&root, pos) && mode == Mode::Suit && !c.lost && needed
             };
             let mut there = Vec::new();
             if near(&self.crew, self.pos, self.mode) {
@@ -63,15 +68,57 @@ impl Sim {
             let who = before.filter(|w| there.contains(w)).or(there.into_iter().min());
             let Some(who) = who else { continue };
             let Some(c) = self.body_of(who) else { continue };
+            if !c.health.treatable() {
+                // Everything else is fine, so there is time for what is missing.
+                let Some(p) = PARTS.into_iter().find(|p| c.health.severed(*p)) else { continue };
+                c.health.graft(p, Make::Temp);
+                self.tell(who, format!("{}   /   FITTING A SPARE ONE", p.name()));
+            }
+            let Some(c) = self.body_of(who) else { continue };
             let Some(part) = c.health.mend(SURGEON_RATE.get() * DT) else { continue };
-            let done = !c.health.treatable();
-            let short = PARTS.iter().any(|p| c.health.severed(*p));
+            let done = !c.health.treatable() && !PARTS.iter().any(|p| c.health.severed(*p));
+            let short = c.health.made.contains(&Make::Temp);
             self.care.push(Care { pod, who, part });
             if done && short {
-                self.tell(who, "HEALED   /   A STATION CAN REPLACE WHAT YOU LOST");
+                self.tell(who, "HEALED   /   STATIONS SELL SOMETHING BETTER THAN THAT SPARE");
             } else if done {
                 self.tell(who, "HEALED");
             }
+        }
+    }
+    /// Which arm or leg of theirs a surgeon within reach would replace with this: one that is
+    /// gone, then a spare one, then whatever they have, the right one first.
+    pub fn graftable(&self, spec: &ItemSpec) -> Option<Part> {
+        let (made, parts) = match (spec.arm, spec.leg) {
+            (Some(m), _) => (m, [Part::RightArm, Part::LeftArm]),
+            (_, Some(m)) => (m, [Part::RightLeg, Part::LeftLeg]),
+            _ => return None,
+        };
+        let pods = self.ship.pods.iter().enumerate();
+        let mut there = pods.filter_map(|(k, p)| p.mount.surgeon.filter(|r| close(r, self.pos) && self.surgeon_live(k)));
+        there.next()?;
+        let h = &self.crew.health;
+        let rank = |p: &Part| match h.made[*p as usize] {
+            _ if h.severed(*p) => 0,
+            Make::Temp => 1,
+            _ => 2,
+        };
+        let differs = |p: &Part| h.severed(*p) || h.made[*p as usize] != made;
+        parts.into_iter().filter(differs).min_by_key(rank)
+    }
+    /// Have item `i` fitted. A machine that was there before is in hand after that.
+    pub(crate) fn graft(&mut self, i: usize, p: Part) {
+        let item = self.remove_item(i);
+        let spec = item.spec();
+        let Some(made) = spec.arm.or(spec.leg) else { return };
+        let h = &mut self.crew.health;
+        let old = h.made[p as usize];
+        let had = !h.severed(p);
+        h.graft(p, made);
+        self.notify(format!("{}   /   {}", spec.name, p.name()));
+        let same = |s: &ItemSpec| matches!(old, Make::Robot | Make::Claw) && (if p.arm() { s.arm } else { s.leg }) == Some(old);
+        if let Some(kind) = crate::modules::catalog().items.iter().position(same).filter(|_| had) {
+            self.to_hand(crate::items::Item::new(kind, self.pos));
         }
     }
     /// Where its arms want to be.

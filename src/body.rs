@@ -36,6 +36,9 @@ impl Part {
             Part::RightLeg => "RIGHT LEG",
         }
     }
+    pub fn arm(self) -> bool {
+        matches!(self, Part::LeftArm | Part::RightArm)
+    }
     /// An arm or a leg.
     pub fn limb(self) -> bool {
         !matches!(self, Part::Head | Part::Torso)
@@ -80,6 +83,43 @@ pub struct Around {
     /// Push of the ship on them, in g.
     pub load: f32,
 }
+/// What an arm or a leg is. One that matches the others is as good as grown there. Machines
+/// take more, do not bleed, and are each better at something.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Make {
+    #[default]
+    #[serde(rename = "bio")]
+    Own,
+    /// What a surgeon aboard a ship has for those who lost theirs.
+    Temp,
+    Robot,
+    Claw,
+}
+impl Make {
+    /// How much of a hit gets through.
+    fn armor(self) -> f32 {
+        match self {
+            Make::Robot => 0.6,
+            Make::Claw => 0.45,
+            _ => 1.,
+        }
+    }
+    /// How strong an arm is.
+    fn force(self) -> f32 {
+        [1., 0.6, 1.4, 2.5][self as usize]
+    }
+    /// How much an arm shakes, in radians.
+    fn shake(self) -> f32 {
+        [0., 0.012, -0.008, 0.008][self as usize]
+    }
+    /// How fast a leg walks, and how far it jumps.
+    fn stride(self) -> (f32, f32) {
+        [(1., 1.), (0.8, 0.7), (1.25, 1.2), (1., 1.9)][self as usize]
+    }
+}
+/// A part hurt worse than this is left with a scar.
+const DEEP: f32 = 0.5;
 #[derive(Clone, Debug)]
 pub struct Health {
     /// What is left of each part, 0 to 1.
@@ -104,6 +144,11 @@ pub struct Health {
     pub cause: &'static str,
     /// What is left of the head and torso of a dead body, 0 to 1.
     pub remains: [f32; 2],
+    /// What the arms and legs are.
+    pub made: [Make; 6],
+    /// Parts hurt so badly that it will show, and where it does already.
+    pub deep: [bool; 6],
+    pub scars: [bool; 6],
 }
 impl Default for Health {
     fn default() -> Self {
@@ -120,6 +165,9 @@ impl Default for Health {
             mending: None,
             cause: "",
             remains: [1.; 2],
+            made: [Make::Own; 6],
+            deep: [false; 6],
+            scars: [false; 6],
         }
     }
 }
@@ -159,6 +207,38 @@ impl Health {
     /// Whether it bleeds where it came off.
     pub fn gushing(&self, p: Part) -> bool {
         self.open[p as usize]
+    }
+    /// Keep track of wounds that will show, and of those that have healed.
+    fn note(&mut self) {
+        for p in PARTS {
+            let k = p as usize;
+            if self.made[k] != Make::Own || self.severed(p) || p == Part::Torso {
+                self.deep[k] = false;
+            } else if self.parts[k] < DEEP {
+                self.deep[k] = true;
+            } else if self.deep[k] && self.parts[k] > 0.9 {
+                (self.deep[k], self.scars[k]) = (false, true);
+            }
+        }
+    }
+    /// Have an arm or a leg of some kind from now on, which a surgeon still has to finish.
+    pub(crate) fn graft(&mut self, p: Part, m: Make) {
+        let k = p as usize;
+        (self.made[k], self.parts[k], self.open[k]) = (m, 0.3, false);
+        (self.deep[k], self.scars[k]) = (false, false);
+    }
+    /// The same for both arms or both legs together, leaving out those that do not work.
+    fn mean(&self, two: [Part; 2], of: impl Fn(Make) -> f32) -> f32 {
+        let good: Vec<f32> = two.into_iter().filter(|p| self.works(*p)).map(|p| of(self.made[p as usize])).collect();
+        if good.is_empty() { 1. } else { good.iter().sum::<f32>() / good.len() as f32 }
+    }
+    /// How strong the arms are, next to those that people are born with.
+    pub fn force(&self) -> f32 {
+        self.mean([Part::LeftArm, Part::RightArm], Make::force)
+    }
+    /// How far the legs jump.
+    pub fn leap(&self) -> f32 {
+        self.mean([Part::LeftLeg, Part::RightLeg], |m| m.stride().1)
     }
     /// Whether there is something that a medkit would do.
     pub fn treatable(&self) -> bool {
@@ -201,11 +281,15 @@ impl Health {
         let n = if walking { self.feet() } else { self.hands() };
         let least = if walking { 0.25 } else { 0.6 };
         let limbs = least + (1. - least) * n as f32 * 0.5;
-        limbs * (1. - 0.5 * self.daze.min(1.))
+        let legs = if walking { self.mean([Part::LeftLeg, Part::RightLeg], |m| m.stride().0) } else { 1. };
+        limbs * legs * (1. - 0.5 * self.daze.min(1.))
     }
     /// How far a weapon wanders in these hands, in radians.
     pub fn tremor(&self) -> f32 {
-        0.03 * (2 - self.hands()) as f32 + 0.05 * self.daze.min(1.) + 0.01 * self.pain
+        // The right one aims, if there is one.
+        let arms = [Part::RightArm, Part::LeftArm].into_iter().find(|p| self.works(*p));
+        let shake = arms.map_or(0., |p| self.made[p as usize].shake());
+        (0.03 * (2 - self.hands()) as f32 + shake).max(0.) + 0.05 * self.daze.min(1.) + 0.01 * self.pain
     }
     /// A wound. Those that cut also bleed.
     pub fn hit(&mut self, p: Part, amount: f32, cuts: bool, cause: &'static str) {
@@ -216,6 +300,8 @@ impl Health {
             return;
         }
         let was = self.dead();
+        let made = self.made[p as usize];
+        let (amount, cuts) = (amount * made.armor(), cuts && made == Make::Own);
         let old = self.parts[p as usize];
         self.parts[p as usize] = (old - amount * p.frail()).max(0.);
         // What a limb cannot take goes on into the body.
@@ -224,7 +310,7 @@ impl Health {
             let t = &mut self.parts[Part::Torso as usize];
             *t = (*t - rest * 0.4).max(0.);
         }
-        self.open[p as usize] = self.severed(p);
+        self.open[p as usize] = self.severed(p) && made == Make::Own;
         if cuts {
             self.bleed += amount * PEOPLE_BLEED.get();
         }
@@ -242,6 +328,7 @@ impl Health {
             let left = &mut self.parts[p as usize];
             *left = (*left + 0.5).min(1.);
         }
+        self.note();
     }
     /// Heal the first part that needs it, after closing every wound, and tell which it was.
     pub(crate) fn mend(&mut self, amount: f32) -> Option<Part> {
@@ -252,15 +339,19 @@ impl Health {
         let left = &mut self.parts[part as usize];
         *left = (*left + amount).min(1.);
         self.mending = Some(part);
+        self.note();
         Some(part)
     }
-    /// Somebody looks after them, on the station. They have new arms and legs there too.
+    /// Somebody looks after them, on the station. Arms and legs that are gone stay gone.
     pub(crate) fn rest(&mut self) {
         self.bleed = 0.;
         self.open = [false; 6];
-        for p in &mut self.parts {
-            *p = (*p + 0.1 * DT).min(1.);
+        for p in PARTS {
+            if !self.severed(p) {
+                self.parts[p as usize] = (self.parts[p as usize] + 0.1 * DT).min(1.);
+            }
         }
+        self.note();
     }
     fn all(&mut self, amount: f32, cause: &'static str) {
         let was = self.dead();
@@ -277,6 +368,7 @@ impl Health {
     /// One tick of everything that is not a hit.
     pub fn suffer(&mut self, a: Around, suited: bool) {
         self.mending = None;
+        self.note();
         self.pain = (self.pain - DT / ACHE).max(0.);
         self.daze = (self.daze - self.daze.clamp(0.2, 1.) * CLEAR * DT).max(0.);
         let stumps = self.open.iter().filter(|o| **o).count() as f32;
@@ -318,6 +410,8 @@ impl Health {
         self.dark = worst >= if self.dark { WAKE } else { 1. };
     }
 }
+/// How much more legs have to be able to stretch before they begin to.
+const SPARE: f32 = 0.25;
 /// How a body hangs from the eyes.
 #[derive(Clone, Copy, Debug)]
 pub struct Posture {
@@ -503,13 +597,14 @@ impl Sim {
         let Some(c) = self.body_of(who) else { return };
         let worked = c.health.works(part);
         let had = !c.health.severed(part);
+        let machine = c.health.made[part as usize] != Make::Own;
         c.health.hit(part, amount, cuts, cause);
         c.lost |= c.health.dead();
         let lost = worked && !c.health.works(part) && !c.lost;
         let gone = had && c.health.severed(part);
         if gone {
             self.sever(who, part);
-            self.tell(who, format!("{} LOST   /   STOP THE BLEEDING WITH A MEDKIT", part.name()));
+            self.tell(who, format!("{} LOST   /   {}", part.name(), if machine { "A SURGEON CAN PUT ON ANOTHER" } else { "STOP THE BLEEDING WITH A MEDKIT" }));
         } else if who < FOE && lost && part.limb() {
             self.tell(who, format!("{} OUT OF ACTION", part.name()));
         }
@@ -680,7 +775,10 @@ impl Sim {
             let clear = |p: Vec3, r: f32| !self.hull.solid_at(p, r);
             clear(hips, 2.5) && clear(feet, 1.4) && clear(hips.lerp(feet, 0.5), 1.4)
         };
-        let next = tries.iter().find(|t| fits(t)).copied();
+        // Legs only stretch if there is more space than that takes. They would have to fold up
+        // again a moment later otherwise, and shake.
+        let room = |&(spine, tuck): &(Vec3, f32)| tuck >= old.tuck || fits(&(spine, (tuck - SPARE).max(rest)));
+        let next = tries.iter().find(|t| fits(t) && room(t)).copied();
         // With no room at all, keep folding and turning until there is some.
         let (spine, tuck) = next.unwrap_or(tries[4]);
         self.crew.posture = Posture {

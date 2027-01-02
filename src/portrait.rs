@@ -341,22 +341,23 @@ impl Face {
         let nod = self.open * 0.09;
         let turn = Quat::from_rotation_y(0.34 + 0.07 * (t * 0.43).sin());
         let head = Quat::from_rotation_y(0.2 + 0.12 * (t * 0.61).sin()) * Quat::from_rotation_x(0.03 * (t * 0.9).sin() - nod);
-        let act = Act { hair: self.look.style(), ..Default::default() };
+        let act = Act { hair: self.look.style(), dress: self.look.dress(), ..Default::default() };
         let frame = Frame { eye: Vec3::ZERO, trunk: turn, legs: turn };
         let all = figure::pose(&frame, head, &act, GRAIN);
         [0, 1, 11, 12].map(|k| all[k]).to_vec()
     }
     /// What a ray meets.
-    fn meet(&self, body: &[Placed], o: Vec3, d: Vec3) -> Option<Hit> {
+    fn meet(&self, body: &[Placed], worn: &[Vec<u8>], o: Vec3, d: Vec3) -> Option<Hit> {
         let models = models();
         let mut best: Option<Hit> = None;
-        for (k, (at, turn, size, first, _)) in body.iter().enumerate() {
+        for (k, (at, turn, size, first, grain)) in body.iter().enumerate() {
+            let fine = *grain as f32;
             let back = turn.inverse();
-            let (mut from, mut dir) = (back * (o - *at), back * d);
+            let (mut from, mut dir) = (back * (o - *at) * fine, back * d * fine);
             dir = Vec3::from(dir.to_array().map(|x| if x.abs() < 1e-6 { 1e-6 } else { x }));
             let half = size.as_vec3() * 0.5;
             if k == 0 {
-                if let Some(h) = self.features(back * o, dir) {
+                if let Some(h) = self.features(back * o, dir / fine) {
                     best = Some((h.0, *turn * h.1, h.2));
                 }
             }
@@ -367,7 +368,11 @@ impl Face {
             let mut next = (c.as_vec3() + step.max(glam::IVec3::ZERO).as_vec3() - from) / dir;
             let mut t = 0.;
             while c.cmpge(glam::IVec3::ZERO).all() && c.cmplt(*size).all() && best.is_none_or(|b| start + t < b.0) {
-                let m = models[first + (c.x + size.x * (c.y + size.y * c.z)) as usize];
+                let i = (c.x + size.x * (c.y + size.y * c.z)) as usize;
+                let m = match worn.get(k) {
+                    Some(w) if first & figure::WORN != 0 => w[i],
+                    _ => models[first + i],
+                };
                 if m != 0 {
                     let far = start + t;
                     let m = if k == 0 { self.mouth(back * (o + d * far), m) } else { m };
@@ -387,6 +392,14 @@ impl Face {
     /// Lines of light in the box that begins at `at`.
     pub fn draw(&self, c: &mut Canvas, at: [f32; 2], u: f32, tint: Rgba) {
         let body = self.body();
+        // What is made for these clothes, once for all rays.
+        let worn: Vec<Vec<u8>> = body
+            .iter()
+            .map(|b| match b.3 & figure::WORN {
+                0 => Vec::new(),
+                _ => nominal::attire::cells(b.3 & !figure::WORN, b.2.element_product() as usize),
+            })
+            .collect();
         let light = LIGHT.normalize();
         let tick = (self.time * 14.) as u32;
         let flicker = 0.95 + 0.05 * noise(tick, 1);
@@ -413,7 +426,7 @@ impl Face {
                     let p = Vec2::new(WIDE as f32 * 0.5 - x as f32 - 0.5, TALL as f32 * 0.5 - y as f32 - 0.5) * CELLS;
                     let eye = Vec3::new(0., MIDDLE + 1.5, -FAR);
                     let d = (Vec3::new(p.x, MIDDLE + p.y, 0.) - eye).normalize();
-                    let (_, n, m) = self.meet(&body, eye, d)?;
+                    let (_, n, m) = self.meet(&body, &worn, eye, d)?;
                     if self.shown.is_none() {
                         // Nobody to be seen yet, only that there is somebody.
                         return Some(0.07 + 0.3 * noise(x as u32 / 2 + 97 * y as u32, tick).powi(2));

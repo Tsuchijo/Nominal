@@ -228,7 +228,7 @@ A locked door has an orange strip instead of a mint one. It opens with G for the
 - **Cut its power.** A lock lets go when the rooms on both sides have none.
 - **Take the doors over.** Take the seat at the ship's own sensor station and press Enter twice. They then open for you, and the locked ones no longer open for its crew.
 
-The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: a fox, a cat, a synth, a weasel or a telly, the color and shade of your fur or scales, your hair or crest, your eyes or screen, and your suit. A synth can also pick the metal of its skull, shoulders and knees, and a telly its paint, its aerial and the case of its set. The game remembers it. Everybody else you meet, on stations, on missions and among raiders, is one of the five as well, and somebody with a name always looks the same.
+The bunks and lockers are aft, along with the two aft doors. The ship's tools start out in the lockers on the port side. Press F at a bunk to change your look: a fox, a cat, a synth, a weasel or a telly, the color and shade of your fur or scales, your hair or crest, your eyes or screen, something on your face such as an eyepatch or glasses, a hat, something around your neck, an outfit such as a LAB COAT or a BOMBER JACKET, and your suit. W and S pick a line, A and D change it, R picks everything at random and F is done. Outfits go under a space suit. A synth can also pick the metal of its skull, shoulders and knees, and a telly its paint, its aerial and the case of its set. The game remembers it. Everybody else you meet, on stations, on missions and among raiders, is one of the five as well, and somebody with a name always looks the same.
 
 A SYNTH is a lizard that is partly machine, with screens for eyes on both sides of its head and a band that joins them. It plays by other rules:
 
@@ -312,7 +312,11 @@ The command deck keeps the air in up to 10 rooms, itself included, and makes the
 
 Life support fills one empty room in about 20 seconds, or several more slowly, and in a single room keeps up with a small or medium leak but not a large one. White air pipes with mint bands run along the ceiling of the ship from room to room, as the copper trunk does along the floor, and pass through every docked door frame. They come with docking. In every room but the SHAFT a grille under the pipe lets it out. A broken pipe cuts off every room beyond it unless there is another way around, and the panel marks those rooms CUT. The repair tool rebuilds pipes, but foam does not. Touch a room on its panel to open or shut that valve. The panel marks rooms with too little oxygen, and an alarm shows on the visor if life support is damaged, switched off or out of power or fuel.
 
-Everybody has a GRAPPLE on the left wrist, in a suit or not. H shoots its hook the way you look, up to 50 m. Where it catches a hull, a station or a loose piece, the line reels you in, even against the air rushing out of a breach, and holds you there until you press a key to move. H lets go of it at any time. It also catches you when you fly past something too fast to stop. A light piece comes to you instead.
+You can wear one piece of equipment, in a suit or not. **7** takes it off, or puts on the one in your hand. Everybody starts with a GRAPPLE, and the SUPPLY SHOP sells all three:
+
+- **GRAPPLE** H shoots its hook the way you look, up to 50 m, at a hull, a station, a loose piece or a loose item. The line pulls both ends together, and the lighter one moves more: you go to a hull, something small comes to you, and with an asteroid of your own weight you meet halfway. An item ends up in your free hand. Otherwise it holds you there until you press a key to move, even against the air rushing out of a breach. H lets go of it at any time.
+- **THRUSTER PACK** Stronger and faster suit jets.
+- **EXOSKELETON** Pushes and carries big scrap and ore with four times the strength, and what you carry no longer slows you down.
 
 You start without a suit. Suits hang on racks, one to each, on the command deck, in airlocks and wherever you put SUIT RACKS. Click one to put it on, and an empty rack to hang yours up, which takes 5 seconds either way. They start out orange, and have your color once you hang them up. The oxygen left in a suit stays with it. If every rack aboard is taken, you can hang yours on any of them. The station replaces suits that were lost. Ship controls do not work in a suit, but tools do. Without a suit you last 30 seconds where there is no air, then die, and are back once your friend docks at the next station. Getting back into air restores your breath. A suit holds four minutes of oxygen, shown on the visor. It is used only where there is no air to breathe, and refills in about ten seconds where there is. When it runs out you have the same 30 seconds.
 
@@ -555,7 +559,16 @@ Everything that flies through a ship can hit you, on whatever part of your body 
 
 Click with a MEDKIT in hand to patch yourself up, or look at your friend to patch them up. The station's deck heals you for free, and every station has a MEDBAY off the hall.
 
-A MEDBAY is a surgeon built into the wall of a room. Stand in front of it: it stops all bleeding at once, then heals one part of the body at a time, the head and the torso first. The figure on your visor shows which. It needs power, and it cannot bring back a lost arm or leg.
+A MEDBAY is a surgeon built into the wall of a room. Stand in front of it: it stops all bleeding at once, then heals one part of the body at a time, the head and the torso first. The figure on your visor shows which. It needs power, and it cannot bring back a lost arm or leg. Once the rest of you is healed it fits a simple spare one for free, which is weaker and slower than your own. Bad wounds leave a scar on the head, hands and feet.
+
+The SUPPLY SHOP sells better ones. Take one to any MEDBAY and click there with it in hand. It goes where a limb is missing or a spare one is, or else replaces a good one:
+
+| Limb | How it compares to your own |
+|---|---|
+| GROWN ARM, GROWN LEG | The same as your own |
+| ROBOT ARM, ROBOT LEG | Tougher, a stronger arm and a faster leg, and it does not bleed |
+| CLAW ARM | Toughest, and two and a half times as strong, but your aim shakes a little |
+| TALON LEG | Toughest, and pushes off the hardest |
 
 ### Fire
 

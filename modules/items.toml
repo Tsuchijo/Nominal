@@ -342,6 +342,61 @@ mass = 0.05
 color = [0.8, 0.55, 0.05]
 gear = "exo"
 
+# Arms and legs. Carry one to a surgeon to have it fitted. What they are like is in body.rs.
+[[item]]
+id = "BIO_ARM"
+name = "GROWN ARM"
+size = "small"
+width = 9
+mass = 0.006
+color = [0.85, 0.55, 0.5]
+arm = "bio"
+
+[[item]]
+id = "ROBOT_ARM"
+name = "ROBOT ARM"
+size = "small"
+width = 9
+mass = 0.01
+color = [0.84, 0.84, 0.81]
+arm = "robot"
+
+[[item]]
+id = "CLAW_ARM"
+name = "CLAW ARM"
+size = "small"
+width = 9
+mass = 0.02
+color = [0.86, 0.47, 0.03]
+arm = "claw"
+
+[[item]]
+id = "BIO_LEG"
+name = "GROWN LEG"
+size = "small"
+width = 9
+mass = 0.01
+color = [0.85, 0.55, 0.5]
+leg = "bio"
+
+[[item]]
+id = "ROBOT_LEG"
+name = "ROBOT LEG"
+size = "small"
+width = 9
+mass = 0.015
+color = [0.84, 0.84, 0.81]
+leg = "robot"
+
+[[item]]
+id = "CLAW_LEG"
+name = "TALON LEG"
+size = "small"
+width = 9
+mass = 0.025
+color = [0.86, 0.47, 0.03]
+leg = "claw"
+
 # Found on raiders. Picking it up begins scenarios/pirate_outpost.toml.
 [[item]]
 id = "PIRATE_BEACON"

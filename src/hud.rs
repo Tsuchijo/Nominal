@@ -1564,6 +1564,10 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         Offer::Pack(_) => " PUT IT IN THE CRATE ".to_owned(),
                         Offer::Refill => " REFILL SPRAYER ".to_owned(),
                         Offer::Wear => " PUT IT ON YOUR BACK ".to_owned(),
+                        Offer::Graft(p) => match s.crew.health.severed(p) {
+                            true => format!(" HAVE IT FITTED   /   {} ", p.name()),
+                            false => format!(" REPLACE YOUR {} WITH IT ", p.name()),
+                        },
                         Offer::Fit(_) => " FIT IT TO THE PORT ".to_owned(),
                         Offer::Swap(u) if !s.units[u].breather() => " REFILL IT WITH FOAM ".to_owned(),
                         Offer::Swap(_) => " REPLACE THE TANK ".to_owned(),
@@ -2271,12 +2275,14 @@ fn body(h: &mut Hud, s: &Sim) {
 }
 /// What there is to change about oneself.
 fn wardrobe(h: &mut Hud, s: &Sim) {
-    h.line(6, 14, 3, " YOUR LOOK ");
-    for (k, (name, now)) in s.look.unwrap_or_default().rows().into_iter().enumerate() {
-        h.line(6, 18 + 3 * k, 4, &format!(" {}   {name:<8}", k + 1));
-        h.line(20, 18 + 3 * k, 3, &format!(" {now:<7}"));
+    h.line(6, 10, 3, " YOUR LOOK ");
+    let now = s.mirror.map_or(0, |m| m.row);
+    for (k, r) in s.look.unwrap_or_default().rows().into_iter().enumerate() {
+        let on = k == now;
+        h.line(6, 13 + 3 * k, if on { 3 } else { 4 }, &format!(" {:<8}", r.name));
+        h.line(16, 13 + 3 * k, 3, &if on { format!(" < {} > ", r.all[r.now]) } else { format!("   {} ", r.all[r.now]) });
     }
-    h.center(53, 4, " 1 TO 6   CHANGE       MOUSE   TURN       F   DONE ");
+    h.center(53, 4, " WASD   CHANGE       R   RANDOM       MOUSE   TURN       F   DONE ");
 }
 /// The names of people close by, who there is to talk to, and what they say.
 fn people(h: &mut Hud, s: &Sim) {

@@ -1182,6 +1182,10 @@ impl Sim {
                     ..Default::default()
                 };
             }
+            // Those keys go through the list of looks.
+            if s.mirror.is_some() {
+                s.input = Input { turn: s.input.turn, ..Default::default() };
+            }
             // The dead leave their station to others.
             if s.crew.lost && s.mode != Mode::Suit {
                 s.use_station();

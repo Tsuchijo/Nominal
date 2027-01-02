@@ -236,6 +236,10 @@ fn sun() -> Vec3 {
 /// What is kept of somebody from one picture to the next.
 #[derive(Clone, Copy, Default)]
 struct Gait {
+    /// The ship they are on, and how they hold themselves and look there.
+    slot: usize,
+    posture: nominal::body::Posture,
+    sight: glam::Quat,
     speed: Vec3,
     stride: f32,
     /// Whether they push what they hold, 1, or pull it along, -1.
@@ -422,6 +426,7 @@ impl Game {
     /// `dt` seconds, or is there at once without.
     /// Everybody but the one looking, as rows after the switches.
     fn folk(&mut self, dt: Option<f32>, rows: &mut [[u32; 4]]) {
+        nominal::attire::tidy();
         let mut all = match self.lineup.is_empty() {
             true => self.gather(dt),
             false => self.lineup.clone(),
@@ -453,6 +458,8 @@ impl Game {
             let busy = |k: usize| !p.arms || p.act.sit.is_some() || p.act.grip[k % 2].is_some();
             let there = |k: usize| busy(k) && !figure::missing(k + skip, &p.act);
             let hurt = |k: usize| match p.act.wounds[figure::wounded(k)] {
+                // There is no blood in what is a machine, either.
+                _ if k > 2 && p.act.dress.made[figure::wounded(k) - 2] != Default::default() => 0.,
                 w if w >= 1. && k > 2 => 15.,
                 w if w < 0.08 => 0.,
                 w => (w * 13.).round(),
@@ -462,12 +469,12 @@ impl Game {
                 Some((part, at, turn)) => {
                     use nominal::body::Part::{LeftArm, LeftLeg, RightArm};
                     let (arm, left) = (matches!(part, LeftArm | RightArm), matches!(part, LeftArm | LeftLeg));
-                    let all = figure::stray(arm, left, at, turn, p.act.suited, p.grain, p.act.hair / figure::CAT);
-                    all.into_iter().enumerate().map(|(k, p)| (p, if k == 0 { 14. } else { 3. })).collect()
+                    let made = p.act.dress.made[0];
+                    let all = figure::stray(arm, left, at, turn, p.act.suited, p.grain, p.act.hair / figure::CAT, p.act.dress);
+                    all.into_iter().enumerate().map(|(k, p)| (p, if k == 0 { 14. } else { 3. } * (made == Default::default()) as u8 as f32)).collect()
                 }
                 None => whole.collect(),
             };
-            let first = figure::first(p.grain);
             let smooth = p.grain == figure::SMOOTH;
             let fine = if smooth { figure::FINE } else { p.grain } as f32;
             let middle = p.stray.map_or(p.frame.eye + p.frame.trunk * Vec3::NEG_Y * 10., |s| s.1);
@@ -475,7 +482,7 @@ impl Game {
             for (k, &((at, turn, size, offset, grain), hurt)) in parts.iter().enumerate() {
                 let half = size.as_vec3().length() * 0.5 / if smooth { fine } else { grain as f32 };
                 round = round.max(at.distance(middle) + half);
-                put(7 + 3 * k, at.extend(((first + offset) / 4) as f32));
+                put(7 + 3 * k, at.extend((figure::begins(offset, p.grain) / 4) as f32));
                 put(8 + 3 * k, turn.into());
                 // 1 is for smooth ones, and more for voxels of another size.
                 let kind = if smooth { 1. } else if grain != p.grain { grain as f32 } else { 0. };
@@ -529,7 +536,8 @@ impl Game {
         all.truncate(STRAYS);
         let one = |(b, at, turn): (&nominal::limbs::Limb, Vec3, glam::Quat)| {
             let (livery, fur, hair) = *self.coats.get(&b.who)?;
-            let act = Act { suited: b.suited, limp: true, hair, ..Default::default() };
+            let dress = nominal::attire::Dress { made: [b.made; 4], ..Default::default() };
+            let act = Act { suited: b.suited, limp: true, hair, dress, ..Default::default() };
             let frame = nominal::body::Frame { eye: at, trunk: turn, legs: turn };
             Some(Posed { arms: false, frame, head: turn, act, livery, grain: figure::grain(), fur, eyes: 0, skull: 0, name: "", stray: Some((b.part, at, turn)) })
         };
@@ -638,6 +646,20 @@ impl Game {
                 Some(_) => nominal::body::Posture { spine: ahead * Vec3::NEG_Y, tuck: 1. },
                 None => m.crew.posture,
             };
+            // Where there is little space a body folds up and stretches again within moments.
+            // It takes that long to show, so that nobody shakes.
+            let before = self.gaits.get(&m.id).filter(|b| b.slot == m.slot && post.is_none());
+            let soon = |rate: f32| dt.map_or(1., |t| 1. - (-rate * t.clamp(0., 0.1)).exp());
+            let posture = before.map_or(posture, |b| nominal::body::Posture {
+                spine: b.posture.spine.lerp(posture.spine, soon(9.)).normalize_or(posture.spine),
+                tuck: b.posture.tuck + (posture.tuck - b.posture.tuck) * soon(7.),
+            });
+            // The same for where they look, unless somebody looks there with a mouse.
+            let sight = match before.filter(|_| f.is_some()) {
+                Some(b) => b.sight.slerp(m.head, soon(16.)).normalize(),
+                None => m.head,
+            };
+            let ahead = if post.is_none() { sight } else { ahead };
             let mut own = nominal::body::Frame::new(m.pos, ahead, posture);
             let arms = bare && m.slot == s.slot && m.id == s.id;
             if shy && m.slot == s.slot && m.id == s.id {
@@ -654,6 +676,7 @@ impl Game {
             let screens = post.is_some_and(|(at, s)| s.pods[at].mount.monitors.is_some());
             let gazes = match m.mode {
                 Mode::Console(Role::Weapons) if screens => ahead,
+                _ if post.is_none() => sight,
                 _ => m.head,
             };
             // Nobody's neck goes all the way around.
@@ -678,6 +701,9 @@ impl Game {
             let says = [s.talk, s.mate.as_ref().and_then(|m| m.talk)];
             let says = says.into_iter().flatten().find(|c| c.who == m.id);
             let fresh = Gait {
+                slot: m.slot,
+                posture,
+                sight,
                 mood,
                 open: 0.,
                 joy: 0.,
@@ -714,6 +740,7 @@ impl Game {
                 time: m.id as f32 * 7.3 + 1.,
             };
             let mut g = self.gaits.get(&m.id).copied().unwrap_or(fresh);
+            (g.slot, g.posture, g.sight) = (m.slot, posture, sight);
             let limp = m.crew.lost || m.crew.health.out();
             let seated = m.mode != Mode::Suit;
             let step = dt.unwrap_or(0.).clamp(0., 0.1);
@@ -854,6 +881,9 @@ impl Game {
                 None => m.look,
             };
             let hair = look.map_or(0, |l| l.style());
+            // Nobody else has any equipment to show.
+            let gear = nominal::gear::what(m.gear).filter(|_| f.is_none());
+            let dress = look.map(|l| l.dress()).unwrap_or_default().with(&m.crew.health, gear);
             // At a desk the eyes go from one thing to the next and the head comes after,
             // unless they really turn it.
             let works = post.is_some() && !limp && m.mode != Mode::Console(Role::Passenger);
@@ -1032,6 +1062,7 @@ impl Game {
                 shuffle: g.shuffle,
                 hurt,
                 hair,
+                dress,
                 time: g.time,
                 stride: g.stride,
                 speed: back * g.speed,
@@ -3295,6 +3326,50 @@ fn figures_view(game: &mut Game, view: &str) {
             }
             (at, to) = (Vec3::new(32., -4., 88.), Vec3::new(32., -7.5, 48.));
         }
+        // Clothes, what goes on heads, limbs that are machines, and equipment.
+        _ if view.starts_with("figures-wear") => {
+            use nominal::{attire::Dress, body::Make, gear::Gear};
+            let back = view.ends_with("-back");
+            let close = view.contains("heads") || view.contains("scars");
+            for k in 0..8 {
+                let mut act = Act { hair: [7, 0, 16 + 7, 48 + 2, 1, 16 + 5, 3, 48 + 7][k], ..plain };
+                let n = k as u8;
+                act.dress = match () {
+                    _ if view.contains("clothes") => Dress { outfit: n % 7, neck: [0, 0, 0, 0, 2, 1, 0, 3][k], ..Default::default() },
+                    _ if view.contains("kinds") => {
+                        act.hair = [32, 64, 33, 65, 34, 66, 48, 16][k];
+                        Dress { outfit: [1, 1, 2, 2, 3, 4, 2, 1][k], ..Default::default() }
+                    }
+                    _ if view.contains("heads") => Dress { face: [1, 2, 3, 4, 5, 0, 1, 3][k], hat: [0, 1, 2, 3, 0, 4, 5, 1][k], ..Default::default() },
+                    _ if view.contains("scars") => Dress { scars: [true; 5], ..Default::default() },
+                    _ if view.contains("limbs") => {
+                        act.hair = [0, 0, 0, 23, 23, 32, 64, 48][k];
+                        let (robot, claw, temp, own) = (Make::Robot, Make::Claw, Make::Temp, Make::Own);
+                        let made = [[robot, own, own, robot], [claw, own, own, claw], [temp, own, temp, own], [robot; 4], [claw; 4], [claw, own, own, robot], [robot, claw, claw, robot], [own, claw, robot, temp]][k];
+                        act.suited = k == 7;
+                        Dress { made, outfit: [0, 0, 0, 1, 4, 0, 0, 0][k], ..Default::default() }
+                    }
+                    _ => {
+                        act.suited = k > 1 && k != 3;
+                        Dress { gear: [Some(Gear::Grapple), Some(Gear::Exo), Some(Gear::Grapple), Some(Gear::Exo), Some(Gear::Exo), Some(Gear::Jets), None, Some(Gear::Jets)][k], ..Default::default() }
+                    }
+                };
+                // Four at a time.
+                if (k > 3) != view.contains("-more") {
+                    continue;
+                }
+                let (x, z) = (14. + 12. * (k % 4) as f32, 48.);
+                let turn = if back { 0.5 } else { 2.75 + 0.15 * (k % 4) as f32 };
+                let mut p = stand(x, z, turn, act, Livery::Crew([0, 1, 2, 4, 5, 3, 6, 7][k]), figure::grain());
+                p.fur = [4, 10, 1, 7, 16, 5, 13, 8][k];
+                p.eyes = k as u32;
+                out.push(p);
+            }
+            (at, to) = match close {
+                true => (Vec3::new(32., 2., 72.), Vec3::new(32., 0., 48.)),
+                false => (Vec3::new(32., -4., 84.), Vec3::new(32., -11., 48.)),
+            };
+        }
         // Cats of several colors from all sides, and one in a suit.
         "figures-cat" | "figures-cat-face" | "figures-cat-moods" => {
             for k in 0..5 {
@@ -4328,16 +4403,20 @@ fn custom_view(
                 * glam::Quat::from_rotation_x(d.y.asin());
         }
         // Somebody at their bunk who picks other colors.
-        "wardrobe" | "wardrobe-suit" | "wardrobe-aim" => {
+        "wardrobe" | "wardrobe-face" | "wardrobe-suit" | "wardrobe-aim" => {
             let o = s.ship.pods[0].center - Vec3::new(32., 0., 64.);
             s.pos = o + Vec3::new(5., 2., 126.);
             s.head = glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
-            s.act(nominal::coop::Action::Wear([4, 2, 1, 0]));
+            s.act(nominal::coop::Action::Wear(nominal::wardrobe::Look { fur: 4, eyes: 2, suit: 1, neck: 1, hat: 2, ..Default::default() }.bytes()));
             if view != "wardrobe-aim" {
                 s.act(nominal::coop::Action::Interact);
                 assert!(s.mirror.is_some(), "a bunk");
-                let row = if view == "wardrobe" { 2 } else { 6 };
-                s.act(nominal::coop::Action::Draw(row));
+                let row = ["wardrobe", "wardrobe-face", "wardrobe-suit"].iter().position(|v| *v == view).unwrap();
+                s.act(nominal::coop::Action::Draw([8, 6, 10][row]));
+                // It takes a moment to get closer to a face.
+                for _ in 0..40 {
+                    s.step(Default::default());
+                }
             }
         }
         // Drones: the bay, the desk, one at work outside, and one in for repairs.
@@ -4850,7 +4929,7 @@ fn custom_view(
                 s.head = nominal::camera::level((to - s.pos).normalize());
             }
             if view.ends_with("own") {
-                s.act(nominal::coop::Action::Wear([4, 2, 1, 0]));
+                s.act(nominal::coop::Action::Wear(nominal::wardrobe::Look { fur: 4, eyes: 2, suit: 1, neck: 1, hat: 2, ..Default::default() }.bytes()));
                 s.ship.pods[pod].suits[k] = Some(nominal::locker::Suit { color: 1, tank: 100., shape: 0 });
             }
             if view.ends_with("use") {
@@ -4863,7 +4942,7 @@ fn custom_view(
                         (s.pos, s.velocity) = (at, Vec3::ZERO);
                     }
                 };
-                s.act(nominal::coop::Action::Wear([4, 2, 2, 0]));
+                s.act(nominal::coop::Action::Wear(nominal::wardrobe::Look { fur: 4, eyes: 2, suit: 2, ..Default::default() }.bytes()));
                 click(s);
                 log(s, "on");
                 click(s);

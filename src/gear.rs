@@ -11,7 +11,7 @@ use glam::Vec3;
 use serde::Deserialize;
 /// The key of the place.
 pub const KEY: usize = 7;
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Gear {
     Grapple,
@@ -41,7 +41,8 @@ impl Sim {
     }
     /// How much stronger somebody is.
     pub(crate) fn strength(&self) -> f32 {
-        if self.wears(Gear::Exo) { EXO_FORCE.get() } else { 1. }
+        let worn = if self.wears(Gear::Exo) { EXO_FORCE.get() } else { 1. };
+        worn * self.crew.health.force()
     }
     /// Put on item `i`. What they wore before is in their hand after that.
     pub(crate) fn put_on(&mut self, i: usize) {
@@ -59,7 +60,7 @@ impl Sim {
             self.to_hand(old);
         }
     }
-    fn to_hand(&mut self, item: Item) {
+    pub(crate) fn to_hand(&mut self, item: Item) {
         self.tool = Tool::Hands;
         self.items.push(Item { velocity: self.velocity, spin: Vec3::ZERO, ..item });
         self.carry = Some(self.items.len() - 1);

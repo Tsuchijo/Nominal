@@ -253,8 +253,11 @@ impl Sim {
         match a {
             Action::Wear(_) => {}
             Action::Interact if self.mirror.is_some() => self.mirror = None,
-            Action::Draw(n) if self.mirror.is_some() => self.restyle(n.max(1) as usize - 1),
-            Action::Primary | Action::Secondary if self.mirror.is_some() => {}
+            Action::Draw(n) if self.mirror.is_some() => self.restyle(n),
+            Action::Primary if self.mirror.is_some() => self.restyle(crate::wardrobe::ON),
+            Action::Secondary if self.mirror.is_some() => self.restyle(crate::wardrobe::BACK),
+            Action::Wheel(n) if self.mirror.is_some() => self.restyle(if n > 0. { crate::wardrobe::UP } else { crate::wardrobe::DOWN }),
+            Action::Spin if self.mirror.is_some() => self.restyle(crate::wardrobe::ANY),
             Action::Interact if self.talk.is_some() => self.talk = None,
             Action::Draw(n) if self.talk.is_some() => self.answer(n.max(1) as usize - 1),
             Action::Interact if on_foot && self.speak() => {}
@@ -426,6 +429,8 @@ impl Sim {
             add(&s.crew.health.parts);
             add(&s.crew.health.remains);
             add(&s.crew.health.open.map(|o| o as u8 as f32));
+            add(&s.crew.health.made.map(|m| m as u8 as f32));
+            add(&s.crew.health.scars.map(|o| o as u8 as f32));
             add(&[s.crew.sealing.map_or(-1., |w| w.t)]);
             add(&[s.crew.mask, s.arms.bottle, s.arms.pistol.all() as f32]);
             add(&[s.crew.health.strain, s.arms.shotgun.all() as f32]);

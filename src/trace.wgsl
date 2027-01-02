@@ -1207,6 +1207,10 @@ fn coat(m:u32)->vec3f{
         case 16u:{return select(vec3f(.04,.05,.078),vec3f(.055,.045,.043),who==2u);}
         case 17u:{return select(suit_of(c),select(vec3f(.5,.03,.02),vec3f(.03,.42,.27),who==3u),who>=2u);}
         case 18u:{return select(select(vec3f(.85,.85,.8),vec3f(.5,.03,.02),who==2u),vec3f(.95,.6,.07),who==3u);}
+        // Scars, leather, and warning paint.
+        case 29u:{return mix(min(furs[3u*f]*tone,vec3f(.8)),vec3f(.78,.42,.36),.7);}
+        case 30u:{return vec3f(.17,.075,.028);}
+        case 31u:{return vec3f(.86,.47,.02);}
         case 21u:{return badge_ink(c);}
         case 22u:{return vec3f(.86,.86,.82);}
         case 23u:{return vec3f(.012,.014,.02);}

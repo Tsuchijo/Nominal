@@ -194,6 +194,8 @@ pub enum Offer {
     Plant,
     /// Board up a doorway.
     Seal,
+    /// An arm or a leg, which the surgeon puts on.
+    Graft(crate::body::Part),
     /// Into the crate ahead.
     Pack(crate::parcel::Spot),
     LetGo,
@@ -365,6 +367,9 @@ impl Sim {
                 return Some(Offer::Load(g));
             }
         }
+        if let Some(p) = self.graftable(item.spec()) {
+            return Some(Offer::Graft(p));
+        }
         if let Some(p) = self.free_socket().filter(|_| item.spec().ported()) {
             return Some(Offer::Fit(p));
         }
@@ -498,6 +503,7 @@ impl Sim {
                 }
             }
             Offer::Wear => self.wear(i),
+            Offer::Graft(p) => self.graft(i, p),
             Offer::Fit(p) => {
                 let kind = self.items[i].kind;
                 let most = crate::pack::full(self.items[i].spec()).unwrap_or(0);

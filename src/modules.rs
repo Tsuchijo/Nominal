@@ -638,6 +638,9 @@ pub struct ItemSpec {
     pub tool: Option<crate::sim::Tool>,
     /// Worn in a place of its own. See gear.rs.
     pub gear: Option<crate::gear::Gear>,
+    /// An arm, or else a leg, that a surgeon can fit, and what it is made of.
+    pub arm: Option<crate::body::Make>,
+    pub leg: Option<crate::body::Make>,
 }
 impl ItemSpec {
     /// Whether it hangs on a power port.
