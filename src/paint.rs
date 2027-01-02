@@ -763,9 +763,9 @@ impl Painter {
         }
         if gauges {
             let fuel = s.ship.fuel() / s.ship.tankage().max(0.001);
-            self.gauge(&mut c, 0, aside, "FUEL", fuel, &format!("{:.0}", fuel * 100.), fuel < 0.1, u);
+            self.gauge(&mut c, 0, aside, "FUEL", fuel, &format!("{:.0}", fuel * 100.), fuel < 0.1, s.jump_mark(), u);
             let hot = s.coolant;
-            self.gauge(&mut c, 1, aside, "COOLANT", hot / 120., &format!("{hot:.0}"), hot > 90., u);
+            self.gauge(&mut c, 1, aside, "COOLANT", hot / 120., &format!("{hot:.0}"), hot > 90., None, u);
         }
         if figure {
             self.figure(&mut c, s, [30. * u, 28. * u], u);
@@ -908,8 +908,8 @@ impl Painter {
                     self.tag(c, &r, x, y, up, u);
                     (self.moment, self.dotted) = (None, false);
                 }
-                Kind::Glass(side, k) => self.glass(c, &r, [x, y], side, None, k * u),
-                Kind::Gauge(part, k) => self.glass(c, &r, [x, y], -1, Some(part), k * u),
+                Kind::Glass(side, k) => self.glass(c, &r, [x, y], side, None, None, k * u),
+                Kind::Gauge(part, k, mark) => self.glass(c, &r, [x, y], -1, Some(part), mark, k * u),
                 Kind::Hoop => {
                     // Red for a part that is to be hit.
                     let ink = if t.style == 2 { rgb(0xFF6A45, 1.) } else { rgb(0x8FD8FF, 1.) };
@@ -1205,7 +1205,7 @@ impl Painter {
         }
     }
     /// A line on the large screen of a desk, as large as that looks from here.
-    fn glass(&mut self, c: &mut Canvas, r: &Run, [x, mid]: [f32; 2], side: i8, bar: Option<f32>, u: f32) {
+    fn glass(&mut self, c: &mut Canvas, r: &Run, [x, mid]: [f32; 2], side: i8, bar: Option<f32>, mark: Option<(f32, bool)>, u: f32) {
         let t = theme();
         let u = u * 1.4;
         let px = 19. * u;
@@ -1226,8 +1226,21 @@ impl Painter {
                 let x = left + (88. + n as f32 * 8.6) * u;
                 c.rect(Box2 { x, y: mid - 7. * u, w: 6.2 * u, h: 14. * u }, 0., ink);
             }
+            self.mark(c, mark, [left + 88. * u, mid], [12. * 8.6 * u, 11. * u], u);
         }
         c.text(&mut self.fonts, Face::Text, value, px, left + ahead + 10. * u, mid, Align::Left, ink);
+    }
+    /// How much fuel the next jump takes, across the blocks of a gauge. Red if that is more
+    /// than there is.
+    fn mark(&self, c: &mut Canvas, mark: Option<(f32, bool)>, [x, mid]: [f32; 2], [wide, high]: [f32; 2], u: f32) {
+        let Some((part, short)) = mark else { return };
+        let ink = if short { theme().bad } else { [1., 1., 1., 1.] };
+        let x = x + part.min(1.) * wide - 1.2 * u;
+        let w = (2.4 * u).max(2.);
+        c.rect(Box2 { x: x - 1.5 * u, y: mid - high, w: w + 3. * u, h: high * 2. }, 0., [0., 0., 0., 0.8]);
+        c.rect(Box2 { x, y: mid - high, w, h: high * 2. }, 0., ink);
+        // A head on it, to tell it from the blocks.
+        c.rect(Box2 { x: x - 2.6 * u, y: mid - high, w: w + 5.2 * u, h: 3. * u }, 0., ink);
     }
     /// Where such a name goes: its plate, the middle of it, how wide the distance is, and
     /// both parts of the text.
@@ -1440,7 +1453,7 @@ impl Painter {
         c.rect(Box2 { w: bar.w * part.clamp(0., 1.), ..bar }, 0., t.on);
     }
     #[allow(clippy::too_many_arguments)]
-    fn gauge(&mut self, c: &mut Canvas, k: usize, aside: f32, name: &str, part: f32, value: &str, bad: bool, u: f32) {
+    fn gauge(&mut self, c: &mut Canvas, k: usize, aside: f32, name: &str, part: f32, value: &str, bad: bool, mark: Option<(f32, bool)>, u: f32) {
         let t = theme();
         let part = part.clamp(0., 1.);
         let hot = if bad { t.bad } else { t.on };
@@ -1457,6 +1470,7 @@ impl Painter {
             let ink = if lit { hot } else { [t.dim[0], t.dim[1], t.dim[2], 0.25] };
             c.rect(Box2 { x, y: b.y + 7. * u, w: 6.2 * u, h: 15. * u }, 0., ink);
         }
+        self.mark(c, mark, [b.x + 108. * u, m], [20. * 8.6 * u, 12. * u], u);
         c.text(&mut self.fonts, Face::Clean, &format!("{value} {unit}"), 19. * u, b.x + b.w - 10. * u, m, Align::Right, if bad { [1., 0.25, 0.1, 1.] } else { t.text });
     }
     /// The game holds still behind this, or goes on if there is a friend.

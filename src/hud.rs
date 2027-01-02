@@ -41,7 +41,7 @@ pub enum Kind {
     /// On the large screen, which side of the place it is on from -1 to 1, and how large.
     Glass(i8, f32),
     /// The same, with a bar in front that is filled up this far.
-    Gauge(f32, f32),
+    Gauge(f32, f32, Option<(f32, bool)>),
 }
 /// A name on something in view. It moves along smoothly, so it is not on the grid, but
 /// its middle is still given in letters.
@@ -3326,10 +3326,10 @@ fn instruments(h: &mut Hud, s: &Sim, speed: String, modes: String) {
         let fuel = s.ship.fuel() / s.ship.tankage().max(0.001);
         let style = |bad| if bad { 2 } else { 1 };
         let text = format!("FUEL {:.0} %", fuel * 100.);
-        h.glass(s, [-edge, 0.71], style(fuel < 0.1), text, |k| Kind::Gauge(fuel, k));
+        h.glass(s, [-edge, 0.71], style(fuel < 0.1), text, |k| Kind::Gauge(fuel, k, s.jump_mark()));
         let hot = s.coolant;
         let text = format!("COOLANT {hot:.0} C");
-        h.glass(s, [-edge, 0.84], style(hot > 90.), text, |k| Kind::Gauge(hot / 120., k));
+        h.glass(s, [-edge, 0.84], style(hot > 90.), text, |k| Kind::Gauge(hot / 120., k, None));
         h.glass(s, [-edge, 0.45], 1, format!("HEAT SEEN FROM {:.0} M", (s.glow() * 0.1).round() * 10.), left);
         let guards = s.ship.pods.iter().enumerate().filter(|(_, p)| p.system == System::PointDefense);
         let guards = guards.map(|(i, p)| (p.rounds, s.reserve(i).count())).reduce(|a, b| (a.0 + b.0, a.1.max(b.1)));

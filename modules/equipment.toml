@@ -9,7 +9,7 @@ note = "TURNS AND STRAFES. WORKS BEST FAR FROM THE MIDDLE"
 system = "rcs"
 mount = "small"
 price = 900
-stats = { mass = 0.3, rcs = 90, draw = 0.05, heat = 0.1, burn = 1.6 }
+stats = { mass = 0.3, rcs = 90, draw = 0.05, heat = 0.1, burn = 0.32 }
 draw = [
   { box = [-4, 0, -4, 4, 1, 4], m = "dark" },
   { box = [-3, 2, -3, 3, 7, 3], m = "white" },
@@ -25,7 +25,7 @@ name = "HEAVY RCS BLOCK"
 note = "FOR LARGE SHIPS. THIRSTY"
 mount = "medium"
 price = 2400
-stats = { mass = 0.9, rcs = 240, draw = 0.2, heat = 0.3, burn = 5 }
+stats = { mass = 0.9, rcs = 240, draw = 0.2, heat = 0.3, burn = 1 }
 draw = [
   { box = [-8, 0, -8, 8, 2, 8], m = "dark" },
   { box = [-6, 3, -6, 6, 12, 6], m = "white" },

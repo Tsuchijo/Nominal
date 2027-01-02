@@ -983,6 +983,11 @@ impl Painter {
             let b = Box2 { x, y: y - 3. * u, w: bar, h: 6. * u };
             c.rect(b, 0., faint(DIM, 0.4));
             c.rect(Box2 { w: b.w * (have / most.max(1e-3)).min(1.), ..b }, 0., ON);
+            // What the next jump takes of it.
+            if let Some((part, short)) = s.jump_mark() {
+                let x = b.x + part.min(1.) * b.w - 1.5 * u;
+                c.rect(Box2 { x, y: y - 8. * u, w: 3. * u, h: 16. * u }, 0., if short { BAD } else { TEXT });
+            }
         }
         if !own {
             let name = PAGES[page as usize].1;

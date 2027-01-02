@@ -545,6 +545,17 @@ impl Sim {
         let far = self.next_stop().zip(self.run()).map_or(0., |(k, r)| r.far(r.at, k));
         far * self.thirst()
     }
+    /// The same as a share of the tanks, for a mark on the gauge, and whether they have
+    /// less than that.
+    pub fn jump_mark(&self) -> Option<(f32, bool)> {
+        // Nothing burns on the way to where somebody leads them.
+        let led = self.story().is_some_and(|s| s.here.is_some() && s.next.is_some());
+        if self.slot != 0 || led || self.trip().is_some() {
+            return None;
+        }
+        let (need, (have, most)) = (self.jump_fuel(), self.tanks());
+        (need > 0. && most > 0.).then(|| (need / most, need > have))
+    }
     /// What it costs to fill the tanks.
     pub fn fuel_bill(&self) -> f32 {
         let (have, most) = self.tanks();
