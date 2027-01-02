@@ -171,6 +171,11 @@ do = [
 
 [[rule]]
 stage = ["wait"]
+when = ["leaving"]
+do = [{ stage = "go" }]
+
+[[rule]]
+stage = ["wait"]
 when = ["lost"]
 do = [{ fail = "Nobody from the Marigold made it" }]
 

@@ -94,7 +94,7 @@ pub struct Stop {
     pub view: f32,
     /// The system that a gate leads to, or the outpost of a depot.
     pub on: Option<usize>,
-    /// Task and site.
+    /// Task and site, for as long as it goes on there. It is always the same place.
     pub task: Option<(u32, usize)>,
 }
 #[derive(Clone, Debug)]
@@ -961,6 +961,7 @@ impl Sim {
     /// Out of the gate of the next system.
     pub(crate) fn warp_to(&mut self, system: usize) {
         let loaded = self.carrying() > 0;
+        self.leave_tasks();
         let job = self.job.as_mut().unwrap();
         job.bank -= job.run.toll();
         job.locker = None;
@@ -985,36 +986,42 @@ impl Sim {
         let Some((run, story)) = self.run().zip(self.story()) else { return false };
         let Some(s) = run.stops.get(k).filter(|_| k != run.at) else { return false };
         match s.kind {
-            Kind::Task | Kind::Bounty | Kind::Freight => !s.seen,
+            Kind::Task => s.task.is_some(),
+            Kind::Bounty | Kind::Freight => !s.seen,
             Kind::Outpost => run.loaded,
             Kind::Station | Kind::Gate => story.listed().any(|t| t.to_port()),
             _ => false,
         }
     }
-    /// Tasks that are to be done somewhere have a place on the map.
+    /// Tasks that are to be done somewhere have a place on the map, and keep it until they go on
+    /// somewhere else or end.
     pub(crate) fn map_tasks(&mut self) {
         let Some(job) = &self.job else { return };
         let mut all = Vec::new();
         for t in job.story.listed() {
-            let site = t.step().go.as_ref().and_then(|g| t.plan().site(g));
-            if let Some(site) = site.filter(|s| !self.is_at(t.uid, *s)) {
-                all.push(((t.uid, site), t.mark(), t.from));
+            if let Some(site) = t.site() {
+                all.push(((t.uid, site), t.mark(), t.from, self.is_at(t.uid, site)));
             }
         }
         let run = &mut self.job.as_mut().unwrap().run;
         let picked = run.marks.len();
+        // Others may have come to where the crew is, and it goes on with them there.
+        let at = &mut run.stops[run.at].task;
+        if let Some(a) = all.iter().find(|a| a.3 && at.is_some_and(|t| t.0 == a.0.0)) {
+            *at = Some(a.0);
+        }
         for k in 0..run.stops.len() {
             if run.stops[k].task.is_some_and(|t| !all.iter().any(|a| a.0 == t)) {
                 (run.stops[k].task, run.stops[k].seen) = (None, true);
                 run.marks.retain(|m| *m != k);
             }
         }
-        for (t, name, from) in all {
+        for (t, name, from, here) in all {
             if let Some(s) = run.stops.iter_mut().find(|s| s.task == Some(t)) {
                 s.name = name;
-            } else {
-                // Close to where they heard of it, or to where they are if that was in another
-                // system.
+            } else if !here {
+                // Close to where they heard of it, or to where they are if they have brought it
+                // along from another system.
                 let by = if from.0 == run.here { from.1 } else { run.at };
                 let range = if run.stops[by].kind.port() { BEACONS } else { SENSORS };
                 let pos = run.spot(run.stops[by].pos, range);

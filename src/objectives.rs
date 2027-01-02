@@ -6,7 +6,7 @@ use crate::{
     quest::{Act, Cond, Rule},
     sim::Sim,
     station::Place,
-    story::Task,
+    story::{Goal, Task},
 };
 /// Contracts are numbered from here, after the tasks.
 const JOBS: u32 = 1 << 24;
@@ -135,6 +135,9 @@ impl Sim {
     }
     /// The task that fails if the crew leaves now.
     pub fn spoils(&self) -> Option<&'static str> {
+        if matches!(self.goal(), Some(Goal::Warp(_))) {
+            return self.bound_here().next().map(|t| t.plan().title.as_str());
+        }
         let story = self.story()?;
         let t = story.task(story.here?.uid).filter(|t| t.step().fails.is_some())?;
         let goes = |r: &&Rule| r.stage.is_empty() || r.stage.contains(&t.step().id);
