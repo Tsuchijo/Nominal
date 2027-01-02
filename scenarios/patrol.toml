@@ -45,7 +45,7 @@ go = "patrol"
 
 [[stage]]
 id = "fight"
-task = "The patrol is shooting. Fight, or fly into the ring to get away"
+task = "The patrol is shooting!"
 go = "patrol"
 
 [[talk]]

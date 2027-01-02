@@ -15,7 +15,7 @@ faction = "Mining guild"
 id = "rock"
 name = "Grey Rock"
 at = [6, 2, -80]
-rocks = [{ of = "rock", size = 78, heart = { of = "gold", t = 1.5 } }]
+rocks = [{ heart = { of = "gold", t = 1.5 }, of = "rock", size = 78 }]
 
 [[stage]]
 id = "go"
@@ -39,7 +39,7 @@ fails = "it breaks or gets lost on the way"
 
 [[stage]]
 id = "hand"
-task = "Answer the guild at the sensor station: the core is theirs, or yours"
+task = "Answer the guild at the sensor station."
 
 [[stage]]
 id = "done"
@@ -48,7 +48,7 @@ task = "The core is with the guild"
 [[talk]]
 id = "warn"
 who = "Mining guild"
-text = "Mining guild here. The core sits deep inside, and a scan with a system sensor marks the spot. Drill around it and let the rock come off in pieces, then carry it home. We want at least 1.2 tonnes of it in one lump, and we do not pay for less."
+text = "Mining guild here. Our scans say there should be a solid gold core hidden in that rocky carapace. Carefully free it from the rock and take it to the nearest station. We want at least 1.2 tonnes of it in one lump, and we do not pay for less."
 
 [[talk.option]]
 text = "Slow and careful"
@@ -56,7 +56,7 @@ text = "Slow and careful"
 [[talk]]
 id = "theirs"
 who = "Mining guild"
-text = "I can see it from the window of the office. Look at that, round as a moon! Leave it where it is and we will come and get it, very gently."
+text = "I can see it from the window of the office. Look at that, round as a moon! Leave it where it is and we will come and get it."
 
 [[talk.option]]
 text = "It is all yours"
@@ -69,7 +69,7 @@ do = [
 
 [[talk.option]]
 text = "We are keeping it. Gold is gold"
-do = [{ fail = "You keep the core and we keep our money. Gold is gold. The job goes back on the contracts board" }]
+do = [{ fail = "You keep the core and we keep our money. Gold is gold." }]
 
 [[talk]]
 id = "thanks"
@@ -81,38 +81,63 @@ text = "Understood"
 
 [[rule]]
 stage = ["go"]
-when = [{ at = "rock" }, { after = 3 }]
-do = [{ stage = "cut" }, { call = "warn" }]
+when = [
+  { at = "rock" },
+  { after = 3 },
+]
+do = [
+  { stage = "cut" },
+  { call = "warn" },
+]
 
 [[rule]]
 stage = ["cut"]
-when = ["leaving", { piece = { of = "gold", t = 1.2 } }]
+when = [
+  "leaving",
+  { piece = { of = "gold", t = 1.2 } },
+]
 do = [{ stage = "home" }]
 
 [[rule]]
 stage = ["cut"]
-when = ["leaving", { ore = { of = "gold", t = 0.3 } }]
-do = [{ fail = "The core is in pieces, and we need it whole, so there is no pay. What you have of it is yours to sell. The job goes back on the contracts board" }]
+when = [
+  "leaving",
+  { ore = { of = "gold", t = 0.3 } },
+]
+do = [{ fail = "The core is in pieces, and we need it whole." }]
 
 [[rule]]
 stage = ["cut"]
 when = ["leaving"]
-do = [{ fail = "You left the rock without the core, so there is no pay. The job goes back on the contracts board" }]
+do = [{ fail = "You left the rock without the core." }]
 
 [[rule]]
 stage = ["home"]
-when = ["docked", { piece = { of = "gold", t = 1.2 } }]
-do = [{ stage = "hand" }, { call = "theirs" }]
+when = [
+  "docked",
+  { piece = { of = "gold", t = 1.2 } },
+]
+do = [
+  { stage = "hand" },
+  { call = "theirs" },
+]
 
 [[rule]]
 stage = ["home"]
-when = ["docked", { after = 20 }, { not = { piece = { of = "gold", t = 1.2 } } }]
-do = [{ fail = "The core did not arrive in one piece, so there is no pay. The job goes back on the contracts board" }]
+when = [
+  "docked",
+  { after = 20 },
+  { not = { piece = { of = "gold", t = 1.2 } } },
+]
+do = [{ fail = "The core did not arrive in one piece." }]
 
 [[rule]]
 stage = ["hand"]
-when = [{ after = 5 }, { not = { piece = { of = "gold", t = 1.2 } } }]
-do = [{ fail = "The core went to somebody else, so there is no pay. The job goes back on the contracts board" }]
+when = [
+  { after = 5 },
+  { not = { piece = { of = "gold", t = 1.2 } } },
+]
+do = [{ fail = "The core went to somebody else." }]
 
 [[rule]]
 stage = ["hand"]

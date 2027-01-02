@@ -3908,7 +3908,7 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
         *s = Sim::scenario(design, 7, part.unwrap_or("real_distress"), None, false).expect("a scenario");
     }
     if view == "nav-goals" {
-        *s = Sim::scenario(design, 7, "guild_rush", None, false).expect("a scenario");
+        *s = Sim::scenario(design, 7, "guild_trapped", None, false).expect("a scenario");
         for id in ["guild_core", "convoy"] {
             s.begin(nominal::quest::find(id).expect("a scenario"));
         }
@@ -4344,13 +4344,19 @@ fn custom_view(
         | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
         _ if view.starts_with("unit-") => station_view(s, &design, view),
         // What a job takes, the warning before it is given up, and what comes of that.
-        "task" | "task-leave" | "task-failed" => {
+        "task" | "task-call" | "task-leave" | "task-failed" => {
             use nominal::station::{Dock, Leg};
-            *s = Sim::scenario(&design, 5, "guild_rush", None, false).expect("a scenario");
+            *s = Sim::scenario(&design, 5, part.unwrap_or("guild_piece"), None, false).expect("a scenario");
             s.pos = s.ship.pods[0].mount.seat;
             s.mode = Mode::Console(Role::Bridge);
-            (0..240).for_each(|_| s.step(Default::default()));
-            if view == "task" {
+            (0..250).for_each(|_| s.step(Default::default()));
+            if view == "task-call" {
+                // What somebody says on the radio, all of it and with their picture.
+                s.crew.suited = true;
+                s.answer_call(0);
+                (0..240).for_each(|_| s.step(Default::default()));
+            }
+            if matches!(view, "task" | "task-call") {
                 return;
             }
             let to = s.run().unwrap().stops.iter().position(|t| t.kind == nominal::journey::Kind::Station);

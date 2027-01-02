@@ -63,11 +63,11 @@ mark = "Old Mags' wreck"
 
 [[stage]]
 id = "ours"
-task = "The wreck is yours. Take what you want and leave through the ring"
+task = "The wreck is yours. Take what you want"
 
 [[stage]]
 id = "fight"
-task = "Beat the scavengers, or get out through the ring"
+task = "Beat the scavengers"
 go = "wreck"
 
 [[talk]]

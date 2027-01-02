@@ -83,8 +83,9 @@ pub struct Hud {
     /// The line that is still being said, and how many of its letters are there. It is as wide
     /// as all of it from the beginning, so that it stays in its place.
     pub said: Option<(usize, usize)>,
-    /// Somebody is on the radio, and the line that what they say ends above.
-    pub caller: Option<usize>,
+    /// Somebody is on the radio: the line that their picture ends above, and how far it is
+    /// to the left of the middle.
+    pub caller: Option<(usize, f32)>,
 }
 /// One entry of the contracts board. What it is, who it is for and what it pays have a
 /// column each.
@@ -2188,7 +2189,12 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
     body(&mut h, s);
     if s.remaining > 0. {
         // Out of the way of what somebody says.
-        let row = if s.talk.is_some() || called { 24 } else { 42 };
+        let row = match s.talk.is_some() || called {
+            true => 24,
+            // Below the glass of the helm.
+            false if on_glass(s) => 46,
+            false => 42,
+        };
         h.center(row, 2, &format!(" {} ", s.message))
     }
     h
@@ -2320,21 +2326,26 @@ fn radio(h: &mut Hud, s: &Sim) -> bool {
     if s.help || s.paused || s.trip().is_some() || s.mode == Mode::Console(Role::Nav) {
         return false;
     }
-    // The screens of a desk have more along their lower edge.
-    let low = if s.on_screens() { 40 } else { 46 };
-    h.caller = s.caller().filter(|_| s.chatting().is_none()).map(|_| low);
+    // The screens of a desk have more along their lower edge. At the helm there is room
+    // below the glass, for longer lines, and what is on the glass stays in view.
+    let (low, wide, aside) = match s.on_screens() {
+        _ if on_glass(s) => (53, 72, (52, 460.)),
+        true => (40, 48, (40, 300.)),
+        false => (46, 48, (46, 300.)),
+    };
+    h.caller = s.caller().filter(|_| s.chatting().is_none()).map(|_| aside);
     let call = s.caller().zip(s.heard());
     // They fill up letter by letter.
     let mut left = if call.is_some() { s.crawled() } else { usize::MAX };
     let all = match (call, s.word()) {
         (Some((who, (text, _))), _) => {
-            let said = wrap(text, 48).into_iter().map(|l| (1, l));
+            let said = wrap(text, wide).into_iter().map(|l| (1, l));
             std::iter::once((3, format!("RADIO   /   {who}"))).chain(said).collect::<Vec<_>>()
         }
         // How something ended.
         (_, Some(w)) => {
             let mut all = vec![(if w.won { 3 } else { 2 }, w.head())];
-            all.extend(wrap(&w.text, 48).into_iter().map(|l| (1, l)));
+            all.extend(wrap(&w.text, wide).into_iter().map(|l| (1, l)));
             all.extend(w.had.iter().map(|l| (4, l.clone())));
             all
         }
@@ -2439,7 +2450,12 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
     }
     if let Some(who) = s.caller().filter(|_| s.call().is_some_and(|c| !c.open)) {
         if s.timer % 0.8 < 0.55 && s.mode != Mode::Console(Role::Nav) {
-            h.center(39, 2, &format!(" CALL FROM {who}   /   ANSWER AT THE SENSORS "));
+            let row = match s.word() {
+                Some(_) => 22,
+                None if on_glass(s) => 44,
+                None => 39,
+            };
+            h.center(row, 2, &format!(" CALL FROM {who}   /   ANSWER AT THE SENSORS "));
         }
     }
     for (name, at) in s.signs() {

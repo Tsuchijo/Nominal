@@ -16,32 +16,32 @@ needs = "guild_piece"
 [[site]]
 id = "rig"
 name = "Deep Pockets"
-ship = "tug"
+ship = "mining_mothership"
 side = "friendly"
-crew = 3
 at = [46, 6, -110]
+crew = 3
+rocks = [{ at = [0, 0, -95], of = "metal", size = 74 }]
 turn = 90
-rocks = [{ of = "metal", size = 74, at = [0, 0, -95] }]
 
 [[site]]
 id = "first"
 name = "Finders"
 ship = "armed_raider"
 side = "hostile"
-crew = 4
 at = [-160, 60, -620]
-turn = 180
 bounty = 4000
+crew = 4
+turn = 180
 
 [[site]]
 id = "second"
 name = "Keepers"
 ship = "armed_raider"
 side = "hostile"
-crew = 4
 at = [190, -40, -680]
-turn = 180
 bounty = 4000
+crew = 4
+turn = 180
 
 [[person]]
 id = "bo"
@@ -52,7 +52,7 @@ talk = ["inside"]
 
 [[stage]]
 id = "go"
-task = "Fly to the rig Deep Pockets and her claim"
+task = "Fly to the rig Deep Pockets"
 go = "rig"
 mark = "Claim of the Deep Pockets"
 
@@ -87,7 +87,7 @@ text = "Shout if you see anything"
 [[talk]]
 id = "warn"
 who = "bo"
-text = "Shouting! Two of them, straight ahead, and they have not come to buy. Get everybody inside, and keep them off us!"
+text = "Two pirates! Straight ahead. Get everybody inside, and keep them off us!"
 
 [[talk.option]]
 text = "We are on it"
@@ -110,8 +110,14 @@ text = "Nice rock"
 
 [[rule]]
 stage = ["go"]
-when = [{ at = "rig" }, { after = 3 }]
-do = [{ stage = "dig" }, { call = "hail" }]
+when = [
+  { at = "rig" },
+  { after = 3 },
+]
+do = [
+  { stage = "dig" },
+  { call = "hail" },
+]
 
 [[rule]]
 stage = ["dig"]
@@ -126,34 +132,47 @@ do = [
 [[rule]]
 stage = ["dig", "fight"]
 when = ["leaving"]
-do = [{ fail = "You left the Deep Pockets to the raiders, so there is no pay. The job goes back on the contracts board" }]
+do = [{ fail = "You left the Deep Pockets to the raiders." }]
 
 [[rule]]
 stage = ["dig", "fight"]
 when = [{ beaten = "rig" }]
-do = [{ fail = "The Deep Pockets is lost, and the claim with her. There is no pay for that. The job goes back on the contracts board" }]
+do = [{ fail = "The Deep Pockets is lost, and the claim with her." }]
 
 [[rule]]
 stage = ["dig", "fight", "load"]
 when = [{ attacked = "rig" }]
-do = [{ fail = "You turned on the Deep Pockets. The guild does not pay for that" }]
+do = [{ fail = "You turned on the Deep Pockets." }]
 
 [[rule]]
 stage = ["fight"]
-when = [{ after = 5 }, { beaten = "first" }, { beaten = "second" }]
-do = [{ stage = "load" }, { call = "clear" }]
+when = [
+  { after = 5 },
+  { beaten = "first" },
+  { beaten = "second" },
+]
+do = [
+  { stage = "load" },
+  { call = "clear" },
+]
 
 [[rule]]
 stage = ["load"]
-when = ["leaving", { not = { ore = { of = "metal", t = 12 } } }]
-do = [{ fail = "The raiders are beaten, but you left with less than 12 tonnes, so there is no pay. Metal that you have is yours to sell. The job goes back on the contracts board" }]
+when = [
+  "leaving",
+  { not = { ore = { of = "metal", t = 12 } } },
+]
+do = [{ fail = "The raiders are beaten, but you left with less than 12 tonnes." }]
 
 [[rule]]
 stage = ["load"]
-when = ["docked", { ore = { of = "metal", t = 12 } }]
+when = [
+  "docked",
+  { ore = { of = "metal", t = 12 } },
+]
 do = [
   { hand_in = { of = "metal", t = 12 } },
   { pay = 15000 },
   { unlock = "BREAKER_TURRET" },
-  { win = "The claim stands. Every shipyard will sell you a BREAKER TURRET now" },
+  { win = "Every shipyard will sell you a BREAKER TURRET now" },
 ]

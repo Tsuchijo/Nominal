@@ -40,28 +40,40 @@ fails = "it breaks or gets lost on the way"
 [[talk]]
 id = "warn"
 who = "Mining guild"
-text = "Mining guild here. One slab, 12 tonnes, no cracks in it. It is about as tall as you and a half. Drill a line of holes around it before you let it go, and think about where it fits in your ship."
+text = "Mining guild here. Get us a 12 ton slab of metal in one piece and we'll pay you double for it. Just make sure it's in ONE PIECE."
 
 [[talk.option]]
-text = "Measure twice, crack once"
+text = "Got it. One slab coming up!"
 
 [[rule]]
 stage = ["go"]
-when = [{ at = "rock" }, { after = 3 }]
-do = [{ stage = "cut" }, { call = "warn" }]
+when = [
+  { at = "rock" },
+  { after = 3 },
+]
+do = [
+  { stage = "cut" },
+  { call = "warn" },
+]
 
 [[rule]]
 stage = ["cut"]
-when = ["leaving", { piece = { of = "metal", t = 12 } }]
+when = [
+  "leaving",
+  { piece = { of = "metal", t = 12 } },
+]
 do = [{ stage = "home" }]
 
 [[rule]]
 stage = ["cut"]
 when = ["leaving"]
-do = [{ fail = "You left the rock without 12 tonnes in one piece, so there is no pay. Metal that you have is yours to sell. The job goes back on the contracts board" }]
+do = [{ fail = "You left the rock without 12 tonnes in one piece." }]
 
 [[rule]]
-when = ["docked", { piece = { of = "metal", t = 12 } }]
+when = [
+  "docked",
+  { piece = { of = "metal", t = 12 } },
+]
 do = [
   { hand_in = { of = "metal", t = 12 } },
   { pay = 5000 },
@@ -71,5 +83,9 @@ do = [
 
 [[rule]]
 stage = ["home"]
-when = ["docked", { after = 20 }, { not = { piece = { of = "metal", t = 12 } } }]
-do = [{ fail = "The slab did not arrive in one piece, so there is no pay. The job goes back on the contracts board" }]
+when = [
+  "docked",
+  { after = 20 },
+  { not = { piece = { of = "metal", t = 12 } } },
+]
+do = [{ fail = "The slab did not arrive in one piece." }]
