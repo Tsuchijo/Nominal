@@ -1,21 +1,24 @@
 //! A run through the galaxy. Every system has a map with places on it: small
-//! stations for fuel, wrecks and other things to look into, and warp gates, which
-//! lead on to other systems for a toll. A jump burns fuel by its length and the
-//! weight of the ship, and the gates are too far apart for one jump, so the way there
-//! goes from station to station, which the crew picks one at a time. All the ways through the galaxy end in the same system.
+//! stations, depots for fuel, wrecks and other things to look into, and warp gates, which
+//! lead on to other systems for a toll. atlas.rs lays it out. A jump burns fuel by its length
+//! and the weight of the ship. It only goes to a place that the crew has seen, and never close
+//! by the star. A ship sees what is close to it and a station what is around it, so the way to
+//! the next one goes from place to place.
+//! All the ways through the galaxy end in the same system.
 //! Contracts from the board of a station and tasks put more places on the map.
 //! Whoever dies is back at the next station. The run ends in the last system, when
 //! nobody is left alive, or without a ship.
 use crate::{
+    atlas::{flat, passes, APART, CLOSE, DRY_RUN, RIM},
     parts::Design,
     ship::Ship,
     sim::{Sim, DT},
-    space::{planets, Dice, Kind as Star, Planet, COMMON, KINDS},
+    space::{Dice, Kind as Star, Planet, COMMON, KINDS},
     station::{Contract, Dock, Place, Post},
     story::Goal,
     torpedo::noise,
     tune::{
-        HULL_RUIN, RUN_EMERGENCY, RUN_EXPLORED, RUN_FITTING, RUN_FUEL, RUN_JUMP, RUN_REPAIR, RUN_STEP,
+        HULL_RUIN, RUN_EMERGENCY, RUN_FITTING, RUN_FUEL, RUN_JUMP, RUN_REPAIR, RUN_STEP,
         RUN_TOLL, RUN_TRADE,
     },
 };
@@ -28,33 +31,27 @@ const DRY: f32 = 0.02;
 const RATION: f32 = 0.25;
 /// Share of the tanks that counts as full.
 const FULL: f32 = 0.85;
-/// How far to either side of the star the gates are, and anything else can be, in AU.
-const EDGE: f32 = 13.4;
-const RIM: f32 = 15.5;
 /// How far apart two steps toward the last system are on the map of the sector.
 const STEP: f32 = 17.5;
-/// The farthest that two stations on the way to a gate are from each other, and how
-/// close together two places can be.
-const HOP: f32 = 8.5;
-const APART: f32 = 2.4;
-/// How far around a station its beacons find things, in AU.
-pub const BEACONS: f32 = 6.5;
-/// The least that they find, as long as there is anything left.
-const FINDS: usize = 2;
+/// How far a ship sees, and how far the beacons of a station do, in AU on the map as seen
+/// from above.
+pub const SENSORS: f32 = 3.;
+pub const BEACONS: f32 = 5.8;
+/// How far any ship gets with full tanks. A tanker helps those with small ones. The ones to
+/// begin with hold at least 30 tonnes, which is good for 12 AU.
+const HOP: f32 = 6.5;
 /// How many systems there are in each step toward the last one.
 const LAYERS: [usize; 5] = [1, 2, 3, 2, 1];
 const SYSTEMS: [&str; 12] = [
     "TALLOW", "VESPER", "CINDER", "ORRERY", "BRINE", "SOLACE", "ANVIL", "HALDEN", "MERROW", "KITE",
     "PERCH", "LUMEN",
 ];
-const STATIONS: [&str; 12] = [
-    "KETTLE REST", "LOW TIDE", "HARROW DOCK", "PILGRIM", "SECOND WIND", "OLD ROPE", "MILLSTONE",
-    "FAIR COPY", "DRY WELL", "TIN CUP", "LONG WAIT", "BRASS BELL",
-];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     /// Fuel, supplies, a buyer and a board with contracts.
     Station,
+    /// Fuel and nothing else.
+    Fuel,
     /// The same with a shipyard, and the way to another system. Its number is in the
     /// stop, unless it is the one the crew came through.
     Gate,
@@ -73,6 +70,10 @@ impl Kind {
     pub fn port(self) -> bool {
         matches!(self, Self::Station | Self::Gate)
     }
+    /// Whether tanks can be filled there.
+    pub fn fuels(self) -> bool {
+        self.port() || self == Self::Fuel
+    }
 }
 /// A place on the map of a system.
 #[derive(Clone, Debug)]
@@ -83,12 +84,14 @@ pub struct Stop {
     pub name: &'static str,
     /// What there is to earn.
     pub offer: Option<Contract>,
-    /// The crew was there. Only stations are worth a second visit.
+    /// The crew was there. Only what has fuel is still there on a second visit.
     pub seen: bool,
-    /// It is on the map of the crew. Gates and stations always are.
+    /// The sensors of the ship or the beacons of a station have found it, so that it can be
+    /// jumped to. Of gates and stations the crew always knows where they are.
     pub known: bool,
-    /// The crew has docked there, and has what its beacons found.
-    pub docked: bool,
+    /// How far the crew has seen from there, in AU, by its own sensors or by the beacons of a
+    /// station.
+    pub view: f32,
     /// The system that a gate leads to, or the outpost of a depot.
     pub on: Option<usize>,
     /// Task and site.
@@ -143,8 +146,8 @@ pub struct Run {
     /// The ones of all those that the crew has picked, with the gate out last if they are to
     /// go through it. The rest is only on the way.
     pub marks: Vec<usize>,
-    /// The systems that they go through after this one.
-    pub gates: Vec<usize>,
+    /// The system behind that gate. What there is in it nobody knows before they are there.
+    pub gate: Option<usize>,
     /// Through the gate they are at.
     pub warp: bool,
     pub over: Option<End>,
@@ -159,14 +162,12 @@ pub struct Run {
     dead: f32,
     sunk: f32,
 }
-fn stop(kind: Kind, pos: Vec3, name: &'static str) -> Stop {
-    let known = !matches!(kind, Kind::Wreck | Kind::Rock | Kind::Signal);
-    Stop { kind, pos, name, offer: None, seen: false, known, docked: false, on: None, task: None }
+pub(crate) fn stop(kind: Kind, pos: Vec3, name: &'static str) -> Stop {
+    Stop { kind, pos, name, offer: None, seen: false, known: false, view: 0., on: None, task: None }
 }
-/// The shortest way from one place to another through stations, without the one it begins
-/// at, in jumps that any ship can make.
-pub fn path(stops: &[Stop], from: usize, to: usize) -> Option<Vec<usize>> {
-    let n = stops.len();
+/// The cheapest way from one of `n` places to another, without the one it begins at. `cost` is
+/// that of going from one to the next, if that is possible for less than so much.
+fn cheapest(n: usize, from: usize, to: usize, cost: impl Fn(usize, usize, f32) -> Option<f32>) -> Option<Vec<usize>> {
     let mut best = vec![(f32::INFINITY, from); n];
     let mut open: Vec<usize> = (0..n).collect();
     best[from].0 = 0.;
@@ -184,13 +185,9 @@ pub fn path(stops: &[Stop], from: usize, to: usize) -> Option<Vec<usize>> {
             way.reverse();
             return Some(way);
         }
-        if a != from && !stops[a].kind.port() {
-            continue;
-        }
         for &b in &open {
-            let far = stops[a].pos.distance(stops[b].pos);
-            if far <= HOP && best[a].0 + far < best[b].0 {
-                best[b] = (best[a].0 + far, a);
+            if let Some(more) = cost(a, b, best[b].0 - best[a].0).filter(|c| best[a].0 + c < best[b].0) {
+                best[b] = (best[a].0 + more, a);
             }
         }
     }
@@ -218,7 +215,7 @@ impl Run {
             dest: None,
             route: Vec::new(),
             marks: Vec::new(),
-            gates: Vec::new(),
+            gate: None,
             warp: false,
             over: None,
             jobs: 0,
@@ -269,19 +266,19 @@ impl Run {
         run.listen();
         run
     }
-    /// Docked where the crew is: what its beacons have found goes on the map. Returns how
-    /// much of that is new.
+    /// Everything within so many AU of the crew goes on the map. Returns how much of that is
+    /// new.
+    fn sense(&mut self, far: f32) -> usize {
+        let s = &mut self.stops[self.at];
+        s.view = s.view.max(far);
+        let at = s.pos;
+        let new = self.stops.iter_mut().filter(|s| !s.known && flat(s.pos, at) <= far);
+        new.map(|s| s.known = true).count()
+    }
+    /// Docked at the station where the crew is, whose beacons reach farther than a ship.
     pub(crate) fn listen(&mut self) -> usize {
         self.systems[self.here].explored = true;
-        self.stops[self.at].docked = true;
-        let from = self.stops[self.at].pos;
-        let far = |s: &Stop| s.pos.distance(from);
-        let mut new: Vec<usize> = (0..self.stops.len()).filter(|k| !self.stops[*k].known).collect();
-        new.sort_by(|a, b| far(&self.stops[*a]).total_cmp(&far(&self.stops[*b])));
-        // There always is something, if only farther away.
-        let n = new.iter().filter(|k| far(&self.stops[**k]) <= BEACONS).count().max(FINDS).min(new.len());
-        new[..n].iter().for_each(|k| self.stops[*k].known = true);
-        n
+        self.sense(BEACONS)
     }
     /// The turn from the axes outside the ship to those of the map, where the crew is.
     pub fn sky(&self) -> glam::Quat {
@@ -318,81 +315,50 @@ impl Run {
         self.systems[system].seen = true;
         let Chart { stops, planets } = self.survey(system);
         (self.stops, self.planets) = (stops, planets);
-        // Things to look into, each within reach of some station.
-        let ports = self.stops.len();
-        use Kind::*;
-        for kind in [Wreck, Rock, Signal, Wreck, Rock, Signal, Wreck] {
-            let by = self.pick(ports);
-            let pos = self.spot(self.stops[by].pos);
-            let mut s = stop(kind, pos, "UNKNOWN SIGNAL");
-            s.offer = self.job(kind);
-            self.stops.push(s);
+        for k in 0..self.stops.len() {
+            let kind = self.stops[k].kind;
+            if !matches!(kind, Kind::Wreck | Kind::Rock) {
+                continue;
+            }
+            // It is worth going where the way leads no farther.
+            let at = self.stops[k].pos;
+            let near = self.stops.iter().filter(|s| flat(s.pos, at) <= SENSORS).count();
+            let all: Vec<Contract> = (0..if near <= 2 { 3 } else { 1 }).filter_map(|_| self.job(kind)).collect();
+            self.stops[k].offer = all.into_iter().max_by(|a, b| a.value.total_cmp(&b.value));
         }
         self.stops[0].seen = true;
+        self.sense(SENSORS);
     }
-    /// The gates, stations and planets of any system. It is the same every time.
+    /// What there is in any system. It is the same every time.
     pub fn survey(&self, system: usize) -> Chart {
-        let y = &self.systems[system];
         let mut dice = Dice::new(self.seed ^ (system as u32 + 1).wrapping_mul(7919));
-        let mut stops = Vec::new();
-        // Again until every gate can be reached.
-        for t in 0..60 {
-            stops = Self::lay_out(y, &mut dice, if t < 59 { 1. } else { 0. });
-            if (1..=y.next.len()).all(|g| path(&stops, 0, g).is_some()) {
-                break;
-            }
-        }
-        let stations = stops.iter().enumerate().filter(|s| s.1.kind == Kind::Station || s.0 == 0);
-        let places: Vec<_> = stations.map(|(k, s)| (k, s.pos)).collect();
-        let planets = planets(y.star(), &mut dice, &places);
-        Chart { stops, planets }
-    }
-    /// The gates, the way in first, and the stations that lead around the star to them.
-    fn lay_out(y: &System, d: &mut Dice, loose: f32) -> Vec<Stop> {
-        let mut out = Vec::new();
-        let first = d.pick(STATIONS.len());
-        let mut name = (first..).map(|k| STATIONS[k % STATIONS.len()]);
-        let from = Vec3::new(-EDGE, d.wobble(loose), d.wobble(1.5 * loose));
-        // The crew begins at a station of the same kind.
-        let called = if y.depth == 0 { name.next().unwrap() } else { "WARP GATE" };
-        let mut home = stop(Kind::Gate, from, called);
-        home.seen = true;
-        out.push(home);
-        let side = if d.roll() < 0.5 { 1. } else { -1. };
-        // Even the last system has a way across.
-        let ways: Vec<Option<usize>> = match y.next.len() {
-            0 => vec![None],
-            _ => y.next.iter().map(|n| Some(*n)).collect(),
-        };
-        let mut stations = Vec::new();
-        for (k, to) in ways.iter().enumerate() {
-            let s = if ways.len() == 1 { side } else { 2. * k as f32 / (ways.len() - 1) as f32 - 1. };
-            let gate = Vec3::new(EDGE, d.wobble(2.2 * loose), s * (4.5 + d.wobble(1.5 * loose)));
-            if to.is_some() {
-                out.push(Stop { on: *to, ..stop(Kind::Gate, gate, "WARP GATE") });
-            }
-            for t in [0.25, 0.5, 0.75] {
-                let off = Vec3::new(d.wobble(0.5), d.wobble(1.4), 0.) * loose;
-                let around = s * (12. * t * (1. - t) + y.star().r * 0.5);
-                stations.push(from.lerp(gate, t) + off + Vec3::Z * around);
-            }
-        }
-        if ways.len() == 1 {
-            for t in [0.3, 0.62] {
-                let z = -side * (3.6 + 3. * d.roll());
-                stations.push(Vec3::new(-EDGE + 27. * t, d.wobble(1.4), z));
-            }
-        }
-        out.extend(stations.into_iter().map(|p| stop(Kind::Station, p, name.next().unwrap())));
-        out
+        crate::atlas::lay_out(&self.systems[system], &mut dice)
     }
     /// AU from one place to another.
     pub fn far(&self, a: usize, b: usize) -> f32 {
         self.stops[a].pos.distance(self.stops[b].pos)
     }
-    /// The same by the fuel it takes, which is less to where the crew has docked before.
-    pub fn toil(&self, a: usize, b: usize) -> f32 {
-        self.far(a, b) * if self.stops[b].docked { RUN_EXPLORED.get() } else { 1. }
+    /// Whether the straight way from one to the other leads too close to the star for any ship.
+    pub fn too_hot(&self, a: usize, b: usize) -> bool {
+        passes(self.stops[a].pos, self.stops[b].pos) <= self.systems[self.here].star().hot_zone()
+    }
+    /// The shortest way from one place to another for a ship that only sees what its own sensors
+    /// show, without the one it begins at.
+    pub fn path(&self, from: usize, to: usize) -> Option<Vec<usize>> {
+        let sees = |a: usize, b: usize| flat(self.stops[a].pos, self.stops[b].pos) <= SENSORS && !self.too_hot(a, b);
+        cheapest(self.stops.len(), from, to, |a, b, _| sees(a, b).then(|| self.far(a, b)))
+    }
+    /// The jumps from one place to another that keep clear of the star, by way of others on the
+    /// map if need be, and how far it is that way.
+    fn around(&self, from: usize, to: usize) -> Option<(f32, Vec<usize>)> {
+        if !self.too_hot(from, to) {
+            return Some((self.far(from, to), vec![to]));
+        }
+        let goes = |a: usize, b: usize| (b == to || self.stops[b].known) && !self.too_hot(a, b);
+        // Rather a few long ones than many short ones.
+        let way = cheapest(self.stops.len(), from, to, |a, b, _| goes(a, b).then(|| self.far(a, b) + 0.3))?;
+        let all = std::iter::once(&from).chain(&way);
+        Some((all.zip(&way).map(|(a, b)| self.far(*a, *b)).sum(), way))
     }
     /// The place at the end of the way that they have picked.
     pub fn end(&self) -> Option<usize> {
@@ -402,98 +368,75 @@ impl Run {
         (self.dest, self.warp) = (None, false);
         self.route.clear();
         self.marks.clear();
-        self.gates.clear();
+        self.gate = None;
     }
     /// The gate of this system that leads to another one.
-    fn gate_to(&self, system: usize) -> Option<usize> {
-        self.stops.iter().position(|s| s.on == Some(system))
+    pub fn gate_to(&self, system: usize) -> Option<usize> {
+        self.stops.iter().position(|s| s.kind == Kind::Gate && s.on == Some(system))
     }
-    /// Whether the crew knows of a system: they have been there, or a gate of one that they
-    /// know or go through leads to it.
+    /// Whether the crew knows of a system: they have been there, or a gate of the one that they
+    /// are in leads to it.
     pub fn heard_of(&self, n: usize) -> bool {
-        let leads = |y: usize| y == n || self.systems[y].next.contains(&n);
-        self.systems[n].seen || leads(self.here) || self.gates.iter().any(|y| leads(*y))
+        self.systems[n].seen || self.systems[self.here].next.contains(&n)
     }
-    /// The systems on the way from one to another, without the first.
-    pub fn through(&self, from: usize, to: usize) -> Option<Vec<usize>> {
-        let mut ways = std::collections::VecDeque::from([vec![from]]);
-        while let Some(way) = ways.pop_front() {
-            let y = *way.last()?;
-            if y == to {
-                return Some(way[1..].to_vec());
-            }
-            for n in self.systems[y].next.iter().filter(|n| self.heard_of(**n)) {
-                ways.push_back(way.iter().copied().chain([*n]).collect());
-            }
-        }
-        None
-    }
-    /// What the gates want on the way through these, from here.
-    pub fn tolls(&self, way: &[usize]) -> f32 {
-        let from = std::iter::once(&self.here).chain(way).take(way.len());
-        from.map(|y| RUN_TOLL.get() + RUN_STEP.get() * self.systems[*y].depth as f32).sum()
-    }
-    /// The jumps from one place to another by way of stations that take the least fuel, or
-    /// only one if that gets there. The first one can go so far, and the others, with full
-    /// tanks, as far as `hop`.
+    /// The jumps from one place to another by way of any fuel on the map that take the least of
+    /// it, or none if it lasts. So far it goes at first, and with full tanks as far as `hop`.
     fn plan(&self, from: usize, to: usize, first: f32, hop: f32) -> Option<Vec<usize>> {
-        if self.toil(from, to) <= first || self.nearest(from) == Some(to) {
-            return Some(vec![to]);
+        let fuels = |k: usize| self.stops[k].known && self.stops[k].kind.fuels();
+        let leg = |a: usize, b: usize| {
+            if self.helped(a, b) {
+                return Some((self.far(a, b), vec![b]));
+            }
+            let most = if a == from { first } else { hop };
+            if self.far(a, b) > most { None } else { self.around(a, b).filter(|w| w.0 <= most) }
+        };
+        if let Some((_, way)) = leg(from, to) {
+            return Some(way);
         }
-        let n = self.stops.len();
-        let mut best = vec![(f32::INFINITY, from); n];
-        let mut open: Vec<usize> = (0..n).collect();
-        best[from].0 = 0.;
-        while !open.is_empty() {
-            let i = (0..open.len()).min_by(|a, b| best[open[*a]].0.total_cmp(&best[open[*b]].0))?;
-            let a = open.swap_remove(i);
-            if best[a].0.is_infinite() {
-                return None;
-            }
-            if a == to {
-                let mut way = vec![to];
-                while best[*way.last()?].1 != from {
-                    way.push(best[*way.last()?].1);
-                }
-                way.reverse();
-                return Some(way);
-            }
-            if a != from && !self.stops[a].kind.port() {
-                continue;
-            }
-            let (most, near) = (if a == from { first } else { hop }, self.nearest(a));
-            for &b in &open {
-                let far = self.toil(a, b);
-                if (far <= most || near == Some(b)) && best[a].0 + far < best[b].0 {
-                    best[b] = (best[a].0 + far, a);
-                }
-            }
-        }
-        None
+        let on = |a: usize, b: usize| (a == from || fuels(a)) && (b == to || fuels(b));
+        let way = cheapest(self.stops.len(), from, to, |a, b, most| if on(a, b) && self.far(a, b) < most { leg(a, b).map(|l| l.0) } else { None })?;
+        let all = std::iter::once(&from).chain(&way);
+        Some(all.zip(&way).filter_map(|(a, b)| leg(*a, *b)).flat_map(|l| l.1).collect())
     }
-    /// The nearest station to a place, other than that itself.
+    /// The nearest fuel to a place that is on the map and one jump away.
     pub fn nearest(&self, from: usize) -> Option<usize> {
-        let all = (0..self.stops.len()).filter(|k| *k != from && self.stops[*k].kind.port());
+        let fuels = |k: &usize| *k != from && self.stops[*k].known && self.stops[*k].kind.fuels();
+        let all = (0..self.stops.len()).filter(|k| fuels(k) && !self.too_hot(from, *k));
         all.min_by(|a, b| self.far(from, *a).total_cmp(&self.far(from, *b)))
     }
-    /// Somewhere with nothing else close by, a short jump from another place.
-    fn spot(&mut self, by: Vec3) -> Vec3 {
+    /// Whether a tanker brings what is missing for a jump, so that nobody gets stuck: to the
+    /// nearest fuel, and to whatever the sensors of the ship show from there.
+    fn helped(&self, from: usize, to: usize) -> bool {
+        let near = flat(self.stops[from].pos, self.stops[to].pos) <= SENSORS;
+        near && !self.too_hot(from, to) || self.nearest(from) == Some(to)
+    }
+    /// Somewhere with nothing else close by, so near to a place that what has sensors of that
+    /// range there sees it, and with nothing hot on the way. Often it is at a planet.
+    fn spot(&mut self, by: Vec3, range: f32) -> Vec3 {
         let mut best = (f32::NEG_INFINITY, by);
-        let star = self.systems[self.here].star();
-        for _ in 0..40 {
+        let hot = self.systems[self.here].star().hot_zone() + 0.25;
+        let worlds: Vec<Planet> = self.planets.iter().filter(|p| !p.moon && flat(p.pos, by) < range).copied().collect();
+        let gather = !worlds.is_empty() && self.roll() < 0.6;
+        for n in 0..40 {
             let way = Vec3::new(self.roll() * 2. - 1., 0., self.roll() * 2. - 1.).normalize_or(Vec3::X);
-            let at = by + way * (2.6 + self.roll() * 2.4);
-            let at = at.with_y((at.y + self.roll() * 4.8 - 2.4).clamp(-3., 3.));
-            if at.length() > RIM || at.length() < star.r + 1.5 {
+            let (mid, far, high, apart) = if gather && n < 20 {
+                let w = worlds[self.pick(worlds.len())];
+                (w.pos, (w.reach() * 1.15).max(0.75) * (1. + 0.35 * self.roll()), 0.3, CLOSE)
+            } else {
+                (by, 1.9 + self.roll() * (range - 2.), 2.4, APART)
+            };
+            let at = mid + way * far;
+            let at = at.with_y((at.y + (self.roll() * 2. - 1.) * high).clamp(-3., 3.));
+            if flat(at, Vec3::ZERO) > RIM || flat(at, by) > range - 0.1 || passes(by, at) < hot {
                 continue;
             }
-            let stops = self.stops.iter().map(|s| s.pos.distance(at));
-            let worlds = self.planets.iter().map(|p| p.pos.distance(at) - p.r + 1.);
+            let stops = self.stops.iter().map(|s| flat(s.pos, at));
+            let worlds = self.planets.iter().map(|p| p.pos.distance(at) - p.reach() + 1.);
             let near = stops.chain(worlds).fold(f32::INFINITY, f32::min);
             if near > best.0 {
                 best = (near, at);
             }
-            if near >= APART {
+            if near >= apart {
                 break;
             }
         }
@@ -542,27 +485,27 @@ impl Run {
             _ if c.freight > 0 => Kind::Freight,
             _ => Kind::Wreck,
         };
-        let pos = self.spot(self.stops[self.at].pos);
+        // All of it where the beacons of this station reach.
+        let port = self.stops[self.at].pos;
+        let pos = self.spot(port, BEACONS);
         let mut s = stop(kind, pos, "CONTRACT");
         (s.offer, s.known) = (Some(c), true);
         let k = self.stops.len();
         self.stops.push(s);
         if kind == Kind::Freight {
-            let pos = self.spot(pos);
             self.stops[k].on = Some(k + 1);
-            self.stops.push(stop(Kind::Outpost, pos, "OUTPOST"));
+            self.add_outpost(port);
         }
         k
     }
-    /// Whether there is any reason to go there.
+    /// Somewhere to bring containers, close to a station.
+    fn add_outpost(&mut self, port: Vec3) {
+        let pos = self.spot(port, BEACONS);
+        self.stops.push(Stop { known: true, ..stop(Kind::Outpost, pos, "OUTPOST") });
+    }
+    /// Whether the crew can jump there, if there is enough fuel.
     pub fn open(&self, k: usize) -> bool {
-        let Some(s) = self.stops.get(k) else { return false };
-        k != self.at
-            && s.known
-            && match s.kind {
-                Kind::Outpost => self.loaded,
-                kind => kind.port() || !s.seen,
-            }
+        k != self.at && self.stops.get(k).is_some_and(|s| s.known)
     }
     /// What a place is called.
     pub fn title(&self, k: usize) -> String {
@@ -579,7 +522,7 @@ impl Run {
             self.here as f32,
             self.at as f32,
             n(self.dest) + 100. * self.route.iter().fold(0., |sum, k| (sum * 7. + *k as f32 + 1.) % 997.),
-            self.gates.iter().fold(self.marks.len() as f32, |sum, k| (sum * 7. + *k as f32 + 1.) % 997.),
+            self.marks.len() as f32 + 100. * (1. + n(self.gate)),
             self.warp as u8 as f32,
             self.stops.len() as f32 + 100. * self.stops.iter().filter(|s| s.known).count() as f32,
             self.made as f32,
@@ -641,22 +584,21 @@ impl Sim {
         let (have, most) = self.tanks();
         (have / self.thirst(), most * 0.95 / self.thirst())
     }
-    /// How far the next jump can go. At a station that is with full tanks. They may be too
-    /// small for the way to any other, and then a tanker helps out.
+    /// How far the next jump can go. Where there is fuel that is with full tanks. They may be
+    /// too small for the way to any other, and then a tanker helps out.
     pub fn hop(&self) -> f32 {
         let ((now, full), (have, most)) = (self.jump_range(), self.tanks());
-        let port = self.run().is_some_and(|r| r.stops[r.at].kind.port());
-        match (port, have < most * FULL) {
+        let fuels = self.run().is_some_and(|r| r.stops[r.at].kind.fuels());
+        match (fuels, have < most * FULL) {
             (true, _) => full.max(HOP),
             (_, true) => now,
             _ => now.max(HOP),
         }
     }
-    /// Whether one jump gets there. The nearest station always is in reach, so that nobody
-    /// gets stuck.
+    /// Whether one jump gets there.
     pub fn reaches(&self, to: usize) -> bool {
         let Some(run) = self.run() else { return false };
-        run.toil(run.at, to) <= self.hop() || run.nearest(run.at) == Some(to)
+        run.far(run.at, to) <= self.hop() && !run.too_hot(run.at, to) || run.helped(run.at, to)
     }
     /// Every jump on the way to some places, one after the other.
     pub fn course(&self, marks: &[usize]) -> Option<Vec<usize>> {
@@ -664,15 +606,12 @@ impl Sim {
         let full = self.jump_range().1.max(HOP);
         let (mut from, mut have, mut all) = (run.at, self.hop(), Vec::new());
         for &to in marks {
-            let leg = run.plan(from, to, have, full)?;
-            // Only stations fill the tanks.
-            let (last, had) = match leg.len() {
-                1 => (from, have),
-                n => (leg[n - 2], full),
-            };
-            have = if run.stops[to].kind.port() { full } else { (had - run.toil(last, to)).max(0.) };
-            from = to;
-            all.extend(leg);
+            for k in run.plan(from, to, have, full)? {
+                // Only some of them fill the tanks.
+                have = if run.stops[k].kind.fuels() { full } else { (have - run.far(from, k)).max(0.) };
+                from = k;
+                all.push(k);
+            }
         }
         Some(all)
     }
@@ -692,19 +631,23 @@ impl Sim {
             }
         }
     }
-    /// Go to these places and then through these systems. False, and nothing changes, if
-    /// there is no way.
-    fn set_way(&mut self, marks: Vec<usize>, gates: Vec<usize>) -> bool {
+    /// Go to these places, and then through the gate to another system if there is one. False,
+    /// and nothing changes, if there is no way.
+    fn set_way(&mut self, marks: Vec<usize>, gate: Option<usize>) -> bool {
         if self.course(&marks).is_none() {
-            self.notify("TOO FAR, EVEN BY WAY OF THE STATIONS");
+            let hot = self.run().is_some_and(|r| {
+                let from = std::iter::once(&r.at).chain(&marks);
+                from.zip(&marks).any(|(a, b)| r.around(*a, *b).is_none())
+            });
+            self.notify(if hot { "THE STAR IS IN THE WAY   /   FIND A WAY AROUND IT" } else { "NOT ENOUGH FUEL   /   FILL UP ON THE WAY" });
             return false;
         }
         let run = &mut self.job.as_mut().unwrap().run;
-        (run.marks, run.gates, run.warp) = (marks, gates, false);
+        (run.marks, run.gate, run.warp) = (marks, gate, false);
         self.retrace();
         let job = self.job.as_mut().unwrap();
         let (run, n) = (&job.run, job.run.route.len() + job.run.dest.is_some() as usize);
-        let title = match (run.dest, run.gates.last().map(|y| run.systems[*y].name)) {
+        let title = match (run.dest, run.gate.map(|y| run.systems[y].name)) {
             (None, _) => "NOWHERE TO GO NEXT".into(),
             (Some(k), Some(y)) => format!("COURSE SET FOR THE {y} SYSTEM   /   NEXT STOP {}", run.title(k)),
             (Some(k), _) if n == 1 => format!("NEXT STOP   /   {}", run.title(k)),
@@ -724,50 +667,47 @@ impl Sim {
         });
         true
     }
+    /// Why there is no jump to a place.
+    fn refuse(&mut self, k: usize) {
+        let known = self.run().is_some_and(|r| r.stops.get(k).is_some_and(|s| s.known));
+        self.notify(if known { "YOU ARE THERE ALREADY" } else { "OUT OF SENSOR RANGE   /   JUMP CLOSER FIRST" });
+    }
     /// One more stop at the end of the way, before the gate out, or one less. A gate that is
     /// added this way is gone through.
     pub fn add_stop(&mut self, k: usize) {
         let Some(run) = self.run().filter(|r| r.marks.contains(&k) || r.open(k)) else {
-            return self.notify("NOTHING TO DO THERE");
+            return self.refuse(k);
         };
-        let (mut marks, mut gates) = (run.marks.clone(), if run.warp { Vec::new() } else { run.gates.clone() });
-        let out = gates.first().and_then(|y| run.gate_to(*y));
+        let (mut marks, mut gate) = (run.marks.clone(), run.gate.filter(|_| !run.warp));
+        let out = gate.and_then(|y| run.gate_to(y));
         if let Some(i) = marks.iter().position(|m| *m == k) {
             marks.remove(i);
-            if out == Some(k) {
-                gates.clear();
-            }
-        } else if let Some(y) = run.stops[k].on {
+            gate = gate.filter(|_| out != Some(k));
+        } else if let Some(y) = run.stops[k].on.filter(|_| run.stops[k].kind == Kind::Gate) {
             marks.retain(|m| Some(*m) != out);
             marks.push(k);
-            gates = vec![y];
+            gate = Some(y);
         } else {
             let end = marks.len() - marks.last().is_some_and(|m| Some(*m) == out) as usize;
             marks.insert(end, k);
         }
-        self.set_way(marks, gates);
+        self.set_way(marks, gate);
     }
-    /// Through the gates to another system, or no longer. With `add` it is after the ones
-    /// that they already go through, and after the stops in this one.
+    /// Through the gate to another system, or no longer. With `add` it is after the stops in
+    /// this one.
     pub fn pass_through(&mut self, n: usize, add: bool) {
-        let Some(run) = self.run().filter(|r| n < r.systems.len() && r.heard_of(n)) else { return };
-        let out = run.gates.first().and_then(|y| run.gate_to(*y));
+        let Some(run) = self.run() else { return };
+        let Some(k) = run.gate_to(n) else { return self.notify("NO GATE LEADS THERE") };
+        if !run.stops[k].known {
+            return self.refuse(k);
+        }
+        let out = run.gate.and_then(|y| run.gate_to(y));
         let mut marks = if add { run.marks.clone() } else { Vec::new() };
         marks.retain(|m| Some(*m) != out);
-        let old = if add || run.gates.last() == Some(&n) { run.gates.clone() } else { Vec::new() };
-        let gates = if let Some(i) = old.iter().position(|y| *y == n) {
-            old[..if add { i } else { 0 }].to_vec()
-        } else {
-            let from = old.last().copied().unwrap_or(run.here);
-            match run.through(from, n).filter(|w| !w.is_empty()) {
-                Some(way) => [old, way].concat(),
-                None => return self.notify("NO GATE LEADS THERE"),
-            }
-        };
-        let gate = gates.first().and_then(|y| run.gate_to(*y));
-        let there = gate == Some(run.at) && marks.is_empty();
-        marks.extend(gate.filter(|_| !there));
-        if self.set_way(marks, gates) && there {
+        let to = Some(n).filter(|_| run.gate != Some(n));
+        let there = k == run.at && marks.is_empty();
+        marks.extend((to.is_some() && !there).then_some(k));
+        if self.set_way(marks, to) && to.is_some() && there {
             self.set_warp();
         }
     }
@@ -775,18 +715,19 @@ impl Sim {
     pub fn way_fuel(&self, way: &[usize]) -> f32 {
         let Some(run) = self.run() else { return 0. };
         let from = std::iter::once(&run.at).chain(way);
-        from.zip(way).map(|(a, b)| run.toil(*a, *b)).sum::<f32>() * self.thirst()
+        from.zip(way).map(|(a, b)| run.far(*a, *b)).sum::<f32>() * self.thirst()
     }
-    /// Whether the fuel lasts to get there from the last stop before it, and on to a station
-    /// again.
+    /// Whether the fuel lasts to get there, and on to some more that is on the map.
     pub fn round_trip(&self, way: &[usize]) -> bool {
         let (Some(run), Some(&to)) = (self.run(), way.last()) else { return true };
-        let from = way.iter().rev().nth(1).map_or(run.at, |k| *k);
         let (now, full) = self.jump_range();
-        let have = if run.stops[from].kind.port() { full } else { now };
-        let ports = (0..run.stops.len()).filter(|k| *k != to && run.stops[*k].kind.port());
-        let back = ports.map(|k| run.toil(to, k)).reduce(f32::min).unwrap_or(0.);
-        run.stops[to].kind.port() || run.toil(from, to) + back < have
+        let fuels = |k: usize| run.stops[k].kind.fuels();
+        let (mut from, mut have) = (run.at, if fuels(run.at) { full } else { now });
+        for &k in way {
+            have = if fuels(k) { full } else { have - run.far(from, k) };
+            from = k;
+        }
+        fuels(to) || run.nearest(to).map_or(0., |k| run.far(to, k)) < have
     }
     /// The place that the ring leads to, on the map.
     pub(crate) fn next_stop(&self) -> Option<usize> {
@@ -799,7 +740,7 @@ impl Sim {
     }
     /// Tonnes that the next jump takes.
     pub fn jump_fuel(&self) -> f32 {
-        let far = self.next_stop().zip(self.run()).map_or(0., |(k, r)| r.toil(r.at, k));
+        let far = self.next_stop().zip(self.run()).map_or(0., |(k, r)| r.far(r.at, k));
         far * self.thirst()
     }
     /// The same as a share of the tanks, for a mark on the gauge, and whether they have
@@ -818,18 +759,18 @@ impl Sim {
         let (have, most) = self.tanks();
         ((most - have).max(0.) * RUN_FUEL.get()).ceil()
     }
-    /// Full tanks, or as much as they can pay for. It is always enough for the next
-    /// jump that they chose and for the next station, on credit if need be. Returns
-    /// what it came to.
+    /// Full tanks, or as much as they can pay for. It is always enough for the next jump that
+    /// they chose and to get to some more on the way ahead, on credit if need be. Returns what
+    /// it came to.
     pub(crate) fn refuel(&mut self) -> f32 {
         let bank = self.job.as_ref().map_or(0., |j| j.bank);
         let (have, most) = self.tanks();
         let room = (most - have).max(0.) * 0.9999;
         let next = self.run().map_or(0., |r| {
             let hops = [r.dest, r.nearest(r.at)];
-            hops.into_iter().flatten().map(|k| r.toil(r.at, k)).fold(0., f32::max)
+            hops.into_iter().flatten().map(|k| r.far(r.at, k)).fold(DRY_RUN, f32::max)
         });
-        let least = next * 1.15 * self.thirst() - have;
+        let least = next * 1.1 * self.thirst() - have;
         let tonnes = (bank.max(0.) / RUN_FUEL.get()).max(least).min(room);
         if tonnes <= 0.01 {
             return 0.;
@@ -897,13 +838,9 @@ impl Sim {
             return self.each_crew(|s| s.notify("NOWHERE TO GO NEXT"));
         }
         if !self.run().is_some_and(|r| r.open(k)) {
-            let empty = self.run().is_some_and(|r| r.at != k && r.stops.get(k).is_some_and(|s| s.kind == Kind::Outpost));
-            return self.notify(match empty {
-                true => "LOAD CONTAINERS AT A DEPOT FIRST",
-                false => "NOTHING MORE TO DO THERE",
-            });
+            return self.refuse(k);
         }
-        self.set_way(vec![k], Vec::new());
+        self.set_way(vec![k], None);
     }
     /// The system behind the gate that the crew is at.
     pub fn gate_ahead(&self) -> Option<usize> {
@@ -913,9 +850,7 @@ impl Sim {
     pub(crate) fn set_warp(&mut self) {
         let Some(to) = self.gate_ahead() else { return };
         let job = self.job.as_mut().unwrap();
-        if job.run.gates.first() != Some(&to) {
-            job.run.gates.clear();
-        }
+        job.run.gate = job.run.gate.filter(|y| *y == to);
         (job.run.dest, job.run.warp) = (None, true);
         job.run.route.clear();
         job.run.marks.clear();
@@ -934,7 +869,7 @@ impl Sim {
             None => return,
         };
         let k = job.run.accept(c);
-        if !job.run.open(k) {
+        if job.run.stops[k].seen {
             return self.notify("THAT ONE IS DONE");
         }
         self.each_crew(|s| s.notify(format!("CONTRACT TAKEN   /   {}   /   MARKED ON YOUR MAP", c.title())));
@@ -956,8 +891,12 @@ impl Sim {
             self.tanker(need - have, "NOT ENOUGH FUEL FOR THE JUMP");
         }
     }
+    /// What a tanker wants for so many tonnes.
+    pub fn tanker_bill(tonnes: f32) -> f32 {
+        (tonnes * RUN_FUEL.get() * RUN_EMERGENCY.get()).ceil()
+    }
     fn tanker(&mut self, tonnes: f32, why: &str) {
-        let bill = (tonnes * RUN_FUEL.get() * RUN_EMERGENCY.get()).ceil();
+        let bill = Self::tanker_bill(tonnes);
         self.job.as_mut().unwrap().bank -= bill;
         self.each_crew(|s| {
             s.notify(format!("{why}   /   A TANKER CHARGES {bill:.0} CR"));
@@ -974,7 +913,7 @@ impl Sim {
         if matches!(self.goal(), Some(Goal::Warp(_))) && job.bank < run.toll() {
             return Err("YOU CANNOT PAY THE TOLL   /   TAKE A CONTRACT OR SELL SOMETHING");
         }
-        // Straight past the station.
+        // Straight past the pumps.
         let (have, most) = self.tanks();
         if job.place == Place::Station && self.jump_fuel() > have && have < most * FULL {
             return Err("NOT ENOUGH FUEL   /   DOCK HERE FIRST");
@@ -1002,6 +941,7 @@ impl Sim {
         let s = &mut run.stops[k];
         run.jobs += (!s.seen && !s.kind.port() && s.kind != Kind::Outpost) as u32;
         s.seen = true;
+        run.sense(SENSORS);
         if run.dest == Some(k) {
             // And on from there.
             run.dest = (!run.route.is_empty()).then(|| run.route.remove(0));
@@ -1009,7 +949,7 @@ impl Sim {
                 run.marks.remove(0);
             }
             // Through the gate, if that is the way.
-            run.warp = run.dest.is_none() && run.stops[k].on.is_some_and(|y| run.gates.first() == Some(&y));
+            run.warp = run.dest.is_none() && run.gate.is_some_and(|y| run.gate_to(y) == Some(k));
             if run.dest.is_some_and(|to| !self.reaches(to)) {
                 self.retrace();
             }
@@ -1024,23 +964,12 @@ impl Sim {
         let job = self.job.as_mut().unwrap();
         job.bank -= job.run.toll();
         job.locker = None;
-        let mut gates = std::mem::take(&mut job.run.gates);
         job.run.enter(system);
         if loaded {
             // Containers can be handed over in any system.
-            let by = job.run.pick(job.run.stops.len());
-            let pos = job.run.spot(job.run.nearest(by).map_or(Vec3::ZERO, |k| job.run.stops[k].pos));
-            job.run.stops.push(stop(Kind::Outpost, pos, "OUTPOST"));
+            job.run.add_outpost(job.run.stops[0].pos);
         }
         let won = system == job.run.goal_system();
-        // And on to the next gate.
-        if gates.first() == Some(&system) {
-            gates.remove(0);
-            if let Some(g) = gates.first().and_then(|y| job.run.gate_to(*y)) {
-                (job.run.marks, job.run.gates) = (vec![g], gates);
-                self.retrace();
-            }
-        }
         if won {
             self.finish_run(End::Won);
         }
@@ -1069,7 +998,7 @@ impl Sim {
         for t in job.story.listed() {
             let site = t.step().go.as_ref().and_then(|g| t.plan().site(g));
             if let Some(site) = site.filter(|s| !self.is_at(t.uid, *s)) {
-                all.push(((t.uid, site), t.mark()));
+                all.push(((t.uid, site), t.mark(), t.from));
             }
         }
         let run = &mut self.job.as_mut().unwrap().run;
@@ -1080,14 +1009,16 @@ impl Sim {
                 run.marks.retain(|m| *m != k);
             }
         }
-        for (t, name) in all {
+        for (t, name, from) in all {
             if let Some(s) = run.stops.iter_mut().find(|s| s.task == Some(t)) {
                 s.name = name;
             } else {
-                let port = run.stops[run.at].kind.port();
-                let by = if port { run.at } else { run.nearest(run.at).unwrap_or(run.at) };
-                let pos = run.spot(run.stops[by].pos);
-                let mut s = stop(Kind::Task, pos, name);
+                // Close to where they heard of it, or to where they are if that was in another
+                // system.
+                let by = if from.0 == run.here { from.1 } else { run.at };
+                let range = if run.stops[by].kind.port() { BEACONS } else { SENSORS };
+                let pos = run.spot(run.stops[by].pos, range);
+                let mut s = Stop { known: true, ..stop(Kind::Task, pos, name) };
                 s.task = Some(t);
                 run.stops.push(s);
             }

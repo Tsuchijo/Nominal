@@ -37,7 +37,7 @@ notes = "For whoever works on this. The game ignores it."
 
 [start]
 kind = "ambush"      # see below
-chance = 0.3         # for each trip
+chance = 0.3         # for each trip. An ambush has less on one shorter than 6 AU
 after = 1            # trips the crew has to have made first
 repeat = true        # may come up again
 # For kind = "board" only:
@@ -89,7 +89,7 @@ do = [{ fail = "No toll today" }]
 | Kind | Begins |
 | --- | --- |
 | `ambush` | On the way to somewhere else. The crew stops at the site of the first stage, facing where it was going, so `at` with -200 is right in the way. The ring is 400 m out, and hostile ships within 500 m make leaving take 20 seconds |
-| `signal` | About ten seconds after a trip, away from other scenarios. Usually with a call |
+| `signal` | About ten seconds after a trip, never at a station or a depot, and away from other scenarios. Usually with a call |
 | `item` | When somebody picks up `item`. The `ships` listed carry it, with `chance` |
 | `board` | When the crew takes it off the contracts board of a station. Up to two hang there at a time, different ones after each trip. The board shows the title and `brief`, the `faction` it is for in a column of its own, and the most that any `pay` in the file pays, so leave other rewards out of the text until they have it. One that fails can be taken again, and one that was won only with `repeat` |
 | `always` | With the game, and it never ends. For people at the station |
@@ -124,8 +124,9 @@ do = [{ fail = "No toll today" }]
 with F; the first one whose `if` holds is used. `stages` limits when somebody is there.
 
 **stage**: `task` is what the crew reads, up to 84 letters. `go` is a site or
-`"station"`, which means any station. The map marks it, but the crew charts its own
-course. `mark` is what the map calls that site, up to 32 letters, and later stages with
+`"station"`, which means any station, but not a fuel depot. The map marks it, but the crew
+charts its own course. A site is within the range of the station where the crew took the
+task, or close to where they were when it began. `mark` is what the map calls that site, up to 32 letters, and later stages with
 the same `go` keep it. Name it after what the crew knows, such as "Captain Oda's distress
 call". A stage without `go` ends the task when the crew leaves the site.
 

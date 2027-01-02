@@ -63,7 +63,8 @@ pub enum Key {
     Next(usize),
     /// One more stop on the way, or one less.
     Add(usize),
-    /// Through the gates to another system, instead of or after the others, or no longer.
+    /// Through the gate to another system, instead of the stops in this one or after them, or
+    /// no longer.
     Cross(usize),
     Past(usize),
     /// Through the gate that they are at, or no longer.
@@ -546,7 +547,7 @@ impl Sim {
                 true => {
                     let run = &mut self.job.as_mut().unwrap().run;
                     run.warp = false;
-                    run.gates.clear();
+                    run.gate = None;
                 }
                 false => self.set_warp(),
             },

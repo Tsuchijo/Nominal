@@ -235,7 +235,6 @@ start = 3000            # Credits at the beginning of a run
 toll = 25000            # Credits to warp out of the first system
 step = 10000            # Added to the toll by every warp
 jump = 0.0049           # Tonnes of fuel for each AU and each tonne of the ship
-explored = 0.5          # Share of that for a jump to a station where the crew has docked before
 fuel = 200              # Credits for a tonne of fuel
 emergency = 3.0         # How much more a tanker wants for it
 trade = 0.4             # Share of its price that the yard gives for a part

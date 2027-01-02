@@ -1,0 +1,23 @@
+!STYLE station
+HUB 0 0 0 0
+AIRLOCK 1 0 0 3
+REACTOR_HEAVY 0 0 -1 2
+TRUSS 0 1 0 4
+HUB 0 2 0 0
+TRUSS 0 3 0 4
+TRUSS 0 -1 0 4
+HUB 0 -2 0 0
+TRUSS 0 -3 0 4
+FUEL_SPHERE 0 0 1 0
+FUEL_SPHERE 0 2 1 0
+FUEL_SPHERE 0 -2 1 0
+@SOLAR 0 3 0 port 0 0 0
+@SOLAR 0 3 0 starboard 0 0 0
+@SOLAR 0 -3 0 port 0 0 0
+@SOLAR 0 -3 0 starboard 0 0 0
+@RADIATOR 0 1 0 port 0 0 0
+@RADIATOR 0 -1 0 port 0 0 0
+@DROP_TANK 0 1 0 starboard 0 0 0
+@DROP_TANK 0 -1 0 starboard 0 0 0
+@FLOODLIGHT 0 2 0 starboard 0 0 0
+@FLOODLIGHT 0 -2 0 starboard 0 0 0

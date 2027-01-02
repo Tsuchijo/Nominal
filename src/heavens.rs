@@ -85,7 +85,8 @@ pub fn around(s: &Sim) -> Around {
         None => {
             // On the gun range and the like.
             let at = Vec3::new(-11., 1., 3.);
-            spare = planets(&KINDS[0], &mut Dice::new(11), &[(0, at), (1, Vec3::new(-2., 0.5, 9.)), (2, Vec3::new(7., -1., -6.))]);
+            let places = [at, Vec3::new(-2., 0.5, 9.), Vec3::new(7., -1., -6.)];
+            spare = planets(&KINDS[0], &mut Dice::new(11), &places);
             (&KINDS[0], &spare, at, 0, 0)
         }
     };

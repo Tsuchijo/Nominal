@@ -26,7 +26,7 @@ const LOADS: [(&str, usize, f32); 3] = [
 /// Where either place floats, in metres from where the ship arrives.
 const POST: Vec3 = Vec3::new(0., -4., -75.);
 /// A delivery that is under way.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Haul {
     /// The containers, and what each pays if it arrives whole.
     pub crates: Vec<(u32, f32)>,
@@ -34,7 +34,7 @@ pub struct Haul {
     pub paid: Vec<u32>,
     pub earned: f32,
     /// How many were aboard already on arrival at this depot.
-    had: usize,
+    pub(crate) had: usize,
     /// At a depot, or at an outpost, where they go.
     pub here: bool,
     pub unloading: bool,
@@ -87,7 +87,7 @@ impl Sim {
     pub fn deliver(design: &Design, seed: u32, round: u32, two: bool) -> Self {
         let mut a = Self::with_crew(design, two);
         a.job = Some(Job::new(seed));
-        a.find_depot(FIRST + round);
+        a.find_depot(FIRST + round, true);
         a.each_crew(|s| {
             s.notify("FREIGHT DEPOT AHEAD   /   LOAD THE CONTAINERS WITH AN ARM OR A DRONE");
             s.remaining = 9.;
@@ -128,8 +128,10 @@ impl Sim {
         job.mounts.clear();
         self.meet(Vessel::from(b));
     }
-    pub(crate) fn find_depot(&mut self, number: u32) {
+    /// Without `full` the crew has been there and taken what there was.
+    pub(crate) fn find_depot(&mut self, number: u32, full: bool) {
         let (_, count, pay) = LOADS[(number - FIRST) as usize % LOADS.len()];
+        let count = if full { count } else { 0 };
         self.find_racks(include_str!("../ships/depot.txt"), "FREIGHT DEPOT", number);
         let o = self.other.as_ref().expect("the depot");
         let racks = o.ship.pods.iter().filter_map(|p| Some((p.hold?, p.normal)));
@@ -176,10 +178,9 @@ impl Sim {
         let aboard = self.pieces_aboard();
         let job = self.job.as_mut().expect("a job");
         let number = FIRST + ONWARD + job.round;
-        if let Some(h) = &mut job.haul {
-            h.crates.retain(|c| aboard.contains(&c.0));
-            (h.here, h.unloading) = (true, true);
-        }
+        let h = job.haul.get_or_insert_with(Default::default);
+        h.crates.retain(|c| aboard.contains(&c.0));
+        (h.here, h.unloading) = (true, true);
         self.find_racks(include_str!("../ships/outpost.txt"), "OUTPOST", number);
     }
     /// The crew leaves a depot or an outpost. What is aboard comes along until it is
@@ -191,7 +192,7 @@ impl Sim {
             return;
         };
         let at = &mut job.run.stops[job.run.at];
-        if at.kind == crate::journey::Kind::Freight && !h.crates[h.had..].iter().any(|c| aboard.contains(&c.0)) {
+        if at.kind == crate::journey::Kind::Freight && h.crates.len() > h.had && !h.crates[h.had..].iter().any(|c| aboard.contains(&c.0)) {
             at.seen = false;
         }
         let paid = std::mem::take(&mut h.paid);

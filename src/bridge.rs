@@ -278,7 +278,8 @@ impl Sim {
     }
     /// Find the airlock on the ship that lines up with the station's.
     fn line_up(&self) -> Option<Bridge> {
-        let link = self.link()?;
+        // Nobody has any business in a fuel depot.
+        let link = self.link().filter(|_| !self.at_pump())?;
         let (port, own) = self.sides()?;
         let from = port.door().filter(|d| port.fit(d))?;
         let dir = from.out.as_vec3();
@@ -380,7 +381,7 @@ impl Sim {
             let fits = self.line_up();
             match (b.ends, fits) {
                 (None, Some(new)) if !b.leaving => b = Bridge { look: LOOK, ..new },
-                (None, None) if !b.told && !b.leaving => {
+                (None, None) if !b.told && !b.leaving && !self.at_pump() => {
                     b.told = true;
                     self.each_crew(|s| {
                         s.notify("NO WORKING AIRLOCK FOR THE AIRBRIDGE   /   SUIT UP TO CROSS");

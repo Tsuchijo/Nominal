@@ -349,6 +349,7 @@ pub mod alarms;
 pub mod arm;
 pub mod arms;
 pub mod asteroid;
+pub mod atlas;
 pub mod auth;
 pub mod backup;
 pub mod beacon;

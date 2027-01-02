@@ -377,6 +377,21 @@ impl Sim {
         self.visit(|s| s.fracture());
         self.appraise();
     }
+    /// Swap whatever is nearby for empty space.
+    pub(crate) fn find_nothing(&mut self) {
+        for slot in self.slots_beside() {
+            self.let_go(slot);
+            self.nav.forget(slot);
+        }
+        self.nav.scan = None;
+        let job = self.job.as_mut().expect("a job");
+        job.mounts.clear();
+        job.fights.clear();
+        job.rocks.clear();
+        (job.tonnes, job.metals) = (0., Default::default());
+        (job.number, job.name, job.place) = (0, "", Place::Wreck);
+        (job.gate, job.ringed) = (Self::way_home(), None);
+    }
     /// Note down everything of value on the ship nearby.
     pub(crate) fn survey_wreck(&mut self, b: &Sim, number: u32, name: &'static str) {
         let job = self.job.as_mut().expect("a job");
