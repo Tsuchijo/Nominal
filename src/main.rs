@@ -3954,7 +3954,7 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
         hold(s, 80);
     }
     let page = match view {
-        "nav-sector" | "nav-star" | "nav-glass-sector" => Page::Sector,
+        "nav-sector" | "nav-star" | "nav-course-sector" | "nav-glass-sector" => Page::Sector,
         "nav-life" | "nav-room" => Page::Life,
         _ if fight => Page::Tactical,
         _ => Page::System,
@@ -3975,6 +3975,21 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
             s.ignite(at - Vec3::new(0.4, -1., 0.3), Vec3::NEG_Y);
         }
         hold(s, 200);
+    }
+    if view.starts_with("nav-course") {
+        // A wreck, a station and then through two gates.
+        let r = s.run().unwrap();
+        let find = |f: &dyn Fn(&nominal::journey::Stop) -> bool| (1..r.stops.len()).filter(|k| r.open(*k) && f(&r.stops[*k])).collect::<Vec<_>>();
+        let near = find(&|t| !t.kind.port()).first().copied();
+        let ports = find(&|t| t.kind == nominal::journey::Kind::Station);
+        let gate = find(&|t| t.on.is_some())[0];
+        for k in near.into_iter().chain(ports.get(1).copied()).chain([gate]) {
+            s.add_stop(k);
+        }
+        let to = s.run().unwrap().gates.first().and_then(|y| s.run().unwrap().systems[*y].next.first()).copied();
+        if let Some(n) = to {
+            s.pass_through(n, true);
+        }
     }
     if view == "nav-sky" {
         // Outside, with the planets ahead.

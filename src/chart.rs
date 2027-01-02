@@ -122,6 +122,8 @@ pub struct Nav {
     /// stays captured. `drag` is how far it went with the button down.
     pub mouse: [f32; 2],
     drag: Option<f32>,
+    /// Shift is down, and a click adds to the way.
+    pub more: bool,
     size: [f32; 2],
     marks: Vec<(Item, [f32; 2], Option<Box2>)>,
     buttons: Vec<(Box2, &'static str, Do)>,
@@ -278,6 +280,9 @@ impl Nav {
                 self.press(k);
             }
             Do::View(n) => {
+                if !s.run().is_some_and(|r| r.systems[n].seen) {
+                    return;
+                }
                 self.system = Some(n).filter(|n| s.run().is_some_and(|r| r.here != *n));
                 self.press(Key::Page(Page::System));
             }
@@ -446,6 +451,15 @@ impl Nav {
         let twice = self.clicked.take().is_some_and(|(t, i)| t.elapsed().as_secs_f32() < 0.4 && Some(i) == hit);
         self.clicked = hit.map(|i| (Instant::now(), i));
         self.pick = hit;
+        if self.more {
+            self.clicked = None;
+            match hit {
+                Some(Item::Stop(k)) if self.system.is_none() => self.press(Key::Add(k)),
+                Some(Item::Star(n)) => self.press(Key::Past(n)),
+                _ => {}
+            }
+            return;
+        }
         if let (true, Some(Item::Star(n))) = (twice, hit) {
             self.go(s, Do::View(n));
         }
@@ -456,6 +470,8 @@ impl Nav {
         match what {
             "gate" => self.pick = s.run().and_then(|r| r.stops.iter().position(|t| t.on.is_some())).map(Item::Stop),
             "next" => self.pick = s.run().and_then(|r| r.dest).map(Item::Stop),
+            "course" => self.pick = s.run().and_then(|r| r.marks.get(1).copied()).map(Item::Stop),
+            "course-sector" => self.pick = s.run().and_then(|r| r.gates.last().copied()).map(Item::Star),
             "star" => self.pick = s.run().map(|r| Item::Star(r.here)),
             "ship" => self.pick = s.others().next().map(|o| Item::Blip(Target::Ship(o.slot))),
             "room" => self.pick = s.rooms().get(1).map(|r| Item::Room(*r)),
@@ -1026,6 +1042,9 @@ impl Painter {
             // The mouse has other things to do.
             all.drain(..2);
         }
+        if !s.glancing() && (page == Page::Sector || page == Page::System && nav.system.is_none()) {
+            all.insert(1, ("SHIFT CLICK", "Add a stop"));
+        }
         all.extend(nav.close.is_some().then_some(("V", "Cutaway")));
         all.push(("ALT", if s.glancing() { "Back to the screen" } else { "Look around" }));
         all.push(("ESC", if back { "Back" } else { "Stand up" }));
@@ -1193,6 +1212,18 @@ impl Sheet<'_> {
                 v.ring(c, p.pos, [Vec3::X * r, Vec3::Z * r], 72, 1.1 * u, |_, _| faint(ON, a));
             }
         }
+        // The jumps after that.
+        if let Some(k) = next {
+            let all = std::iter::once(&k).chain(&run.route);
+            for (a, b) in all.zip(&run.route) {
+                let (a, b, step) = (run.stops[*a].pos, run.stops[*b].pos, 0.55);
+                let n = (a.distance(b) / step).ceil();
+                for t in 0..n as usize {
+                    let part = |t: f32| a.lerp(b, (t / n).min(1.));
+                    v.line(c, part(t as f32), part(t as f32 + 0.5), 2. * u, faint(ON, 0.55));
+                }
+            }
+        }
         for (k, p) in chart.stops.iter().enumerate() {
             let here = home && k == run.at;
             let shown = here || !home || run.open(k) || p.kind == Kind::Outpost && !p.seen;
@@ -1203,7 +1234,7 @@ impl Sheet<'_> {
             let (glyph, ink) = stop_look(s, k, p);
             v.stem(c, p.pos, 0.14, faint(ink, 0.3), u);
             let gate = matches!(glyph, Glyph::Gate | Glyph::Goal) || home && s.wanted(k);
-            let strong = gate || next == Some(k) || home && p.kind == Kind::Station && s.reaches(k);
+            let strong = gate || next == Some(k) || home && run.marks.contains(&k) || home && p.kind == Kind::Station && s.reaches(k);
             let name = match (home, p.kind, p.on) {
                 (true, ..) => run.title(k),
                 (_, Kind::Gate, Some(to)) => format!("GATE TO {}", run.systems[to].name),
@@ -1239,21 +1270,40 @@ impl Sheet<'_> {
                 card.facts.push(("You are here".into(), PICK));
             }
         } else if home {
-            let far = run.toil(run.at, k);
+            let way = s.course(&[k]);
             if p.docked {
                 card.facts.push((format!("Explored: {:.0} % fuel", nominal::tune::RUN_EXPLORED.get() * 100.), PICK));
             }
             if !run.open(k) {
                 card.facts.push(("No containers aboard".into(), BAD));
-            } else if !s.reaches(k) {
-                card.facts.push(("Too far for one jump".into(), BAD));
+            } else if way.is_none() {
+                card.facts.push(("Too far, even by way of stations".into(), BAD));
             } else {
-                let back = s.round_trip(k);
-                card.facts.push((format!("{:.0} t of fuel", (far * s.thirst()).max(1.)), TEXT));
+                let way = way.unwrap();
+                let back = s.round_trip(&way);
+                let fuel = s.way_fuel(&way).max(1.);
+                card.facts.push((match way.len() {
+                    1 => format!("{fuel:.0} t of fuel"),
+                    n => format!("{n} jumps, {fuel:.0} t of fuel"),
+                }, TEXT));
+                if way.len() > 1 {
+                    card.facts.push((format!("By way of {}", run.title(way[0])), DIM));
+                }
                 if !back {
                     card.facts.push(("Too little fuel to get back".into(), BAD));
                 }
-                card.acts.push(("ENTER", if run.dest == Some(k) { "Cancel" } else { "Go here next" }.into(), Do::Press(Key::Next(k))));
+                card.acts.push(("ENTER", if run.end() == Some(k) { "Cancel" } else if run.marks.contains(&k) { "Go only here" } else if way.len() > 1 { "Plot a course" } else { "Go here next" }.into(), Do::Press(Key::Next(k))));
+                if let Some(n) = run.marks.iter().position(|m| *m == k) {
+                    let all: Vec<usize> = run.dest.into_iter().chain(run.route.iter().copied()).collect();
+                    if run.marks.len() > 1 {
+                        card.facts.push((format!("Stop {} of {} on a course of {:.0} t", n + 1, run.marks.len(), s.way_fuel(&all)), ON));
+                    }
+                    card.acts.push(("G", "Take off the course".into(), Do::Press(Key::Add(k))));
+                } else {
+                    let first = run.dest.is_none();
+                    let text = if gate { "Go through this gate" } else { "Add to the course" };
+                    card.acts.extend((gate || !first).then_some(("G", text.into(), Do::Press(Key::Add(k)))));
+                }
             }
         }
         if let Some((uid, _)) = p.task.filter(|_| home) {
@@ -1280,10 +1330,12 @@ impl Sheet<'_> {
         for r in [20., 40.] {
             v.ring(c, Vec3::ZERO, [Vec3::X * r, Vec3::Z * r], 96, 1.1 * u, |_, _| faint(LINE, 0.25));
         }
-        let known = || run.systems.iter().enumerate().filter(|y| y.1.seen);
+        let known = || run.systems.iter().enumerate().filter(|y| run.heard_of(y.0));
+        let hops: Vec<[usize; 2]> = std::iter::once(run.here).chain(run.gates.iter().copied()).collect::<Vec<_>>().windows(2).map(|w| [w[0], w[1]]).collect();
         for (n, y) in known() {
             v.stem(c, y.pos, 0.5, faint(LINE, 0.4), u);
-            for to in y.next.iter().filter(|n| run.systems[**n].seen) {
+            for to in y.next.iter().filter(|n| run.heard_of(**n)) {
+                let on = hops.contains(&[n, *to]);
                 let (a, b) = (y.pos, run.systems[*to].pos);
                 let way = (b - a).normalize();
                 let edge = |n: usize| run.systems[n].star().r * SMALL * 1.8 + 0.4;
@@ -1292,13 +1344,13 @@ impl Sheet<'_> {
                 let mut t = 0.;
                 while t < long {
                     let to = (t + step * 0.6).min(long);
-                    v.line(c, a.lerp(b, t / long), a.lerp(b, to / long), 1.8 * u, faint(DIM, 0.7));
+                    v.line(c, a.lerp(b, t / long), a.lerp(b, to / long), if on { 2.6 } else { 1.8 } * u, if on { ON } else { faint(DIM, 0.7) });
                     t += step;
                 }
             }
         }
         for (n, y) in known() {
-            let ink = if n == run.goal_system() { BAD } else { TEXT };
+            let ink = if n == run.goal_system() { BAD } else if y.seen { TEXT } else { DIM };
             self.pins.push(Pin { item: Item::Star(n), at: y.pos, glyph: Glyph::None, ink, name: y.name.into(), strong: true, ok: true, near: 0., locked: false });
         }
         self.home = Some(run.systems[run.here].pos);
@@ -1307,8 +1359,22 @@ impl Sheet<'_> {
         if n == run.here {
             card.facts.push(("You are here".into(), PICK));
         }
-        card.facts.push(if run.systems[n].explored { ("Explored".into(), TEXT) } else { ("Not explored: dock at a station".into(), DIM) });
-        card.acts.push(("O", "View system".into(), Do::View(n)));
+        let way = run.through(run.here, n).filter(|w| !w.is_empty());
+        if let Some(w) = &way {
+            let gates = if w.len() == 1 { "1 gate".into() } else { format!("{} gates", w.len()) };
+            card.facts.push((format!("{gates}, {} toll", money(run.tolls(w))), TEXT));
+        }
+        card.facts.push(if !run.systems[n].seen { ("Not visited yet".into(), DIM) } else if run.systems[n].explored { ("Explored".into(), TEXT) } else { ("Not explored: dock at a station".into(), DIM) });
+        if way.is_some() {
+            card.acts.push(("ENTER", if run.gates.last() == Some(&n) { "Cancel" } else { "Plot a course" }.into(), Do::Press(Key::Cross(n))));
+            if !run.gates.is_empty() || !run.marks.is_empty() {
+                let on = run.gates.contains(&n);
+                card.acts.push(("G", if on { "Take off the course" } else { "Add to the course" }.into(), Do::Press(Key::Past(n))));
+            }
+        }
+        if run.systems[n].seen {
+            card.acts.push(("O", "View system".into(), Do::View(n)));
+        }
         self.card = Some(card);
     }
     /// The ship as light, for where the world itself is not drawn. `at` is where the middle

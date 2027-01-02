@@ -61,6 +61,11 @@ pub enum Key {
     Page(Page),
     /// A place in the system to go to next, or no longer.
     Next(usize),
+    /// One more stop on the way, or one less.
+    Add(usize),
+    /// Through the gates to another system, instead of or after the others, or no longer.
+    Cross(usize),
+    Past(usize),
     /// Through the gate that they are at, or no longer.
     Warp,
     /// Give up a task.
@@ -86,6 +91,9 @@ impl Key {
             Key::Page(p) => (0, p as u32),
             Key::Next(k) => (1, k as u32),
             Key::Warp => (3, 0),
+            Key::Add(k) => (19, k as u32),
+            Key::Cross(n) => (20, n as u32),
+            Key::Past(n) => (21, n as u32),
             Key::Drop(uid) => (4, uid),
             Key::Scan(None) => (5, 0),
             Key::Scan(Some(n)) => (6, n as u32),
@@ -127,6 +135,9 @@ impl Key {
             16 => Key::Lock(Target::Gate),
             17 => Key::Lock(Target::Berth),
             18 => Key::Mark(k),
+            19 => Key::Add(k),
+            20 => Key::Cross(k),
+            21 => Key::Past(k),
             _ => return None,
         })
     }
@@ -528,8 +539,15 @@ impl Sim {
         match key {
             Key::Page(p) => self.nav.page = p,
             Key::Next(k) => self.chart(k),
+            Key::Add(k) => self.add_stop(k),
+            Key::Cross(n) => self.pass_through(n, false),
+            Key::Past(n) => self.pass_through(n, true),
             Key::Warp => match self.run().is_some_and(|r| r.warp) {
-                true => self.job.as_mut().unwrap().run.warp = false,
+                true => {
+                    let run = &mut self.job.as_mut().unwrap().run;
+                    run.warp = false;
+                    run.gates.clear();
+                }
                 false => self.set_warp(),
             },
             Key::Drop(uid) => {

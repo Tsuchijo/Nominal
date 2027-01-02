@@ -86,6 +86,7 @@ pub fn launch(width: Option<u32>, lobby: Option<Option<String>>, ready: bool, op
         mouth: 0.,
         hidden: false,
         command: false,
+        shift: false,
     };
     stay_awake();
     diagnostics::note("Starting window loop");
@@ -164,6 +165,8 @@ struct Client {
     /// The window is covered or minimized, and Command is held.
     hidden: bool,
     command: bool,
+    /// So is shift.
+    shift: bool,
     /// Hands off the stick at the helm: a short press of Alt turns that on and off,
     /// and a long one only lasts as long as it is held.
     loose: bool,
@@ -1016,6 +1019,7 @@ fn cap(k: K) -> Option<&'static str> {
         K::ArrowLeft | K::ArrowUp => "PREV",
         K::KeyC => "C",
         K::KeyF => "F",
+        K::KeyG => "G",
         K::KeyI => "I",
         K::KeyO => "O",
         K::KeyR => "R",
@@ -1106,6 +1110,7 @@ impl ApplicationHandler for Client {
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.command = m.state().super_key();
+                self.shift = m.state().shift_key();
                 return;
             }
             _ => {}
@@ -1273,6 +1278,7 @@ impl ApplicationHandler for Client {
                             nav.touch(sim);
                         }
                     } else if *button == MouseButton::Left {
+                        nav.more = self.shift;
                         nav.button(sim, state.is_pressed());
                     }
                     // It may have been down since before.

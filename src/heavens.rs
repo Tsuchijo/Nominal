@@ -45,7 +45,7 @@ pub fn system(k: &Kind, all: &[Planet], turn: f32, time: f32) -> Rows {
 /// How large the stars are on the map of the sector.
 pub const SMALL: f32 = 0.55;
 pub fn sector(run: &Run, time: f32) -> Rows {
-    let known = || run.systems.iter().filter(|y| y.seen);
+    let known = || run.systems.iter().enumerate().filter(|(n, _)| run.heard_of(*n)).map(|y| y.1);
     let mut a = head(&KINDS[0], 1., known().count().min(MOST), time, 0.);
     for (y, a) in known().zip(a[6..].chunks_mut(4)) {
         let k = y.star();
