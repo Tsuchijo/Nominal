@@ -416,20 +416,6 @@ impl Game {
                 add(at, at + way * long, 0.05, -1.4 * (speed / 120.).min(1.));
             }
         }
-        // The ring that leads away from here, once there is somewhere to go.
-        if let Some(j) = s.job.as_ref().filter(|_| !s.under_way() && s.goal().is_some() && !s.leaves_through()) {
-            use nominal::station::RING;
-            const PARTS: usize = 20;
-            let way = s.gate_way();
-            let (side, up) = way.any_orthonormal_pair();
-            let spot = |k: usize| {
-                let a = k as f32 / PARTS as f32 * std::f32::consts::TAU;
-                j.gate + (side * a.cos() + up * a.sin()) * RING
-            };
-            for k in 0..PARTS {
-                add(spot(k), spot(k + 1), 0.3, -2.5);
-            }
-        }
         a[0][0] = n as f32;
     }
     /// The nearest switches for trace.wgsl. Each eases over to where it was thrown in
@@ -3867,7 +3853,14 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             if view == "exit" {
                 s.flight.pos += Vec3::new(0., 0., -70.);
                 s.job.as_mut().unwrap().dock = nominal::station::Dock::Away;
-                s.act(Action::Exit);
+                // With FAR that many metres from it, and locked on if that is below 0.
+                let (gate, far) = (s.job.as_ref().unwrap().gate, std::env::var("FAR").ok().and_then(|f| f.parse().ok()).unwrap_or(120f32));
+                let way = (gate - s.flight.pos).normalize();
+                s.flight.pos = gate - way * far.abs();
+                s.flight.attitude = glam::Quat::from_rotation_arc(Vec3::NEG_Z, way) * glam::Quat::from_rotation_y(0.16);
+                if far < 0. {
+                    s.act(Action::Exit);
+                }
                 step(s, 2);
                 return;
             }

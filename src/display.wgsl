@@ -201,8 +201,15 @@ fn flight_marks(p:vec2f,rgb:vec3f)->vec3f{
             let s=m.w;
             let box=max(a.x,a.y)-s;
             if(min(a.x,a.y)>s*.55){ink=stroke(box,w*1.2);}
+        }else if(kind==6u){
+            tint=vec3f(.42,1.,.82);
+            let a=abs(q);
+            let s=m.w;
+            // A ring in four parts, with a notch into it where each ends.
+            if(min(a.x,a.y)>s*.16){ink=stroke(r-s,w*1.4);}
+            ink=max(ink,stroke(segment(vec2f(max(a.x,a.y),min(a.x,a.y)),vec2f(s*.8,0.),vec2f(s*1.12,0.)),w*1.1));
         }else{
-            tint=vec3f(1.,.51,.22);
+            tint=select(vec3f(1.,.51,.22),vec3f(.42,1.,.82),kind==7u);
             let c=cos(m.w);let s=sin(m.w);
             let t=vec2f(q.x*c+q.y*s,-q.x*s+q.y*c);
             if(t.x<.03&&t.x>-.03){ink=step(abs(t.y),(.03-t.x)*.55);}

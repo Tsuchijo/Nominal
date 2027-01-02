@@ -308,13 +308,10 @@ impl Sim {
         let f = &self.flight;
         f.attitude.inverse() * (f.velocity - f.reference)
     }
-    /// Which way the ring faces, among the stars.
-    pub fn gate_way(&self) -> Vec3 {
-        match &self.job {
-            Some(j) if j.place == crate::station::Place::Wreck => j.gate.normalize_or(Vec3::Z),
-            _ if self.leaves_through() => -crate::wormhole::frame().1[2],
-            _ => Vec3::NEG_Z,
-        }
+    /// Where the ship has to go to leave for the next place, once there is one.
+    pub fn exit(&self) -> Option<Vec3> {
+        let job = self.job.as_ref().filter(|_| !self.under_way())?;
+        self.goal().map(|_| job.gate)
     }
     /// Direction of a point in space on the helm's view, in ship axes.
     pub fn bearing(&self, p: Vec3) -> Vec3 {

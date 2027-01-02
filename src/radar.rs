@@ -3,6 +3,8 @@ use glam::{Quat, Vec2, Vec3};
 use nominal::{
     ship::Role,
     sim::{Mode, Sim},
+    station::RING,
+    track::Target,
 };
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -14,6 +16,9 @@ pub enum Kind {
     /// Around the lock, and pointing to it from the edge of the view.
     Lock,
     Edge,
+    /// Around the way to the next place, and pointing to that.
+    Exit,
+    Turn,
 }
 /// A mark on the window: place with y down and 1 at the bottom, kind, and size
 /// or angle.
@@ -96,7 +101,27 @@ pub fn marks(s: &Sim) -> Vec<Mark> {
             }
         }
     }
-    if let Some(b) = s.locked().filter(|_| s.sensing()) {
+    // An arrow at the edge shows which way to turn.
+    let edge = |way: Vec3| {
+        let v = turn.inverse() * way;
+        let d = Vec2::new(v.x, -v.y).normalize_or(Vec2::Y);
+        let reach = ((wide(s) - 0.1) / d.x.abs().max(1e-3)).min(0.74 / d.y.abs().max(1e-3));
+        place(d * reach).map(|p| (p, d.y.atan2(d.x)))
+    };
+    let lock = s.locked().filter(|_| s.sensing());
+    // Only a direction, so there is nothing of it out there. A wormhole can be seen anyway.
+    if let Some(at) = s.exit().filter(|_| helm) {
+        let (to, held) = (s.local(at) - eye, lock.as_ref().is_some_and(|b| b.target == Target::Gate));
+        match spot(to.normalize_or_zero()).filter(|p| p.y.abs() < 0.82) {
+            Some(p) if !s.leaves_through() => {
+                let size = (RING / (to.length() * 0.05).max(0.1) / lens).clamp(0.07, 0.6);
+                out.extend(place(p).map(|p| (p, Kind::Exit, size * scale)));
+            }
+            None if !held => out.extend(edge(to.normalize_or_zero()).map(|(p, a)| (p, Kind::Turn, a))),
+            _ => {}
+        }
+    }
+    if let Some(b) = lock {
         let way = (s.local(b.pos) - eye).normalize_or_zero();
         match spot(way).filter(|p| p.y.abs() < 0.82) {
             Some(p) => {
@@ -104,13 +129,7 @@ pub fn marks(s: &Sim) -> Vec<Mark> {
                 let size = (b.size / far.max(0.1) / lens).clamp(0.035, 0.5);
                 out.extend(place(p).map(|p| (p, Kind::Lock, size * scale)));
             }
-            None => {
-                // An arrow at the edge shows which way to turn.
-                let v = turn.inverse() * way;
-                let d = Vec2::new(v.x, -v.y).normalize_or(Vec2::Y);
-                let reach = ((wide(s) - 0.1) / d.x.abs().max(1e-3)).min(0.74 / d.y.abs().max(1e-3));
-                out.extend(place(d * reach).map(|p| (p, Kind::Edge, d.y.atan2(d.x))));
-            }
+            None => out.extend(edge(way).map(|(p, a)| (p, Kind::Edge, a))),
         }
     }
     out

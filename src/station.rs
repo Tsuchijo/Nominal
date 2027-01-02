@@ -100,8 +100,8 @@ pub struct Trip {
 /// rows each takes.
 pub const OFFERS: usize = 5;
 pub const BOARD: (usize, usize) = (2, 3);
-/// How close to the middle of the exit ring counts as in it, and its radius.
-const REACH: f32 = 16.;
+/// How close to the exit counts as there, and the radius of the ring around it on the screens.
+const REACH: f32 = 30.;
 pub const RING: f32 = 22.;
 /// Metres to the ring from where a ship arrives, at least, and where somebody is in the way.
 const OUT: f32 = 120.;
@@ -1256,11 +1256,11 @@ impl Sim {
             let left = h.crates.len() - h.paid.len();
             return match (h.unloading, self.stowed()) {
                 _ if !h.here => to,
-                (true, _) if left == 0 => next.or(Some("FLY INTO THE RING")),
+                (true, _) if left == 0 => next.or(Some("FLY TO THE EXIT MARK")),
                 (true, _) => Some("PUT THE CONTAINERS ON THE RACKS, WITH AN ARM OR A DRONE"),
                 (_, 0) => Some("LOAD THE CONTAINERS WITH AN ARM OR A DRONE"),
                 (_, n) if n < h.crates.len() => Some("LOAD THE REST, OR GO ON. THE OUTPOST IS ON YOUR MAP"),
-                _ => to.or(Some("FLY INTO THE RING")),
+                _ => to.or(Some("FLY TO THE EXIT MARK")),
             };
         }
         Some(if self.laden() || self.on_offer().0 > 0. {
@@ -1274,7 +1274,7 @@ impl Sim {
         } else if self.slot == 1 {
             "BOARD YOUR SHIP   /   SUIT UP AND GO OUT THE AIRLOCK"
         } else {
-            if self.leaves_through() { "FLY INTO THE WORMHOLE" } else { "FLY OUT TO THE EXIT RING" }
+            if self.leaves_through() { "FLY INTO THE WORMHOLE" } else { "FLY OUT TO THE EXIT MARK" }
         })
     }
     /// The rooms worth finding on the station, in its cells, or things worth finding

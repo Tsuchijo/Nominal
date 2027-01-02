@@ -317,7 +317,7 @@ pub const KEYS: [Keys; 3] = [
         ("Z", "DRIFT DAMPING"),
         ("T", "LOCK ON"),
         ("H", "FACE THE LOCK"),
-        ("J", "FIND THE RING"),
+        ("J", "LOCK ONTO THE EXIT"),
         ("N", "FLIGHT PATH"),
         ("R", "FREE SPIN"),
         ("1 TO 6", "CAMERAS"),
@@ -362,9 +362,9 @@ fn pause(h: &mut Hud, s: &Sim, notes: &[(u32, String)]) {
             &[]
         } else {
             &[
-                "BOARD YOUR SHIP, PICK THE NEXT PLACE ON THE MAP, AND FLY INTO THE EXIT RING OR WORMHOLE WITH EVERYONE SEATED",
+                "BOARD YOUR SHIP, PICK THE NEXT PLACE ON THE MAP, AND FLY TO THE EXIT MARK OR INTO THE WORMHOLE WITH EVERYONE SEATED",
                 "CUT THE WRECK OR ROCK UP, BRING THE CHUNKS IN, AND BREAK THEM DOWN IN THE HANGAR",
-                "FLY BACK THROUGH THE RING THERE, AND CARRY YOUR SCRAP OVER TO THE BUYER",
+                "FLY TO THE MARK THAT LEADS BACK, AND CARRY YOUR SCRAP OVER TO THE BUYER",
                 "A BOUNTY PAYS ONCE THE CREW IS BEATEN: SHOOT THEM OUT, OR BOARD THEM",
             ]
         },
@@ -2471,13 +2471,14 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
             }
         }
     }
-    // The ring, for the pilot and for anyone outside.
+    // The exit, for the pilot, and the berth, for anyone outside as well.
     let looking =
         s.mode == Mode::Console(Role::Bridge) || s.mode == Mode::Suit && s.bay().is_none();
     if looking {
         for b in s.contacts() {
             use nominal::track::Target;
-            if matches!(b.target, Target::Gate | Target::Berth) {
+            // The exit is only on the screens.
+            if b.target == Target::Berth || b.target == Target::Gate && (s.on_screens() || s.leaves_through()) {
                 mark(h, s, b.name, b.pos, s.lock == Some(b.target));
             }
         }
@@ -2489,7 +2490,7 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
             match s.departure() {
                 Err(why) => h.center(20, 2, &format!(" EXIT   /   {why} ")),
                 Ok(()) if through => h.center(20, 3, " WORMHOLE   /   HOLD ON "),
-                Ok(()) => h.center(20, 3, " EXIT   /   FLY INTO THE RING "),
+                Ok(()) => h.center(20, 3, " EXIT   /   FLY TO THE MARK "),
             }
         } else if j.place == Place::Station && s.goal().is_none() {
             let far = s.flight.pos.distance(j.berth.0);
@@ -3421,7 +3422,12 @@ fn mark_as(h: &mut Hud, s: &Sim, style: u32, name: &str, pos: glam::Vec3, locked
     if let Some((at, scale)) = crate::radar::spot(s, to) {
         let lens = from.map_or(s.lens(), |f| f.2);
         // Above the hull rather than on top of it.
-        let lift = (11. / range.max(1.) / lens * 28. * scale).clamp(2., 22.);
+        let half = |size: f32| size / range.max(1.) / lens;
+        let lift = match name {
+            // On top of its ring, see radar::marks.
+            "EXIT" | "WAY ON" => half(nominal::station::RING).clamp(0.07, 0.6) * 1.12 * 28. * scale,
+            _ => (half(11.) * 28. * scale).clamp(2., 22.),
+        };
         let at = place(at) - glam::Vec2::Y * lift;
         // The range of a lock is already up at the top.
         let text = match locked {
