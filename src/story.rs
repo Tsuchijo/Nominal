@@ -501,13 +501,33 @@ impl Sim {
         self.tale().call = None;
         self.each_crew(|s| s.talk = None);
         self.tale().leaving = true;
+        let made = self.tale().made;
         self.step_rules();
         let story = self.tale();
         story.leaving = false;
         story.parties.clear();
-        if let Some(h) = story.here.take() {
-            let done = |t: &Task| t.uid == h.uid && t.listed() && t.step().go.is_none();
-            story.tasks.retain(|t| !done(t));
+        story.here = None;
+        // That was only about who was here, or about a call that nobody takes any more.
+        story.tasks.retain(|t| !t.listed() || t.step().go.is_some() || t.uid > made);
+    }
+    /// The tasks that go on at a place in this system. There is no way back to it.
+    pub fn bound_here(&self) -> impl Iterator<Item = &Task> {
+        self.story().into_iter().flat_map(|s| s.listed()).filter(|t| t.site().is_some())
+    }
+    /// The crew goes to another system, without having done those.
+    pub(crate) fn leave_tasks(&mut self) {
+        let Some(run) = self.run() else { return };
+        let text = format!("YOU LEFT IT BEHIND IN THE {} SYSTEM", run.systems[run.here].name);
+        let all: Vec<(u32, &'static Quest)> = self.bound_here().map(|t| (t.uid, t.plan())).collect();
+        for (uid, q) in all {
+            // What led there is of no use anywhere else.
+            let item = q.start.item.as_ref().filter(|_| q.start.kind == Kind::Item);
+            if let Some(kind) = item.and_then(|i| crate::modules::item(i)) {
+                self.hand_over(kind);
+            }
+            let word = crate::objectives::Word::new(self.tale().task(uid).expect("a task"), &text, None, false);
+            self.tale().words.push(word);
+            self.end_task(uid);
         }
     }
     /// Swap whatever is nearby for a place of a scenario, with every ship that is
@@ -1328,9 +1348,13 @@ impl Task {
     pub fn mark(&self) -> &'static str {
         self.plan().mark(self.stage)
     }
+    /// The site where it goes on, if that is not at a station.
+    pub fn site(&self) -> Option<usize> {
+        self.plan().site(self.step().go.as_ref()?)
+    }
     /// Whether the crew has begun with it, and it goes on somewhere else.
     pub fn under_way(&self) -> bool {
-        let next = self.step().go.as_ref().and_then(|g| self.plan().site(g));
+        let next = self.site();
         self.to_port() || self.been.is_some() && next.is_some() && next != self.been
     }
     /// Whether it goes on at a station, and any of them will do.

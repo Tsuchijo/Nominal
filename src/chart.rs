@@ -660,6 +660,15 @@ struct Card {
     facts: Vec<(String, Rgba)>,
     acts: Vec<(&'static str, String, Do)>,
 }
+/// What the crew does not finish if it goes to another system now.
+fn stays(s: &Sim) -> Option<(String, Rgba)> {
+    let n = s.bound_here().count();
+    let what = match s.bound_here().next()?.mark() {
+        name if n == 1 => name.to_owned(),
+        _ => format!("{n} tasks"),
+    };
+    Some((format!("Leaves behind: {what}"), BAD))
+}
 fn stop_look(s: &Sim, k: usize, p: &Stop) -> (Glyph, Rgba) {
     match p.kind {
         _ if p.task.is_some() => (Glyph::Goal, BAD),
@@ -1299,6 +1308,7 @@ impl Sheet<'_> {
             let toll = run.toll();
             let short = s.job.as_ref().is_some_and(|j| j.bank < toll);
             card.facts.push((format!("{} toll", money(toll)), if short { BAD } else { TEXT }));
+            card.facts.extend(stays(s).filter(|_| home && p.known));
         } else if let Some(o) = p.offer.filter(|o| o.bounty > 0.) {
             card.facts.push((money(o.bounty), TEXT));
         }
@@ -1354,7 +1364,7 @@ impl Sheet<'_> {
                 card.facts.push((if hot { "The star is in the way" } else { "Too far for your fuel" }.into(), BAD));
             }
         }
-        if let Some((uid, _)) = p.task.filter(|_| home) {
+        if let Some((uid, _)) = p.task.filter(|_| home && k != run.at) {
             let sure = s.unsure(Key::Drop(uid));
             card.acts.push(("X", match s.story().and_then(|t| t.task(uid)) {
                 _ if sure => "Press again",
@@ -1409,6 +1419,7 @@ impl Sheet<'_> {
         let gate = run.gate_to(n).map(|k| run.stops[k].known);
         if gate.is_some() {
             card.facts.push((format!("{} toll", money(run.toll())), TEXT));
+            card.facts.extend(stays(s).filter(|_| gate == Some(true)));
         }
         if gate == Some(false) {
             card.facts.push(("Gate out of sensor range".into(), DIM));

@@ -123,12 +123,14 @@ do = [{ fail = "No toll today" }]
 `MINING GUILD`. Then they are only at the stations that have it. `talk` lists what they say when spoken to
 with F; the first one whose `if` holds is used. `stages` limits when somebody is there.
 
-**stage**: `task` is what the crew reads, up to 84 letters. `go` is a site or
-`"station"`, which means any station, but not a fuel depot. The map marks it, but the crew
-charts its own course. A site is within the range of the station where the crew took the
-task, or close to where they were when it began. `mark` is what the map calls that site, up to 32 letters, and later stages with
-the same `go` keep it. Name it after what the crew knows, such as "Captain Oda's distress
-call". A stage without `go` ends the task when the crew leaves the site.
+**stage**: `task` is what the crew reads, up to 84 letters. `go` is a site or `"station"`,
+which means any station, but not a fuel depot. The map marks it, but the crew charts its
+own course. A site is within the range of the station where the crew took the task, or
+close to where they were when it began. It stays there, and the task fails if the crew
+goes to another system before the stage is over. `mark` is what the map calls that site,
+up to 32 letters, and later stages with the same `go` keep it. Name it after what the crew
+knows, such as "Captain Oda's distress call". A stage without `go` ends the task when the
+crew leaves the site.
 
 Three more, all optional, tell the crew how they are doing. They are under the task in the
 visor and in the objectives on the map:
@@ -237,7 +239,9 @@ main README.
 
 - At most seven ships can be in one place besides the crew's. With `arrive` the one that
   was there first is left as a drifting wreck without anybody aboard.
-- Whoever leaves a site and comes back finds it as it was in the beginning.
+- Whoever leaves a site and comes back finds it as it was in the beginning, but the stage is
+  still the same. If something has to happen again, such as people coming across, go back a
+  stage on `"leaving"`.
 - People only go across when the ships are within 130 m of each other. `"approach"`
   brings a ship with power close. For a `disabled` one, put the site near enough.
 - Ships whose people go across need an `AIRLOCK`. The check says so if there is none.
