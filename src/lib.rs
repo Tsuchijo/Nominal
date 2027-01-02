@@ -387,6 +387,7 @@ pub mod fracture;
 pub mod freight;
 pub mod gunnery;
 pub mod hatch;
+pub mod gear;
 pub mod grapple;
 pub mod haul;
 pub mod items;

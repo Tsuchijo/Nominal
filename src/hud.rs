@@ -1434,6 +1434,8 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                 h.line(x, 54, 4, &text);
                 x += text.len() + 1;
             }
+            let name = s.gear.map_or("EMPTY", |k| nominal::modules::catalog().items[k].name.as_str());
+            h.line(x, 54, 4, &format!(" {} {name} ", nominal::gear::KEY));
             if s.hook.is_some() {
                 h.center(48, 4, if s.reeled() { " WASD   LET GO OF THE LINE " } else { " H   LET GO OF THE LINE " });
             } else if s.wants_line() && s.grab.is_none() {
@@ -1613,6 +1615,7 @@ pub fn draw(s: &Sim, overlay: bool, editor: Option<&Editor>, notes: &[(u32, Stri
                         });
                         (3, format!(" PUT {name} ON YOUR BACK{left} "))
                     }
+                    None if i.spec().gear.is_some() && s.gear.is_none() => (3, format!(" PUT ON {name} ")),
                     None => (3, format!(" TAKE   {} ", s.item_tag(i))),
                     Some(t) => {
                         let full = t.full().unwrap_or(1);

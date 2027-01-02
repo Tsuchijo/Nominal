@@ -1379,6 +1379,18 @@ impl Painter {
             let px = size * (room / wide.max(1.)).min(1.);
             c.text(&mut self.fonts, Face::Clean, name, px, b.x + w - 11. * u, if k < 4 { m + 9. * u } else { m }, Align::Right, ink);
         }
+        // What they wear, above the hands.
+        let name = s.gear.map_or("", |k| nominal::modules::catalog().items[k].name.as_str());
+        let b = Box2 { x: (30. * u).round(), y: (c.h - 103. * u).round(), w, h: 21. * u };
+        let bare = name.is_empty();
+        c.rect(b, 0., if bare { [t.plate[0], t.plate[1], t.plate[2], t.plate[3] * 0.4] } else { t.plate });
+        c.frame(b, 0., 1.6 * u, if bare { [t.dim[0], t.dim[1], t.dim[2], 0.45] } else { t.dim });
+        let ink = if bare { [t.dim[0], t.dim[1], t.dim[2], 0.75] } else { t.text };
+        let m = b.y + b.h * 0.5;
+        c.text(&mut self.fonts, Face::Bold, &nominal::gear::KEY.to_string(), 15. * u, b.x + 11. * u, b.y + 10.5 * u, Align::Left, ink);
+        let wide = self.fonts.width(Face::Clean, name, 15. * u);
+        let px = 15. * u * ((w - 36. * u) / wide.max(1.)).min(1.);
+        c.text(&mut self.fonts, Face::Clean, name, px, b.x + w - 11. * u, m, Align::Right, ink);
     }
     /// What to do next, in lines of about the same length under a small heading.
     fn task(&mut self, c: &mut Canvas, (text, notes): (&str, &[(u32, String)]), [x, y]: [f32; 2], flat: bool, dt: Option<f32>, u: f32) {

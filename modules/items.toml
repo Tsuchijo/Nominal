@@ -314,6 +314,34 @@ color = [0.75, 0.5, 0.03]
 tool = "drill"
 keep = 1
 
+# Worn rather than held. What each does is in gear.rs and under [gear] in balance.toml.
+[[item]]
+id = "GRAPPLE"
+name = "GRAPPLE"
+size = "small"
+width = 7
+mass = 0.008
+color = [0.62, 0.3, 0.04]
+gear = "grapple"
+
+[[item]]
+id = "JETS"
+name = "THRUSTER PACK"
+size = "small"
+width = 9
+mass = 0.02
+color = [0.75, 0.75, 0.72]
+gear = "jets"
+
+[[item]]
+id = "EXOSKELETON"
+name = "EXOSKELETON"
+size = "medium"
+width = 12
+mass = 0.05
+color = [0.8, 0.55, 0.05]
+gear = "exo"
+
 # Found on raiders. Picking it up begins scenarios/pirate_outpost.toml.
 [[item]]
 id = "PIRATE_BEACON"

@@ -570,6 +570,10 @@ impl Sim {
         if self.fits_back(self.items[i].spec()) {
             return self.wear(i);
         }
+        // Anything else to wear is in hand first, to choose between the two.
+        if self.items[i].spec().gear.is_some() && self.gear.is_none() {
+            return self.put_on(i);
+        }
         self.items[i].slot = None;
         self.carry = Some(i);
         self.notify(self.items[i].spec().name.as_str());

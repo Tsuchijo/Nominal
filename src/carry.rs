@@ -109,6 +109,13 @@ impl Sim {
         };
         let spec = self.items[i].spec();
         let name = spec.name.as_str();
+        if spec.gear.is_some() {
+            let to = crate::gear::KEY;
+            return match place == 1 || place == to {
+                true => Ok((i, to)),
+                false => Err(format!("{name}   /   HOLD {to} TO PUT IT ON")),
+            };
+        }
         if let Some(t) = spec.tool {
             // Nobody has two of a kind, so the one they have is changed for it.
             let same = self.belt.iter().position(|b| *b == Some(t));
@@ -158,6 +165,7 @@ impl Sim {
             1 => self.carry.map(|i| self.remove_item(i)),
             2..=3 => self.unhang(place - 2),
             4 => self.unpack(),
+            crate::gear::KEY => self.take_gear(),
             _ => self.pockets.get_mut(place - FIRST)?.take(),
         }
     }
@@ -203,6 +211,7 @@ impl Sim {
                 self.items.push(new);
                 self.wear(self.items.len() - 1);
             }
+            crate::gear::KEY => self.gear = Some(new.kind),
             _ => self.pockets[to - FIRST] = Some(new),
         }
         let mut free = slot;
@@ -309,7 +318,7 @@ impl Sim {
         self.drop_item(item);
         Put::Loose
     }
-    fn drop_item(&mut self, mut item: Item) {
+    pub(crate) fn drop_item(&mut self, mut item: Item) {
         let ahead = self.basis()[0];
         // Nose against a wall there is still room where whoever holds it is.
         let clear = |p: &Vec3| !self.hull.solid_at(*p, item.half() * 1.5);
@@ -360,13 +369,14 @@ impl Sim {
     }
     /// How many of a kind this crew has on them.
     pub(crate) fn worn(&self, kind: usize) -> usize {
-        fn on(kind: usize, belt: &[Option<Tool>; 2], back: Option<crate::pack::Pack>, pockets: &[Option<Item>; POCKETS]) -> usize {
+        fn on(kind: usize, belt: &[Option<Tool>; 2], back: Option<crate::pack::Pack>, pockets: &[Option<Item>; POCKETS], gear: crate::gear::Worn) -> usize {
             let tool = catalog().items[kind].tool;
             let belt = belt.iter().filter(|b| b.is_some() && **b == tool).count();
             let back = back.is_some_and(|b| b.kind == kind) as usize;
-            belt + back + pockets.iter().flatten().filter(|p| p.kind == kind).count()
+            let gear = (gear == Some(kind)) as usize;
+            belt + back + gear + pockets.iter().flatten().filter(|p| p.kind == kind).count()
         }
         let mate = self.mate.as_ref();
-        on(kind, &self.belt, self.back, &self.pockets) + mate.map_or(0, |m| on(kind, &m.belt, m.back, &m.pockets))
+        on(kind, &self.belt, self.back, &self.pockets, self.gear) + mate.map_or(0, |m| on(kind, &m.belt, m.back, &m.pockets, m.gear))
     }
 }

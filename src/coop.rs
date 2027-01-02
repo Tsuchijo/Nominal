@@ -274,7 +274,7 @@ impl Sim {
             Action::Assist if helm => self.toggle_damping(),
             Action::Assist => self.assist = !self.assist,
             Action::Drop if on_foot => self.drop_held(),
-            Action::Trade(n @ 1..=6) if on_foot => self.trade_place(n as usize),
+            Action::Trade(n @ 1..=7) if on_foot => self.trade_place(n as usize),
             Action::Drop | Action::Trade(_) => {}
             Action::Spin if helm => self.toggle_spin(),
             Action::Path if helm => self.toggle_path(),
@@ -301,6 +301,7 @@ impl Sim {
             Action::Draw(1) if on_foot => self.tool = Tool::Hands,
             Action::Draw(4) if on_foot => self.use_back(),
             Action::Draw(n @ 5..=6) if on_foot => self.pocket(n as usize - crate::carry::FIRST),
+            Action::Draw(7) if on_foot => self.work_gear(),
             Action::Draw(_) => {}
             Action::Cycle(_) => {}
             Action::Wheel(n) if on_foot && self.tool == Tool::Laser => {
@@ -418,6 +419,7 @@ impl Sim {
             let (kind, left) = s.back.map_or((-1., 0), |p| (p.kind as f32, p.left));
             add(&[kind, left as f32, s.weld.out]);
             add(&s.pockets.each_ref().map(|p| p.as_ref().map_or(-1., |p| p.kind as f32)));
+            add(&[s.gear.map_or(-1., |k| k as f32)]);
             let [a, b] = s.belt.map(|t| t.map_or(0., |t| t as u8 as f32));
             add(&[s.tool as u8 as f32, a, b]);
             add(&[s.crew.gasping, s.crew.tank, s.crew.charge, s.crew.suited as u8 as f32]);

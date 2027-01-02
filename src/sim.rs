@@ -111,6 +111,8 @@ pub struct Sim {
     pub tool: Tool,
     /// The two loops of the belt. Everything else stays in storage.
     pub belt: [Option<Tool>; 2],
+    /// What they wear besides. See gear.rs.
+    pub gear: crate::gear::Worn,
     /// What the ship is locked onto, and whether its nose follows that.
     pub lock: Option<crate::track::Target>,
     pub follow: bool,
@@ -405,6 +407,7 @@ impl Sim {
             damaged: false,
             tool: Tool::Hands,
             belt: [None; 2],
+            gear: crate::gear::issue(),
             pockets: Default::default(),
             grip: 0,
             back: None,

@@ -519,11 +519,12 @@ impl Sim {
         );
         let own = f.attitude * self.velocity * 0.05;
         let lead = (self.drift(goal.0) + own, f.omega);
+        let strong = self.strength();
         let b = &mut self.debris.bodies[i];
         let most = match self.remote {
             _ if b.owner == crate::cart::CART => (crate::cart::PUSH, crate::cart::PUSH),
             true => (crate::drone::HAUL, crate::drone::HAUL),
-            false => (FORCE, TWIST),
+            false => (FORCE * strong, TWIST * strong),
         };
         let (kick, twist) = pull(&Load::from(&*b), goal, lead, most);
         b.push(kick, twist);
@@ -550,7 +551,7 @@ impl Sim {
             if b.owner == crate::cart::CART {
                 return 0.85;
             }
-            let m = b.mass();
+            let m = b.mass() / if self.remote { 1. } else { self.strength() };
             (1.2 / (0.8 + m)).clamp(0.25, 1.)
         })
     }

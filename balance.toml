@@ -170,6 +170,12 @@ depth = 50              # Cells into whatever it hits
 reach = 60              # Cells
 time = 0.8              # Seconds to free a piece of equipment
 
+# What people wear, see src/gear.rs.
+[gear]
+jets_force = 2.0        # Times as strong as the jets of a plain suit
+jets_speed = 1.6        # Times as fast
+exo_force = 4.0         # Times as strong as somebody without an exoskeleton
+
 [drill]
 reach = 50              # Cells
 time = 1.8              # Seconds until rock cracks

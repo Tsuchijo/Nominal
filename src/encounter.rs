@@ -148,6 +148,7 @@ crew! {
     pockets: [Option<crate::items::Item>; crate::carry::POCKETS],
     /// The loop of the belt that was used last.
     grip: usize,
+    gear: crate::gear::Worn,
     crew: crate::locker::Crew,
     carry: Option<usize>,
     /// The piece they have hold of.

@@ -636,6 +636,8 @@ pub struct ItemSpec {
     pub keep: usize,
     /// A suit tool, which goes on the belt when taken.
     pub tool: Option<crate::sim::Tool>,
+    /// Worn in a place of its own. See gear.rs.
+    pub gear: Option<crate::gear::Gear>,
 }
 impl ItemSpec {
     /// Whether it hangs on a power port.

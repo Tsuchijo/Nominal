@@ -2,6 +2,7 @@
 //! except its own jets, a wall, or a grip on something. In a ship that keeps
 //! spinning the push outward counts as gravity, and the crew can walk in it.
 use crate::{
+    gear::Gear,
     flight::{Input, Motion},
     sim::{Mode, Sim, DT, RADIUS},
 };
@@ -241,12 +242,14 @@ impl Sim {
         // How much of their speed is left with all that they carry.
         let ease = match self.carry.map(|i| self.items[i].spec().size) {
                 // Freight is slow to get moving and slow to stop.
-                Some(crate::modules::Size::Medium) => 0.7,
-                Some(crate::modules::Size::Large) => 0.45,
+                Some(crate::modules::Size::Medium) if !self.wears(Gear::Exo) => 0.7,
+                Some(crate::modules::Size::Large) if !self.wears(Gear::Exo) => 0.45,
                 _ => self.burden(),
             }
             * self.crew.health.pace(self.gravity().is_some());
-        let speed = if i.fast { 98. } else { 48. } * ease;
+        // Better jets only help somebody who flies in a suit.
+        let (_, faster) = if self.crew.suited && self.gravity().is_none() { self.jets() } else { (1., 1.) };
+        let speed = if i.fast { 98. } else { 48. } * ease * faster;
         let r = self.pos - self.flight.pivot;
         let lift = (self.velocity - ship.carry(r, self.velocity, DT).1) / DT;
         match self.gravity() {
@@ -272,7 +275,7 @@ impl Sim {
         let v = self.velocity + self.flight.spin().cross(self.pos - self.flight.pivot);
         let speed = v.length();
         // With a moment to think about it.
-        let stop = speed * speed / (2. * JETS) + speed * 0.3;
+        let stop = speed * speed / (2. * JETS * self.jets().0) + speed * 0.3;
         let ahead = || self.strike(self.pos, v / speed, stop).is_some();
         Some((speed * 0.05, stop * 0.05, speed > 100. && ahead()))
     }
@@ -340,6 +343,7 @@ impl Sim {
             return;
         }
         let stick = self.head * i.axes.clamp_length_max(1.);
+        let force = if self.crew.suited { self.jets().0 } else { 1. };
         let still = w.cross(r) * (along - 1.);
         if i.brake {
             let holding = self.at_wall();
@@ -347,18 +351,20 @@ impl Sim {
             let (goal, hold, most) = if holding {
                 (self.stay(w != Vec3::ZERO), lift * DT, GRIP)
             } else {
-                (still, Vec3::ZERO, JETS)
+                (still, Vec3::ZERO, JETS * force)
             };
             self.velocity += ((goal - self.velocity) * 0.3 + hold).clamp_length_max(most * DT);
+        } else if self.assist && self.towed() && stick == Vec3::ZERO {
+            // Jets that held them back would take the pull away from whatever is on the line.
         } else if self.assist {
             let goal = stick * speed + still;
-            self.velocity += ((goal - self.velocity) * 0.18).clamp_length_max(JETS * DT);
+            self.velocity += ((goal - self.velocity) * 0.18).clamp_length_max(JETS * force * DT);
         } else if self.bay().is_none() {
             // Nothing holds them back out there. Stopping is up to them.
-            self.velocity += stick * DT * 115. * ease;
+            self.velocity += stick * DT * 115. * ease * force;
         } else {
             // Jets cannot add speed past the limit, but do not take any away.
-            let next = self.velocity + stick * DT * 115.;
+            let next = self.velocity + stick * DT * 115. * force;
             self.velocity = next.clamp_length_max(speed.max(self.velocity.length()));
         }
     }
