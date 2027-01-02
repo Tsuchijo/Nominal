@@ -169,6 +169,8 @@ pub struct Job {
     pub(crate) middles: (Vec3, Vec3),
     /// Middle of the ring that leads away from here.
     pub gate: Vec3,
+    /// What that was put there for.
+    pub(crate) ringed: Option<crate::story::Goal>,
     pub wormhole: crate::wormhole::Wormhole,
     pub(crate) trip: Option<Trip>,
     /// Seconds until a trip that was called off can start again.
@@ -214,6 +216,7 @@ impl Job {
             berth: (Vec3::ZERO, Quat::IDENTITY),
             middles: (Vec3::ZERO, Vec3::ZERO),
             gate: Vec3::ZERO,
+            ringed: None,
             wormhole: Default::default(),
             trip: None,
             hush: 0.,
@@ -384,7 +387,7 @@ impl Sim {
         job.number = number;
         job.name = name;
         job.place = Place::Wreck;
-        job.gate = Self::way_home();
+        (job.gate, job.ringed) = (Self::way_home(), None);
         self.list_goods(b);
     }
     /// The same for one more ship.

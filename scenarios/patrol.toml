@@ -4,7 +4,7 @@ notes = """
 An officer orders you to take the power off your guns. They can tell whether you have.
 If you comply, they come close, look you over from outside, and pay for your trouble. If a
 gun comes back on they warn you once more. If you refuse or stall, you are fined, and if
-you shoot they shoot back.
+you shoot or make a run for it they shoot.
 """
 
 [start]
@@ -216,6 +216,15 @@ do = [{ win = "The patrol has let you go" }]
 stage = ["hail", "yield", "search"]
 when = ["attacked"]
 do = [
+  "hostile",
+  { stage = "fight" },
+]
+
+[[rule]]
+stage = ["hail", "yield", "search"]
+when = ["running", { not = { flag = "done" } }]
+do = [
+  { notice = "The patrol opens fire, since you are making a run for it" },
   "hostile",
   { stage = "fight" },
 ]

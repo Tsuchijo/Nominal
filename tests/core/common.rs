@@ -30,6 +30,6 @@ pub fn lead(s: &mut Sim, kind: nominal::journey::Kind) {
     }
     let run = &mut s.job.as_mut().unwrap().run;
     let k = run.stops.iter().position(|t| t.kind == kind && !t.seen).expect("a stop");
-    run.stops[k].pos = run.stops[run.at].pos + 2.;
+    (run.stops[k].pos, run.stops[k].known) = (run.stops[run.at].pos + 2., true);
     s.chart(k);
 }

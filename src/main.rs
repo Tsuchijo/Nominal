@@ -3858,7 +3858,9 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             s.board();
             let wreck = |t: &nominal::journey::Stop| t.kind == nominal::journey::Kind::Wreck;
             let to = s.run().unwrap().stops.iter().position(wreck);
-            s.chart(to.expect("a wreck"));
+            let to = to.expect("a wreck");
+            s.job.as_mut().unwrap().run.stops[to].known = true;
+            s.chart(to);
             s.pos = s.ship.pods[0].mount.seat;
             s.head = glam::Quat::IDENTITY;
             s.mode = Mode::Console(Role::Bridge);

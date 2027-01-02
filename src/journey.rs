@@ -37,6 +37,10 @@ const STEP: f32 = 17.5;
 /// close together two places can be.
 const HOP: f32 = 8.5;
 const APART: f32 = 2.4;
+/// How far around a station its beacons find things, in AU.
+pub const BEACONS: f32 = 6.5;
+/// The least that they find, as long as there is anything left.
+const FINDS: usize = 2;
 /// How many systems there are in each step toward the last one.
 const LAYERS: [usize; 5] = [1, 2, 3, 2, 1];
 const SYSTEMS: [&str; 12] = [
@@ -81,6 +85,10 @@ pub struct Stop {
     pub offer: Option<Contract>,
     /// The crew was there. Only stations are worth a second visit.
     pub seen: bool,
+    /// It is on the map of the crew. Gates and stations always are.
+    pub known: bool,
+    /// The crew has docked there, and has what its beacons found.
+    pub docked: bool,
     /// The system that a gate leads to, or the outpost of a depot.
     pub on: Option<usize>,
     /// Task and site.
@@ -98,6 +106,8 @@ pub struct System {
     /// Where its gates lead.
     pub next: Vec<usize>,
     pub seen: bool,
+    /// The crew has docked at a station there.
+    pub explored: bool,
 }
 impl System {
     pub fn star(&self) -> &'static Star {
@@ -143,7 +153,8 @@ pub struct Run {
     sunk: f32,
 }
 fn stop(kind: Kind, pos: Vec3, name: &'static str) -> Stop {
-    Stop { kind, pos, name, offer: None, seen: false, on: None, task: None }
+    let known = !matches!(kind, Kind::Wreck | Kind::Rock | Kind::Signal);
+    Stop { kind, pos, name, offer: None, seen: false, known, docked: false, on: None, task: None }
 }
 /// The shortest way from one place to another through stations, without the one it begins
 /// at, in jumps that any ship can make.
@@ -227,6 +238,7 @@ impl Run {
                     depth,
                     next: Vec::new(),
                     seen: false,
+                    explored: false,
                 });
             }
         }
@@ -243,7 +255,36 @@ impl Run {
             }
         }
         run.enter(0);
+        // They begin in a berth.
+        run.listen();
         run
+    }
+    /// Docked where the crew is: what its beacons have found goes on the map. Returns how
+    /// much of that is new.
+    pub(crate) fn listen(&mut self) -> usize {
+        self.systems[self.here].explored = true;
+        self.stops[self.at].docked = true;
+        let from = self.stops[self.at].pos;
+        let far = |s: &Stop| s.pos.distance(from);
+        let mut new: Vec<usize> = (0..self.stops.len()).filter(|k| !self.stops[*k].known).collect();
+        new.sort_by(|a, b| far(&self.stops[*a]).total_cmp(&far(&self.stops[*b])));
+        // There always is something, if only farther away.
+        let n = new.iter().filter(|k| far(&self.stops[**k]) <= BEACONS).count().max(FINDS).min(new.len());
+        new[..n].iter().for_each(|k| self.stops[*k].known = true);
+        n
+    }
+    /// The turn from the axes outside the ship to those of the map, where the crew is.
+    pub fn sky(&self) -> glam::Quat {
+        let at = self.stops[self.at].pos;
+        let own = self.planets.iter().find(|p| p.by == Some(self.at));
+        let far = |p: &&Planet| p.pos.distance(at) - p.r;
+        let near = own.or_else(|| self.planets.iter().min_by(|a, b| far(a).total_cmp(&far(b))));
+        crate::space::turned(at, near.map(|p| p.pos), self.at == 0 && self.here > 0)
+    }
+    /// Which way another place is, as seen from the ship.
+    pub fn way_to(&self, k: usize) -> Vec3 {
+        let to = self.stops[k].pos - self.stops[self.at].pos;
+        self.sky().inverse() * to.normalize_or(Vec3::NEG_Z)
     }
     /// From 0 to 1.
     fn roll(&mut self) -> f32 {
@@ -411,7 +452,7 @@ impl Run {
         };
         let pos = self.spot(self.stops[self.at].pos);
         let mut s = stop(kind, pos, "CONTRACT");
-        s.offer = Some(c);
+        (s.offer, s.known) = (Some(c), true);
         let k = self.stops.len();
         self.stops.push(s);
         if kind == Kind::Freight {
@@ -425,6 +466,7 @@ impl Run {
     pub fn open(&self, k: usize) -> bool {
         let Some(s) = self.stops.get(k) else { return false };
         k != self.at
+            && s.known
             && match s.kind {
                 Kind::Outpost => self.loaded,
                 kind => kind.port() || !s.seen,
@@ -446,7 +488,7 @@ impl Run {
             self.at as f32,
             n(self.dest),
             self.warp as u8 as f32,
-            self.stops.len() as f32,
+            self.stops.len() as f32 + 100. * self.stops.iter().filter(|s| s.known).count() as f32,
             self.made as f32,
             self.jobs as f32,
             self.loaded as u8 as f32,
@@ -532,7 +574,7 @@ impl Sim {
         run.stops[to].kind.port() || run.far(run.at, to) + back < have
     }
     /// The place that the ring leads to, on the map.
-    fn next_stop(&self) -> Option<usize> {
+    pub(crate) fn next_stop(&self) -> Option<usize> {
         let run = self.run()?;
         match self.goal()? {
             Goal::Stop(k) => Some(k),
@@ -655,6 +697,7 @@ impl Sim {
         // Somewhere else than where they were going when somebody stopped them.
         job.story.next = job.story.next.filter(|n| matches!(n, Goal::Stop(h) if *h == k));
         self.top_up();
+        self.place_ring();
         self.each_crew(|s| {
             s.notify(format!("NEXT STOP   /   {title}"));
             s.remaining = 5.;

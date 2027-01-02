@@ -103,7 +103,18 @@ pub const BOARD: (usize, usize) = (2, 3);
 /// How close to the middle of the exit ring counts as in it, and its radius.
 const REACH: f32 = 16.;
 pub const RING: f32 = 22.;
-/// The ring from the berth, and from where a ship arrives at a wreck.
+/// Metres to the ring from where a ship arrives, at least, and where somebody is in the way.
+const OUT: f32 = 120.;
+const PAST: f32 = 400.;
+/// Seconds that it takes to leave while those who are in the way are after the crew, and
+/// how close they have to be for that.
+const JAMMED: f32 = 20.;
+const JAM: f32 = 500.;
+/// Clear space around a ring, and how large a station is.
+const CLEAR: f32 = 40.;
+const WORKS: f32 = 95.;
+/// The ring from the berth, and from where a ship arrives at a wreck, as long as nobody has
+/// picked where it leads.
 const EXIT: Vec3 = Vec3::new(0., 0., -150.);
 const WAY_HOME: Vec3 = Vec3::new(-105., 12., 45.);
 /// Where a ship arrives, from its berth.
@@ -440,7 +451,7 @@ impl Sim {
         let place = berth(port, own);
         let job = self.job.as_mut().expect("a job");
         (job.berth, job.middles) = (place, middles);
-        job.gate = place.0 + EXIT;
+        (job.gate, job.ringed) = (place.0 + EXIT, None);
     }
     /// Charge and cooling from the station.
     fn service(&mut self) {
@@ -495,16 +506,76 @@ impl Sim {
             self.step_dock();
         }
         let through = place == Place::Station && self.leaves_through();
-        if place == Place::Station {
-            let at = if through { self.wormhole_at() } else { self.job.as_ref().unwrap().berth.0 + EXIT };
-            self.job.as_mut().unwrap().gate = at;
-        }
+        self.place_ring();
         let near = match through {
             true => self.at_wormhole() && self.wormhole().is_some_and(|w| w.open >= 1.),
             false => self.ship_at().distance(self.job.as_ref().unwrap().gate) < REACH,
         };
         if near && self.job.as_ref().unwrap().hush <= 0. && self.departure().is_ok() {
             self.depart();
+        }
+    }
+    /// Put the ring on the side that the next place is really on, beyond whatever is there.
+    /// It stays where it is until the crew picks another one.
+    pub(crate) fn place_ring(&mut self) {
+        let Some(job) = &self.job else { return };
+        let (goal, station) = (self.goal(), job.place == Place::Station);
+        if self.leaves_through() {
+            let at = self.wormhole_at();
+            let job = self.job.as_mut().unwrap();
+            (job.gate, job.ringed) = (at, None);
+            return;
+        }
+        if job.trip.is_some() || goal.is_some() && job.ringed == goal {
+            return;
+        }
+        let Some(k) = self.next_stop() else {
+            if station {
+                let job = self.job.as_mut().unwrap();
+                (job.gate, job.ringed) = (job.berth.0 + EXIT, None);
+            }
+            return;
+        };
+        let way = job.run.way_to(k);
+        let mut big: Vec<(Vec3, f32)> = Vec::new();
+        if station {
+            big.push((Vec3::ZERO, WORKS));
+            if self.has_wormhole() {
+                big.push((self.wormhole_at(), crate::wormhole::sizes().1));
+            }
+        } else {
+            let all = self.others().filter(|o| o.slot != 0).map(|o| o.flight.pos);
+            big.extend(all.chain((self.slot != 0).then_some(self.flight.pos)).map(|p| (p, 25.)));
+        }
+        let mut far = if self.stopped() { PAST } else { OUT };
+        for (p, r) in big {
+            let along = p.dot(way);
+            if along + r > 0. && (p - way * along).length() < r + RING + CLEAR {
+                far = far.max(along + r + RING + CLEAR);
+            }
+        }
+        let job = self.job.as_mut().unwrap();
+        (job.gate, job.ringed) = (way * far, goal);
+    }
+    /// Whether an enemy who has stopped the crew on its way is close enough to keep the drive
+    /// from charging as fast as it should.
+    pub fn jammed(&self) -> bool {
+        let at = |n: usize| if n == self.slot { Some(self.flight.pos) } else { self.vessel(n).map(|o| o.flight.pos) };
+        let near = |n: usize| at(n).is_some_and(|p| p.distance(self.ship_at()) < JAM) && !self.crippled(n);
+        self.stopped() && self.fights().any(|f| !f.won && near(f.slot))
+    }
+    /// Seconds until the ship leaves, once it is about to.
+    pub fn leaves_in(&self) -> Option<f32> {
+        let t = self.trip().filter(|t| t.leg == Leg::Spool)?;
+        Some((SPOOL - t.t) * if self.jammed() { JAMMED / SPOOL } else { 1. })
+    }
+    /// How the ship is turned that somebody has stopped on its way: toward where it was
+    /// going, with them in between. They count places from there.
+    pub(crate) fn onward(&self) -> Quat {
+        let Some(job) = &self.job else { return Quat::IDENTITY };
+        match job.story.next {
+            Some(Goal::Stop(k)) if k < job.run.stops.len() => heading(job.run.way_to(k)),
+            _ => Quat::IDENTITY,
         }
     }
     /// Whether the way on from here is a wormhole, rather than the ring of light.
@@ -599,9 +670,15 @@ impl Sim {
                     let before = self.tanks().0;
                     let bill = self.refuel();
                     let tonnes = self.tanks().0 - before;
+                    let new = self.job.as_mut().unwrap().run.listen();
+                    let found = match new {
+                        0 => String::new(),
+                        1 => "   /   ITS BEACONS SHOW 1 NEW PLACE".into(),
+                        n => format!("   /   ITS BEACONS SHOW {n} NEW PLACES"),
+                    };
                     self.each_crew(|s| {
-                        s.notify(format!("DOCKED   /   {tonnes:.1} T OF FUEL FOR {bill:.0} CR"));
-                        s.remaining = 6.;
+                        s.notify(format!("DOCKED   /   {tonnes:.1} T OF FUEL FOR {bill:.0} CR{found}"));
+                        s.remaining = if new > 0 { 9. } else { 6. };
                     });
                     self.regenerate();
                     Dock::Held
@@ -667,7 +744,7 @@ impl Sim {
     fn depart(&mut self) {
         let job = self.job.as_ref().unwrap();
         let way = match job.place {
-            Place::Station => EXIT,
+            Place::Station => self.next_stop().map_or(EXIT, |k| job.run.way_to(k)),
             Place::Wreck => job.gate,
         };
         let Some(goal) = self.goal() else { return };
@@ -691,7 +768,8 @@ impl Sim {
         let Some(mut trip) = self.job.as_mut().and_then(|j| j.trip.take()) else {
             return;
         };
-        trip.t += DT;
+        let slow = trip.leg == Leg::Spool && self.jammed();
+        trip.t += if slow { DT * SPOOL / JAMMED } else { DT };
         let way = trip.aim * Vec3::NEG_Z;
         let mut next = None;
         match trip.leg {
@@ -768,6 +846,7 @@ impl Sim {
                     let foes = self.fights().filter(|f| !f.won).count();
                     let rock = self.mining_here();
                     let haul = self.haul().filter(|h| h.here).map(|h| h.unloading);
+                    self.place_ring();
                     let story = self.arrival();
                     self.each_crew(|s| {
                         s.notify(match place {
@@ -864,7 +943,7 @@ impl Sim {
                 // It may have ended when the crew left, or somebody else got there first.
                 if self.tale().task(uid).is_some() {
                     self.find_site(uid, site);
-                    return rest;
+                    return (rest.0, self.onward());
                 }
                 stop = None;
             }

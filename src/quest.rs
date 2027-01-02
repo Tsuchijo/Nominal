@@ -339,6 +339,8 @@ pub enum Cond {
     Dead(String),
     /// Something has been said.
     Heard(String),
+    /// Their ship makes for the ring that leads away.
+    Running,
     /// The crew leaves the place it is at.
     Leaving,
     /// So much of an ore is aboard the crew's ship, or lies in the bay of a station: all of

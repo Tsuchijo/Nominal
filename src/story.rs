@@ -28,6 +28,9 @@ const READ: f32 = 7.;
 const AWAY: f32 = 14.;
 /// Seconds before those who were attacked shoot back.
 const DRAW: f32 = 1.2;
+/// Metres toward the ring, and metres per second, that look like an escape.
+const RAN: f32 = 50.;
+const FLED: f32 = 8.;
 /// The most scenarios at once that are on the board.
 pub const MOST: usize = 5;
 /// and the most that hang on the board of a station, next to its contracts.
@@ -234,6 +237,11 @@ impl Sim {
         // On their own ship, at the helm.
         a.each_crew(|s| s.board());
         let to = q.stages[at].go.as_ref();
+        // Stopped on the way to the nearest station, as on a trip.
+        if q.start.kind == Kind::Ambush {
+            let on = a.run().and_then(|r| r.nearest(r.at));
+            a.tale().next = on.map(Goal::Stop);
+        }
         if let Some(site) = to.and_then(|g| q.site(g)) {
             // As on any trip, only what is aboard comes along.
             let load = a.pieces_aboard();
@@ -241,7 +249,8 @@ impl Sim {
             a.debris.dirty = true;
             a.quit_station();
             a.find_site(uid, site);
-            a.place_ship(Vec3::ZERO, Quat::IDENTITY);
+            let on = a.onward();
+            a.place_ship(Vec3::ZERO, on);
         }
         let mut n = 0;
         a.each_crew(|s| {
@@ -434,6 +443,10 @@ impl Sim {
         let there = |e: &Errand| (e.uid, e.site) == (uid, site);
         here.is_some_and(|h| h.site == site || self.sent().any(|s| there(s.1)))
     }
+    /// Whether those who are here stop people on their way.
+    pub(crate) fn stopped(&self) -> bool {
+        self.story().and_then(|s| s.here).is_some_and(|h| quests()[h.quest].start.kind == Kind::Ambush)
+    }
     /// Whether the crew is at a place of a scenario.
     pub fn at_site(&self) -> bool {
         self.story().is_some_and(|s| s.here.is_some())
@@ -533,7 +546,7 @@ impl Sim {
                 let seed = self.job.as_ref().unwrap().seed ^ (site as u32 * 64 + k as u32 + 1).wrapping_mul(104_729);
                 let mut b = crate::asteroid::lump(r, seed);
                 b.slot = slot;
-                b.flight.pos = Vec3::from(r.at.unwrap_or(s.at));
+                b.flight.pos = self.onward() * Vec3::from(r.at.unwrap_or(s.at));
                 self.retire(slot);
                 self.job.as_mut().unwrap().rocks.push(slot);
                 self.join(Vessel::from(b));
@@ -572,8 +585,9 @@ impl Sim {
         b.mine = false;
         b.slot = slot;
         b.autopilot = !place.rock && !lone;
-        b.flight.pos = Vec3::from(place.at);
-        b.flight.attitude = Quat::from_rotation_y(crate::maths::wrap(place.turn.to_radians()));
+        let on = self.onward();
+        b.flight.pos = on * Vec3::from(place.at);
+        b.flight.attitude = (on * Quat::from_rotation_y(crate::maths::wrap(place.turn.to_radians()))).normalize();
         b.peace = place.side != Stance::Hostile;
         b.errand = Some(Errand::new(uid, quest, site));
         if late {
@@ -893,6 +907,13 @@ impl Sim {
             Cond::Docked => job.place == Place::Station && job.dock == Dock::Held,
             Cond::Disarmed => self.vessel(0).map_or(&self.ship, |o| &o.ship).disarmed(),
             Cond::After(s) => t.time >= *s,
+            // Toward the ring, and not just a little.
+            Cond::Running => {
+                let f = self.vessel(0).map_or(&self.flight, |o| &o.flight);
+                let to = job.gate - f.pos;
+                let come = job.gate.length() - to.length();
+                arrived && job.ringed.is_some() && come > RAN && f.velocity.dot(to.normalize_or_zero()) > FLED
+            }
             Cond::Near(r) => range(r.parts().0).is_some_and(|m| m <= r.parts().1),
             Cond::Far(r) => range(r.parts().0).is_some_and(|m| m >= r.parts().1),
             Cond::Flag(f) => t.flags.contains(f),

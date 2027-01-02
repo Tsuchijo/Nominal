@@ -2403,9 +2403,12 @@ fn job(h: &mut Hud, s: &Sim) -> bool {
         let to = s.bound_for();
         match t.leg {
             Leg::Spool => {
-                let left = (nominal::station::SPOOL - t.t).ceil().max(1.);
+                let left = s.leaves_in().unwrap_or(0.).ceil().max(1.);
                 h.center(22, 3, &format!(" LEAVING FOR {to} IN {left:.0} "));
                 h.center(24, 4, " STAY IN YOUR SEATS   /   F CALLS IT OFF ");
+                if s.jammed() {
+                    h.center(29, 2, " THEY ARE JAMMING YOUR DRIVE   /   SHOOT BACK OR HOLD OUT ");
+                }
                 if let Some(title) = s.spoils() {
                     h.center(27, 2, &format!(" {title} FAILS IF YOU LEAVE NOW "));
                 }

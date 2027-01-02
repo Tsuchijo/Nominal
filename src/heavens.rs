@@ -92,6 +92,7 @@ pub fn around(s: &Sim) -> Around {
     seen_from(kind, all, at, stop, n)
 }
 fn seen_from(kind: &'static Kind, all: &[Planet], at: Vec3, stop: usize, n: usize) -> Around {
+    // The same as Run::sky.
     let own = all.iter().find(|p| p.by == Some(stop));
     let far = |p: &&Planet| p.pos.distance(at) - p.r;
     let near = own.or_else(|| all.iter().min_by(|a, b| far(a).total_cmp(&far(b))));

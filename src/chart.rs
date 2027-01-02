@@ -1185,6 +1185,14 @@ impl Sheet<'_> {
                 t += step;
             }
         }
+        // What the beacons of a station reach, for those that have them and the one picked.
+        for (k, p) in chart.stops.iter().enumerate().filter(|(_, p)| home && p.kind.port()) {
+            let picked = nav.pick == Some(Item::Stop(k));
+            if p.docked || picked {
+                let (r, a) = (nominal::journey::BEACONS, if picked { 0.5 } else { 0.16 });
+                v.ring(c, p.pos, [Vec3::X * r, Vec3::Z * r], 72, 1.1 * u, |_, _| faint(ON, a));
+            }
+        }
         for (k, p) in chart.stops.iter().enumerate() {
             let here = home && k == run.at;
             let shown = here || !home || run.open(k) || p.kind == Kind::Outpost && !p.seen;
@@ -1220,6 +1228,9 @@ impl Sheet<'_> {
             card.facts.push((format!("{} toll", money(toll)), if short { BAD } else { TEXT }));
         } else if let Some(o) = p.offer.filter(|o| o.bounty > 0.) {
             card.facts.push((money(o.bounty), TEXT));
+        }
+        if home && p.kind.port() && !p.docked {
+            card.facts.push(("Dock for its long range beacons".into(), PICK));
         }
         if home && k == run.at {
             if s.gate_ahead().is_some() {
@@ -1293,6 +1304,7 @@ impl Sheet<'_> {
         if n == run.here {
             card.facts.push(("You are here".into(), PICK));
         }
+        card.facts.push(if run.systems[n].explored { ("Explored".into(), TEXT) } else { ("Not explored: dock at a station".into(), DIM) });
         card.acts.push(("O", "View system".into(), Do::View(n)));
         self.card = Some(card);
     }

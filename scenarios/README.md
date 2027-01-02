@@ -88,7 +88,7 @@ do = [{ fail = "No toll today" }]
 
 | Kind | Begins |
 | --- | --- |
-| `ambush` | On the way to somewhere else. The crew stops at the site of the first stage |
+| `ambush` | On the way to somewhere else. The crew stops at the site of the first stage, facing where it was going, so `at` with -200 is right in the way. The ring is 400 m out, and hostile ships within 500 m make leaving take 20 seconds |
 | `signal` | About ten seconds after a trip, away from other scenarios. Usually with a call |
 | `item` | When somebody picks up `item`. The `ships` listed carry it, with `chance` |
 | `board` | When the crew takes it off the contracts board of a station. Up to two hang there at a time, different ones after each trip. The board shows the title and `brief`, the `faction` it is for in a column of its own, and the most that any `pay` in the file pays, so leave other rewards out of the text until they have it. One that fails can be taken again, and one that was won only with `repeat` |
@@ -173,6 +173,7 @@ as soon as it is said. An option can have `to` (the next talk), `if` and `do`. W
 | `"aboard"` | somebody of the crew is aboard one of the ships here |
 | `{ holding = "ITEM" }` | somebody has it in hand |
 | `{ dead = "person" }` | they are dead |
+| `"running"` | the crew's ship makes for the ring: 50 m closer to it than where it arrived, and faster than 8 m/s |
 | `"leaving"` | the crew leaves the site |
 | `{ ore = { of = "metal", t = 12 } }` | so many tonnes are aboard the crew's ship or in the bay of the station, all together |
 | `{ piece = { of = "gold", t = 1.2 } }` | the same, in one piece |
