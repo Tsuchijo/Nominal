@@ -1,5 +1,5 @@
 //! What a system looks like: its star, and the planets around it. All of it follows from
-//! the number of the run, and nothing in the game depends on it but where things are. The
+//! the number of the run. atlas.rs puts the planets where places gather around them. The
 //! map and the sky outside the windows are both drawn from this.
 use crate::torpedo::noise;
 use glam::{Quat, Vec3};
@@ -159,11 +159,15 @@ impl Dice {
         Vec3::new(crate::maths::cos(a), 0., crate::maths::sin(a))
     }
 }
-/// What a planet that far out is like.
-fn world(k: &Kind, d: &mut Dice, far: f32) -> Planet {
+/// What a planet that far out is like, and whether it is one of gas if that matters.
+pub(crate) fn world(k: &Kind, d: &mut Dice, far: f32, gas: Option<bool>) -> Planet {
     let x = far / k.snow;
     let all = if x < 0.45 { k.hot } else if x < 1. { k.mid } else { k.cold };
-    let ground = all[d.pick(all.len())];
+    let ground = match (all[d.pick(all.len())], gas) {
+        (_, Some(true)) => Gas,
+        (Gas, Some(false)) => [Ice, Rock][d.pick(2)],
+        (g, _) => g,
+    };
     let gas = ground == Gas;
     let shades = colors(ground);
     Planet {
@@ -178,71 +182,67 @@ fn world(k: &Kind, d: &mut Dice, far: f32) -> Planet {
         by: None,
     }
 }
+impl Kind {
+    /// How close to the middle it is too hot for any ship, in AU.
+    pub fn hot_zone(&self) -> f32 {
+        match self.heart {
+            Heart::Two => self.r * 2.3 + 0.7,
+            Heart::Hole => self.r * 3.4,
+            _ => (self.r * 1.25 + 0.6).max(1.4),
+        }
+    }
+}
 impl Planet {
     /// How far its ring goes, or a moon.
-    fn reach(&self) -> f32 {
+    pub(crate) fn reach(&self) -> f32 {
         self.r * if self.ring { 3. } else { 2. }
     }
 }
-/// The planets of a system. Most of the `places` have one beside them.
-pub fn planets(k: &Kind, d: &mut Dice, places: &[(usize, Vec3)]) -> Vec<Planet> {
+/// Whether the way of a planet around the star is apart from those of the others.
+pub(crate) fn free(out: &[Planet], w: &Planet) -> bool {
+    let far = w.pos.length();
+    let apart = |p: &Planet| (p.pos.length() - far).abs() > 0.55 && p.pos.distance(w.pos) > p.reach() + w.reach();
+    out.iter().filter(|p| !p.moon).all(apart)
+}
+/// A planet beside a place, and not too close to `all` the places that there are. None if there
+/// is no room for it.
+pub(crate) fn beside(k: &Kind, d: &mut Dice, at: Vec3, gas: Option<bool>, out: &[Planet], all: &[Vec3]) -> Option<Planet> {
+    let w = world(k, d, at.length(), gas);
+    let off = w.r * if w.ring { 3.7 } else { 3.2 };
+    let inward = -at.with_y(0.).normalize_or(Vec3::X);
+    let side = if d.roll() < 0.5 { 1. } else { -1. };
+    // A little below it, so that the star lights one half of it. Somewhere else if there is no
+    // room there.
+    let ways = [(side, 0.3), (-side, 0.3), (side, -0.5), (-side, -0.5), (side * 0.6, 0.8), (-side * 0.6, 0.8)];
+    ways.into_iter().find_map(|(side, near)| {
+        let way = Vec3::new(-inward.z, 0., inward.x) * side * 0.78 + inward * near - Vec3::Y * 0.48;
+        let w = Planet { pos: at + way * off, ..w };
+        let clear = all.iter().all(|p| p.distance(w.pos) > w.reach());
+        (clear && free(out, &w) && w.pos.length() > k.hot_zone() + w.r).then_some(w)
+    })
+}
+/// A moon of a planet, close to it or beside a place a little farther out.
+pub(crate) fn moon(d: &mut Dice, w: &Planet, by: Option<Vec3>) -> Planet {
+    let ground = [Rock, Ice][(d.roll() < 0.33) as usize];
+    let shades = colors(ground);
+    let r = w.r * (0.16 + d.roll() * 0.12);
+    let way = Vec3::new(d.wobble(1.), 0.35 + d.roll() * 0.5, d.wobble(1.)).normalize();
+    let pos = match by {
+        Some(at) => at + (way * Vec3::new(1., -1., 1.)) * (r * 3.4).max(0.12),
+        None => w.pos + way * w.r * if w.ring { 2.7 } else { 1.7 },
+    };
+    Planet { pos, r, ground, colors: shades[d.pick(shades.len())], seed: d.roll() * 40., ring: false, moon: true, by: None }
+}
+/// Planets beside some places, where nobody is on a run.
+pub fn planets(k: &Kind, d: &mut Dice, places: &[Vec3]) -> Vec<Planet> {
     let mut out: Vec<Planet> = Vec::new();
-    // Their ways around the star are apart.
-    let free = |out: &[Planet], w: &Planet| {
-        let far = w.pos.length();
-        let apart = |p: &Planet| (p.pos.length() - far).abs() > 0.55 && p.pos.distance(w.pos) > p.reach() + w.reach();
-        out.iter().filter(|p| !p.moon).all(apart)
-    };
-    for (n, at) in places {
-        if d.roll() < 0.12 {
-            continue;
-        }
-        let mut w = world(k, d, at.length());
-        let off = w.r * if w.ring { 3.7 } else { 3.2 };
-        let inward = -at.with_y(0.).normalize_or(Vec3::X);
-        let side = if d.roll() < 0.5 { 1. } else { -1. };
-        // A little below it, so that the star lights one half of it.
-        let on = |side: f32| *at + (Vec3::new(-inward.z, 0., inward.x) * side * 0.78 + inward * 0.3 - Vec3::Y * 0.48) * off;
-        w.by = Some(*n);
-        // On the other side if there is no room on this one.
-        let room = [side, -side].into_iter().map(on).find(|pos| {
-            let w = Planet { pos: *pos, ..w };
-            let clear = places.iter().all(|(_, p)| p.distance(*pos) > w.reach());
-            clear && free(&out, &w) && pos.length() > k.r + 1.4
-        });
-        let Some(pos) = room else { continue };
-        w.pos = pos;
-        out.push(w);
+    for (n, at) in places.iter().enumerate() {
+        let Some(w) = beside(k, d, *at, None, &out, places) else { continue };
+        out.push(Planet { by: Some(n), ..w });
         if d.roll() < 0.5 {
-            let ground = [Rock, Ice][(d.roll() < 0.33) as usize];
-            let shades = colors(ground);
-            let way = Vec3::new(d.wobble(1.), 0.35 + d.roll() * 0.5, d.wobble(1.)).normalize();
-            out.push(Planet {
-                pos: w.pos + way * w.r * if w.ring { 2.7 } else { 1.7 },
-                r: w.r * (0.16 + d.roll() * 0.12),
-                ground,
-                colors: shades[d.pick(shades.len())],
-                seed: d.roll() * 40.,
-                ring: false,
-                moon: true,
-                by: None,
-            });
+            out.push(moon(d, &w, None));
         }
     }
-    let heart = match k.heart {
-        Heart::Two => 2.8,
-        Heart::Hole => 3.6,
-        _ => 1.,
-    };
-    for i in 0..2 {
-        let far = k.r * heart + 1.6 + i as f32 * 1.5 + d.roll() * 0.5;
-        let (way, r) = (d.turn(), (0.1 + d.roll() * 0.08).min(k.r * 0.5));
-        let w = Planet { pos: way * far, r, ring: false, ..world(k, d, far) };
-        if free(&out, &w) && far < 6. {
-            out.push(w);
-        }
-    }
-    out.truncate(MOST);
     out
 }
 /// The way to the sun outside, wherever they are. Everything there is lit from that side.

@@ -31,6 +31,9 @@ const DRAW: f32 = 1.2;
 /// Metres toward the ring, and metres per second, that look like an escape.
 const RAN: f32 = 50.;
 const FLED: f32 = 8.;
+/// A jump of so many AU has as much chance of an ambush as the file of it says. Shorter ones
+/// have less.
+const LONG: f32 = 6.;
 /// The most scenarios at once that are on the board.
 pub const MOST: usize = 5;
 /// and the most that hang on the board of a station, next to its contracts.
@@ -54,6 +57,8 @@ pub struct Task {
     gone: BTreeSet<usize>,
     /// The site that the crew was at last.
     been: Option<usize>,
+    /// The system and the place where the crew was when it began. Its sites are around there.
+    pub(crate) from: (usize, usize),
 }
 impl Task {
     pub fn plan(&self) -> &'static Quest {
@@ -274,6 +279,9 @@ impl Sim {
         if full || story.tasks.iter().any(|t| t.quest == quest) {
             return None;
         }
+        let run = &self.job.as_ref().expect("a job").run;
+        let from = (run.here, run.at);
+        let story = self.tale();
         story.made += 1;
         let uid = story.made;
         story.begun.resize(quests().len(), 0);
@@ -289,6 +297,7 @@ impl Sim {
             beaten: BTreeSet::new(),
             gone: BTreeSet::new(),
             been: None,
+            from,
         });
         Some(uid)
     }
@@ -300,8 +309,9 @@ impl Sim {
             .map_or((0, 0), |j| (j.seed, j.story.trips));
         noise(seed.wrapping_mul(7919) ^ trips.wrapping_mul(104_729) ^ salt.wrapping_mul(9_973))
     }
-    /// One of the scenarios of a kind that are due now, if any is.
-    fn due(&self, kind: Kind) -> Option<usize> {
+    /// One of the scenarios of a kind that are due now, if any is, with so much of the chance
+    /// that they usually have.
+    fn due(&self, kind: Kind, share: f32) -> Option<usize> {
         let story = self.story()?;
         if story.quiet || story.listed().count() >= MOST {
             return None;
@@ -313,7 +323,7 @@ impl Sim {
                 && story.trips > q.start.after
                 && (new || q.start.repeat)
                 && story.tasks.iter().all(|t| t.quest != *n)
-                && self.chance(salt + *n as u32) < q.start.chance
+                && self.chance(salt + *n as u32) < q.start.chance * share
         };
         let all: Vec<usize> = quests().iter().enumerate().filter(fits).map(|q| q.0).collect();
         let pick = (self.chance(salt + 63) * all.len() as f32) as usize;
@@ -465,8 +475,8 @@ impl Sim {
         let site = q.stages[0].go.as_ref().and_then(|g| q.site(g))?;
         Some((self.begin(n)?, site))
     }
-    /// Whoever lies in wait on a trip, and where they do.
-    pub(crate) fn waylaid(&mut self) -> Option<Goal> {
+    /// Whoever lies in wait on a trip of so many AU, and where they do.
+    pub(crate) fn waylaid(&mut self, far: f32) -> Option<Goal> {
         let story = self.tale();
         story.trips += 1;
         story.listen = Some(LISTEN);
@@ -474,7 +484,7 @@ impl Sim {
         if story.waylaid + 1 >= story.trips && story.waylaid > 0 {
             return None;
         }
-        let n = self.due(Kind::Ambush)?;
+        let n = self.due(Kind::Ambush, (far / LONG).min(1.))?;
         let q = &quests()[n];
         let site = q.stages[0].go.as_ref().and_then(|g| q.site(g))?;
         let uid = self.begin(n)?;
@@ -904,7 +914,7 @@ impl Sim {
         let site = |id: &str| t.plan().site(id).unwrap_or(usize::MAX);
         match c {
             Cond::At(id) => arrived && self.is_at(uid, site(id)),
-            Cond::Docked => job.place == Place::Station && job.dock == Dock::Held,
+            Cond::Docked => job.place == Place::Station && job.dock == Dock::Held && !self.at_pump(),
             Cond::Disarmed => self.vessel(0).map_or(&self.ship, |o| &o.ship).disarmed(),
             Cond::After(s) => t.time >= *s,
             // Toward the ring, and not just a little.
@@ -1230,9 +1240,9 @@ impl Sim {
         }
     }
     fn step_signals(&mut self) {
-        // Somebody has to be there to hear it, in peace.
+        // Somebody has to be there to hear it, in peace and away from any station.
         let home = self.slot == 0 || self.mate.as_ref().is_some_and(|m| m.slot == 0);
-        let busy = self.at_site() || self.fighting() || self.trip().is_some();
+        let busy = self.at_site() || self.at_station() || self.fighting() || self.trip().is_some();
         let story = self.tale();
         let Some(left) = story.listen.filter(|_| home && !busy) else {
             return;
@@ -1242,7 +1252,7 @@ impl Sim {
             return;
         }
         story.listen = None;
-        if let Some(n) = self.due(Kind::Signal) {
+        if let Some(n) = self.due(Kind::Signal, 1.) {
             self.begin(n);
         }
     }
@@ -1256,7 +1266,7 @@ impl Sim {
     }
     /// See that everybody who should be on the station is, and nobody else.
     fn cast_station(&mut self) {
-        if !self.at_station() {
+        if !self.at_station() || self.at_pump() {
             return;
         }
         let mut want = Vec::new();

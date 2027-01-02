@@ -3842,9 +3842,9 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
         }
         _ => {
             s.board();
-            let wreck = |t: &nominal::journey::Stop| t.kind == nominal::journey::Kind::Wreck;
-            let to = s.run().unwrap().stops.iter().position(wreck);
-            let to = to.expect("a wreck");
+            let kind = if view == "pump" { nominal::journey::Kind::Fuel } else { nominal::journey::Kind::Wreck };
+            let to = s.run().unwrap().stops.iter().position(|t| t.kind == kind);
+            let to = to.expect("somewhere to go");
             s.job.as_mut().unwrap().run.stops[to].known = true;
             s.chart(to);
             s.pos = s.ship.pods[0].mount.seat;
@@ -3876,6 +3876,23 @@ fn station_view(s: &mut Sim, design: &nominal::parts::Design, view: &str) {
             while s.trip().is_none_or(|n| n.leg != leg || n.t < t) {
                 step(s, 1);
                 assert!(s.timer < 60., "{}", s.message);
+            }
+            if view == "pump" {
+                // In the berth of a fuel depot, as seen from outside.
+                while s.trip().is_some() {
+                    step(s, 1);
+                }
+                let berth = s.job.as_ref().unwrap().berth.0;
+                (s.flight.pos, s.flight.velocity) = (berth + Vec3::X * 14., Vec3::ZERO);
+                while s.job.as_ref().unwrap().dock != nominal::station::Dock::Held {
+                    step(s, 1);
+                }
+                (s.crew.suited, s.mode) = (true, Mode::Suit);
+                let depot = s.link_to(1).expect("the depot").back(s.vessel(1).unwrap().flight.pivot);
+                let way = (s.flight.pivot - depot).with_y(0.).normalize();
+                let side = way.cross(Vec3::Y);
+                look(s, depot + way * 420. - side * 520. + Vec3::Y * 170., depot + way * 150.);
+                step(s, 2);
             }
             return;
         }
@@ -3931,6 +3948,7 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
         run.here = n / 10;
         let chart = run.survey(n / 10);
         (run.stops, run.planets) = (chart.stops, chart.planets);
+        run.stops.iter_mut().for_each(|t| t.known = true);
         run.at = n % 10 % run.stops.len();
     }
     if matches!(view, "nav-sector" | "nav-star" | "nav-glass-sector") {
@@ -3954,7 +3972,7 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
     };
     s.press(Key::Page(page));
     if matches!(view, "nav-next" | "nav-glass" | "nav-sector" | "nav-glass-sector") {
-        let to = (0..s.run().unwrap().stops.len()).find(|k| s.reaches(*k) && *k != s.run().unwrap().at);
+        let to = (0..s.run().unwrap().stops.len()).find(|k| s.reaches(*k) && s.run().unwrap().open(*k));
         to.into_iter().for_each(|k| s.press(Key::Next(k)));
     }
     if matches!(view, "nav-hull" | "nav-cut") {
@@ -3970,7 +3988,8 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
         hold(s, 200);
     }
     if view.starts_with("nav-course") {
-        // A wreck, a station and then through two gates.
+        // A wreck, a station and then through a gate, with everything on the map.
+        s.job.as_mut().unwrap().run.stops.iter_mut().for_each(|t| t.known = true);
         let r = s.run().unwrap();
         let find = |f: &dyn Fn(&nominal::journey::Stop) -> bool| (1..r.stops.len()).filter(|k| r.open(*k) && f(&r.stops[*k])).collect::<Vec<_>>();
         let near = find(&|t| !t.kind.port()).first().copied();
@@ -3979,9 +3998,24 @@ fn nav_view(game: &mut Game, design: &nominal::parts::Design, view: &str, part: 
         for k in near.into_iter().chain(ports.get(1).copied()).chain([gate]) {
             s.add_stop(k);
         }
-        let to = s.run().unwrap().gates.first().and_then(|y| s.run().unwrap().systems[*y].next.first()).copied();
-        if let Some(n) = to {
-            s.pass_through(n, true);
+    }
+    if view == "nav-around" {
+        // On the far side of the star.
+        s.job.as_mut().unwrap().run.stops.iter_mut().for_each(|t| t.known = true);
+        let r = s.run().unwrap();
+        let to = (1..r.stops.len()).filter(|k| r.too_hot(r.at, *k)).min_by(|a, b| r.far(r.at, *a).total_cmp(&r.far(r.at, *b)));
+        to.into_iter().for_each(|k| s.chart(k));
+    }
+    if view == "nav-way" {
+        // At the first station after the one where they began, by way of every place between.
+        use nominal::{atlas::flat, journey::{BEACONS, SENSORS}};
+        let run = &mut s.job.as_mut().unwrap().run;
+        let to = run.stops.iter().position(|t| t.kind == nominal::journey::Kind::Station).unwrap();
+        for k in run.path(run.at, to).unwrap() {
+            let far = if k == to { BEACONS } else { SENSORS };
+            let at = run.stops[k].pos;
+            (run.at, run.stops[k].seen, run.stops[k].view) = (k, true, far);
+            run.stops.iter_mut().filter(|t| flat(t.pos, at) <= far).for_each(|t| t.known = true);
         }
     }
     if view == "nav-sky" {
@@ -4351,7 +4385,7 @@ fn custom_view(
         }
         "hall" | "hall-up" | "hall-gallery" | "station" | "station-aft" | "station-far" | "station-berth" | "map-board" | "map-end" | "board" | "shop" | "parcels" | "parcels-hand" | "desk" | "buyer" | "buyer-desk" | "berth" | "berth-aft"
         | "outside" | "bridge" | "bridge-inside" | "bridge-door" | "bridge-out" | "exit"
-        | "spool" | "burn" | "transit" | "brake" => station_view(s, &design, view),
+        | "spool" | "burn" | "transit" | "brake" | "pump" => station_view(s, &design, view),
         _ if view.starts_with("unit-") => station_view(s, &design, view),
         // What a job takes, the warning before it is given up, and what comes of that.
         "task" | "task-call" | "task-leave" | "task-failed" => {
@@ -4369,8 +4403,9 @@ fn custom_view(
             if matches!(view, "task" | "task-call") {
                 return;
             }
-            let to = s.run().unwrap().stops.iter().position(|t| t.kind == nominal::journey::Kind::Station);
-            s.chart(to.expect("a station"));
+            let run = s.run().unwrap();
+            let to = (0..run.stops.len()).find(|k| run.open(*k) && run.stops[*k].task.is_none());
+            s.chart(to.expect("somewhere else"));
             let job = s.job.as_mut().unwrap();
             job.dock = Dock::Away;
             s.flight.pos = job.gate + Vec3::X;

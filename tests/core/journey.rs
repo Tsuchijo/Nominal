@@ -30,23 +30,24 @@ fn run(seed: u32, way: usize) -> Vec<u64> {
     sit(&mut s, true);
     s.swap_crew();
     let mut out = Vec::new();
-    for _ in 0..60 {
+    for _ in 0..150 {
         sit(&mut s, false);
         s.crew.health = Default::default();
         let job = s.job.as_mut().unwrap();
         job.fights.iter_mut().for_each(|f| f.won = true);
         if s.gate_ahead().is_some() {
             let job = s.job.as_mut().unwrap();
-            // A tanker may want some of it first.
-            job.bank = job.run.toll() + 5000.;
+            // Fuel may take some of it first.
+            job.bank = job.run.toll() + 20_000.;
             s.press(Key::Warp);
         } else if s.run().unwrap().dest.is_none() {
             let r = s.run().unwrap();
             let gates = (0..r.stops.len()).filter(|k| r.stops[*k].on.is_some());
             let all: Vec<_> = gates.filter(|k| r.stops[*k].kind == Kind::Gate).collect();
             let gate = all[way % all.len()];
-            // One jump at a time, by way of the stations in between.
-            let next = nominal::journey::path(&r.stops, r.at, gate).expect("a way")[0];
+            // One jump at a time, each to something that the sensors show from there.
+            let next = r.path(r.at, gate).expect("a way")[0];
+            assert!(r.open(next) && s.reaches(next), "no way on from {}", r.title(r.at));
             s.chart(next);
         }
         let from = (s.at_station(), s.timer);

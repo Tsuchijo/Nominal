@@ -181,8 +181,9 @@ fn berth(port: Side, own: Side) -> (Vec3, Quat) {
 /// through. It is the same whoever builds it.
 static AHEAD: std::sync::Mutex<Option<(u32, std::thread::JoinHandle<Sim>)>> = std::sync::Mutex::new(None);
 const GATE: (&str, &str) = (include_str!("../ships/station.txt"), "WARP GATE STATION");
-/// The smaller ones on the way.
+/// The smaller ones on the way, and those that only have fuel.
 const WAY: &str = include_str!("../ships/waystation.txt");
+const PUMP: &str = include_str!("../ships/fuel_depot.txt");
 pub(crate) fn build_ahead(seed: u32) {
     let mut ahead = AHEAD.lock().unwrap();
     if ahead.as_ref().is_none_or(|a| a.0 != seed) {
@@ -278,6 +279,10 @@ impl Sim {
     }
     pub fn at_station(&self) -> bool {
         self.job.as_ref().is_some_and(|j| j.place == Place::Station)
+    }
+    /// Whether that is only a place with fuel, and nobody there.
+    pub fn at_pump(&self) -> bool {
+        self.job.as_ref().is_some_and(|j| j.place == Place::Station && j.run.stops[j.run.at].kind == Kind::Fuel)
     }
     /// Whether this crew member is on the station itself.
     pub fn on_station_deck(&self) -> bool {
@@ -419,17 +424,23 @@ impl Sim {
         let mut next = Vessel::from(match job.run.stops[job.run.at].kind {
             Kind::Gate if (job.run.here, job.run.at) == (0, 0) => first_station(seed),
             Kind::Gate => gate_station(seed),
+            Kind::Fuel => installation(PUMP, "FUEL DEPOT", seed),
             _ => installation(WAY, "STATION", seed),
         });
         if let Some(items) = job.locker.take() {
             next.items = items;
         }
         job.place = Place::Station;
-        job.offers = job.run.board().into_iter().map(Post::Job).collect();
+        job.offers.clear();
         job.mounts.clear();
         job.dock = Dock::Held;
         job.bridge = Default::default();
-        self.post_tasks();
+        let pump = self.at_pump();
+        if !pump {
+            let job = self.job.as_mut().unwrap();
+            job.offers = job.run.board().into_iter().map(Post::Job).collect();
+            self.post_tasks();
+        }
         self.meet(next);
         self.find_berth();
         self.visit(|s| {
@@ -439,9 +450,12 @@ impl Sim {
         self.begin_always();
         let (pos, turn) = self.job.as_ref().unwrap().berth;
         self.place_ship(pos, turn);
-        self.service();
-        self.fit_cart();
-        self.receive_crates();
+        // There is nothing but fuel to be had there. Carts and crates are at the next station.
+        if !pump {
+            self.service();
+            self.fit_cart();
+            self.receive_crates();
+        }
     }
     pub fn find_berth(&mut self) {
         let Some((port, own)) = self.sides() else {
@@ -578,7 +592,7 @@ impl Sim {
             _ => Quat::IDENTITY,
         }
     }
-    /// Whether the way on from here is a wormhole, rather than the ring of light.
+    /// Whether the way on from here is a wormhole, rather than a jump.
     pub fn leaves_through(&self) -> bool {
         matches!(self.goal(), Some(Goal::Warp(_))) && self.has_wormhole()
     }
@@ -618,7 +632,9 @@ impl Sim {
             } else {
                 "AIRBRIDGE COMING IN   /   CLAMPS LET GO IN A MOMENT"
             };
-            self.each_crew(|s| s.notify(text));
+            if !self.at_pump() {
+                self.each_crew(|s| s.notify(text));
+            }
         }
         let Some(f) = self.own_flight() else { return };
         let (pos, attitude, speed) = (f.pos, f.attitude, f.velocity.length());
@@ -663,13 +679,23 @@ impl Sim {
                     Dock::Pull(t, from, turn)
                 } else {
                     self.place_ship(berth.0, berth.1);
+                    let pump = self.at_pump();
                     self.aboard(0, |s| {
                         s.shut_out();
-                        s.service();
+                        if !pump {
+                            s.service();
+                        }
                     });
                     let before = self.tanks().0;
                     let bill = self.refuel();
                     let tonnes = self.tanks().0 - before;
+                    if pump {
+                        self.job.as_mut().unwrap().dock = Dock::Held;
+                        return self.each_crew(|s| {
+                            s.notify(format!("{tonnes:.1} T OF FUEL FOR {bill:.0} CR   /   FLY FORWARD TO LEAVE"));
+                            s.remaining = 6.;
+                        });
+                    }
                     let new = self.job.as_mut().unwrap().run.listen();
                     let found = match new {
                         0 => String::new(),
@@ -846,14 +872,21 @@ impl Sim {
                     let foes = self.fights().filter(|f| !f.won).count();
                     let rock = self.mining_here();
                     let haul = self.haul().filter(|h| h.here).map(|h| h.unloading);
+                    let pump = self.at_pump();
+                    let loads = self.haul().is_some_and(|h| h.crates.len() > h.had);
+                    let (empty, nothing) = (self.carrying() == 0, self.others().next().is_none());
                     self.place_ring();
                     let story = self.arrival();
                     self.each_crew(|s| {
                         s.notify(match place {
                             _ if story.is_some() => story.unwrap(),
+                            Place::Station if pump => "FUEL DEPOT AHEAD   /   FLY IN BESIDE IT TO FILL UP",
                             Place::Station => "STATION AHEAD   /   FLY IN BESIDE IT TO DOCK",
                             Place::Wreck if foes > 1 => "HOSTILE SHIPS AHEAD   /   MAN THE GUNS",
                             Place::Wreck if foes > 0 => "HOSTILE SHIP AHEAD   /   MAN THE GUNS",
+                            Place::Wreck if nothing => "NOTHING LEFT HERE   /   PICK THE NEXT PLACE ON THE MAP",
+                            Place::Wreck if haul == Some(true) && empty => "OUTPOST AHEAD",
+                            Place::Wreck if haul == Some(false) && !loads => "FREIGHT DEPOT AHEAD   /   ITS RACKS ARE EMPTY",
                             Place::Wreck if haul == Some(false) => {
                                 "FREIGHT DEPOT AHEAD   /   LOAD THE CONTAINERS WITH AN ARM OR A DRONE"
                             }
@@ -920,7 +953,7 @@ impl Sim {
             }
             Goal::Warp(_) => None,
             Goal::Stop(k) if self.run().is_some_and(|r| r.stops[k].kind == Kind::Signal) => None,
-            _ => self.waylaid(),
+            Goal::Stop(k) => self.waylaid(self.run().map_or(0., |r| r.far(r.at, k))),
         };
         self.tale().next = stop.map(|_| goal);
         let goal = stop.unwrap_or(goal);
@@ -931,6 +964,8 @@ impl Sim {
             Goal::Site(uid, _) => task(uid),
             Goal::Warp(_) => None,
         };
+        // What they left behind there last time is gone.
+        let again = stop.is_some_and(|k| map.stops[k].seen);
         if let Some(k) = stop {
             self.come_to(k);
         }
@@ -950,24 +985,28 @@ impl Sim {
             Goal::Stop(_) => {}
         }
         let kind = stop.map(|k| self.run().unwrap().stops[k].kind);
-        if kind.is_some_and(Kind::port) {
+        if kind.is_some_and(Kind::fuels) {
             return self.come_home();
         }
         if kind == Some(Kind::Outpost) {
             self.find_outpost();
             return rest;
         }
-        if kind == Some(Kind::Signal) {
+        if kind == Some(Kind::Signal) && !again {
             if let Some((uid, site)) = self.encounter() {
                 self.find_site(uid, site);
                 return rest;
             }
         }
+        if again && kind != Some(Kind::Freight) {
+            self.find_nothing();
+            return rest;
+        }
         let job = self.job.as_mut().unwrap();
         let offer = stop.and_then(|k| job.run.stops[k].offer);
         let number = offer.unwrap_or_else(|| job.run.surprise()).number;
         if crate::freight::booked(number) {
-            self.find_depot(number);
+            self.find_depot(number, !again);
             return rest;
         } else if crate::bounty::hunted(number) {
             self.find_enemy(number);

@@ -216,7 +216,6 @@ numbers! {
     RUN_TOLL = "journey" "toll",
     RUN_STEP = "journey" "step",
     RUN_JUMP = "journey" "jump",
-    RUN_EXPLORED = "journey" "explored",
     RUN_FUEL = "journey" "fuel",
     RUN_EMERGENCY = "journey" "emergency",
     RUN_TRADE = "journey" "trade",
